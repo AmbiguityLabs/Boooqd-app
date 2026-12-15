@@ -3,6 +3,8 @@ package com.example.openshelf.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.PdfIntentBus
@@ -10,6 +12,7 @@ import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.core.NotebookGeometry
+import com.example.openshelf.core.PdfGateRangeStreamSource
 import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.data.AuthRefreshResult
@@ -58,6 +61,7 @@ import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -70,17 +74,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.util.Locale
 import java.util.UUID
 
 enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, SETTINGS, ADMIN }
 
+data class OpenedPdfDescriptor(
+    val pfd: ParcelFileDescriptor,
+    val streamCloser: Closeable? = null,
+)
+
 data class ActiveReaderSession(
     val book: Book,
-    val localPdfFile: File,
+    val localPdfFile: File? = null,
+    val streamTicket: PdfTicket? = null,
+    val directStreamUrl: String? = null,
     val initialPage: Int = 0,
-)
+) {
+    val sessionKey: String
+        get() = "${book.id}:${localPdfFile?.absolutePath ?: streamTicket?.url ?: directStreamUrl ?: ""}"
+    val isStreaming: Boolean
+        get() = localPdfFile == null
+}
 
 data class OpenShelfUiState(
     val prefs: ShelfPrefs = ShelfPrefs(),
@@ -1417,17 +1435,100 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Native PDF Reader Opening & Progress ---
 
+    private suspend fun forceRefreshReadTicket(bookId: String): PdfTicket {
+        val uid = _uiState.value.prefs.session?.userId.orEmpty()
+        if (uid.isNotBlank()) {
+            cachedPdfTickets.remove("$uid:$bookId:read")
+        }
+        val freshTicket = withFreshAuth { fresh ->
+            api.requestPdfTicket(bookId, "read", fresh.accessToken)
+        }
+        val finalUid = _uiState.value.prefs.session?.userId.orEmpty()
+        if (finalUid.isNotBlank()) {
+            cachedPdfTickets["$finalUid:$bookId:read"] =
+                CachedPdfTicket(freshTicket, System.currentTimeMillis() / 1000L)
+        }
+        return freshTicket
+    }
+
+    /**
+     * Opens a seekable [ParcelFileDescriptor] for [session] on `Dispatchers.IO`:
+     * - Offline / local PDFs open directly via `ParcelFileDescriptor.open`.
+     * - Cloud PDFs (API 26+) stream on-demand 256 KB Range chunks via [PdfGateRangeStreamSource]
+     *   and `StorageManager.openProxyFileDescriptor` — ZERO upfront full-file download!
+     */
+    suspend fun openPdfDescriptorForSession(session: ActiveReaderSession): OpenedPdfDescriptor =
+        withContext(Dispatchers.IO) {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            val localFile = session.localPdfFile
+            if (localFile != null) {
+                val probe = BoooqdNativeCore.probePdfFile(localFile)
+                if (!probe.isValidHeader) {
+                    throw IllegalStateException(
+                        if (isBn) "ফাইলটি সঠিক PDF ফরম্যাটে নেই বা ক্ষতিগ্রস্ত।"
+                        else "Invalid or corrupted PDF file header."
+                    )
+                }
+                if (probe.isEncrypted) {
+                    throw IllegalStateException(
+                        if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF ফাইল সাপোর্টেড নয়।"
+                        else "Password-protected PDF files are not supported."
+                    )
+                }
+                return@withContext OpenedPdfDescriptor(
+                    pfd = ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY),
+                    streamCloser = null,
+                )
+            }
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                throw IllegalStateException(
+                    if (isBn) "এই ডিভাইসে সরাসরি স্ট্রিমিং সাপোর্টেড নয়।"
+                    else "Direct range streaming requires Android 8.0 or higher."
+                )
+            }
+
+            val streamSource = PdfGateRangeStreamSource(
+                bookId = session.book.id,
+                httpClient = api.httpClient,
+                blocksRootDir = store.pdfStreamBlocksDir,
+                initialTicket = session.streamTicket,
+                directUrl = session.directStreamUrl,
+                accessTokenProvider = { _uiState.value.prefs.session?.accessToken },
+                ticketRefresher = if (session.streamTicket != null) {
+                    { forceRefreshReadTicket(session.book.id) }
+                } else {
+                    null
+                },
+            )
+            try {
+                streamSource.initializeAndWarmTrailer()
+                val pfd = streamSource.openProxyParcelFileDescriptor(getApplication())
+                OpenedPdfDescriptor(pfd = pfd, streamCloser = streamSource)
+            } catch (t: Throwable) {
+                runCatching { streamSource.close() }
+                throw t
+            }
+        }
+
     fun openBookInReader(book: Book) {
         viewModelScope.launch {
             val savedPage = _uiState.value.readingProgress.firstOrNull { it.bookId == book.id }?.lastPage ?: 0
 
+            // 1. If already imported locally or explicitly cached offline, open immediately offline
             val localPath = book.localFilePath
             if (!localPath.isNullOrBlank()) {
                 val f = File(localPath)
                 if (f.exists() && f.length() > 100) {
                     loadAnnotationsForBook(book.id)
                     _uiState.update {
-                        it.copy(activeReader = ActiveReaderSession(book, f, savedPage))
+                        it.copy(
+                            activeReader = ActiveReaderSession(
+                                book = book,
+                                localPdfFile = f,
+                                initialPage = savedPage,
+                            ),
+                        )
                     }
                     return@launch
                 }
@@ -1437,7 +1538,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 if (cachedFile.length() > 1024 && BoooqdNativeCore.probePdfFile(cachedFile).isReadable) {
                     loadAnnotationsForBook(book.id)
                     _uiState.update {
-                        it.copy(activeReader = ActiveReaderSession(book, cachedFile, savedPage))
+                        it.copy(
+                            activeReader = ActiveReaderSession(
+                                book = book,
+                                localPdfFile = cachedFile,
+                                initialPage = savedPage,
+                            ),
+                        )
                     }
                     return@launch
                 } else {
@@ -1445,7 +1552,102 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
 
-            // 2. Download via authenticated PDFGate ticket OR direct public file_url
+            // 2. Instant On-Demand HTTP Range Streaming via PDFGate v5.1.1 (API 26+) — NO full download upfront!
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            val session = _uiState.value.prefs.session
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (session != null) {
+                    _uiState.update {
+                        it.copy(
+                            isPreparingPdf = true,
+                            preparingBook = book,
+                            isPreparingForDownload = false,
+                            pdfDownloadProgress = 0f,
+                        )
+                    }
+                    try {
+                        val ticket = getOrRequestPdfTicket(book.id, "read")
+                        val initialPage = if (savedPage == 0 && ticket.lastPage > 1) ticket.lastPage - 1 else savedPage
+                        loadAnnotationsForBook(book.id)
+                        _uiState.update {
+                            it.copy(
+                                isPreparingPdf = false,
+                                preparingBook = null,
+                                isPreparingForDownload = false,
+                                pdfDownloadProgress = 0f,
+                                activeReader = ActiveReaderSession(
+                                    book = book,
+                                    localPdfFile = null,
+                                    streamTicket = ticket,
+                                    initialPage = initialPage,
+                                ),
+                            )
+                        }
+                        return@launch
+                    } catch (e: SessionExpiredException) {
+                        _uiState.update {
+                            it.copy(
+                                isPreparingPdf = false,
+                                preparingBook = null,
+                                isPreparingForDownload = false,
+                                pdfDownloadProgress = 0f,
+                                showAuthDialog = true,
+                                snackbarMessage = e.message,
+                            )
+                        }
+                        return@launch
+                    } catch (e: OpenShelfApiException) {
+                        val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
+                        _uiState.update {
+                            it.copy(
+                                isPreparingPdf = false,
+                                preparingBook = null,
+                                isPreparingForDownload = false,
+                                pdfDownloadProgress = 0f,
+                                showAuthDialog = promptSignIn,
+                                snackbarMessage = e.message,
+                            )
+                        }
+                        return@launch
+                    } catch (e: Exception) {
+                        _uiState.update {
+                            it.copy(
+                                isPreparingPdf = false,
+                                preparingBook = null,
+                                isPreparingForDownload = false,
+                                pdfDownloadProgress = 0f,
+                                snackbarMessage = e.message ?: "Could not start PDF stream",
+                            )
+                        }
+                        return@launch
+                    }
+                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                    loadAnnotationsForBook(book.id)
+                    _uiState.update {
+                        it.copy(
+                            activeReader = ActiveReaderSession(
+                                book = book,
+                                localPdfFile = null,
+                                directStreamUrl = book.fileUrl,
+                                initialPage = savedPage,
+                            ),
+                        )
+                    }
+                    return@launch
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            showAuthDialog = true,
+                            snackbarMessage = if (isBn) "এই বইটি পড়তে প্রথমে প্রোফাইল থেকে সাইন ইন করুন"
+                            else "Please sign in to read this book from PDFGate",
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            // 3. Fallback for legacy Android 7.x (API 24–25) where ProxyFileDescriptorCallback is unavailable
             _uiState.update {
                 it.copy(
                     isPreparingPdf = true,
@@ -1455,8 +1657,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
-                val isBn = _uiState.value.prefs.lang == AppLang.BN
-                val session = _uiState.value.prefs.session
                 var initialPage = savedPage
                 if (session != null) {
                     val initialTicket = getOrRequestPdfTicket(book.id, "read")
@@ -1483,7 +1683,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         preparingBook = null,
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
-                        activeReader = ActiveReaderSession(book, cachedFile, initialPage),
+                        activeReader = ActiveReaderSession(
+                            book = book,
+                            localPdfFile = cachedFile,
+                            initialPage = initialPage,
+                        ),
                     )
                 }
             } catch (e: SessionExpiredException) {
@@ -1669,7 +1873,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
-                        activeReader = ActiveReaderSession(localBook, file, 0),
+                        activeReader = ActiveReaderSession(
+                            book = localBook,
+                            localPdfFile = file,
+                            initialPage = 0,
+                        ),
                     )
                 }
             } catch (e: Exception) {

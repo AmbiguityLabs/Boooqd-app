@@ -1,8 +1,0 @@
-{
-  "name": "OpenShelf — Global Open PDF Library",
-  "description": "OpenShelf: Free worldwide digital PDF e-book library. Discover, read online, organize booklists, and share open-access books.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}

@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
@@ -259,10 +260,10 @@ class PdfPageCacheEngine(
 
     /**
      * Marks engine closed, cancels prefetching, clears cached bitmaps, and safely closes [renderer]
-     * (and optional [pfd]) inside [renderMutex] on `Dispatchers.IO` so active page renders finish
-     * cleanly before native resources are freed.
+     * (and optional [pfd] / [extraCloser]) inside [renderMutex] on `Dispatchers.IO` so active page
+     * renders finish cleanly before native resources are freed.
      */
-    fun closeAsync(pfd: ParcelFileDescriptor? = null) {
+    fun closeAsync(pfd: ParcelFileDescriptor? = null, extraCloser: Closeable? = null) {
         isClosed = true
         clear()
         CoroutineScope(Dispatchers.IO + NonCancellable).launch {
@@ -270,6 +271,9 @@ class PdfPageCacheEngine(
                 runCatching { renderer.close() }
                 if (pfd != null) {
                     runCatching { pfd.close() }
+                }
+                if (extraCloser != null) {
+                    runCatching { extraCloser.close() }
                 }
             }
         }

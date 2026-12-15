@@ -758,4 +758,63 @@ class OpenShelfUnitTest {
         )
         assertEquals(listOf(com.example.openshelf.model.MenuShortcutId.SETTINGS), customPrefs.visibleMenuShortcuts)
     }
+
+    @Test
+    fun pdfRangeStream_clampsBlockSizeComputesAlignedRangesAndAssemblesCrossBlockReads() {
+        // Respects PDFGate max_chunk_bytes cap while defaulting to 256 KB
+        assertEquals(256 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(1024L * 1024L))
+        assertEquals(128 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(128L * 1024L))
+        assertEquals(64 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(16L * 1024L))
+        assertEquals(256 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(null))
+
+        // Aligned HTTP Range bounds + EOF clamping
+        assertEquals(0L to 262143L, com.example.openshelf.core.PdfGateRangeStreamSource.computeBlockRange(0, 262144, null))
+        assertEquals(262144L to 399999L, com.example.openshelf.core.PdfGateRangeStreamSource.computeBlockRange(1, 262144, 400000L))
+
+        // Cross-block read assembly & EOF truncation
+        val fullPayload = ByteArray(100) { i -> (i + 1).toByte() }
+        val blockSize = 32
+        val loadedBlocks = mutableListOf<Int>()
+        val dest = ByteArray(50)
+        val bytesRead = com.example.openshelf.core.PdfGateRangeStreamSource.readRangeIntoBuffer(
+            offset = 20L,
+            size = 50,
+            dest = dest,
+            totalSize = fullPayload.size.toLong(),
+            blockSize = blockSize,
+            loadBlock = { idx ->
+                loadedBlocks.add(idx)
+                val s = idx * blockSize
+                val e = minOf(s + blockSize, fullPayload.size)
+                fullPayload.copyOfRange(s, e)
+            },
+        )
+        assertEquals(50, bytesRead)
+        assertEquals(listOf(0, 1, 2), loadedBlocks)
+        for (i in 0 until 50) {
+            assertEquals((20 + i + 1).toByte(), dest[i])
+        }
+
+        // EOF clamp at end of file
+        val tailBuf = ByteArray(30)
+        val tailRead = com.example.openshelf.core.PdfGateRangeStreamSource.readRangeIntoBuffer(
+            offset = 90L,
+            size = 30,
+            dest = tailBuf,
+            totalSize = fullPayload.size.toLong(),
+            blockSize = blockSize,
+            loadBlock = { idx ->
+                val s = idx * blockSize
+                val e = minOf(s + blockSize, fullPayload.size)
+                fullPayload.copyOfRange(s, e)
+            },
+        )
+        assertEquals(10, tailRead)
+        assertEquals(91.toByte(), tailBuf[0])
+        assertEquals(100.toByte(), tailBuf[9])
+
+        // Header verification
+        assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.hasValidPdfHeader("%PDF-1.7\n...".toByteArray()))
+        assertFalse(com.example.openshelf.core.PdfGateRangeStreamSource.hasValidPdfHeader("<html>403 Forbidden</html>".toByteArray()))
+    }
 }

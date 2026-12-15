@@ -206,37 +206,12 @@ class BoooqdCelebrationController {
 val LocalBoooqdCelebration = compositionLocalOf<BoooqdCelebrationController?> { null }
 
 /**
- * Motion #20: Shared layoutId helper that gracefully no-ops when outside AnimatedContent/Visibility.
+ * Disabled experimental shared-element overlay pass-through: keeps covers strictly anchored in their
+ * own layout slots so Home/Top-10 cards can never detach or float over BookDetailScreen.
  */
-fun Modifier.boooqdSharedElement(key: String): Modifier = composed {
-    val shared = LocalBoooqdSharedTransitionScope.current
-    val vis = LocalBoooqdAnimatedVisibilityScope.current
-    if (shared != null && vis != null) {
-        with(shared) {
-            this@composed.sharedElement(
-                state = rememberSharedContentState(key = key),
-                animatedVisibilityScope = vis,
-            )
-        }
-    } else {
-        this
-    }
-}
+fun Modifier.boooqdSharedElement(key: String): Modifier = this
 
-fun Modifier.boooqdSharedBounds(key: String): Modifier = composed {
-    val shared = LocalBoooqdSharedTransitionScope.current
-    val vis = LocalBoooqdAnimatedVisibilityScope.current
-    if (shared != null && vis != null) {
-        with(shared) {
-            this@composed.sharedBounds(
-                sharedContentState = rememberSharedContentState(key = key),
-                animatedVisibilityScope = vis,
-            )
-        }
-    } else {
-        this
-    }
-}
+fun Modifier.boooqdSharedBounds(key: String): Modifier = this
 
 /**
  * Tab Idea #10: Swipe back anywhere — edge-inward horizontal drag from either left or right bezel

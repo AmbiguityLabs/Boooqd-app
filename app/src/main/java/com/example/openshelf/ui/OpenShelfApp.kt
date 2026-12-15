@@ -378,32 +378,31 @@ fun OpenShelfApp(
                 val unreadNotifs = remember(state.notifications) { state.notifications.count { !it.isRead } }
                 val isBn = state.prefs.lang == AppLang.BN
 
-                // Smoothly blur & recess the underlying stage when Slide-Over Menu, Top 3-Dots Sheet, Hub Popover, or Modals open
+                // Smoothly blur & recess the underlying stage ONLY for root overlays that render outside this stage
+                // (never blur for hubMenuOpen because BoooqdUpgradedBottomBar & its Hub popover live inside the stage!)
                 val shouldBlurStage = drawerOpen ||
                     topMoreMenuOpen ||
-                    hubMenuOpen ||
                     state.showMoodModal ||
                     state.showThemeDialog ||
                     state.showNotificationsDialog ||
                     state.showAuthDialog ||
                     state.showUpdateDialog
                 val backdropBlurDp by animateDpAsState(
-                    targetValue = if (shouldBlurStage) 18.dp else 0.dp,
-                    animationSpec = BoooqdMotion.silkyEnterTween(380),
+                    targetValue = if (shouldBlurStage) 8.dp else 0.dp,
+                    animationSpec = BoooqdMotion.silkyEnterTween(280),
                     label = "backdrop_blur_dp",
                 )
                 val backdropScale by animateFloatAsState(
-                    targetValue = if (drawerOpen || topMoreMenuOpen) 0.968f else 1f,
-                    animationSpec = BoooqdMotion.silkyEnterTween(420),
+                    targetValue = if (drawerOpen || topMoreMenuOpen) 0.975f else 1f,
+                    animationSpec = BoooqdMotion.silkyEnterTween(320),
                     label = "backdrop_recess_scale",
                 )
                 val dimAlpha by animateFloatAsState(
                     targetValue = when {
-                        drawerOpen || topMoreMenuOpen -> if (glass.isDark) 0.34f else 0.20f
-                        hubMenuOpen -> if (glass.isDark) 0.16f else 0.10f
+                        drawerOpen || topMoreMenuOpen -> if (glass.isDark) 0.28f else 0.16f
                         else -> 0f
                     },
-                    animationSpec = BoooqdMotion.silkyEnterTween(360),
+                    animationSpec = BoooqdMotion.silkyEnterTween(280),
                     label = "backdrop_dim_alpha",
                 )
 
@@ -456,7 +455,7 @@ fun OpenShelfApp(
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Main stage wrapped in SharedTransitionLayout — overlays outside this Box can never suffer book-cover z-bleed!
+                    // Main stage container (no SharedTransitionLayout so covers stay strictly inside their own screens)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -472,11 +471,9 @@ fun OpenShelfApp(
                                 },
                             ),
                     ) {
-                        SharedTransitionLayout {
-                            CompositionLocalProvider(LocalBoooqdSharedTransitionScope provides this) {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                        val isWide = maxWidth >= 600.dp
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val isWide = maxWidth >= 600.dp
 
                         if (isWide) {
                             Row(modifier = Modifier.fillMaxSize()) {
@@ -912,47 +909,45 @@ fun OpenShelfApp(
                         enter = BoooqdMotion.overlayEnter(),
                         exit = BoooqdMotion.overlayExit(),
                     ) {
-                        CompositionLocalProvider(LocalBoooqdAnimatedVisibilityScope provides this) {
-                            state.selectedBook?.let { selectedBook ->
-                                val isCached = state.cachedPdfIds.contains(selectedBook.id) ||
-                                    !selectedBook.localFilePath.isNullOrBlank()
-                                EdgeSwipeBackWrapper(onBack = { viewModel.closeBookDetail() }) {
-                                    BookDetailScreen(
-                                        book = selectedBook,
-                                        isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
-                                        isLiked = state.likedBookIds.contains(selectedBook.id),
-                                        isCachedOffline = isCached,
-                                        relatedBooks = state.relatedBooks,
-                                        reviews = state.bookReviews,
-                                        localCollections = state.localCollections,
-                                        bookmarkedIds = state.bookmarkedIds,
-                                        isPreparingPdf = state.isPreparingPdf,
-                                        pdfDownloadProgress = state.pdfDownloadProgress,
-                                        lang = state.prefs.lang,
-                                        useBnDigits = state.useBnDigits,
-                                        onBack = { viewModel.closeBookDetail() },
-                                        onReadOnline = { book -> viewModel.openBookInReader(book) },
-                                        onDownloadPdf = { book ->
-                                            viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
-                                                val safeName = readyBook.title
-                                                    .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
-                                                    .trim()
-                                                    .ifBlank { "boooqd_book" }
-                                                    .take(60)
-                                                exportPdfLauncher.launch("$safeName.pdf")
-                                            }
-                                        },
-                                        onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
-                                        onToggleLike = { book -> viewModel.toggleLike(book) },
-                                        onSelectAuthor = { author -> viewModel.openAuthorMiniApp(author) },
-                                        onSelectCategory = { cat -> viewModel.navigateToCategory(cat) },
-                                        onSelectRelatedBook = { rel -> viewModel.openBookDetail(rel) },
-                                        onAddToCollection = { colId, b -> viewModel.addBookToLocalCollection(colId, b) },
-                                        onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
-                                        onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
-                                        onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
-                                    )
-                                }
+                        state.selectedBook?.let { selectedBook ->
+                            val isCached = state.cachedPdfIds.contains(selectedBook.id) ||
+                                !selectedBook.localFilePath.isNullOrBlank()
+                            EdgeSwipeBackWrapper(onBack = { viewModel.closeBookDetail() }) {
+                                BookDetailScreen(
+                                    book = selectedBook,
+                                    isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
+                                    isLiked = state.likedBookIds.contains(selectedBook.id),
+                                    isCachedOffline = isCached,
+                                    relatedBooks = state.relatedBooks,
+                                    reviews = state.bookReviews,
+                                    localCollections = state.localCollections,
+                                    bookmarkedIds = state.bookmarkedIds,
+                                    isPreparingPdf = state.isPreparingPdf,
+                                    pdfDownloadProgress = state.pdfDownloadProgress,
+                                    lang = state.prefs.lang,
+                                    useBnDigits = state.useBnDigits,
+                                    onBack = { viewModel.closeBookDetail() },
+                                    onReadOnline = { book -> viewModel.openBookInReader(book) },
+                                    onDownloadPdf = { book ->
+                                        viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
+                                            val safeName = readyBook.title
+                                                .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
+                                                .trim()
+                                                .ifBlank { "boooqd_book" }
+                                                .take(60)
+                                            exportPdfLauncher.launch("$safeName.pdf")
+                                        }
+                                    },
+                                    onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
+                                    onToggleLike = { book -> viewModel.toggleLike(book) },
+                                    onSelectAuthor = { author -> viewModel.openAuthorMiniApp(author) },
+                                    onSelectCategory = { cat -> viewModel.navigateToCategory(cat) },
+                                    onSelectRelatedBook = { rel -> viewModel.openBookDetail(rel) },
+                                    onAddToCollection = { colId, b -> viewModel.addBookToLocalCollection(colId, b) },
+                                    onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
+                                    onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
+                                    onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
+                                )
                             }
                         }
                     }
@@ -1034,12 +1029,11 @@ fun OpenShelfApp(
                                 onUndoMark = { viewModel.undoPageMark() },
                                 onRedoMark = { viewModel.redoPageMark() },
                                 onAddExtraNotebookPage = { viewModel.addNotebookExtraPage() },
+                                onOpenPdfDescriptor = { s -> viewModel.openPdfDescriptorForSession(s) },
                                 onClose = { viewModel.closeReader() },
                             )
                         }
                     }
-                                }
-                            }
                         }
                     }
 
@@ -1207,30 +1201,28 @@ private fun TabHostContainer(
         transitionSpec = { BoooqdMotion.fadeThrough() },
         label = "tab_host_container",
     ) { (usePager, nonMainTab) ->
-        CompositionLocalProvider(LocalBoooqdAnimatedVisibilityScope provides this) {
-            if (usePager) {
-                // Tab Idea #6: Swipe horizontally across main tabs
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    modifier = Modifier.fillMaxSize(),
-                ) { pageIdx ->
-                    val tabAtPage = mainTabs[pageIdx.coerceIn(0, mainTabs.lastIndex)].tab
-                    SingleTabContent(
-                        targetTab = tabAtPage,
-                        state = state,
-                        viewModel = viewModel,
-                        onResumeReading = onResumeReading,
-                    )
-                }
-            } else {
+        if (usePager) {
+            // Tab Idea #6: Swipe horizontally across main tabs
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 1,
+                modifier = Modifier.fillMaxSize(),
+            ) { pageIdx ->
+                val tabAtPage = mainTabs[pageIdx.coerceIn(0, mainTabs.lastIndex)].tab
                 SingleTabContent(
-                    targetTab = nonMainTab ?: state.activeTab,
+                    targetTab = tabAtPage,
                     state = state,
                     viewModel = viewModel,
                     onResumeReading = onResumeReading,
                 )
             }
+        } else {
+            SingleTabContent(
+                targetTab = nonMainTab ?: state.activeTab,
+                state = state,
+                viewModel = viewModel,
+                onResumeReading = onResumeReading,
+            )
         }
     }
 }

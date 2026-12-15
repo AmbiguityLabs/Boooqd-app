@@ -43,7 +43,7 @@ object PdfDocumentInspector {
      * and on API 24–34 scans PDF content streams & decompressed FlateDecode operators (`Tj` / `TJ`).
      */
     suspend fun searchDocument(
-        pdfFile: File,
+        pdfFile: File?,
         cacheEngine: PdfPageCacheEngine?,
         query: String,
         pageCount: Int,
@@ -52,7 +52,7 @@ object PdfDocumentInspector {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty() || pageCount <= 0) return@withContext emptyList()
 
-        // 1. Android 15+ (API 35+) native PdfRenderer text search
+        // 1. Android 15+ (API 35+) native PdfRenderer text search (works even while streaming!)
         if (Build.VERSION.SDK_INT >= 35 && cacheEngine != null) {
             val hits = ArrayList<PdfSearchHit>()
             var nativeWorked = false
@@ -74,7 +74,8 @@ object PdfDocumentInspector {
             if (nativeWorked) return@withContext hits
         }
 
-        // 2. Fallback streaming scanner for API 24..34 (handles uncompressed & FlateDecode streams)
+        // 2. Fallback streaming scanner for API 24..34 when a local file is available
+        if (pdfFile == null) return@withContext emptyList()
         searchPdfStreams(pdfFile, cleanQuery, pageCount, maxHits)
     }
 

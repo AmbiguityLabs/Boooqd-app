@@ -121,6 +121,9 @@ class LocalShelfStore(private val context: Context) {
     val pdfCacheDir: File
         get() = File(context.cacheDir, "openshelf_pdfs").apply { mkdirs() }
 
+    val pdfStreamBlocksDir: File
+        get() = File(context.cacheDir, "openshelf_pdf_blocks").apply { mkdirs() }
+
     private val stateDir: File
         get() = File(context.filesDir, "openshelf_state").apply { mkdirs() }
 
@@ -754,13 +757,19 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun getPdfCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
         val files = pdfCacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }.orEmpty()
-        files.size to files.sumOf { it.length() }
+        val streamBlockBytes = pdfStreamBlocksDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        val streamBookDirs = pdfStreamBlocksDir.listFiles()?.count { it.isDirectory } ?: 0
+        (files.size + streamBookDirs) to (files.sumOf { it.length() } + streamBlockBytes)
     }
 
     suspend fun clearPdfCache(): Int = withContext(Dispatchers.IO) {
         val files = pdfCacheDir.listFiles()?.filter { it.isFile }.orEmpty()
         var deleted = 0
         files.forEach { if (it.delete()) deleted++ }
+        val streamDirs = pdfStreamBlocksDir.listFiles().orEmpty()
+        streamDirs.forEach { dir ->
+            if (dir.deleteRecursively()) deleted++
+        }
         deleted
     }
 

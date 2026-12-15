@@ -214,6 +214,9 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         }
     }.build()
 
+    internal val httpClient: OkHttpClient
+        get() = client
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private val bookSelectColumns = "*"

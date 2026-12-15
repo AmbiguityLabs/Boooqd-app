@@ -1,9 +1,0 @@
-User-agent: *
-Allow: /
-Disallow: /api/
-Disallow: /admin
-Disallow: /upload
-Disallow: /library
-Disallow: /profile
-
-Sitemap: https://boooqd.com/sitemap.xml
