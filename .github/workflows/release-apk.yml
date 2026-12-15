@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag name (leave blank for v1.0.<run_number>)"
+        description: "Release tag name (leave blank for v1.0.<versionCode>)"
         required: false
         default: ""
         type: string
@@ -33,15 +33,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com' }}
-      VITE_WORKER_URL: ${{ vars.VITE_WORKER_URL || 'https://api.boooqd.com' }}
-      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://msuetondmaoivismldpy.supabase.co' }}
-      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zdWV0b25kbWFvaXZpc21sZHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5MTgwODMsImV4cCI6MjEwODQ5NDA4M30.WfZtHf2N6mV7uGnXQIVWRbSjK4jEcgPN_z_TrNgMpWo' }}
-      VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID || '693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com' }}
-      VITE_TURNSTILE_SITEKEY: ${{ vars.VITE_TURNSTILE_SITEKEY || '0x4AAAAAAFn18Pcbur-M0UOb' }}
-      MAX_ACTIVE_UPLOADS: ${{ vars.MAX_ACTIVE_UPLOADS || '6' }}
-      PROXY_ALLOWED_HOSTS: ${{ vars.PROXY_ALLOWED_HOSTS || 'huggingface.co,hf.co,amazonaws.com,cloudfront.net' }}
-      PROXY_ENFORCE: ${{ vars.PROXY_ENFORCE || 'false' }}
-      VITE_PWA_DEV: ${{ vars.VITE_PWA_DEV || 'false' }}
 
     steps:
       - name: Checkout repository
@@ -59,54 +50,122 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
+      - name: Make Gradle wrapper executable and restore debug keystore
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          if [[ ! -f "debug.keystore" && -f "debug.keystore.base64" ]]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          fi
 
-      - name: Prepare release signing keystore
+      - name: Prepare & validate persistent signing keystore
+        id: signing
         shell: bash
         env:
           SECRET_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
-          SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          REPO_KEYSTORE_B64_FILE: release-upload-key.jks.base64
+          REPO_DEFAULT_PASS: boooqd-upload-2026-x9K4mQ
         run: |
           KEYSTORE_FILE="${{ runner.temp }}/release-upload-key.jks"
-          if [[ -n "${SECRET_KEYSTORE_B64}" && -n "${SECRET_STORE_PASS}" && -n "${SECRET_KEY_PASS}" ]]; then
-            echo "${SECRET_KEYSTORE_B64}" | base64 --decode > "${KEYSTORE_FILE}"
-            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
-            echo "STORE_PASSWORD=${SECRET_STORE_PASS}" >> "${GITHUB_ENV}"
-            echo "KEY_PASSWORD=${SECRET_KEY_PASS}" >> "${GITHUB_ENV}"
-            echo "Using repository secret signing keystore (alias: upload)."
+
+          if [[ -n "${SECRET_KEYSTORE_B64}" && -n "${SECRET_STORE_PASS}" ]]; then
+            KEYSTORE_SOURCE="GitHub Secret Keystore"
+            USED_STORE_PASS="${SECRET_STORE_PASS}"
+            USED_KEY_PASS="${SECRET_KEY_PASS:-${SECRET_STORE_PASS}}"
+            printf '%s' "${SECRET_KEYSTORE_B64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_FILE}"
+          elif [[ -f "${REPO_KEYSTORE_B64_FILE}" ]]; then
+            KEYSTORE_SOURCE="Persistent Repo Upload Keystore"
+            USED_STORE_PASS="${REPO_DEFAULT_PASS}"
+            USED_KEY_PASS="${REPO_DEFAULT_PASS}"
+            tr -d '[:space:]' < "${REPO_KEYSTORE_B64_FILE}" | base64 --decode > "${KEYSTORE_FILE}"
           else
-            FALLBACK_PASS="boooqd-ci-release-${{ github.run_id }}"
-            keytool -genkeypair -noprompt \
-              -keystore "${KEYSTORE_FILE}" \
-              -storetype PKCS12 \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -alias upload \
-              -storepass "${FALLBACK_PASS}" \
-              -keypass "${FALLBACK_PASS}" \
-              -dname "CN=boooqd, OU=Mobile, O=boooqd, L=Dhaka, S=Dhaka, C=BD"
-            echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
-            echo "STORE_PASSWORD=${FALLBACK_PASS}" >> "${GITHUB_ENV}"
-            echo "KEY_PASSWORD=${FALLBACK_PASS}" >> "${GITHUB_ENV}"
-            {
-              echo "### Ephemeral Signing Key Used"
-              echo "No persistent keystore secrets were configured, so an ephemeral upload key (alias \`upload\`) was generated for this build."
-              echo ""
-              echo "To sign updates consistently with your own key, add these GitHub Repository Secrets:"
-              echo "- \`RELEASE_KEYSTORE_BASE64\` (base64-encoded \`.jks\`/\`.keystore\` containing key alias \`upload\`)"
-              echo "- \`STORE_PASSWORD\`"
-              echo "- \`KEY_PASSWORD\`"
-            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "ERROR: Neither GitHub keystore secrets nor ${REPO_KEYSTORE_B64_FILE} found." >&2
+            exit 1
           fi
 
-      - name: Resolve app version and release metadata
+          # Auto-align alias to 'upload' on the temporary CI copy if keystore has a differently named alias
+          ALIAS_LIST=$(keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${USED_STORE_PASS}" 2>/dev/null \
+            | awk -F',' '/PrivateKeyEntry|KeyEntry/ {print $1}' | xargs || true)
+          if [[ -n "${ALIAS_LIST}" ]] && ! printf '%s\n' "${ALIAS_LIST}" | grep -qx "upload"; then
+            FIRST_ALIAS=$(printf '%s\n' "${ALIAS_LIST}" | head -n1)
+            echo "Keystore alias '${FIRST_ALIAS}' detected; aligning temporary CI copy to 'upload'."
+            keytool -changealias \
+              -keystore "${KEYSTORE_FILE}" \
+              -storepass "${USED_STORE_PASS}" \
+              -keypass "${USED_KEY_PASS}" \
+              -alias "${FIRST_ALIAS}" \
+              -destalias "upload"
+          fi
+
+          CERT_INFO=$(keytool -list -v -keystore "${KEYSTORE_FILE}" -storepass "${USED_STORE_PASS}" -alias "upload")
+          CERT_SHA1=$(printf '%s\n' "${CERT_INFO}" | awk -F': ' '/SHA1:/ {print $2; exit}' | tr -d '[:space:]')
+          CERT_SHA256=$(printf '%s\n' "${CERT_INFO}" | awk -F': ' '/SHA256:/ {print $2; exit}' | tr -d '[:space:]')
+
+          if [[ -z "${CERT_SHA256}" ]]; then
+            echo "Failed to read 'upload' certificate from keystore." >&2
+            exit 1
+          fi
+
+          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+          echo "STORE_PASSWORD=${USED_STORE_PASS}" >> "${GITHUB_ENV}"
+          echo "KEY_PASSWORD=${USED_KEY_PASS}" >> "${GITHUB_ENV}"
+          echo "can_publish_release=true" >> "${GITHUB_OUTPUT}"
+          echo "cert_sha1=${CERT_SHA1}" >> "${GITHUB_OUTPUT}"
+          echo "cert_sha256=${CERT_SHA256}" >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "### Signing Identity Verified (${KEYSTORE_SOURCE})"
+            echo "- Package ID: \`com.aistudio.pdfforge.qrmxvt\`"
+            echo "- Key Alias: \`upload\`"
+            echo "- SHA-1 (for Google Cloud Sign-In): \`${CERT_SHA1}\`"
+            echo "- SHA-256: \`${CERT_SHA256}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Resolve monotonic versionCode & protect update continuity
         id: meta
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
+          CAN_PUBLISH: ${{ steps.signing.outputs.can_publish_release }}
         run: |
-          APP_VERSION_CODE="${{ github.run_number }}"
+          PREV_MAX_VC=0
+          PREV_CERT_SHA256=""
+
+          # Read previous release metadata so versionCode never goes backwards and signing cert stays consistent
+          RELEASE_TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 30 --json tagName -q '.[].tagName' 2>/dev/null || true)
+          for RTAG in ${RELEASE_TAGS}; do
+            BODY=$(gh release view "${RTAG}" --repo "${GITHUB_REPOSITORY}" --json body -q '.body' 2>/dev/null || true)
+            FOUND_VC=$(printf '%s\n' "${BODY}" | sed -n 's/.*VERSION_CODE:\([0-9][0-9]*\).*/\1/p' | head -n1 || true)
+            if [[ -n "${FOUND_VC}" && "${FOUND_VC}" -gt "${PREV_MAX_VC}" ]]; then
+              PREV_MAX_VC="${FOUND_VC}"
+            fi
+            if [[ -z "${PREV_CERT_SHA256}" ]]; then
+              FOUND_SHA=$(printf '%s\n' "${BODY}" | sed -n 's/.*CERT_SHA256:\([A-Fa-f0-9:]*\).*/\1/p' | head -n1 || true)
+              if [[ -n "${FOUND_SHA}" ]]; then
+                PREV_CERT_SHA256="${FOUND_SHA}"
+              fi
+            fi
+          done
+
+          if [[ "${CAN_PUBLISH}" == "true" && -n "${PREV_CERT_SHA256}" && "${CURRENT_SHA256}" != "${PREV_CERT_SHA256}" ]]; then
+            echo "ERROR: Signing certificate mismatch with previous release!" >&2
+            echo "Previous release SHA-256: ${PREV_CERT_SHA256}" >&2
+            echo "Current keystore SHA-256: ${CURRENT_SHA256}" >&2
+            echo "Aborting so existing users' app updates and local data are not broken." >&2
+            exit 1
+          fi
+
+          NEXT_FROM_PREV=$((PREV_MAX_VC + 1))
+          RUN_VC="${{ github.run_number }}"
+          if [[ "${RUN_VC}" -ge "${NEXT_FROM_PREV}" ]]; then
+            APP_VERSION_CODE="${RUN_VC}"
+          else
+            APP_VERSION_CODE="${NEXT_FROM_PREV}"
+          fi
+
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
             IS_PRERELEASE="false"
@@ -114,14 +173,14 @@ jobs:
             APP_VERSION_NAME="${TAG_NAME#v}"
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             INPUT_TAG="${{ inputs.release_tag }}"
-            TAG_NAME="${INPUT_TAG:-v1.0.${GITHUB_RUN_NUMBER}}"
+            TAG_NAME="${INPUT_TAG:-v1.0.${APP_VERSION_CODE}}"
             IS_PRERELEASE="${{ inputs.prerelease }}"
             RELEASE_NAME="boooqd ${TAG_NAME}"
             APP_VERSION_NAME="${TAG_NAME#v}"
           else
             TAG_NAME="latest"
             IS_PRERELEASE="true"
-            APP_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+            APP_VERSION_NAME="1.0.${APP_VERSION_CODE}"
             RELEASE_NAME="boooqd v${APP_VERSION_NAME} (Latest)"
           fi
 
@@ -134,6 +193,10 @@ jobs:
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "apk_filename=boooqd-${SAFE_TAG}-release.apk" >> "${GITHUB_OUTPUT}"
 
+          {
+            echo "- Release Version: \`${APP_VERSION_NAME}\` (monotonic \`versionCode=${APP_VERSION_CODE}\`)"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
@@ -143,7 +206,8 @@ jobs:
             -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
             -PVERSION_NAME="${{ steps.meta.outputs.version_name }}"
 
-      - name: Stage APK release assets
+      - name: Verify APK signature & stage release assets
+        id: stage
         shell: bash
         run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
@@ -152,11 +216,24 @@ jobs:
             exit 1
           fi
 
+          APKSIGNER_BIN=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
+          if [[ -n "${APKSIGNER_BIN}" ]]; then
+            "${APKSIGNER_BIN}" verify --verbose "${APK_SRC}"
+          fi
+
           STAGE_DIR="${{ runner.temp }}/release-assets"
           mkdir -p "${STAGE_DIR}"
           cp "${APK_SRC}" "${STAGE_DIR}/app-release.apk"
           cp "${APK_SRC}" "${STAGE_DIR}/${{ steps.meta.outputs.apk_filename }}"
           (cd "${STAGE_DIR}" && sha256sum "${{ steps.meta.outputs.apk_filename }}" > "${{ steps.meta.outputs.apk_filename }}.sha256")
+
+          printf '%s\n' \
+            "In-place update-safe Android release for **boooqd** (\`com.aistudio.pdfforge.qrmxvt\`)." \
+            "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (\`versionCode ${{ steps.meta.outputs.version_code }}\`)" \
+            "- **Signing SHA-1:** \`${{ steps.signing.outputs.cert_sha1 }}\`" \
+            "" \
+            "<!-- boooqd-meta: VERSION_CODE:${{ steps.meta.outputs.version_code }} CERT_SHA256:${{ steps.signing.outputs.cert_sha256 }} -->" \
+            > "${{ runner.temp }}/release-notes.md"
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -166,10 +243,12 @@ jobs:
           retention-days: 30
 
       - name: Publish APK to GitHub Release
+        if: steps.signing.outputs.can_publish_release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
           name: ${{ steps.meta.outputs.release_name }}
+          body_path: ${{ runner.temp }}/release-notes.md
           prerelease: ${{ steps.meta.outputs.is_prerelease }}
           generate_release_notes: true
           make_latest: ${{ steps.meta.outputs.is_prerelease == 'false' }}
