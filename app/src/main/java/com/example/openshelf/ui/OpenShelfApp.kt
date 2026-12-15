@@ -997,14 +997,22 @@ fun OpenShelfApp(
 
                     // Full-screen Native PDF Reader overlay with safe edge-swipe back
                     state.activeReader?.let { readerSession ->
+                        val isReaderBookCached = state.cachedPdfIds.contains(readerSession.book.id) ||
+                            !readerSession.book.localFilePath.isNullOrBlank()
                         EdgeSwipeBackWrapper(onBack = { viewModel.closeReader() }) {
                             PdfReaderScreen(
                                 session = readerSession,
                                 readerTheme = state.prefs.readerTheme,
                                 viewMode = state.prefs.readerViewMode,
                                 fitMode = state.prefs.readerFitMode,
-                                invertDark = state.prefs.readerInvertDark,
+                                invertMode = state.prefs.readerInvertMode,
+                                warmth = state.prefs.readerWarmth,
+                                doubleTapZoom = state.prefs.readerDoubleTapZoom,
+                                tapZonesEnabled = state.prefs.readerTapZones,
                                 keepScreenOn = state.prefs.readerKeepScreenOn,
+                                isCachedOffline = isReaderBookCached,
+                                isSavingOffline = state.isSavingReaderOffline,
+                                offlineSaveProgress = state.readerOfflineSaveProgress,
                                 notebookPrefs = state.prefs.notebookPrefs,
                                 annotations = state.activeBookAnnotations,
                                 canUndo = state.canUndoMark,
@@ -1014,8 +1022,12 @@ fun OpenShelfApp(
                                 onChangeReaderTheme = { theme -> viewModel.setReaderTheme(theme) },
                                 onChangeViewMode = { mode -> viewModel.setReaderViewMode(mode) },
                                 onChangeFitMode = { fit -> viewModel.setReaderFitMode(fit) },
-                                onToggleInvertDark = { inv -> viewModel.setReaderInvertDark(inv) },
+                                onChangeInvertMode = { inv -> viewModel.setReaderInvertMode(inv) },
+                                onChangeWarmth = { w -> viewModel.setReaderWarmth(w) },
+                                onChangeDoubleTapZoom = { z -> viewModel.setReaderDoubleTapZoom(z) },
+                                onToggleTapZones = { en -> viewModel.setReaderTapZones(en) },
                                 onToggleKeepScreenOn = { keep -> viewModel.setReaderKeepScreenOn(keep) },
+                                onSaveOffline = { book -> viewModel.saveCurrentBookOfflineInReader(book) },
                                 onUpdateNotebookPrefs = { prefs -> viewModel.setNotebookPrefs(prefs) },
                                 onPageChanged = { book, pageIdx, total -> viewModel.saveReadingPage(book, pageIdx, total) },
                                 onToggleBookmarkPage = { pageIdx -> viewModel.toggleBookPageBookmark(pageIdx) },
@@ -1367,6 +1379,10 @@ private fun SingleTabContent(
             onSelectReaderTheme = { viewModel.setReaderTheme(it) },
             onSelectReaderViewMode = { viewModel.setReaderViewMode(it) },
             onSelectReaderFitMode = { viewModel.setReaderFitMode(it) },
+            onSelectReaderInvertMode = { viewModel.setReaderInvertMode(it) },
+            onChangeReaderWarmth = { viewModel.setReaderWarmth(it) },
+            onSelectReaderDoubleTapZoom = { viewModel.setReaderDoubleTapZoom(it) },
+            onToggleReaderTapZones = { viewModel.setReaderTapZones(it) },
             onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
             onToggleReaderKeepScreenOn = { viewModel.setReaderKeepScreenOn(it) },
             onMoveMenuShortcut = { id, dir -> viewModel.moveMenuShortcut(id, dir) },

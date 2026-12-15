@@ -1431,7 +1431,7 @@ fun TopThreeDotsSettingsSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = if (isBn) "ডার্ক মোডে PDF ইনভার্ট" else "Invert PDF in Dark mode",
+                                    text = if (isBn) "স্মার্ট ডার্ক পেজ ইনভার্সন" else "Smart Dark Page Inversion",
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f),
                                 )

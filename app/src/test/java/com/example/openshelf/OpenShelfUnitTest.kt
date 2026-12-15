@@ -817,4 +817,74 @@ class OpenShelfUnitTest {
         assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.hasValidPdfHeader("%PDF-1.7\n...".toByteArray()))
         assertFalse(com.example.openshelf.core.PdfGateRangeStreamSource.hasValidPdfHeader("<html>403 Forbidden</html>".toByteArray()))
     }
+
+    @Test
+    fun pdfColorFilters_smartInversionDarkensWhitePreservesHuesAndNeverForcesInversionWhenOff() {
+        val smart = com.example.openshelf.core.PdfColorFilters.buildColorMatrixValues(
+            theme = com.example.openshelf.model.ReaderTheme.PAPER,
+            invertMode = com.example.openshelf.model.PdfInvertMode.SMART,
+        )!!
+
+        // White page background -> deep OLED charcoal (< 25)
+        val (wR, wG, wB) = com.example.openshelf.core.PdfColorFilters.applyMatrixToRgb(smart, 255f, 255f, 255f)
+        assertTrue("Expected dark white-inversion R=$wR", wR < 25f)
+        assertTrue("Expected dark white-inversion G=$wG", wG < 25f)
+        assertTrue("Expected dark white-inversion B=$wB", wB < 25f)
+
+        // Black text -> crisp off-white (> 220)
+        val (bR, bG, bB) = com.example.openshelf.core.PdfColorFilters.applyMatrixToRgb(smart, 0f, 0f, 0f)
+        assertTrue("Expected light black-inversion R=$bR", bR > 220f)
+        assertTrue("Expected light black-inversion G=$bG", bG > 220f)
+        assertTrue("Expected light black-inversion B=$bB", bB > 220f)
+
+        // Pure red photo/heading MUST stay red-dominant (not flip to cyan!)
+        val (redR, redG, redB) = com.example.openshelf.core.PdfColorFilters.applyMatrixToRgb(smart, 220f, 30f, 30f)
+        assertTrue("Expected red to remain red-dominant: ($redR, $redG, $redB)", redR > redG && redR > redB)
+
+        // Pure blue photo/heading MUST stay blue-dominant (not flip to yellow!)
+        val (blueR, blueG, blueB) = com.example.openshelf.core.PdfColorFilters.applyMatrixToRgb(smart, 30f, 60f, 220f)
+        assertTrue("Expected blue to remain blue-dominant: ($blueR, $blueG, $blueB)", blueB > blueR && blueB > blueG)
+
+        // Turning inversion OFF in DARK reader theme must NOT invert white into black!
+        val darkOff = com.example.openshelf.core.PdfColorFilters.buildColorMatrixValues(
+            theme = com.example.openshelf.model.ReaderTheme.DARK,
+            invertMode = com.example.openshelf.model.PdfInvertMode.OFF,
+        )!!
+        val (offR, offG, offB) = com.example.openshelf.core.PdfColorFilters.applyMatrixToRgb(darkOff, 255f, 255f, 255f)
+        assertTrue("OFF mode in Dark theme must not invert white: ($offR, $offG, $offB)", offR > 180f && offG > 180f && offB > 180f)
+    }
+
+    @Test
+    fun humanMessages_translatesRawExceptionsWithoutLeakingDeveloperJargon() {
+        val offlineMsg = com.example.openshelf.data.HumanMessages.fromThrowable(
+            java.net.UnknownHostException("Unable to resolve host api.boooqd.com"),
+            AppLang.EN,
+        )
+        assertTrue(offlineMsg.contains("internet", ignoreCase = true))
+        assertFalse(offlineMsg.contains("UnknownHostException"))
+        assertFalse(offlineMsg.contains("api.boooqd.com"))
+
+        val timeoutMsg = com.example.openshelf.data.HumanMessages.fromThrowable(
+            java.net.SocketTimeoutException("timeout"),
+            AppLang.EN,
+        )
+        assertTrue(timeoutMsg.contains("long", ignoreCase = true) || timeoutMsg.contains("retry", ignoreCase = true))
+        assertFalse(timeoutMsg.contains("SocketTimeoutException"))
+
+        val serverMsg = com.example.openshelf.data.HumanMessages.fromThrowable(
+            com.example.openshelf.data.OpenShelfApiException(502, "PDFGate HTTP 502 Bad Gateway Supabase error"),
+            AppLang.EN,
+        )
+        assertFalse(serverMsg.contains("PDFGate"))
+        assertFalse(serverMsg.contains("Supabase"))
+        assertFalse(serverMsg.contains("502"))
+        assertFalse(serverMsg.contains("HTTP"))
+
+        val authMsg = com.example.openshelf.data.HumanMessages.fromThrowable(
+            com.example.openshelf.data.OpenShelfApiException(401, "JWT expired"),
+            AppLang.BN,
+        )
+        assertFalse(authMsg.contains("JWT"))
+        assertFalse(authMsg.contains("401"))
+    }
 }

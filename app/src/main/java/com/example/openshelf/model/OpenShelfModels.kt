@@ -105,6 +105,7 @@ data class FeedPreferences(
 
 enum class PdfViewMode { CONTINUOUS, SINGLE, SPREAD }
 enum class PdfFitMode { FIT_WIDTH, FIT_PAGE }
+enum class PdfInvertMode { OFF, SMART, CLASSIC }
 
 enum class PdfMarkupTool {
     SCROLL,

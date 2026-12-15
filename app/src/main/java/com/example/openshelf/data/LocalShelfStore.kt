@@ -41,6 +41,7 @@ import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PageNote
 import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.ReadingProgress
@@ -67,8 +68,12 @@ data class ShelfPrefs(
     val readerTheme: ReaderTheme = ReaderTheme.PAPER,
     val readerViewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
     val readerFitMode: PdfFitMode = PdfFitMode.FIT_WIDTH,
-    val readerInvertDark: Boolean = false,
+    val readerInvertMode: PdfInvertMode = PdfInvertMode.OFF,
+    val readerInvertDark: Boolean = readerInvertMode != PdfInvertMode.OFF,
     val readerKeepScreenOn: Boolean = true,
+    val readerWarmth: Float = 0f,
+    val readerDoubleTapZoom: Float = 2.0f,
+    val readerTapZones: Boolean = true,
     val notebookPrefs: NotebookWorkspacePrefs = NotebookWorkspacePrefs(),
     val feedPrefs: FeedPreferences = FeedPreferences(),
     val session: UserSession? = null,
@@ -87,7 +92,11 @@ class LocalShelfStore(private val context: Context) {
         val READER_VIEW_MODE = stringPreferencesKey("reader_view_mode")
         val READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
         val READER_INVERT_DARK = booleanPreferencesKey("reader_invert_dark")
+        val READER_INVERT_MODE = stringPreferencesKey("reader_invert_mode")
         val READER_KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
+        val READER_WARMTH = floatPreferencesKey("reader_warmth")
+        val READER_DOUBLE_TAP_ZOOM = floatPreferencesKey("reader_double_tap_zoom")
+        val READER_TAP_ZONES = booleanPreferencesKey("reader_tap_zones")
         val NB_PAPER_STYLE = stringPreferencesKey("nb_paper_style")
         val NB_PAPER_TINT = stringPreferencesKey("nb_paper_tint")
         val NB_FONT_SCALE = stringPreferencesKey("nb_font_scale")
@@ -187,8 +196,28 @@ class LocalShelfStore(private val context: Context) {
             readerFitMode = runCatching {
                 PdfFitMode.valueOf(p[Keys.READER_FIT_MODE] ?: PdfFitMode.FIT_WIDTH.name)
             }.getOrDefault(PdfFitMode.FIT_WIDTH),
-            readerInvertDark = p[Keys.READER_INVERT_DARK] ?: false,
+            readerInvertMode = run {
+                val rawMode = p[Keys.READER_INVERT_MODE]
+                if (rawMode != null) {
+                    runCatching { PdfInvertMode.valueOf(rawMode) }.getOrDefault(PdfInvertMode.OFF)
+                } else if (p[Keys.READER_INVERT_DARK] == true) {
+                    PdfInvertMode.SMART
+                } else {
+                    PdfInvertMode.OFF
+                }
+            },
+            readerInvertDark = run {
+                val rawMode = p[Keys.READER_INVERT_MODE]
+                if (rawMode != null) {
+                    runCatching { PdfInvertMode.valueOf(rawMode) }.getOrDefault(PdfInvertMode.OFF) != PdfInvertMode.OFF
+                } else {
+                    p[Keys.READER_INVERT_DARK] ?: false
+                }
+            },
             readerKeepScreenOn = p[Keys.READER_KEEP_SCREEN_ON] ?: true,
+            readerWarmth = (p[Keys.READER_WARMTH] ?: 0f).coerceIn(0f, 0.45f),
+            readerDoubleTapZoom = (p[Keys.READER_DOUBLE_TAP_ZOOM] ?: 2.0f).coerceIn(1.5f, 3.0f),
+            readerTapZones = p[Keys.READER_TAP_ZONES] ?: true,
             notebookPrefs = NotebookWorkspacePrefs(
                 paperStyle = runCatching {
                     NotebookPaperStyle.valueOf(p[Keys.NB_PAPER_STYLE] ?: NotebookPaperStyle.RULED.name)
@@ -328,11 +357,33 @@ class LocalShelfStore(private val context: Context) {
     }
 
     suspend fun setReaderInvertDark(invert: Boolean) {
-        context.openShelfDataStore.edit { it[Keys.READER_INVERT_DARK] = invert }
+        context.openShelfDataStore.edit {
+            it[Keys.READER_INVERT_DARK] = invert
+            it[Keys.READER_INVERT_MODE] = if (invert) PdfInvertMode.SMART.name else PdfInvertMode.OFF.name
+        }
+    }
+
+    suspend fun setReaderInvertMode(mode: PdfInvertMode) {
+        context.openShelfDataStore.edit {
+            it[Keys.READER_INVERT_MODE] = mode.name
+            it[Keys.READER_INVERT_DARK] = mode != PdfInvertMode.OFF
+        }
     }
 
     suspend fun setReaderKeepScreenOn(keepOn: Boolean) {
         context.openShelfDataStore.edit { it[Keys.READER_KEEP_SCREEN_ON] = keepOn }
+    }
+
+    suspend fun setReaderWarmth(warmth: Float) {
+        context.openShelfDataStore.edit { it[Keys.READER_WARMTH] = warmth.coerceIn(0f, 0.45f) }
+    }
+
+    suspend fun setReaderDoubleTapZoom(zoom: Float) {
+        context.openShelfDataStore.edit { it[Keys.READER_DOUBLE_TAP_ZOOM] = zoom.coerceIn(1.5f, 3.0f) }
+    }
+
+    suspend fun setReaderTapZones(enabled: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.READER_TAP_ZONES] = enabled }
     }
 
     suspend fun setNotebookPrefs(prefs: NotebookWorkspacePrefs) {

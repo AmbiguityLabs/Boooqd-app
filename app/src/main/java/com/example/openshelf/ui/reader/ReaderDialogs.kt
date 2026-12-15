@@ -22,27 +22,37 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -75,10 +85,12 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfOutlineEntry
 import com.example.openshelf.model.PdfSearchHit
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import kotlin.math.roundToInt
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -447,9 +459,14 @@ fun ReaderSearchDialog(
 }
 
 /**
- * Reader Display & Viewing Mode Settings Sheet:
- * 4 Themes (Paper/Sepia/Slate/Night), Invert Dark, View Mode (Continuous/Single/Spread),
- * Fit Mode (Fit-Width/Fit-Page), Page Rotation, Keep-Screen-On.
+ * Pro Reader Display & Flexible Controls Sheet:
+ * - 4 Paper Themes (Paper / Sepia / Slate / Night)
+ * - 3-Way Page Inversion (Off / Smart Dark hue-preserving / Classic high-contrast)
+ * - Per-session Screen Brightness slider + Warm Eye-Comfort Tint slider
+ * - Hands-Free Auto-Scroll toggle & speed control
+ * - Layout (Continuous / Single / 2-Page), Fit Width/Page, Rotation
+ * - Flexible Controls: Double-tap zoom preset, Lock Horizontal Pan, Edge Tap Page Turn, Keep Screen On
+ * - 1-Tap Save Offline when streaming
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -457,40 +474,125 @@ fun ReaderViewSettingsSheet(
     readerTheme: ReaderTheme,
     viewMode: PdfViewMode,
     fitMode: PdfFitMode,
-    invertDark: Boolean,
+    invertMode: PdfInvertMode,
     keepScreenOn: Boolean,
     rotationDeg: Int,
+    brightnessOverride: Float?,
+    warmth: Float,
+    autoScrollActive: Boolean,
+    autoScrollSpeed: Float,
+    doubleTapZoom: Float,
+    lockHorizontalPan: Boolean,
+    tapZonesEnabled: Boolean,
+    canSaveOffline: Boolean,
+    isSavingOffline: Boolean,
+    offlineSaveProgress: Float,
     lang: AppLang,
     onChangeTheme: (ReaderTheme) -> Unit,
     onChangeViewMode: (PdfViewMode) -> Unit,
     onChangeFitMode: (PdfFitMode) -> Unit,
-    onToggleInvertDark: (Boolean) -> Unit,
+    onChangeInvertMode: (PdfInvertMode) -> Unit,
+    onChangeBrightness: (Float?) -> Unit,
+    onChangeWarmth: (Float) -> Unit,
+    onToggleAutoScroll: (Boolean) -> Unit,
+    onChangeAutoScrollSpeed: (Float) -> Unit,
+    onChangeDoubleTapZoom: (Float) -> Unit,
+    onToggleLockHorizontalPan: (Boolean) -> Unit,
+    onToggleTapZones: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onRotateCw: () -> Unit,
+    onSaveOffline: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = glass.sheetBg,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
+                .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = if (isBn) "রিডার ডিসপ্লে ও ভিউ সেটিংস" else "Reader View & Display",
+                text = if (isBn) "রিডার ডিসপ্লে ও কন্ট্রোল" else "Reader Display & Controls",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
 
+            // 1-Tap Save Offline card when reading a streamed book
+            if (canSaveOffline) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = boooqdGlassStroke(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.CloudDownload,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Column {
+                                    Text(
+                                        text = if (isBn) "অফলাইনে সংরক্ষণ করুন" else "Save for Offline Reading",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = if (isSavingOffline) {
+                                            if (isBn) "সংরক্ষণ হচ্ছে... ${(offlineSaveProgress * 100).roundToInt()}%"
+                                            else "Saving copy... ${(offlineSaveProgress * 100).roundToInt()}%"
+                                        } else {
+                                            if (isBn) "ইন্টারনেট ছাড়াই যেকোনো সময় পড়ুন" else "Keep reading anytime without internet"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (!isSavingOffline) {
+                                Button(
+                                    onClick = onSaveOffline,
+                                    modifier = Modifier.testTag("reader_save_offline_button"),
+                                ) {
+                                    Text(if (isBn) "সেভ" else "Save")
+                                }
+                            }
+                        }
+                        if (isSavingOffline) {
+                            LinearProgressIndicator(
+                                progress = { offlineSaveProgress.coerceIn(0.05f, 1f) },
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(99.dp)),
+                            )
+                        }
+                    }
+                }
+            }
+
             // 4 Paper Themes
             Text(
-                text = if (isBn) "রিডিং থিম" else "Page Theme",
+                text = if (isBn) "পেজ থিম" else "Page Theme",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -533,9 +635,130 @@ fun ReaderViewSettingsSheet(
                 }
             }
 
-            // View Mode
+            // 3-Way Page Inversion (Off / Smart Dark / Classic)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Outlined.Contrast, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = if (isBn) "পেজ ইনভার্সন (ডার্ক রিডিং)" else "Page Inversion",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        PdfInvertMode.OFF to (if (isBn) "বন্ধ" else "Off"),
+                        PdfInvertMode.SMART to (if (isBn) "স্মার্ট ডার্ক" else "Smart Dark"),
+                        PdfInvertMode.CLASSIC to (if (isBn) "ক্লাসিক" else "Classic"),
+                    ).forEach { (mode, label) ->
+                        FilterChip(
+                            selected = invertMode == mode,
+                            onClick = { onChangeInvertMode(mode) },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("reader_invert_${mode.name.lowercase()}"),
+                        )
+                    }
+                }
+                Text(
+                    text = when (invertMode) {
+                        PdfInvertMode.OFF -> if (isBn) "পাতার আসল রঙ অক্ষুণ্ণ রাখে।" else "Shows original page colors."
+                        PdfInvertMode.SMART -> if (isBn) "সাদা পাতা ডার্ক করে, তবে ছবি ও রঙিন হেডিং স্বাভাবিক রাখে।" else "Darkens white pages while keeping photo & image hues natural."
+                        PdfInvertMode.CLASSIC -> if (isBn) "উচ্চ-কনট্রাস্ট নেগেটিভ — স্ক্যান করা বইয়ের জন্য সেরা।" else "High-contrast negative — crispest for pure text & scans."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Brightness & Warm Eye-Comfort Tint
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Outlined.Brightness6, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (isBn) "স্ক্রিন ব্রাইটনেস" else "Brightness",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    FilterChip(
+                        selected = brightnessOverride == null,
+                        onClick = { onChangeBrightness(if (brightnessOverride == null) 0.5f else null) },
+                        label = {
+                            Text(
+                                if (brightnessOverride == null) {
+                                    if (isBn) "অটো" else "Auto"
+                                } else {
+                                    "${(brightnessOverride * 100).roundToInt()}%"
+                                }
+                            )
+                        },
+                        modifier = Modifier.testTag("reader_brightness_auto_chip"),
+                    )
+                }
+                Slider(
+                    value = brightnessOverride ?: 0.5f,
+                    onValueChange = { onChangeBrightness(it.coerceIn(0.05f, 1f)) },
+                    valueRange = 0.05f..1f,
+                    modifier = Modifier.fillMaxWidth().testTag("reader_brightness_slider"),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Outlined.WbSunny, contentDescription = null, modifier = Modifier.size(18.dp), tint = Color(0xFFF59E0B))
+                        Text(
+                            text = if (isBn) "ওয়ার্ম আই-কমফোর্ট ফিল্টার" else "Warm Eye-Comfort Tint",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        text = if (warmth <= 0.01f) {
+                            if (isBn) "বন্ধ" else "Off"
+                        } else {
+                            "${((warmth / 0.45f) * 100f).roundToInt()}%"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Slider(
+                    value = warmth,
+                    onValueChange = { onChangeWarmth(it.coerceIn(0f, 0.45f)) },
+                    valueRange = 0f..0.45f,
+                    modifier = Modifier.fillMaxWidth().testTag("reader_warmth_slider"),
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Layout Mode + Fit + Rotate
             Text(
-                text = if (isBn) "পেজ লেআউট" else "Layout Mode",
+                text = if (isBn) "পেজ লেআউট ও ফিট" else "Layout & Fit",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -557,7 +780,6 @@ fun ReaderViewSettingsSheet(
                 }
             }
 
-            // Fit Mode + Rotate
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -585,23 +807,114 @@ fun ReaderViewSettingsSheet(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(if (isBn) "পিডিএফ রঙ ইনভার্ট (ডার্ক)" else "Invert PDF Colors (Dark)")
-                com.example.openshelf.ui.components.AnimatedStretchSwitch(
-                    checked = invertDark,
-                    onCheckedChange = onToggleInvertDark,
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Auto-Scroll (Hands-Free Reading)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Column {
+                            Text(
+                                text = if (isBn) "অটো-স্ক্রল (হ্যান্ডস-ফ্রি)" else "Auto-Scroll (Hands-Free)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (isBn) "গতি: ${String.format("%.1f", autoScrollSpeed)}x" else "Speed: ${String.format("%.1f", autoScrollSpeed)}x",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    com.example.openshelf.ui.components.AnimatedStretchSwitch(
+                        checked = autoScrollActive,
+                        onCheckedChange = onToggleAutoScroll,
+                    )
+                }
+                Slider(
+                    value = autoScrollSpeed,
+                    onValueChange = { onChangeAutoScrollSpeed(it.coerceIn(0.5f, 3.0f)) },
+                    valueRange = 0.5f..3.0f,
+                    steps = 4,
+                    modifier = Modifier.fillMaxWidth().testTag("reader_autoscroll_speed_slider"),
                 )
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Touch & Zoom Flexibility
+            Text(
+                text = if (isBn) "ডাবল-ট্যাপ জুম" else "Double-Tap Zoom Level",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(1.5f to "1.5x", 2.0f to "2.0x", 2.5f to "2.5x").forEach { (preset, label) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(doubleTapZoom - preset) < 0.05f,
+                        onClick = { onChangeDoubleTapZoom(preset) },
+                        label = { Text(label) },
+                        modifier = Modifier.weight(1f).testTag("reader_zoom_preset_$label"),
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (isBn) "পড়ার সময় স্ক্রিন চালু রাখুন" else "Keep Screen On While Reading")
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(if (isBn) "ডানে-বামে সরা লক করুন" else "Lock Horizontal Pan")
+                    Text(
+                        text = if (isBn) "জুম অবস্থায় পাতা সোজা নিচে স্ক্রল হবে" else "Keep pages centered horizontally while zoomed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                com.example.openshelf.ui.components.AnimatedStretchSwitch(
+                    checked = lockHorizontalPan,
+                    onCheckedChange = onToggleLockHorizontalPan,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(if (isBn) "কিনারায় ট্যাপ করে পাতা উল্টান" else "Tap Edges to Turn Pages")
+                    Text(
+                        text = if (isBn) "এক পাতা বা ২-পাতা মোডে বাম/ডানে ট্যাপ করুন" else "Tap left or right edges in Single or 2-Page mode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                com.example.openshelf.ui.components.AnimatedStretchSwitch(
+                    checked = tapZonesEnabled,
+                    onCheckedChange = onToggleTapZones,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(if (isBn) "পড়ার সময় স্ক্রিন চালু রাখুন" else "Keep Screen Awake")
                 com.example.openshelf.ui.components.AnimatedStretchSwitch(
                     checked = keepScreenOn,
                     onCheckedChange = onToggleKeepScreenOn,

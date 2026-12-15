@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -87,6 +88,7 @@ fun PdfPageSlot(
     zoomScale: Float,
     rotationDeg: Int,
     colorFilter: ColorFilter?,
+    pageSurfaceColor: Color = Color.White,
     pageMarks: List<PageMark>,
     activeTool: PdfMarkupTool,
     activeColorArgb: Long,
@@ -216,15 +218,19 @@ fun PdfPageSlot(
         safeRatio
     }
 
+    val isDarkPageSurface = pageSurfaceColor.luminance() < 0.35f
+    val pageBorderColor = if (isDarkPageSurface) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val placeholderTextColor = if (isDarkPageSurface) Color(0xFFCBD5E1) else Color(0xFF475569)
+
     Surface(
         shape = RoundedCornerShape(6.dp),
-        shadowElevation = 3.dp,
-        color = Color.White,
+        shadowElevation = if (isDarkPageSurface) 1.dp else 3.dp,
+        color = pageSurfaceColor,
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(effectiveAspectRatio)
             .clip(RoundedCornerShape(6.dp))
-            .border(0.5.dp, Color.Black.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+            .border(0.5.dp, pageBorderColor, RoundedCornerShape(6.dp))
             .testTag("pdf_page_slot_$pageIndex"),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -246,15 +252,15 @@ fun PdfPageSlot(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFFF8FAFC))
+                        .background(pageSurfaceColor)
                         .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = if (isBn) "পাতা ${pageIndex + 1} লোড করা যায়নি" else "Could not render page ${pageIndex + 1}",
+                        text = if (isBn) "পাতা ${pageIndex + 1} দেখানো যায়নি" else "Couldn't load page ${pageIndex + 1}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF475569),
+                        color = placeholderTextColor,
                     )
                     Spacer(Modifier.height(8.dp))
                     TextButton(onClick = { retryNonce++ }) {
@@ -265,7 +271,7 @@ fun PdfPageSlot(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xFFF8FAFC)),
+                        .background(pageSurfaceColor),
                     contentAlignment = Alignment.Center,
                 ) {
                     CircularProgressIndicator(strokeWidth = 2.5.dp)

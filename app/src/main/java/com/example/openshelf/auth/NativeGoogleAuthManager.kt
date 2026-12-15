@@ -247,13 +247,13 @@ object NativeGoogleAuthManager {
                         sha1Fingerprint = sha1,
                         webClientId = webClientId,
                     ),
-                    message = "Native Google Sign-In unavailable on this device right now. Please sign in with Email & Password.",
+                    message = "Google Sign-In isn't available on this device right now. You can sign in with email instead.",
                 )
             } catch (e: GetCredentialException) {
-                throw Exception(e.errorMessage?.toString()?.ifBlank { e.message } ?: "Google sign-in failed")
+                throw Exception(e.errorMessage?.toString()?.ifBlank { null } ?: "Couldn't complete Google Sign-In. Please try again.")
             }
         } catch (e: GetCredentialException) {
-            throw Exception(e.errorMessage?.toString()?.ifBlank { e.message } ?: "Google sign-in failed")
+            throw Exception(e.errorMessage?.toString()?.ifBlank { null } ?: "Couldn't complete Google Sign-In. Please try again.")
         }
 
         val credential = result.credential
@@ -269,7 +269,7 @@ object NativeGoogleAuthManager {
             )
         }
 
-        throw Exception("Unexpected credential type returned by Google Sign-In")
+        throw Exception("Couldn't complete Google Sign-In. Please try again or use your email.")
     }
 
     suspend fun clearGoogleCredentialState(context: Context) {

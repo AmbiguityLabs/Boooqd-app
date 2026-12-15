@@ -32,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,8 +57,11 @@ import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.LibraryFeedId
 import com.example.openshelf.model.MenuShortcutId
 import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
@@ -625,13 +629,19 @@ fun ReaderDefaultsSettingsCard(
     readerTheme: ReaderTheme,
     viewMode: PdfViewMode,
     fitMode: PdfFitMode,
-    invertDark: Boolean,
+    invertMode: PdfInvertMode,
+    warmth: Float,
+    doubleTapZoom: Float,
+    tapZonesEnabled: Boolean,
     keepScreenOn: Boolean,
     isBn: Boolean,
     onSelectReaderTheme: (ReaderTheme) -> Unit,
     onSelectViewMode: (PdfViewMode) -> Unit,
     onSelectFitMode: (PdfFitMode) -> Unit,
-    onToggleInvertDark: (Boolean) -> Unit,
+    onSelectInvertMode: (PdfInvertMode) -> Unit,
+    onChangeWarmth: (Float) -> Unit,
+    onSelectDoubleTapZoom: (Float) -> Unit,
+    onToggleTapZones: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
@@ -664,7 +674,7 @@ fun ReaderDefaultsSettingsCard(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = if (isBn) "বই পড়ার থিম, পৃষ্ঠা মোড ও স্ক্রিন অপশন" else "Default paper tone, paging mode & screen behavior",
+                        text = if (isBn) "বই পড়ার থিম, ইনভার্সন, জুম ও স্ক্রিন অপশন" else "Default paper tone, dark inversion, zoom & paging controls",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -685,7 +695,7 @@ fun ReaderDefaultsSettingsCard(
                         ReaderTheme.PAPER -> if (isBn) "কাগজ" else "Paper"
                         ReaderTheme.SEPIA -> if (isBn) "সেপিয়া" else "Sepia"
                         ReaderTheme.SLATE -> if (isBn) "স্লেট" else "Slate"
-                        ReaderTheme.DARK -> if (isBn) "ডার্ক" else "Dark"
+                        ReaderTheme.DARK -> if (isBn) "নাইট" else "Night"
                     }
                     FilterChip(
                         selected = readerTheme == theme,
@@ -701,6 +711,74 @@ fun ReaderDefaultsSettingsCard(
             }
 
             Text(
+                text = if (isBn) "পেজ ইনভার্সন (ডার্ক রিডিং)" else "Page Inversion Mode",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    PdfInvertMode.OFF to (if (isBn) "বন্ধ" else "Off"),
+                    PdfInvertMode.SMART to (if (isBn) "স্মার্ট ডার্ক" else "Smart Dark"),
+                    PdfInvertMode.CLASSIC to (if (isBn) "ক্লাসিক" else "Classic"),
+                ).forEach { (mode, label) ->
+                    FilterChip(
+                        selected = invertMode == mode,
+                        onClick = { onSelectInvertMode(mode) },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("settings_reader_invert_${mode.name.lowercase()}"),
+                    )
+                }
+            }
+            Text(
+                text = when (invertMode) {
+                    PdfInvertMode.OFF -> if (isBn) "পাতার আসল রঙ দেখায়।" else "Displays original page colors."
+                    PdfInvertMode.SMART -> if (isBn) "সাদা পাতা ডার্ক করে, কিন্তু ছবি ও রঙিন লেখার রঙ ঠিক রাখে।" else "Darkens white pages while keeping photos & artwork natural."
+                    PdfInvertMode.CLASSIC -> if (isBn) "উচ্চ-কনট্রাস্ট নেগেটিভ — স্ক্যান বইয়ের জন্য সেরা।" else "High-contrast negative for crisp text & scanned pages."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            HorizontalDivider(color = glass.borderSubtle)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (isBn) "ওয়ার্ম আই-কমফোর্ট ফিল্টার" else "Warm Eye-Comfort Tint",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (warmth <= 0.01f) {
+                        if (isBn) "বন্ধ" else "Off"
+                    } else {
+                        "${((warmth / 0.45f) * 100f).roundToInt()}%"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Slider(
+                value = warmth,
+                onValueChange = { onChangeWarmth(it.coerceIn(0f, 0.45f)) },
+                valueRange = 0f..0.45f,
+                modifier = Modifier.fillMaxWidth().testTag("settings_reader_warmth_slider"),
+            )
+
+            HorizontalDivider(color = glass.borderSubtle)
+
+            Text(
                 text = if (isBn) "পৃষ্ঠা প্রদর্শন" else "Page Layout",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
@@ -713,7 +791,7 @@ fun ReaderDefaultsSettingsCard(
                     val label = when (mode) {
                         PdfViewMode.CONTINUOUS -> if (isBn) "একটানা স্ক্রল" else "Continuous"
                         PdfViewMode.SINGLE -> if (isBn) "এক পৃষ্ঠা" else "Single Page"
-                        PdfViewMode.SPREAD -> if (isBn) "দুই পৃষ্ঠা" else "Spread"
+                        PdfViewMode.SPREAD -> if (isBn) "দুই পৃষ্ঠা" else "2-Page Spread"
                     }
                     FilterChip(
                         selected = viewMode == mode,
@@ -750,6 +828,29 @@ fun ReaderDefaultsSettingsCard(
                 }
             }
 
+            Text(
+                text = if (isBn) "ডাবল-ট্যাপ জুম" else "Double-Tap Zoom Preset",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(1.5f to "1.5x", 2.0f to "2.0x", 2.5f to "2.5x").forEach { (preset, label) ->
+                    FilterChip(
+                        selected = abs(doubleTapZoom - preset) < 0.05f,
+                        onClick = { onSelectDoubleTapZoom(preset) },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
+                        label = { Text(label) },
+                    )
+                }
+            }
+
             HorizontalDivider(color = glass.borderSubtle)
 
             Row(
@@ -757,15 +858,21 @@ fun ReaderDefaultsSettingsCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (isBn) "ডার্ক মোডে PDF ইনভার্ট করুন" else "Invert PDF pages in Dark mode",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = if (isBn) "কিনারায় ট্যাপ করে পাতা উল্টান" else "Tap Edges to Turn Pages",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = if (isBn) "এক পৃষ্ঠা বা ২-পৃষ্ঠা মোডে বাম/ডানে ট্যাপ করুন" else "Tap left or right edges in Single or Spread mode",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 AnimatedStretchSwitch(
-                    checked = invertDark,
-                    onCheckedChange = onToggleInvertDark,
-                    modifier = Modifier.testTag("settings_reader_invert_switch"),
+                    checked = tapZonesEnabled,
+                    onCheckedChange = onToggleTapZones,
+                    modifier = Modifier.testTag("settings_reader_tap_zones_switch"),
                 )
             }
 

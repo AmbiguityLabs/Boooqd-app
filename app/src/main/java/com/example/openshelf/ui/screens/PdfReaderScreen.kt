@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
@@ -59,8 +61,12 @@ import androidx.compose.material.icons.outlined.Flare
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Highlight
 import androidx.compose.material.icons.outlined.HistoryEdu
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
@@ -88,13 +94,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,8 +115,10 @@ import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.R
 import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.core.PdfColorFilters
 import com.example.openshelf.core.PdfDocumentInspector
 import com.example.openshelf.core.PdfPageCacheEngine
+import com.example.openshelf.data.HumanMessages
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookReaderAnnotations
@@ -121,6 +129,7 @@ import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfMarkupTool
 import com.example.openshelf.model.PdfOutlineEntry
 import com.example.openshelf.model.PdfSearchHit
@@ -174,8 +183,14 @@ fun PdfReaderScreen(
     readerTheme: ReaderTheme,
     viewMode: PdfViewMode,
     fitMode: PdfFitMode,
-    invertDark: Boolean,
+    invertMode: PdfInvertMode,
+    warmth: Float,
+    doubleTapZoom: Float,
+    tapZonesEnabled: Boolean,
     keepScreenOn: Boolean,
+    isCachedOffline: Boolean,
+    isSavingOffline: Boolean,
+    offlineSaveProgress: Float,
     notebookPrefs: NotebookWorkspacePrefs,
     annotations: BookReaderAnnotations?,
     canUndo: Boolean,
@@ -185,8 +200,12 @@ fun PdfReaderScreen(
     onChangeReaderTheme: (ReaderTheme) -> Unit,
     onChangeViewMode: (PdfViewMode) -> Unit,
     onChangeFitMode: (PdfFitMode) -> Unit,
-    onToggleInvertDark: (Boolean) -> Unit,
+    onChangeInvertMode: (PdfInvertMode) -> Unit,
+    onChangeWarmth: (Float) -> Unit,
+    onChangeDoubleTapZoom: (Float) -> Unit,
+    onToggleTapZones: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
+    onSaveOffline: (Book) -> Unit,
     onUpdateNotebookPrefs: (NotebookWorkspacePrefs) -> Unit,
     onPageChanged: (Book, Int, Int) -> Unit,
     onToggleBookmarkPage: (Int) -> Unit,
@@ -205,12 +224,31 @@ fun PdfReaderScreen(
     val scope = rememberCoroutineScope()
     val isBn = lang == AppLang.BN
 
+    var brightnessOverride by remember { mutableStateOf<Float?>(null) }
+
     // Keep screen on management
     DisposableEffect(keepScreenOn, context) {
         val window = (context as? Activity)?.window
         if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // Per-session reader brightness override (restores system brightness on exit)
+    DisposableEffect(brightnessOverride, context) {
+        val window = (context as? Activity)?.window
+        if (window != null) {
+            val lp = window.attributes
+            lp.screenBrightness = brightnessOverride ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+        }
+        onDispose {
+            if (window != null) {
+                val lp = window.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                window.attributes = lp
+            }
         }
     }
 
@@ -271,7 +309,7 @@ fun PdfReaderScreen(
                 pageCount = engine.pageCount
                 openError = null
             }.onFailure { err ->
-                openError = err.message ?: "Failed to open PDF document"
+                openError = HumanMessages.pdfOpenError(err, lang)
             }
         } catch (t: Throwable) {
             val holderToClose = openedHolder
@@ -286,7 +324,7 @@ fun PdfReaderScreen(
                 }
             }
             if (t is kotlinx.coroutines.CancellationException) throw t
-            openError = t.message ?: "Failed to open PDF document"
+            openError = HumanMessages.pdfOpenError(t, lang)
         }
     }
 
@@ -382,6 +420,18 @@ fun PdfReaderScreen(
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
+    var lockHorizontalPan by remember { mutableStateOf(false) }
+
+    var autoScrollActive by remember { mutableStateOf(false) }
+    var autoScrollSpeed by remember { mutableFloatStateOf(1.0f) }
+    var readingSeconds by remember(sessionKey) { mutableIntStateOf(0) }
+
+    LaunchedEffect(sessionKey) {
+        while (true) {
+            delay(1000L)
+            readingSeconds++
+        }
+    }
 
     var showDirectory by remember { mutableStateOf(false) }
     var showViewSettings by remember { mutableStateOf(false) }
@@ -452,6 +502,31 @@ fun PdfReaderScreen(
         }
     }
 
+    // Smooth 60fps Hands-Free Auto-Scroll in Continuous mode (pauses automatically on drag or markup)
+    LaunchedEffect(autoScrollActive, autoScrollSpeed, viewMode, isMarkupOpen, isNotebookOpen, pageCount) {
+        if (!autoScrollActive || viewMode != PdfViewMode.CONTINUOUS || isMarkupOpen || isNotebookOpen || pageCount <= 0) {
+            return@LaunchedEffect
+        }
+        var lastFrameNs = 0L
+        while (autoScrollActive) {
+            if (continuousListState.isScrollInProgress) {
+                autoScrollActive = false
+                break
+            }
+            val deltaPx = withFrameNanos { frameNs ->
+                val dt = if (lastFrameNs == 0L) 0.016f else ((frameNs - lastFrameNs) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                lastFrameNs = frameNs
+                // ~78 px/sec at 1.0x speed, scales smoothly from 0.5x..3.0x
+                dt * 78f * autoScrollSpeed
+            }
+            val consumed = continuousListState.scrollBy(deltaPx)
+            if (consumed < 0.05f && !continuousListState.canScrollForward) {
+                autoScrollActive = false
+                break
+            }
+        }
+    }
+
     BackHandler {
         when {
             showColorPicker -> showColorPicker = false
@@ -476,60 +551,23 @@ fun PdfReaderScreen(
     val annotatedPages = remember(allMarks) { allMarks.map { it.pageIndex }.toSet() }
     val bookmarkedPages = annotations?.bookmarkedPages.orEmpty()
 
-    val isDarkUi = readerTheme == ReaderTheme.DARK || readerTheme == ReaderTheme.SLATE
-    val canvasBg = when (readerTheme) {
-        ReaderTheme.PAPER -> Color(0xFFEAECEF)
-        ReaderTheme.SEPIA -> Color(0xFFEDE0C8)
-        ReaderTheme.SLATE -> Color(0xFF1E2430)
-        ReaderTheme.DARK -> Color(0xFF000000)
+    val isDarkUi = PdfColorFilters.isDarkChrome(readerTheme, invertMode)
+    val canvasBg = PdfColorFilters.canvasBackgroundColor(readerTheme, invertMode)
+    val pageSurfaceColor = PdfColorFilters.pageSurfaceColor(readerTheme, invertMode)
+    val pageColorFilter: ColorFilter? = remember(readerTheme, invertMode) {
+        PdfColorFilters.buildColorFilter(readerTheme, invertMode)
     }
 
-    val pageColorFilter: ColorFilter? = remember(readerTheme, invertDark) {
-        when {
-            invertDark || readerTheme == ReaderTheme.DARK -> ColorFilter.colorMatrix(
-                ColorMatrix(
-                    floatArrayOf(
-                        -0.92f, 0f, 0f, 0f, 236f,
-                        0f, -0.92f, 0f, 0f, 236f,
-                        0f, 0f, -0.92f, 0f, 236f,
-                        0f, 0f, 0f, 1f, 0f,
-                    )
-                )
-            )
-            readerTheme == ReaderTheme.SLATE -> ColorFilter.colorMatrix(
-                ColorMatrix(
-                    floatArrayOf(
-                        0.88f, 0f, 0f, 0f, 0f,
-                        0f, 0.90f, 0f, 0f, 0f,
-                        0f, 0f, 0.95f, 0f, 0f,
-                        0f, 0f, 0f, 1f, 0f,
-                    )
-                )
-            )
-            readerTheme == ReaderTheme.SEPIA -> ColorFilter.colorMatrix(
-                ColorMatrix(
-                    floatArrayOf(
-                        0.96f, 0f, 0f, 0f, 0f,
-                        0f, 0.90f, 0f, 0f, 0f,
-                        0f, 0f, 0.78f, 0f, 0f,
-                        0f, 0f, 0f, 1f, 0f,
-                    )
-                )
-            )
-            else -> null
-        }
-    }
-
-    val glass = LocalBoooqdGlass.current
-    val barContainer = when {
-        isDarkUi && glass.isDark -> glass.barBg
-        isDarkUi -> Color(0xFF0F172A).copy(alpha = 0.82f)
-        !isDarkUi && !glass.isDark -> glass.barBg
-        else -> Color(0xFFF8FAFC).copy(alpha = 0.86f)
+    // Always pair barContainer with an explicit high-contrast barContent ink so Paper mode
+    // stays razor-sharp even when the overall app theme is Dark!
+    val barContainer = if (isDarkUi) {
+        Color(0xFF0F172A).copy(alpha = 0.93f)
+    } else {
+        Color(0xFFF8FAFC).copy(alpha = 0.94f)
     }
     val barBorderColor = if (isDarkUi) Color(0x2BFFFFFF) else Color(0x1D09090B)
     val barTopHighlight = if (isDarkUi) Color(0x4DFFFFFF) else Color(0xF0FFFFFF)
-    val barContent = if (isDarkUi) Color(0xFFF8FAFC) else MaterialTheme.colorScheme.onSurface
+    val barContent = if (isDarkUi) Color(0xFFF8FAFC) else Color(0xFF0F172A)
 
     Box(
         modifier = Modifier
@@ -564,15 +602,16 @@ fun PdfReaderScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .pointerInput(activeTool) {
+                        .pointerInput(activeTool, lockHorizontalPan) {
                             if (activeTool == PdfMarkupTool.SCROLL) {
                                 detectTransformGestures { _, pan, zoom, _ ->
+                                    if (autoScrollActive) autoScrollActive = false
                                     val nextScale = (zoomScale * zoom).coerceIn(1f, 4.5f)
                                     zoomScale = nextScale
                                     if (nextScale > 1.02f) {
                                         val maxPx = (size.width * (nextScale - 1f)) * 0.52f
                                         val maxPy = (size.height * (nextScale - 1f)) * 0.52f
-                                        panX = (panX + pan.x).coerceIn(-maxPx, maxPx)
+                                        panX = if (lockHorizontalPan) 0f else (panX + pan.x).coerceIn(-maxPx, maxPx)
                                         panY = (panY + pan.y).coerceIn(-maxPy, maxPy)
                                     } else {
                                         panX = 0f
@@ -591,7 +630,7 @@ fun PdfReaderScreen(
                         .graphicsLayer {
                             scaleX = zoomScale
                             scaleY = zoomScale
-                            translationX = panX
+                            translationX = if (lockHorizontalPan) 0f else panX
                             translationY = panY
                         }
 
@@ -603,6 +642,7 @@ fun PdfReaderScreen(
                                 zoomScale = zoomScale,
                                 rotationDeg = rotationDeg,
                                 colorFilter = pageColorFilter,
+                                pageSurfaceColor = pageSurfaceColor,
                                 pageMarks = readerMarksByPage[idx].orEmpty(),
                                 activeTool = activeTool,
                                 activeColorArgb = activeColorArgb,
@@ -611,11 +651,19 @@ fun PdfReaderScreen(
                                 smartShapes = notebookPrefs.smartShapes,
                                 editingMarkId = editingMarkId,
                                 lang = lang,
-                                onTapPageSurface = { _, _ ->
-                                    if (activeTool == PdfMarkupTool.TEXT_BOX || activeTool == PdfMarkupTool.STICKY) {
+                                onTapPageSurface = { nx, _ ->
+                                    if (autoScrollActive) {
+                                        autoScrollActive = false
+                                    } else if (activeTool == PdfMarkupTool.TEXT_BOX || activeTool == PdfMarkupTool.STICKY) {
                                         pendingTextComposerPage = idx
                                     } else if (activeTool == PdfMarkupTool.SIGNATURE) {
                                         showSignaturePad = true
+                                    } else if (tapZonesEnabled && viewMode != PdfViewMode.CONTINUOUS && zoomScale <= 1.05f && nx < 0.22f) {
+                                        val step = if (viewMode == PdfViewMode.SPREAD) 2 else 1
+                                        jumpToPage((currentPage - step).coerceAtLeast(0))
+                                    } else if (tapZonesEnabled && viewMode != PdfViewMode.CONTINUOUS && zoomScale <= 1.05f && nx > 0.78f) {
+                                        val step = if (viewMode == PdfViewMode.SPREAD) 2 else 1
+                                        jumpToPage((currentPage + step).coerceAtMost((pageCount - 1).coerceAtLeast(0)))
                                     } else {
                                         showChrome = !showChrome
                                     }
@@ -624,7 +672,7 @@ fun PdfReaderScreen(
                                     if (zoomScale > 1.1f) {
                                         zoomScale = 1f; panX = 0f; panY = 0f
                                     } else {
-                                        zoomScale = 2.0f
+                                        zoomScale = doubleTapZoom.coerceIn(1.25f, 3.5f)
                                     }
                                 },
                                 onAddMark = onAddMark,
@@ -734,23 +782,33 @@ fun PdfReaderScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val mins = readingSeconds / 60
+                            val timeLabel = when {
+                                mins >= 60 -> if (isBn) "${mins / 60}ঘ ${mins % 60}মি" else "${mins / 60}h ${mins % 60}m"
+                                mins >= 1 -> if (isBn) "${mins}মি" else "${mins}m"
+                                else -> null
+                            }
                             val subtitle = buildString {
                                 if (session.book.author.isNotBlank()) {
                                     append(session.book.author)
                                     append(" · ")
                                 }
                                 append(
-                                    if (session.isStreaming) {
-                                        if (isBn) "স্ট্রিমিং" else "Streaming"
+                                    if (session.isStreaming && !isCachedOffline) {
+                                        if (isBn) "অনলাইন" else "Streaming"
                                     } else {
                                         if (isBn) "অফলাইন" else "Offline"
                                     }
                                 )
+                                if (timeLabel != null) {
+                                    append(" · ")
+                                    append(Formatters.digits(timeLabel, useBnDigits))
+                                }
                             }
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = barContent.copy(alpha = 0.7f),
+                                color = barContent.copy(alpha = 0.72f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -814,7 +872,7 @@ fun PdfReaderScreen(
                                         }
                                         context.startActivity(Intent.createChooser(intent, session.book.title))
                                     }.onFailure {
-                                        Toast.makeText(context, it.message ?: "Export failed", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, HumanMessages.fromThrowable(it, lang), Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             },
@@ -914,40 +972,40 @@ fun PdfReaderScreen(
                                 ) {
                                     Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "Redo")
                                 }
-                                MarkupPill(Icons.Outlined.PanTool, "Scroll", activeTool == PdfMarkupTool.SCROLL) {
+                                MarkupPill(Icons.Outlined.PanTool, "Scroll", activeTool == PdfMarkupTool.SCROLL, barContent) {
                                     activeTool = PdfMarkupTool.SCROLL
                                 }
-                                MarkupPill(Icons.Outlined.Edit, "Pen", activeTool == PdfMarkupTool.PEN) {
+                                MarkupPill(Icons.Outlined.Edit, "Pen", activeTool == PdfMarkupTool.PEN, barContent) {
                                     activeTool = PdfMarkupTool.PEN
                                 }
-                                MarkupPill(Icons.Outlined.HistoryEdu, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
+                                MarkupPill(Icons.Outlined.HistoryEdu, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN, barContent) {
                                     activeTool = PdfMarkupTool.FOUNTAIN
                                 }
-                                MarkupPill(Icons.Outlined.Highlight, "Marker", activeTool == PdfMarkupTool.MARKER) {
+                                MarkupPill(Icons.Outlined.Highlight, "Marker", activeTool == PdfMarkupTool.MARKER, barContent) {
                                     activeTool = PdfMarkupTool.MARKER
                                 }
-                                MarkupPill(Icons.Outlined.Brush, "Box", activeTool == PdfMarkupTool.HIGHLIGHT_BOX) {
+                                MarkupPill(Icons.Outlined.Brush, "Box", activeTool == PdfMarkupTool.HIGHLIGHT_BOX, barContent) {
                                     activeTool = PdfMarkupTool.HIGHLIGHT_BOX
                                 }
-                                MarkupPill(Icons.Outlined.AutoFixHigh, "Eraser", activeTool == PdfMarkupTool.ERASER) {
+                                MarkupPill(Icons.Outlined.AutoFixHigh, "Eraser", activeTool == PdfMarkupTool.ERASER, barContent) {
                                     activeTool = PdfMarkupTool.ERASER
                                 }
-                                MarkupPill(Icons.Outlined.Architecture, "Shapes", showShapeStrip) {
+                                MarkupPill(Icons.Outlined.Architecture, "Shapes", showShapeStrip, barContent) {
                                     showShapeStrip = !showShapeStrip
                                 }
-                                MarkupPill(Icons.Outlined.Gesture, "Lasso", activeTool == PdfMarkupTool.LASSO) {
+                                MarkupPill(Icons.Outlined.Gesture, "Lasso", activeTool == PdfMarkupTool.LASSO, barContent) {
                                     activeTool = PdfMarkupTool.LASSO
                                 }
-                                MarkupPill(Icons.Outlined.NoteAdd, "Note", activeTool == PdfMarkupTool.TEXT_BOX) {
+                                MarkupPill(Icons.Outlined.NoteAdd, "Note", activeTool == PdfMarkupTool.TEXT_BOX, barContent) {
                                     pendingTextComposerPage = currentPage
                                 }
-                                MarkupPill(Icons.Outlined.Draw, "Sign", activeTool == PdfMarkupTool.SIGNATURE) {
+                                MarkupPill(Icons.Outlined.Draw, "Sign", activeTool == PdfMarkupTool.SIGNATURE, barContent) {
                                     showSignaturePad = true
                                 }
-                                MarkupPill(Icons.Outlined.Flare, "Laser", activeTool == PdfMarkupTool.LASER) {
+                                MarkupPill(Icons.Outlined.Flare, "Laser", activeTool == PdfMarkupTool.LASER, barContent) {
                                     activeTool = PdfMarkupTool.LASER
                                 }
-                                MarkupPill(Icons.Outlined.Visibility, "Focus", activeTool == PdfMarkupTool.SPOTLIGHT) {
+                                MarkupPill(Icons.Outlined.Visibility, "Focus", activeTool == PdfMarkupTool.SPOTLIGHT, barContent) {
                                     activeTool = PdfMarkupTool.SPOTLIGHT
                                 }
                                 Box(
@@ -981,9 +1039,9 @@ fun PdfReaderScreen(
                         ),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             IconButton(
                                 onClick = {
@@ -994,7 +1052,7 @@ fun PdfReaderScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("reader_zoom_out_button"),
                             ) {
-                                Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
+                                Icon(Icons.Outlined.ZoomOut, contentDescription = if (isBn) "জুম আউট" else "Zoom out", tint = barContent)
                             }
                             RollingNumberText(
                                 text = "${(zoomScale * 100).toInt()}%",
@@ -1002,7 +1060,7 @@ fun PdfReaderScreen(
                                 color = barContent,
                                 modifier = Modifier
                                     .clickable { zoomScale = 1f; panX = 0f; panY = 0f }
-                                    .padding(horizontal = 6.dp),
+                                    .padding(horizontal = 4.dp),
                             )
                             IconButton(
                                 onClick = { zoomScale = (zoomScale + 0.35f).coerceAtMost(4.5f) },
@@ -1010,7 +1068,58 @@ fun PdfReaderScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("reader_zoom_in_button"),
                             ) {
-                                Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in")
+                                Icon(Icons.Outlined.ZoomIn, contentDescription = if (isBn) "জুম ইন" else "Zoom in", tint = barContent)
+                            }
+                            if (zoomScale > 1.05f) {
+                                IconButton(
+                                    onClick = {
+                                        lockHorizontalPan = !lockHorizontalPan
+                                        if (lockHorizontalPan) panX = 0f
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("reader_pan_lock_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = if (lockHorizontalPan) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                        contentDescription = if (isBn) "প্যান লক" else "Lock horizontal pan",
+                                        tint = if (lockHorizontalPan) MaterialTheme.colorScheme.primary else barContent,
+                                    )
+                                }
+                            }
+                            // 1-Tap Quick Smart Dark Inversion Toggle
+                            IconButton(
+                                onClick = {
+                                    val next = if (invertMode == PdfInvertMode.OFF) PdfInvertMode.SMART else PdfInvertMode.OFF
+                                    onChangeInvertMode(next)
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("reader_quick_invert_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Contrast,
+                                    contentDescription = if (isBn) "স্মার্ট ডার্ক ইনভার্ট" else "Toggle smart dark inversion",
+                                    tint = if (invertMode != PdfInvertMode.OFF) MaterialTheme.colorScheme.primary else barContent,
+                                )
+                            }
+                            // 1-Tap Auto-Scroll Play / Pause
+                            IconButton(
+                                onClick = {
+                                    if (!autoScrollActive && viewMode != PdfViewMode.CONTINUOUS) {
+                                        onChangeViewMode(PdfViewMode.CONTINUOUS)
+                                    }
+                                    autoScrollActive = !autoScrollActive
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("reader_quick_autoscroll_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (autoScrollActive) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                    contentDescription = if (isBn) "অটো-স্ক্রল" else "Toggle auto-scroll",
+                                    tint = if (autoScrollActive) MaterialTheme.colorScheme.primary else barContent,
+                                )
                             }
                         }
                     }
@@ -1053,6 +1162,15 @@ fun PdfReaderScreen(
                 onClose = { isNotebookOpen = false },
             )
         }
+
+        // Warm Eye-Comfort Tint Overlay (purely visual, never blocks gestures)
+        if (warmth > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFFFF9800).copy(alpha = warmth.coerceIn(0f, 0.45f))),
+            )
+        }
     }
 
     // Dialogs & Sheets
@@ -1075,16 +1193,42 @@ fun PdfReaderScreen(
             readerTheme = readerTheme,
             viewMode = viewMode,
             fitMode = fitMode,
-            invertDark = invertDark,
+            invertMode = invertMode,
             keepScreenOn = keepScreenOn,
             rotationDeg = rotationDeg,
+            brightnessOverride = brightnessOverride,
+            warmth = warmth,
+            autoScrollActive = autoScrollActive,
+            autoScrollSpeed = autoScrollSpeed,
+            doubleTapZoom = doubleTapZoom,
+            lockHorizontalPan = lockHorizontalPan,
+            tapZonesEnabled = tapZonesEnabled,
+            canSaveOffline = session.isStreaming && !isCachedOffline,
+            isSavingOffline = isSavingOffline,
+            offlineSaveProgress = offlineSaveProgress,
             lang = lang,
             onChangeTheme = onChangeReaderTheme,
             onChangeViewMode = onChangeViewMode,
             onChangeFitMode = onChangeFitMode,
-            onToggleInvertDark = onToggleInvertDark,
+            onChangeInvertMode = onChangeInvertMode,
+            onChangeBrightness = { brightnessOverride = it },
+            onChangeWarmth = onChangeWarmth,
+            onToggleAutoScroll = { enabled ->
+                if (enabled && viewMode != PdfViewMode.CONTINUOUS) {
+                    onChangeViewMode(PdfViewMode.CONTINUOUS)
+                }
+                autoScrollActive = enabled
+            },
+            onChangeAutoScrollSpeed = { autoScrollSpeed = it },
+            onChangeDoubleTapZoom = onChangeDoubleTapZoom,
+            onToggleLockHorizontalPan = { locked ->
+                lockHorizontalPan = locked
+                if (locked) panX = 0f
+            },
+            onToggleTapZones = onToggleTapZones,
             onToggleKeepScreenOn = onToggleKeepScreenOn,
             onRotateCw = { rotationDeg = (rotationDeg + 90) % 360 },
+            onSaveOffline = { onSaveOffline(session.book) },
             onDismiss = { showViewSettings = false },
         )
     }
@@ -1197,6 +1341,7 @@ private fun MarkupPill(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    contentTint: Color,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1218,7 +1363,7 @@ private fun MarkupPill(
             BoooqdIconSwap(
                 icon = icon,
                 contentDescription = label,
-                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                tint = if (selected) MaterialTheme.colorScheme.primary else contentTint,
                 size = 18.dp,
             )
             if (selected) {

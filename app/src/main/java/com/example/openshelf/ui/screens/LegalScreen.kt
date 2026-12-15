@@ -85,7 +85,7 @@ fun LegalScreen(
             listOf(
                 LegalSection("1. Respect for Intellectual Property", "boooqd is an open archival library for public-domain, openly licensed, and authorized works. Unauthorized copyrighted material is strictly prohibited."),
                 LegalSection("2. Submitting a Takedown Notice", "Rights holders may report any title directly via the in-app Report button or email support@boooqd.com with the book title, URL, and ownership statement."),
-                LegalSection("3. Prompt Removal", "Verified DMCA takedown notices are reviewed and removed permanently from catalog and PDFGate storage within 24–48 hours."),
+                LegalSection("3. Prompt Removal", "Verified DMCA takedown notices are reviewed and removed permanently from catalog and boooqd storage within 24–48 hours."),
             )
         }
         LegalDocKind.TERMS -> if (isBn) {
@@ -96,7 +96,7 @@ fun LegalScreen(
             )
         } else {
             listOf(
-                LegalSection("1. Acceptable Use", "boooqd is provided for personal reading, study, and research. Automated scraping, credential abuse, or bypassing PDFGate limits is prohibited."),
+                LegalSection("1. Acceptable Use", "boooqd is provided for personal reading, study, and research. Automated scraping, credential abuse, or bypassing service limits is prohibited."),
                 LegalSection("2. Contributor Responsibility", "Uploaders warrant that submitted PDFs are malware-free and lawfully shareable under open licenses or public domain."),
                 LegalSection("3. Fair-Use Quotas", "Daily read, download, and upload quotas help keep the open archive fast and sustainable for every reader."),
             )

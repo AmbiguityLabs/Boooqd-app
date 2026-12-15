@@ -177,7 +177,7 @@ class PdfGateRangeStreamSource(
     fun initializeAndWarmTrailer() {
         val block0 = getOrFetchBlock(0)
         if (!hasValidPdfHeader(block0)) {
-            throw IOException("Invalid PDF header received from PDFGate stream.")
+            throw IOException("This file seems damaged or isn't a valid PDF.")
         }
         if (totalSizeBytes <= 0L) {
             totalSizeBytes = block0.size.toLong()
@@ -357,11 +357,11 @@ class PdfGateRangeStreamSource(
                 val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
                 throw OpenShelfApiException(
                     resp.code,
-                    errBody.ifBlank { "PDF stream chunk HTTP ${resp.code}" },
+                    errBody.ifBlank { "Couldn't load pages right now." },
                 )
             }
             val bodyBytes = resp.body?.bytes()
-                ?: throw IOException("Empty PDF stream response for block $blockIndex")
+                ?: throw IOException("Couldn't load the next section of this book.")
             networkBytesCounter.addAndGet(bodyBytes.size.toLong())
 
             if (resp.code == 206) {
@@ -387,10 +387,10 @@ class PdfGateRangeStreamSource(
                     idx++
                 }
                 return memoryCache[blockIndex]
-                    ?: throw IOException("Block $blockIndex out of bounds for 200 OK response")
+                    ?: throw IOException("Couldn't read that page from the book.")
             }
 
-            throw IOException("Unexpected HTTP status ${resp.code} while streaming PDF block $blockIndex")
+            throw IOException("Couldn't load pages right now. Please try again.")
         }
     }
 

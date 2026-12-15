@@ -16,6 +16,7 @@ import com.example.openshelf.core.PdfGateRangeStreamSource
 import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.data.AuthRefreshResult
+import com.example.openshelf.data.HumanMessages
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfApiException
@@ -54,6 +55,7 @@ import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageNote
 import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
@@ -155,6 +157,8 @@ data class OpenShelfUiState(
     val preparingBook: Book? = null,
     val isPreparingForDownload: Boolean = false,
     val pdfDownloadProgress: Float = 0f,
+    val isSavingReaderOffline: Boolean = false,
+    val readerOfflineSaveProgress: Float = 0f,
     // Collection detail modal
     val selectedCollection: BookCollection? = null,
     val selectedCollectionBooks: List<Book> = emptyList(),
@@ -676,11 +680,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isLoadingHome = false,
                         isRefreshingHome = false,
-                        homeError = if (it.trendingBooks.isEmpty()) (e.message ?: "Failed to load library catalog") else null,
+                        homeError = if (it.trendingBooks.isEmpty()) {
+                            HumanMessages.fromThrowable(
+                                throwable = e,
+                                lang = lang,
+                                fallbackEn = "We couldn't load the library right now. Pull down to try again.",
+                                fallbackBn = "এই মুহূর্তে লাইব্রেরি লোড করা যায়নি। আবার চেষ্টা করুন।",
+                            )
+                        } else null,
                     )
                 }
             }
@@ -755,10 +767,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isLoadingHomeFeed = false,
-                        homeFeedError = e.message ?: "Failed to load more books",
+                        homeFeedError = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't load more books right now.",
+                            fallbackBn = "আরও বই লোড করা যায়নি।",
+                        ),
                     )
                 }
             }
@@ -903,11 +921,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isLoadingBrowse = false,
                         isRefreshingBrowse = false,
-                        snackbarMessage = e.message ?: "Search failed",
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't search right now. Please try again.",
+                            fallbackBn = "এই মুহূর্তে খোঁজা যায়নি। আবার চেষ্টা করুন।",
+                        ),
                     )
                 }
             }
@@ -1599,6 +1623,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         return@launch
                     } catch (e: OpenShelfApiException) {
                         val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
+                        val lang = _uiState.value.prefs.lang
                         _uiState.update {
                             it.copy(
                                 isPreparingPdf = false,
@@ -1606,18 +1631,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 isPreparingForDownload = false,
                                 pdfDownloadProgress = 0f,
                                 showAuthDialog = promptSignIn,
-                                snackbarMessage = e.message,
+                                snackbarMessage = HumanMessages.fromThrowable(
+                                    throwable = e,
+                                    lang = lang,
+                                    fallbackEn = "We couldn't open this book right now. Please try again.",
+                                    fallbackBn = "এই মুহূর্তে বইটি খোলা যায়নি। আবার চেষ্টা করুন।",
+                                ),
                             )
                         }
                         return@launch
                     } catch (e: Exception) {
+                        val lang = _uiState.value.prefs.lang
                         _uiState.update {
                             it.copy(
                                 isPreparingPdf = false,
                                 preparingBook = null,
                                 isPreparingForDownload = false,
                                 pdfDownloadProgress = 0f,
-                                snackbarMessage = e.message ?: "Could not start PDF stream",
+                                snackbarMessage = HumanMessages.pdfOpenError(e, lang),
                             )
                         }
                         return@launch
@@ -1639,8 +1670,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update {
                         it.copy(
                             showAuthDialog = true,
-                            snackbarMessage = if (isBn) "এই বইটি পড়তে প্রথমে প্রোফাইল থেকে সাইন ইন করুন"
-                            else "Please sign in to read this book from PDFGate",
+                            snackbarMessage = if (isBn) "বইটি পড়তে অনুগ্রহ করে সাইন ইন করুন।"
+                            else "Please sign in to read this book.",
                         )
                     }
                     return@launch
@@ -1671,8 +1702,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     throw OpenShelfApiException(
                         401,
-                        if (isBn) "এই বইটি পড়তে প্রথমে প্রোফাইল থেকে সাইন ইন করুন"
-                        else "Please sign in to read this book from PDFGate",
+                        if (isBn) "বইটি পড়তে অনুগ্রহ করে সাইন ইন করুন।"
+                        else "Please sign in to read this book.",
                     )
                 }
                 refreshCacheStats()
@@ -1703,6 +1734,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (e: OpenShelfApiException) {
                 val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -1710,17 +1742,87 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         showAuthDialog = promptSignIn,
-                        snackbarMessage = e.message,
+                        snackbarMessage = HumanMessages.fromThrowable(e, lang),
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
                         preparingBook = null,
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
-                        snackbarMessage = e.message ?: "Could not open PDF",
+                        snackbarMessage = HumanMessages.pdfOpenError(e, lang),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Seamlessly saves the currently streaming book to offline storage without interrupting reading.
+     */
+    fun saveCurrentBookOfflineInReader(book: Book) {
+        if (_uiState.value.isSavingReaderOffline) return
+        val cachedFile = store.getCachedPdfFile(book.id)
+        if (cachedFile.exists() && cachedFile.length() > 1024L) {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (isBn) "বইটি আগেই অফলাইনে সংরক্ষিত আছে।" else "Already saved for offline reading.",
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val lang = _uiState.value.prefs.lang
+            val isBn = lang == AppLang.BN
+            _uiState.update { it.copy(isSavingReaderOffline = true, readerOfflineSaveProgress = 0.05f) }
+            try {
+                val session = _uiState.value.prefs.session
+                if (session != null) {
+                    val ticket = try {
+                        getOrRequestPdfTicket(book.id, "download")
+                    } catch (e: OpenShelfApiException) {
+                        if (e.statusCode == 403) getOrRequestPdfTicket(book.id, "read") else throw e
+                    }
+                    api.downloadPdfWithTicket(
+                        ticket = ticket,
+                        targetFile = cachedFile,
+                        accessToken = session.accessToken,
+                    ) { prog ->
+                        _uiState.update { it.copy(readerOfflineSaveProgress = prog) }
+                    }
+                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                    api.downloadPdfToFile(book.fileUrl, cachedFile) { prog ->
+                        _uiState.update { it.copy(readerOfflineSaveProgress = prog) }
+                    }
+                } else {
+                    throw OpenShelfApiException(
+                        401,
+                        if (isBn) "অফলাইনে সংরক্ষণ করতে সাইন ইন করুন।" else "Please sign in to save this book offline.",
+                    )
+                }
+                refreshCacheStats()
+                _uiState.update {
+                    it.copy(
+                        isSavingReaderOffline = false,
+                        readerOfflineSaveProgress = 0f,
+                        snackbarMessage = if (isBn) "অফলাইনে পড়ার জন্য সংরক্ষিত হয়েছে!" else "Saved for offline reading!",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSavingReaderOffline = false,
+                        readerOfflineSaveProgress = 0f,
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't save this book offline right now.",
+                            fallbackBn = "এই মুহূর্তে অফলাইনে সংরক্ষণ করা যায়নি।",
+                        ),
                     )
                 }
             }
@@ -1805,6 +1907,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (e: OpenShelfApiException) {
                 val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -1812,17 +1915,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         showAuthDialog = promptSignIn,
-                        snackbarMessage = e.message,
+                        snackbarMessage = HumanMessages.fromThrowable(e, lang),
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
                         preparingBook = null,
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
-                        snackbarMessage = e.message ?: "Download failed",
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't download this book right now. Please try again.",
+                            fallbackBn = "বইটি ডাউনলোড করা যায়নি। আবার চেষ্টা করুন।",
+                        ),
                     )
                 }
             }
@@ -1837,18 +1946,26 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val source = book.localFilePath?.let { File(it) }?.takeIf { it.exists() }
                 ?: store.getCachedPdfFile(book.id).takeIf { it.exists() }
             if (source == null) return@launch
-            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            val lang = _uiState.value.prefs.lang
+            val isBn = lang == AppLang.BN
             runCatching {
                 store.exportFileToUri(source, targetUri)
             }.onSuccess {
                 _uiState.update {
                     it.copy(
-                        snackbarMessage = if (isBn) "পিডিএফ ফোনে সেভ হয়েছে" else "PDF exported to device",
+                        snackbarMessage = if (isBn) "পিডিএফ ফোনে সেভ হয়েছে" else "PDF saved to your device",
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(snackbarMessage = err.message ?: "Could not save PDF")
+                    it.copy(
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = err,
+                            lang = lang,
+                            fallbackEn = "Couldn't save the PDF to that folder.",
+                            fallbackBn = "নির্বাচিত ফোল্ডারে পিডিএফ সেভ করা যায়নি।",
+                        ),
+                    )
                 }
             }
         }
@@ -1881,8 +1998,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
-                    it.copy(isPreparingPdf = false, snackbarMessage = e.message ?: "Could not open local PDF")
+                    it.copy(isPreparingPdf = false, snackbarMessage = HumanMessages.pdfOpenError(e, lang))
                 }
             }
         }
@@ -2133,7 +2251,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Failed to post review") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            e, lang,
+                            fallbackEn = "Couldn't publish your review right now.",
+                            fallbackBn = "এই মুহূর্তে রিভিউ পোস্ট করা যায়নি।",
+                        ),
+                    )
+                }
             }
         }
     }
@@ -2180,7 +2307,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Failed to submit request") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            e, lang,
+                            fallbackEn = "Couldn't submit your request right now.",
+                            fallbackBn = "এই মুহূর্তে অনুরোধ পাঠানো যায়নি।",
+                        ),
+                    )
+                }
             }
         }
     }
@@ -2222,10 +2358,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (_: GoogleSignInCancelledException) {
                 _uiState.update { it.copy(authLoading = false, authError = null) }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         authLoading = false,
-                        authError = e.message ?: "Google sign-in failed",
+                        authError = HumanMessages.googleSignInError(e, lang),
                     )
                 }
             }
@@ -2280,10 +2417,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         authLoading = false,
-                        authError = e.message ?: if (isBn) "ইমেইল সাইন-ইন ব্যর্থ হয়েছে" else "Email sign-in failed",
+                        authError = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't sign in right now. Please check your email and password.",
+                            fallbackBn = "সাইন ইন করা যায়নি। ইমেইল ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন।",
+                        ),
                     )
                 }
             }
@@ -2351,8 +2494,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { store.setReaderInvertDark(invert) }
     }
 
+    fun setReaderInvertMode(mode: PdfInvertMode) {
+        viewModelScope.launch { store.setReaderInvertMode(mode) }
+    }
+
     fun setReaderKeepScreenOn(keepOn: Boolean) {
         viewModelScope.launch { store.setReaderKeepScreenOn(keepOn) }
+    }
+
+    fun setReaderWarmth(warmth: Float) {
+        viewModelScope.launch { store.setReaderWarmth(warmth) }
+    }
+
+    fun setReaderDoubleTapZoom(zoom: Float) {
+        viewModelScope.launch { store.setReaderDoubleTapZoom(zoom) }
+    }
+
+    fun setReaderTapZones(enabled: Boolean) {
+        viewModelScope.launch { store.setReaderTapZones(enabled) }
     }
 
     fun setNotebookPrefs(prefs: NotebookWorkspacePrefs) {
@@ -2606,7 +2765,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Could not update profile") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            e, lang,
+                            fallbackEn = "Couldn't update your profile right now.",
+                            fallbackBn = "প্রোফাইল আপডেট করা যায়নি।",
+                        ),
+                    )
+                }
             }
         }
     }
@@ -2672,11 +2840,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
-                        snackbarMessage = e.message ?: if (isBn) "আপলোড ব্যর্থ হয়েছে" else "Upload failed",
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            e, lang,
+                            fallbackEn = "Couldn't upload your book right now. Please try again.",
+                            fallbackBn = "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।",
+                        ),
                     )
                 }
             }
@@ -2702,7 +2875,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Visibility update failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't update book privacy.", "প্রাইভেসি পরিবর্তন করা যায়নি।"))
+                }
             }
         }
     }
@@ -2723,7 +2899,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Delete failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't delete this book.", "বইটি মুছে ফেলা যায়নি।"))
+                }
             }
         }
     }
@@ -2743,7 +2922,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Report failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't submit your report.", "রিপোর্ট পাঠানো যায়নি।"))
+                }
             }
         }
     }
@@ -2824,7 +3006,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Approve failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update { it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't approve this book.", "বইটি অনুমোদন করা যায়নি।")) }
             }
         }
     }
@@ -2845,7 +3028,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Reject failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update { it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't reject this book.", "বইটি বাতিল করা যায়নি।")) }
             }
         }
     }
@@ -2866,7 +3050,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Delete failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update { it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't delete this book.", "বইটি মুছে ফেলা যায়নি।")) }
             }
         }
     }
@@ -2887,7 +3072,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                _uiState.update { it.copy(snackbarMessage = e.message ?: "Report update failed") }
+                val lang = _uiState.value.prefs.lang
+                _uiState.update { it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Couldn't update this report.", "রিপোর্ট আপডেট করা যায়নি।")) }
             }
         }
     }
@@ -2950,9 +3136,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     } else if (info.isUpdateAvailable && info.certMatches) {
                         if (isBn) "নতুন ভার্সন পাওয়া গেছে: v${info.latestVersionName}" else "Update available: v${info.latestVersionName}"
                     } else if (info.isUpdateAvailable && !info.certMatches) {
-                        if (isBn) "রিলিজের সাইনিং কী ভিন্ন — ডেটা রক্ষায় সতর্ক থাকুন" else "Signing key differs on release; clean install needed"
+                        if (isBn) "নতুন ভার্সন পাওয়া গেছে — ইনস্টলের আগে পুরোনো অ্যাপ মুছে নিন।" else "New version available — fresh install needed."
                     } else {
-                        if (isBn) "আপনি সর্বশেষ ভার্সনটি ব্যবহার করছেন" else "You are on the latest version"
+                        if (isBn) "আপনি সর্বশেষ ভার্সনটি ব্যবহার করছেন" else "You're already on the latest version"
                     }
                     state.copy(
                         isCheckingUpdate = false,
@@ -2962,10 +3148,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             }.onFailure { err ->
+                val lang = _uiState.value.prefs.lang
                 _uiState.update { state ->
                     state.copy(
                         isCheckingUpdate = false,
-                        snackbarMessage = if (manual) (err.message ?: "Update check failed") else state.snackbarMessage,
+                        snackbarMessage = if (manual) {
+                            HumanMessages.fromThrowable(
+                                throwable = err,
+                                lang = lang,
+                                fallbackEn = "Couldn't check for updates right now. Please try again later.",
+                                fallbackBn = "এই মুহূর্তে আপডেট যাচাই করা যায়নি। একটু পর আবার চেষ্টা করুন।",
+                            )
+                        } else state.snackbarMessage,
                     )
                 }
             }

@@ -69,7 +69,7 @@ object AppUpdateChecker {
     suspend fun checkLatestRelease(context: Context): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val repo = BuildConfig.UPDATE_REPO.trim()
-            check(repo.isNotBlank()) { "Update repository is not configured for this build." }
+            check(repo.isNotBlank()) { "Updates are not available for this version." }
 
             val request = Request.Builder()
                 .url("https://api.github.com/repos/$repo/releases/latest")
@@ -79,7 +79,7 @@ object AppUpdateChecker {
 
             httpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    error("Release lookup failed (HTTP ${resp.code})")
+                    error("Couldn't check for updates right now. Please try again later.")
                 }
                 val payload = resp.body?.string().orEmpty()
                 val json = JSONObject(payload)

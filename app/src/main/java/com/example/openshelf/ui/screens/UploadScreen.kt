@@ -397,9 +397,9 @@ fun UploadScreen(
                 )
                 Text(
                     text = if (isBn) {
-                        "Rust PDF ট্রায়াজ, লসলেস অপটিমাইজেশন ও অটো কভার এক্সট্র্যাকশনসহ আপলোড করুন।"
+                        "স্মার্ট PDF অপটিমাইজেশন ও স্বয়ংক্রিয় কভারসহ আপনার বই শেয়ার করুন।"
                     } else {
-                        "Dual Rust core PDF probe, lossless optimization pipeline & auto-cover extraction."
+                        "Share your PDF with smart file optimization and automatic cover extraction."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -492,7 +492,8 @@ fun UploadScreen(
                                 val ver = "PDF ${info.probe.versionMajor}.${info.probe.versionMinor}"
                                 val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
                                 val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
-                                "$sizeStr • $ver$pagesStr • SHA-256 OK"
+                                val readyTag = if (isBn) "যাচাই সম্পন্ন" else "Verified"
+                                "$sizeStr • $ver$pagesStr • $readyTag"
                             } ?: if (isBn) "সর্বোচ্চ ১৫০ এমবি • পাসওয়ার্ড ছাড়া PDF" else "Up to 150 MB • Unencrypted PDF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -533,12 +534,12 @@ fun UploadScreen(
                             Icon(Icons.Outlined.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isBn) "Rust PDF বিশ্লেষণ ও লসলেস অপটিমাইজেশন" else "Rust PDF Triage & Lossless Optimization",
+                                    text = if (isBn) "স্মার্ট PDF অপটিমাইজেশন" else "Smart PDF Optimization",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = NativeRustPdfBridge.engineVersionLabel(),
+                                    text = if (isBn) "মান অক্ষুণ্ণ রেখে ফাইলের আকার ছোট করুন" else "Reduce file size without losing reading clarity",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -611,7 +612,7 @@ fun UploadScreen(
                                     .clip(CircleShape),
                             )
                             ShimmerSweepText(
-                                text = prog?.currentDetail ?: if (isBn) "পাইপলাইন চলছে..." else "Running Rust PDF pipeline...",
+                                text = prog?.currentDetail ?: if (isBn) "PDF অপটিমাইজ হচ্ছে..." else "Optimizing your PDF...",
                                 style = MaterialTheme.typography.labelSmall,
                                 baseColor = MaterialTheme.colorScheme.primary,
                                 highlightColor = MaterialTheme.colorScheme.tertiary,
@@ -930,15 +931,15 @@ fun UploadScreen(
         // Learn more about Dual Rust PDF Pipeline (#19)
         item {
             LearnMoreAccordionCard(
-                title = if (isBn) "আরও জানুন • Rust PDF ও প্রকাশনা নির্দেশিকা" else "Learn more • Rust PDF pipeline & open-book guidelines",
+                title = if (isBn) "আরও জানুন • PDF অপটিমাইজেশন ও প্রকাশনা নির্দেশিকা" else "Learn more • PDF optimization & publishing guidelines",
                 expanded = pipelineLearnMore,
                 onToggle = { pipelineLearnMore = !pipelineLearnMore },
             ) {
                 Text(
                     text = if (isBn) {
-                        "boooqd আপলোডের আগে ডিভাইসেই SHA-256 যাচাই, ডুপ্লিকেট অবজেক্ট স্ট্রিম শনাক্তকরণ এবং MRC ভিজ্যুয়াল লসলেস সংকোচন সম্পন্ন করে। প্রথম পৃষ্ঠা থেকে স্বয়ংক্রিয় কভার তৈরি হয়।"
+                        "আপলোডের আগে আপনার ডিভাইসেই ফাইলটি নিরাপদে যাচাই ও হালকা করা হয়, এবং প্রথম পাতা থেকে স্বয়ংক্রিয়ভাবে কভার তৈরি হয়।"
                     } else {
-                        "Every manuscript is probed locally for SHA-256 integrity, duplicate streams, and optional MRC visually-lossless compression before entering the archive."
+                        "Each PDF is checked on your device for integrity, optionally compressed while preserving clarity, and given an automatic cover from its first page."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

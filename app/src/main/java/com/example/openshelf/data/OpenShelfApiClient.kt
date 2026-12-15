@@ -743,7 +743,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 if (resp.isSuccessful) {
                     return@withContext AuthRefreshResult.Success(parseAuthSession(JSONObject(body), "", ""))
                 }
-                val msg = parseErrorBody(body, "Session refresh failed (HTTP ${resp.code})")
+                val msg = parseErrorBody(body, "Your session expired. Please sign in again.")
                 if (resp.code in listOf(400, 401, 403, 422)) {
                     AuthRefreshResult.InvalidToken(msg)
                 } else {
@@ -751,7 +751,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 }
             }
         } catch (e: Exception) {
-            AuthRefreshResult.TransientError(e.message ?: "Network error refreshing session")
+            AuthRefreshResult.TransientError("Couldn't verify your session right now. Please check your connection.")
         }
     }
 
@@ -780,12 +780,12 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not obtain PDF ticket (HTTP ${resp.code})"))
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Couldn't open this book right now. Please try again."))
             }
             val json = JSONObject(body)
             val rawUrl = json.optString("url")
             val url = resolveWorkerUrl(rawUrl)
-            if (url.isBlank()) throw OpenShelfApiException(500, "Missing PDF stream URL")
+            if (url.isBlank()) throw OpenShelfApiException(500, "This book isn't available to open right now.")
             val sizeBytes = if (json.has("size_bytes") && !json.isNull("size_bytes")) {
                 json.optLong("size_bytes", 0L).takeIf { it > 0L }
             } else null
@@ -947,10 +947,10 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                             return@use
                         }
                         if (!resp.isSuccessful) {
-                            val detail = parseErrorBody(resp.body?.string(), "PDF download failed (HTTP ${resp.code})")
+                            val detail = parseErrorBody(resp.body?.string(), "Couldn't download this book right now.")
                             throw OpenShelfApiException(resp.code, detail)
                         }
-                        val body = resp.body ?: throw OpenShelfApiException(500, "Empty PDF chunk response")
+                        val body = resp.body ?: throw OpenShelfApiException(500, "Couldn't load the book content.")
 
                         if (resp.code == 200) {
                             val fullLen = body.contentLength()
@@ -1034,10 +1034,10 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             if (!resp.isSuccessful) {
                 throw OpenShelfApiException(
                     resp.code,
-                    parseErrorBody(resp.body?.string(), "PDF download failed (HTTP ${resp.code})"),
+                    parseErrorBody(resp.body?.string(), "Couldn't download this book right now."),
                 )
             }
-            val body = resp.body ?: throw OpenShelfApiException(500, "Empty PDF response")
+            val body = resp.body ?: throw OpenShelfApiException(500, "Couldn't load the book content.")
             val total = body.contentLength()
             targetFile.parentFile?.mkdirs()
             val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")

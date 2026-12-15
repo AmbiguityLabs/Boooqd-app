@@ -632,9 +632,9 @@ fun BookDetailScreen(
                             }
                             Text(
                                 text = if (isCachedOffline) {
-                                    if (isBn) "অবস্থা: অফলাইন পড়ার জন্য সংরক্ষিত" else "Status: Cached locally for offline reading"
+                                    if (isBn) "অবস্থা: অফলাইনে পড়ার জন্য সংরক্ষিত" else "Status: Saved on device for offline reading"
                                 } else {
-                                    if (isBn) "অবস্থা: স্ট্রিমিং / PDFGate থেকে সহজলভ্য" else "Status: Ready via PDFGate cloud stream"
+                                    if (isBn) "অবস্থা: তাৎক্ষণিক অনলাইন পড়ার জন্য প্রস্তুত" else "Status: Ready for instant online reading"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,

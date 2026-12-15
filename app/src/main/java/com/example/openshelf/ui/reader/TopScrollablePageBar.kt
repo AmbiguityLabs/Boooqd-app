@@ -99,10 +99,8 @@ fun TopScrollablePageBar(
 
     val glass = LocalBoooqdGlass.current
     val panelColor = when {
-        isDarkUi && glass.isDark -> glass.barBg
-        isDarkUi -> Color(0xFF0F172A).copy(alpha = 0.80f)
-        !isDarkUi && !glass.isDark -> glass.barBg
-        else -> Color.White.copy(alpha = 0.84f)
+        isDarkUi -> Color(0xFF0F172A).copy(alpha = 0.93f)
+        else -> Color(0xFFF8FAFC).copy(alpha = 0.94f)
     }
     val contentColor = if (isDarkUi) Color(0xFFF1F5F9) else Color(0xFF0F172A)
     val subColor = if (isDarkUi) Color(0xFF94A3B8) else Color(0xFF64748B)

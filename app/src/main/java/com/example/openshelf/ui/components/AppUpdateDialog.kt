@@ -151,9 +151,9 @@ fun AppUpdateAvailableDialog(
                         )
                         Text(
                             text = if (isBn) {
-                                "সরাসরি আপডেট হবে — আপনার বুকমার্ক ও অফলাইন ডেটা অক্ষত থাকবে।"
+                                "সরাসরি আপডেট হবে — আপনার বুকমার্ক ও সংরক্ষিত বই অক্ষত থাকবে।"
                             } else {
-                                "Verified in-place update — keeps your bookmarks and local shelf data."
+                                "Ready for a smooth update — your bookmarks and saved books stay safe."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -177,9 +177,9 @@ fun AppUpdateAvailableDialog(
                         )
                         Text(
                             text = if (isBn) {
-                                "এই রিলিজটির সাইনিং কী আলাদা। ডাউনলোড করার পর ইনস্টল করতে পুরোনো boooqd অ্যাপটি আগে Uninstall করে নিন (না করলে 'App not installed' দেখাতে পারে)।"
+                                "এই নতুন ভার্সনটি ইনস্টল করার আগে আপনার ফোনের পুরোনো boooqd অ্যাপটি একবার আনইনস্টল করে নিন।"
                             } else {
-                                "This release uses a different signing key. Uninstall the current boooqd app first before installing the downloaded APK to avoid an 'App not installed' error."
+                                "This version needs a fresh install. Please uninstall your current boooqd app before installing the new one."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
@@ -218,7 +218,7 @@ fun AppUpdateAvailableDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isBn) "GitHub রিলিজ পেজ দেখুন" else "View GitHub Release")
+                        Text(if (isBn) "বিস্তারিত পরিবর্তন দেখুন" else "See what's new")
                     }
                 }
             }
@@ -242,7 +242,7 @@ fun AppUpdateAvailableDialog(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (isBn) "আপডেট নিন" else "Download APK")
+                Text(if (isBn) "আপডেট ডাউনলোড" else "Download Update")
             }
         },
         dismissButton = {

@@ -480,7 +480,7 @@ fun ProfileScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = if (isBn) "দৈনিক PDFGate কোটা" else "Daily PDFGate Quotas",
+                                        text = if (isBn) "দৈনিক ব্যবহারের সীমা" else "Daily Usage Limits",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                     )
