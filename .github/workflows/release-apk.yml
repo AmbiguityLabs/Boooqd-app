@@ -65,25 +65,17 @@ jobs:
           SECRET_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
-          REPO_KEYSTORE_B64_FILE: release-upload-key.jks.base64
-          REPO_DEFAULT_PASS: boooqd-upload-2026-x9K4mQ
         run: |
           KEYSTORE_FILE="${{ runner.temp }}/release-upload-key.jks"
 
-          if [[ -n "${SECRET_KEYSTORE_B64}" && -n "${SECRET_STORE_PASS}" ]]; then
-            KEYSTORE_SOURCE="GitHub Secret Keystore"
-            USED_STORE_PASS="${SECRET_STORE_PASS}"
-            USED_KEY_PASS="${SECRET_KEY_PASS:-${SECRET_STORE_PASS}}"
-            printf '%s' "${SECRET_KEYSTORE_B64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_FILE}"
-          elif [[ -f "${REPO_KEYSTORE_B64_FILE}" ]]; then
-            KEYSTORE_SOURCE="Persistent Repo Upload Keystore"
-            USED_STORE_PASS="${REPO_DEFAULT_PASS}"
-            USED_KEY_PASS="${REPO_DEFAULT_PASS}"
-            tr -d '[:space:]' < "${REPO_KEYSTORE_B64_FILE}" | base64 --decode > "${KEYSTORE_FILE}"
-          else
-            echo "ERROR: Neither GitHub keystore secrets nor ${REPO_KEYSTORE_B64_FILE} found." >&2
+          if [[ -z "${SECRET_KEYSTORE_B64}" || -z "${SECRET_STORE_PASS}" ]]; then
+            echo "ERROR: Secrets RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD are required. No fallback keystore is used." >&2
             exit 1
           fi
+          KEYSTORE_SOURCE="GitHub Secret Keystore"
+          USED_STORE_PASS="${SECRET_STORE_PASS}"
+          USED_KEY_PASS="${SECRET_KEY_PASS:-${SECRET_STORE_PASS}}"
+          printf '%s' "${SECRET_KEYSTORE_B64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_FILE}"
 
           # Auto-align alias to 'upload' on the temporary CI copy if keystore has a differently named alias
           ALIAS_LIST=$(keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${USED_STORE_PASS}" 2>/dev/null \

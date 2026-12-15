@@ -20,3 +20,5 @@ debug.keystore
 *.keystore
 .android-preview/
 .build-outputs/
+*.jks.base64
+*.jks.b64

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Zero-variable, update-safe release APK builder for boooqd
-# Uses the repo's consistent upload keystore (release-upload-key.jks.base64) so every
+# Uses your private upload keystore so every
 # APK preserves com.aistudio.pdfforge.qrmxvt signing identity and updates cleanly in-place.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,17 +15,14 @@ if [[ ! -f "${ROOT_DIR}/debug.keystore" && -f "${ROOT_DIR}/debug.keystore.base64
   tr -d '[:space:]' < "${ROOT_DIR}/debug.keystore.base64" | base64 --decode > "${ROOT_DIR}/debug.keystore"
 fi
 
-KEYSTORE_FILE="${KEYSTORE_PATH:-${OUT_DIR}/release-upload-key.jks}"
-if [[ -z "${KEYSTORE_PATH:-}" ]]; then
-  if [[ ! -f "${ROOT_DIR}/release-upload-key.jks.base64" ]]; then
-    echo "Missing release-upload-key.jks.base64 at repo root." >&2
-    exit 1
-  fi
-  tr -d '[:space:]' < "${ROOT_DIR}/release-upload-key.jks.base64" | base64 --decode > "${KEYSTORE_FILE}"
-fi
-
-STORE_PASS="${STORE_PASSWORD:-boooqd-upload-2026-x9K4mQ}"
-KEY_PASS="${KEY_PASSWORD:-${STORE_PASS}}"
+# Required: KEYSTORE_PATH (path to your private .jks), STORE_PASSWORD, optional KEY_PASSWORD.
+# The keystore is NOT stored in this repo.
+: "${KEYSTORE_PATH:?Set KEYSTORE_PATH to your private release keystore (.jks)}"
+: "${STORE_PASSWORD:?Set STORE_PASSWORD}"
+KEY_PASSWORD="${KEY_PASSWORD:-${STORE_PASSWORD}}"
+STORE_PASS="${STORE_PASSWORD}"
+KEY_PASS="${KEY_PASSWORD}"
+KEYSTORE_FILE="${KEYSTORE_PATH}"
 
 if [[ -n "${1:-}" ]]; then
   VC="${1}"
