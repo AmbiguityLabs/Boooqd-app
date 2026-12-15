@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -8,154 +9,160 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-// Actual boooqd / BookvoidBd Google Fonts from index.html:
-// Editorial Serif: Literata + Noto Serif Bengali
+// Static single-weight Google Fonts in res/font/:
+// Mapping ONLY FontWeight.Normal allows Android/Skia to synthesize Medium, SemiBold,
+// Bold, and ExtraBold weights cleanly instead of flattening all weights to Regular.
 val DisplayFontFamily = FontFamily(
     Font(R.font.literata, FontWeight.Normal),
-    Font(R.font.literata, FontWeight.Medium),
-    Font(R.font.literata, FontWeight.SemiBold),
-    Font(R.font.literata, FontWeight.Bold),
 )
 
 val BengaliDisplayFontFamily = FontFamily(
     Font(R.font.noto_serif_bengali, FontWeight.Normal),
-    Font(R.font.noto_serif_bengali, FontWeight.Medium),
-    Font(R.font.noto_serif_bengali, FontWeight.SemiBold),
-    Font(R.font.noto_serif_bengali, FontWeight.Bold),
 )
 
-// Clean Geometric Display: Space Grotesk (Latin) + Noto Serif Bengali
 val GeometricDisplayFontFamily = FontFamily(
     Font(R.font.space_grotesk, FontWeight.Normal),
-    Font(R.font.space_grotesk, FontWeight.Medium),
-    Font(R.font.space_grotesk, FontWeight.SemiBold),
-    Font(R.font.space_grotesk, FontWeight.Bold),
 )
 
-// Clean UI Sans: Plus Jakarta Sans & Hind Siliguri
 val BodyFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold),
 )
 
 val BengaliBodyFontFamily = FontFamily(
     Font(R.font.hind_siliguri, FontWeight.Normal),
-    Font(R.font.hind_siliguri, FontWeight.Medium),
-    Font(R.font.hind_siliguri, FontWeight.SemiBold),
-    Font(R.font.hind_siliguri, FontWeight.Bold),
 )
 
 val MonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
-    Font(R.font.jetbrains_mono, FontWeight.Medium),
-    Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
+
+private val NativePlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 
 fun buildBoooqdTypography(isBengali: Boolean): Typography {
     val display = if (isBengali) BengaliDisplayFontFamily else DisplayFontFamily
     val geometric = if (isBengali) BengaliBodyFontFamily else GeometricDisplayFontFamily
     val body = if (isBengali) BengaliBodyFontFamily else BodyFontFamily
+
     return Typography(
         displayLarge = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.Bold,
-            fontSize = 57.sp,
-            lineHeight = 64.sp,
-            letterSpacing = (-0.25).sp,
+            fontSize = 54.sp,
+            lineHeight = if (isBengali) 68.sp else 60.sp,
+            letterSpacing = if (isBengali) 0.sp else (-0.5).sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         displayMedium = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.Bold,
-            fontSize = 45.sp,
-            lineHeight = 52.sp,
+            fontSize = 42.sp,
+            lineHeight = if (isBengali) 54.sp else 48.sp,
+            letterSpacing = if (isBengali) 0.sp else (-0.35).sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         displaySmall = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.Bold,
             fontSize = 32.sp,
-            lineHeight = 38.sp,
-            letterSpacing = (-0.4).sp,
+            lineHeight = if (isBengali) 42.sp else 38.sp,
+            letterSpacing = if (isBengali) 0.sp else (-0.3).sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         headlineLarge = TextStyle(
             fontFamily = geometric,
             fontWeight = FontWeight.Bold,
-            fontSize = 28.sp,
-            lineHeight = 36.sp,
-            letterSpacing = (-0.25).sp,
+            fontSize = 27.sp,
+            lineHeight = if (isBengali) 36.sp else 33.sp,
+            letterSpacing = if (isBengali) 0.sp else (-0.25).sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         headlineMedium = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.Bold,
-            fontSize = 24.sp,
-            lineHeight = 31.sp,
-            letterSpacing = (-0.2).sp,
+            fontSize = 23.sp,
+            lineHeight = if (isBengali) 32.sp else 29.sp,
+            letterSpacing = if (isBengali) 0.sp else (-0.15).sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         headlineSmall = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.SemiBold,
             fontSize = 20.sp,
-            lineHeight = 27.sp,
+            lineHeight = if (isBengali) 28.sp else 26.sp,
+            letterSpacing = if (isBengali) 0.sp else (-0.1).sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         titleLarge = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp,
-            lineHeight = 25.sp,
+            lineHeight = if (isBengali) 26.sp else 24.sp,
+            letterSpacing = 0.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         titleMedium = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
-            lineHeight = 21.sp,
-            letterSpacing = 0.05.sp,
+            fontSize = 15.5.sp,
+            lineHeight = if (isBengali) 23.sp else 21.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.05.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         titleSmall = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 13.5.sp,
-            lineHeight = 18.5.sp,
-            letterSpacing = 0.05.sp,
+            fontSize = 14.sp,
+            lineHeight = if (isBengali) 20.sp else 19.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.05.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         bodyLarge = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Normal,
-            fontSize = 15.sp,
-            lineHeight = 23.sp,
+            fontSize = 15.5.sp,
+            lineHeight = if (isBengali) 24.sp else 23.sp,
+            letterSpacing = 0.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         bodyMedium = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Normal,
-            fontSize = 13.5.sp,
-            lineHeight = 20.5.sp,
+            fontSize = 14.sp,
+            lineHeight = if (isBengali) 22.sp else 20.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.1.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         bodySmall = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Normal,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
+            fontSize = 12.5.sp,
+            lineHeight = if (isBengali) 18.5.sp else 17.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.15.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         labelLarge = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp,
-            lineHeight = 20.sp,
-            letterSpacing = 0.1.sp,
+            lineHeight = if (isBengali) 20.sp else 19.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.1.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         labelMedium = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
-            lineHeight = 16.sp,
-            letterSpacing = 0.15.sp,
+            lineHeight = if (isBengali) 17.sp else 16.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.2.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
         labelSmall = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
-            lineHeight = 14.5.sp,
-            letterSpacing = 0.2.sp,
+            lineHeight = if (isBengali) 15.5.sp else 14.sp,
+            letterSpacing = if (isBengali) 0.sp else 0.25.sp,
+            platformStyle = NativePlatformTextStyle,
         ),
     )
 }

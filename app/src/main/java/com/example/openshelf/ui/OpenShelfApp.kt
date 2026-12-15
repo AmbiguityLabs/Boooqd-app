@@ -64,7 +64,6 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Whatshot
@@ -98,6 +97,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
@@ -113,7 +113,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -142,12 +141,17 @@ import com.example.openshelf.ui.screens.PdfReaderScreen
 import com.example.openshelf.ui.screens.ProfileScreen
 import com.example.openshelf.ui.screens.PublicProfileScreen
 import com.example.openshelf.ui.screens.UploadScreen
+import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.OpenShelfTheme
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
+import androidx.compose.material3.minimumInteractiveComponentSize
 import kotlin.math.roundToInt
 
 private data class CapsuleTabSpec(
@@ -307,11 +311,8 @@ fun OpenShelfApp(
         colorTone = state.prefs.colorTone,
         lang = state.prefs.lang,
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
+        val glass = LocalBoooqdGlass.current
+        BoooqdAtmosphericBackdrop {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 600.dp
                 val isSignedIn = state.prefs.session != null
@@ -322,18 +323,22 @@ fun OpenShelfApp(
                 if (isWide) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = glass.barBg,
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .statusBarsPadding()
                                 .navigationBarsPadding(),
                         ) {
                             Spacer(Modifier.height(10.dp))
-                            BoooqdBrandLogo(
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(48.dp)
+                                    .clip(CircleShape)
                                     .clickable { viewModel.selectTab(OpenShelfTab.HOME) },
-                            )
+                            ) {
+                                BoooqdBrandLogo(modifier = Modifier.size(30.dp))
+                            }
                             Spacer(Modifier.height(14.dp))
                             mainTabs.forEach { item ->
                                 val selected = state.activeTab == item.tab
@@ -345,6 +350,7 @@ fun OpenShelfApp(
                                         Icon(
                                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                                             contentDescription = label,
+                                            modifier = Modifier.size(22.dp),
                                         )
                                     },
                                     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -359,6 +365,7 @@ fun OpenShelfApp(
                                         Icon(
                                             if (state.activeTab == OpenShelfTab.BROWSE) Icons.Filled.Explore else Icons.Outlined.Explore,
                                             contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
                                         )
                                     },
                                     label = { Text(if (state.prefs.lang == AppLang.BN) "খুঁজুন" else "Browse", maxLines = 1) },
@@ -371,6 +378,7 @@ fun OpenShelfApp(
                                     Icon(
                                         imageVector = if (state.activeTab == OpenShelfTab.HUB) Icons.Filled.GridView else Icons.Outlined.GridView,
                                         contentDescription = if (state.prefs.lang == AppLang.BN) "আরও" else "More",
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 },
                                 label = {
@@ -386,13 +394,14 @@ fun OpenShelfApp(
                                         Icon(
                                             if (state.activeTab == OpenShelfTab.ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
                                             contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
                                         )
                                     },
                                     label = { Text(if (state.prefs.lang == AppLang.BN) "অ্যাডমিন" else "Admin", maxLines = 1) },
                                 )
                             }
                         }
-                        VerticalDivider(color = MaterialTheme.colorScheme.outline)
+                        VerticalDivider(color = glass.borderSubtle)
                         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             BoooqdLiquidHeader(
                                 lang = state.prefs.lang,
@@ -402,7 +411,6 @@ fun OpenShelfApp(
                                 searchResults = state.spotlightResults,
                                 isSearching = state.isSpotlightSearching,
                                 onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
-                                onRefresh = { viewModel.refreshHome() },
                                 onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
                                 onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
                                 onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
@@ -428,7 +436,7 @@ fun OpenShelfApp(
                         }
                     }
                 } else {
-                    // Compact Handheld: Sticky Header + Full-bleed Canvas + Floating Liquid-Glass Capsule & Hub Orb
+                    // Compact Handheld: Native Translucent Floating Header + Edge-to-Edge Canvas + Liquid-Glass Bottom Capsule
                     Box(modifier = Modifier.fillMaxSize()) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             BoooqdLiquidHeader(
@@ -442,7 +450,6 @@ fun OpenShelfApp(
                                     hubMenuOpen = false
                                     viewModel.selectTab(OpenShelfTab.HOME)
                                 },
-                                onRefresh = { viewModel.refreshHome() },
                                 onSetSearchOpen = { open ->
                                     hubMenuOpen = false
                                     viewModel.setSpotlightOpen(open)
@@ -736,9 +743,8 @@ fun OpenShelfApp(
 }
 
 /**
- * Exact native port of `src/components/layout/Header.tsx`:
- * Circular Liquid-Glass Brand Orb containing `BoooqdBrandLogo` + single-line display brand title,
- * and on the right: Refresh Orb + Search Orb expanding inline into an animated pill input bar.
+ * Native Android translucent top header with floating Liquid-Glass brand orb + expanding search pill.
+ * Pull-to-refresh handles catalog refresh natively so no redundant header refresh button is shown.
  */
 @Composable
 private fun BoooqdLiquidHeader(
@@ -749,7 +755,6 @@ private fun BoooqdLiquidHeader(
     searchResults: List<Book>,
     isSearching: Boolean,
     onBrandClick: () -> Unit,
-    onRefresh: () -> Unit,
     onSetSearchOpen: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
@@ -766,229 +771,194 @@ private fun BoooqdLiquidHeader(
         }
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column {
-            Box {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            if (!isSearchOpen || isWide) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBrandClick)
+                        .padding(vertical = 2.dp),
                 ) {
-                    // Left Zone: Persistent Circular B Emblem + Brand Title (hidden when mobile search expands)
-                    if (!isSearchOpen || isWide) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .clickable(onClick = onBrandClick),
-                        ) {
-                            Surface(
-                                onClick = onBrandClick,
-                                shape = CircleShape,
-                                color = glass.orbBg,
-                                border = BorderStroke(1.dp, glass.border),
-                                shadowElevation = 3.dp,
-                                modifier = Modifier.size(42.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    BoooqdBrandLogo(
-                                        modifier = Modifier.size(23.dp),
-                                        contentDescriptionText = stringResource(R.string.cd_brand_logo),
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.3).sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    BoooqdGlassSurface(
+                        onClick = onBrandClick,
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            BoooqdBrandLogo(
+                                modifier = Modifier.size(23.dp),
+                                contentDescriptionText = stringResource(R.string.cd_brand_logo),
                             )
                         }
                     }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
-                    // Right Zone: Inline Expanding Liquid-Glass Search Capsule OR Refresh + Search Orbs
-                    if (isSearchOpen) {
-                        Surface(
-                            shape = CircleShape,
-                            color = glass.barBg,
-                            border = BorderStroke(1.dp, glass.border),
-                            shadowElevation = 6.dp,
+            if (isSearchOpen) {
+                BoooqdGlassSurface(
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.BAR,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .then(if (isWide) Modifier.width(420.dp) else Modifier.fillMaxWidth())
+                        .height(48.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .then(if (isWide) Modifier.width(410.dp) else Modifier.fillMaxWidth())
-                                .height(44.dp),
+                                .padding(start = 10.dp, end = 8.dp)
+                                .size(20.dp),
+                        )
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.weight(1f),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = onSearchQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { onSearchSubmit(searchQuery.trim()) },
+                                ),
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 6.dp),
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .testTag("spotlight_search_input"),
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onSearchQueryChange("") },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(start = 8.dp, end = 8.dp)
-                                        .size(18.dp),
+                                    Icons.Outlined.Close,
+                                    contentDescription = if (isBn) "মুছুন" else "Clear",
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                Box(
-                                    contentAlignment = Alignment.CenterStart,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = onSearchQueryChange,
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(
-                                            onSearch = { onSearchSubmit(searchQuery.trim()) },
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(focusRequester)
-                                            .testTag("spotlight_search_input"),
-                                    )
-                                }
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { onSearchQueryChange("") },
-                                        modifier = Modifier.size(30.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = "Clear",
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    onClick = { onSearchSubmit(searchQuery.trim()) },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.AutoMirrored.Outlined.ArrowForward,
-                                            contentDescription = if (isBn) "খুঁজুন" else "Search",
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                Surface(
-                                    onClick = { onSetSearchOpen(false) },
-                                    shape = CircleShape,
-                                    color = glass.orbBg,
-                                    border = BorderStroke(0.5.dp, glass.border),
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .testTag("spotlight_close_button"),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = stringResource(R.string.cd_close),
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
                             }
                         }
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            onClick = { onSearchSubmit(searchQuery.trim()) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .minimumInteractiveComponentSize(),
                         ) {
-                            Surface(
-                                onClick = onRefresh,
-                                shape = CircleShape,
-                                color = glass.orbBg,
-                                border = BorderStroke(1.dp, glass.border),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("header_refresh_button"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Refresh,
-                                        contentDescription = stringResource(R.string.action_refresh),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.ArrowForward,
+                                    contentDescription = if (isBn) "খুঁজুন" else "Search",
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
-                            Surface(
-                                onClick = { onSetSearchOpen(true) },
-                                shape = CircleShape,
-                                color = glass.orbBg,
-                                border = BorderStroke(1.dp, glass.border),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .testTag("header_search_button"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Search,
-                                        contentDescription = stringResource(R.string.action_search),
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        BoooqdGlassSurface(
+                            onClick = { onSetSearchOpen(false) },
+                            shape = CircleShape,
+                            tone = BoooqdGlassTone.ORB,
+                            borderWidth = 0.75.dp,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("spotlight_close_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Close,
+                                    contentDescription = stringResource(R.string.cd_close),
+                                    modifier = Modifier.size(17.dp),
+                                )
                             }
                         }
                     }
                 }
-
-                // Wide-layout live dropdown anchor
-                if (isWide && isSearchOpen && searchQuery.trim().isNotEmpty()) {
-                    HeaderLiveSearchDropdown(
-                        query = searchQuery,
-                        results = searchResults,
-                        isSearching = isSearching,
-                        lang = lang,
-                        onSelectBook = onSelectSearchBook,
-                        onQuickRead = onQuickReadBook,
-                        onViewAll = { onSearchSubmit(searchQuery.trim()) },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(top = 60.dp, end = 16.dp)
-                            .width(420.dp)
-                            .zIndex(50f),
-                    )
+            } else {
+                BoooqdGlassSurface(
+                    onClick = { onSetSearchOpen(true) },
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.ORB,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("header_search_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = stringResource(R.string.action_search),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
+        // Wide-layout live dropdown anchor
+        if (isWide && isSearchOpen && searchQuery.trim().isNotEmpty()) {
+            HeaderLiveSearchDropdown(
+                query = searchQuery,
+                results = searchResults,
+                isSearching = isSearching,
+                lang = lang,
+                onSelectBook = onSelectSearchBook,
+                onQuickRead = onQuickReadBook,
+                onViewAll = { onSearchSubmit(searchQuery.trim()) },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, end = 16.dp)
+                    .width(420.dp)
+                    .zIndex(50f),
+            )
         }
     }
 }
@@ -1007,10 +977,9 @@ private fun HeaderLiveSearchDropdown(
     val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = glass.barBg,
-        border = BorderStroke(1.dp, glass.border),
+    BoooqdGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        tone = BoooqdGlassTone.SHEET,
         shadowElevation = 14.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -1047,11 +1016,12 @@ private fun HeaderLiveSearchDropdown(
                     }
                     else -> {
                         results.take(6).forEach { book ->
-                            Surface(
+                            BoooqdGlassSurface(
                                 onClick = { onSelectBook(book) },
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                tone = BoooqdGlassTone.SUBTLE,
+                                borderColor = glass.borderSubtle,
+                                borderWidth = 0.75.dp,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -1062,7 +1032,7 @@ private fun HeaderLiveSearchDropdown(
                                     BookCoverVisual(
                                         book = book,
                                         modifier = Modifier.width(34.dp),
-                                        cornerRadius = 4.dp,
+                                        cornerRadius = 5.dp,
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -1081,19 +1051,21 @@ private fun HeaderLiveSearchDropdown(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Surface(
+                                    BoooqdGlassSurface(
                                         onClick = { onQuickRead(book) },
                                         shape = CircleShape,
-                                        color = glass.orbBg,
-                                        border = BorderStroke(0.75.dp, glass.border),
-                                        modifier = Modifier.size(34.dp),
+                                        tone = BoooqdGlassTone.ORB,
+                                        borderWidth = 0.75.dp,
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .minimumInteractiveComponentSize(),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Outlined.AutoStories,
-                                                contentDescription = "Quick Read",
+                                                contentDescription = if (isBn) "দ্রুত পড়ুন" else "Quick Read",
                                                 tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(16.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                     }
@@ -1104,11 +1076,11 @@ private fun HeaderLiveSearchDropdown(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = glass.borderSubtle)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .background(glass.cardSubtleBg)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1124,7 +1096,7 @@ private fun HeaderLiveSearchDropdown(
                 )
                 TextButton(
                     onClick = onViewAll,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = if (isBn) "সব ফলাফল দেখুন" else "View All",
@@ -1132,7 +1104,7 @@ private fun HeaderLiveSearchDropdown(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -1205,14 +1177,13 @@ private fun BoooqdLiquidBottomNav(
                 animationSpec = BoooqdMotion.effectsSpring(),
             ),
         ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = glass.barBg,
-                border = BorderStroke(1.dp, glass.border),
-                shadowElevation = 12.dp,
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(20.dp),
+                tone = BoooqdGlassTone.SHEET,
+                shadowElevation = 14.dp,
                 modifier = Modifier
                     .padding(bottom = 10.dp)
-                    .widthIn(min = 186.dp),
+                    .widthIn(min = 192.dp),
             ) {
                 Column(
                     modifier = Modifier.padding(6.dp),
@@ -1230,18 +1201,18 @@ private fun BoooqdLiquidBottomNav(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                                    if (selected) glass.lensBg
+                                    else Color.Transparent,
                                 )
                                 .clickable { onHubAction(item.action) }
-                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
                                 .testTag(item.tag),
                         ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = null,
                                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(19.dp),
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
@@ -1264,9 +1235,9 @@ private fun BoooqdLiquidBottomNav(
             Box(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .widthIn(min = 276.dp, max = 332.dp),
+                    .widthIn(min = 276.dp, max = 336.dp),
             ) {
-                val capsuleWidthDp = 312.dp
+                val capsuleWidthDp = 316.dp
                 val density = LocalDensity.current
 
                 // Floating Hold / Slide Popup Pill above the scrubbed tab (`liquid-glass-popup`)
@@ -1274,13 +1245,13 @@ private fun BoooqdLiquidBottomNav(
                     val scrubbedSpec = mainTabs[scrubSlot.coerceIn(0, 3)]
                     val scrubLabel = if (lang == AppLang.BN) scrubbedSpec.labelBn else scrubbedSpec.labelEn
                     val slotW = (capsuleWidthDp - 8.dp) / 4f
-                    Surface(
+                    BoooqdGlassSurface(
                         shape = CircleShape,
-                        color = glass.barBg,
-                        border = BorderStroke(1.dp, glass.lensBorder),
+                        tone = BoooqdGlassTone.SHEET,
+                        borderColor = glass.lensBorder,
                         shadowElevation = 10.dp,
                         modifier = Modifier
-                            .offset(x = slotW * scrubFloat.coerceIn(0f, 3f), y = (-50).dp)
+                            .offset(x = slotW * scrubFloat.coerceIn(0f, 3f), y = (-52).dp)
                             .widthIn(min = 84.dp)
                             .zIndex(20f),
                     ) {
@@ -1293,7 +1264,7 @@ private fun BoooqdLiquidBottomNav(
                                 imageVector = scrubbedSpec.selectedIcon,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                             Text(
                                 text = scrubLabel,
@@ -1307,14 +1278,13 @@ private fun BoooqdLiquidBottomNav(
                 }
 
                 // 4-Tab Liquid-Glass Capsule
-                Surface(
+                BoooqdGlassSurface(
                     shape = CircleShape,
-                    color = glass.barBg,
-                    border = BorderStroke(1.dp, glass.border),
+                    tone = BoooqdGlassTone.BAR,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp)
-                        .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                        .height(60.dp)
+                        .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
                         .pointerInput(mainTabs) {
                             val totalW = size.width.toFloat().coerceAtLeast(1f)
                             val padPx = with(density) { 4.dp.toPx() }
@@ -1357,7 +1327,7 @@ private fun BoooqdLiquidBottomNav(
                                 label = "capsule_lens_offset",
                             )
                             val lensScale by animateFloatAsState(
-                                targetValue = if (isScrubbing) 1.09f else 1f,
+                                targetValue = if (isScrubbing) 1.08f else 1f,
                                 animationSpec = BoooqdMotion.effectsSpring(),
                                 label = "capsule_lens_scale",
                             )
@@ -1365,7 +1335,10 @@ private fun BoooqdLiquidBottomNav(
                             Surface(
                                 shape = CircleShape,
                                 color = glass.lensBg,
-                                border = BorderStroke(1.dp, glass.lensBorder),
+                                border = boooqdGlassStroke(
+                                    borderColor = glass.lensBorder,
+                                    topHighlightColor = glass.topHighlight,
+                                ),
                                 modifier = Modifier
                                     .offset(x = lensOffset)
                                     .width(slotWidth)
@@ -1398,7 +1371,7 @@ private fun BoooqdLiquidBottomNav(
                                         Surface(
                                             shape = CircleShape,
                                             border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(21.dp),
                                         ) {
                                             SubcomposeAsyncImage(
                                                 model = avatarUrl,
@@ -1412,13 +1385,13 @@ private fun BoooqdLiquidBottomNav(
                                             imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                                             contentDescription = label,
                                             tint = tint,
-                                            modifier = Modifier.size(19.dp),
+                                            modifier = Modifier.size(20.dp),
                                         )
                                     }
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = tint,
                                         maxLines = 1,
@@ -1431,7 +1404,7 @@ private fun BoooqdLiquidBottomNav(
                 }
             }
 
-            // Detached Right Circular Liquid-Glass Hub Orb (`BottomNav.tsx`: Icon + short label)
+            // Detached Right Circular Liquid-Glass Hub Orb
             val hubLabel = when {
                 activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
                 lang == AppLang.BN -> "আরও"
@@ -1443,13 +1416,13 @@ private fun BoooqdLiquidBottomNav(
                 onClick = onToggleHubMenu,
                 shape = CircleShape,
                 color = if (isHubActive) glass.lensBg else glass.orbBg,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isHubActive) glass.lensBorder else glass.border,
+                border = boooqdGlassStroke(
+                    borderColor = if (isHubActive) glass.lensBorder else glass.border,
+                    topHighlightColor = glass.topHighlight,
                 ),
                 modifier = Modifier
-                    .size(58.dp)
-                    .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                    .size(60.dp)
+                    .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
                     .testTag("nav_tab_hub"),
             ) {
                 Column(
@@ -1461,12 +1434,12 @@ private fun BoooqdLiquidBottomNav(
                         imageVector = activeHubSpec?.icon ?: if (isHubActive) Icons.Filled.GridView else Icons.Outlined.GridView,
                         contentDescription = hubLabel,
                         tint = hubTint,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = hubLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (isHubActive) FontWeight.SemiBold else FontWeight.Medium,
                         color = hubTint,
                         maxLines = 1,
@@ -1505,7 +1478,8 @@ private fun ActiveTabContent(
                 onOpenAuthorsHub = { viewModel.selectHubSection(2) },
                 onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
                 onDismissAnnouncement = { viewModel.dismissAnnouncement() },
-                onRetry = { viewModel.refreshHome() },
+                onRefresh = { viewModel.refreshHome(isUserPull = true) },
+                onRetry = { viewModel.refreshHome(isUserPull = false) },
                 onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
                 onRetryHomeFeed = { viewModel.retryHomeFeed() },
             )
@@ -1521,6 +1495,7 @@ private fun ActiveTabContent(
                 onQuickRead = { viewModel.openBookInReader(it) },
                 onSelectAuthor = { viewModel.navigateToAuthor(it) },
                 onToggleBookmark = { viewModel.toggleBookmark(it) },
+                onRefresh = { viewModel.refreshBrowse() },
                 onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
             )
 
@@ -1552,6 +1527,7 @@ private fun ActiveTabContent(
             OpenShelfTab.HUB -> ExploreHubScreen(
                 state = state,
                 onSelectSection = { idx -> viewModel.selectHubSection(idx) },
+                onRefresh = { viewModel.refreshHub() },
                 onToggleVote = { viewModel.toggleRequestVote(it) },
                 onCreateRequest = { title, author, catId, note ->
                     viewModel.createBookRequest(title, author, catId, note)
@@ -1591,9 +1567,11 @@ private fun ActiveTabContent(
                 pendingBooks = state.adminPendingBooks,
                 reports = state.adminReports,
                 isLoading = state.isLoadingAdmin,
+                isRefreshing = state.isRefreshingAdmin,
                 lang = state.prefs.lang,
                 useBnDigits = state.useBnDigits,
-                onRefresh = { viewModel.loadAdminQueue() },
+                onInitialLoad = { viewModel.loadAdminQueue(isUserPull = false) },
+                onRefresh = { viewModel.loadAdminQueue(isUserPull = true) },
                 onApproveBook = { viewModel.adminApproveBook(it) },
                 onRejectBook = { id, reason -> viewModel.adminRejectBook(id, reason) },
                 onDeleteBook = { viewModel.adminDeleteBook(it) },
@@ -1620,11 +1598,9 @@ private fun CollectionDetailOverlay(
 ) {
     BackHandler(onBack = onBack)
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
+    BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1667,7 +1643,7 @@ private fun CollectionDetailOverlay(
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = glass.borderSubtle)
 
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
@@ -1676,10 +1652,9 @@ private fun CollectionDetailOverlay(
             ) {
                 // Playlist-style Showcase Card Header (`CollectionsScreen.tsx`)
                 item(key = "col_showcase") {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        tone = BoooqdGlassTone.CARD,
                     ) {
                         Column {
                             Box(
@@ -1716,8 +1691,10 @@ private fun CollectionDetailOverlay(
                                     Spacer(Modifier.height(4.dp))
                                     Button(
                                         onClick = { onQuickRead(books.first()) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp),
                                     ) {
                                         Icon(Icons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
@@ -1766,6 +1743,7 @@ private fun CollectionDetailOverlay(
                                     Spacer(Modifier.height(12.dp))
                                     Button(
                                         onClick = { onExploreAuthor(collection.authorFocus) },
+                                        shape = CircleShape,
                                         modifier = Modifier.height(48.dp),
                                     ) {
                                         Text(
@@ -1778,14 +1756,11 @@ private fun CollectionDetailOverlay(
                     }
                     else -> {
                         itemsIndexed(books, key = { _, book -> book.id }) { index, book ->
-                            Card(
-                                shape = RoundedCornerShape(14.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectBook(book) },
+                            BoooqdGlassSurface(
+                                onClick = { onSelectBook(book) },
+                                shape = RoundedCornerShape(16.dp),
+                                tone = BoooqdGlassTone.CARD,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

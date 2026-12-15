@@ -1,14 +1,28 @@
 package com.example.openshelf.ui.theme
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BrandPalette
@@ -16,28 +30,28 @@ import com.example.openshelf.model.ColorTone
 import com.example.ui.theme.buildBoooqdTypography
 
 /**
- * Exact boooqd / BookvoidBd OLED White & OLED Black Design System (`src/index.css`)
- * including all 8 brand palettes and 3 atmosphere color-mix tones.
+ * boooqd Native Android Glassmorphism & OLED White / Black Design System
+ * supporting all 8 brand palettes and 3 atmosphere color-mix tones.
  */
 object OpenShelfColors {
     // Pure OLED White Light Tokens
-    val LightBg = Color(0xFFFFFFFF)
+    val LightBg = Color(0xFFFAFBFD)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceSubtle = Color(0xFFF4F4F5)
+    val LightSurfaceSubtle = Color(0xFFF1F3F7)
     val LightInk = Color(0xFF09090B)
     val LightMuted = Color(0xFF52525B)
-    val LightLine = Color(0xFFE4E4E7)
-    val LightLineSubtle = Color(0xFFF1F1F4)
+    val LightLine = Color(0xFFE2E5EC)
+    val LightLineSubtle = Color(0xFFEDF0F5)
 
     // Pure OLED Black Dark Tokens
     val DarkBg = Color(0xFF000000)
-    val DarkSurface = Color(0xFF070709)
-    val DarkSurfaceElevated = Color(0xFF0E0E12)
-    val DarkSurfaceSubtle = Color(0xFF0C0C0F)
+    val DarkSurface = Color(0xFF08090D)
+    val DarkSurfaceElevated = Color(0xFF101219)
+    val DarkSurfaceSubtle = Color(0xFF0E1016)
     val DarkInk = Color(0xFFFFFFFF)
-    val DarkMuted = Color(0xFFA1A1AA)
-    val DarkLine = Color(0xFF1C1C21)
-    val DarkLineSubtle = Color(0xFF141418)
+    val DarkMuted = Color(0xFFA8ABB8)
+    val DarkLine = Color(0xFF1E212B)
+    val DarkLineSubtle = Color(0xFF151820)
 
     // Vote & Status Accents
     val VoteRustLight = Color(0xFF9A3412)
@@ -52,22 +66,177 @@ data class BoooqdGlassTokens(
     val isDark: Boolean,
     val barBg: Color,
     val orbBg: Color,
+    val cardBg: Color,
+    val cardSubtleBg: Color,
+    val sheetBg: Color,
+    val pillBg: Color,
     val border: Color,
+    val borderSubtle: Color,
     val topHighlight: Color,
     val lensBg: Color,
     val lensBorder: Color,
+    val auraPrimary: Color,
+    val auraSecondary: Color,
 )
+
+enum class BoooqdGlassTone {
+    CARD,
+    SUBTLE,
+    BAR,
+    ORB,
+    SHEET,
+    PILL,
+}
 
 val LocalBoooqdGlass = staticCompositionLocalOf {
     BoooqdGlassTokens(
         isDark = false,
-        barBg = Color(0xEBFFFFFF),
-        orbBg = Color(0xF0FFFFFF),
-        border = Color(0x14000000),
-        topHighlight = Color(0xE6FFFFFF),
-        lensBg = Color(0x0F000000),
-        lensBorder = Color(0x1C000000),
+        barBg = Color(0xCCFFFFFF),
+        orbBg = Color(0xDBFFFFFF),
+        cardBg = Color(0xC2FFFFFF),
+        cardSubtleBg = Color(0x99F3F5FA),
+        sheetBg = Color(0xE8FFFFFF),
+        pillBg = Color(0xB8F1F4F9),
+        border = Color(0x1F09090B),
+        borderSubtle = Color(0x1209090B),
+        topHighlight = Color(0xFAFFFFFF),
+        lensBg = Color(0x140F5E54),
+        lensBorder = Color(0x330F5E54),
+        auraPrimary = Color(0x180F5E54),
+        auraSecondary = Color(0x12166534),
     )
+}
+
+@Composable
+fun boooqdGlassStroke(
+    borderColor: Color = LocalBoooqdGlass.current.border,
+    topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
+    width: Dp = 1.dp,
+): BorderStroke = BorderStroke(
+    width = width,
+    brush = Brush.verticalGradient(
+        colors = listOf(topHighlightColor, borderColor),
+    ),
+)
+
+@Composable
+fun BoooqdGlassTone.resolveColor(glass: BoooqdGlassTokens = LocalBoooqdGlass.current): Color = when (this) {
+    BoooqdGlassTone.CARD -> glass.cardBg
+    BoooqdGlassTone.SUBTLE -> glass.cardSubtleBg
+    BoooqdGlassTone.BAR -> glass.barBg
+    BoooqdGlassTone.ORB -> glass.orbBg
+    BoooqdGlassTone.SHEET -> glass.sheetBg
+    BoooqdGlassTone.PILL -> glass.pillBg
+}
+
+@Composable
+fun BoooqdGlassSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(20.dp),
+    tone: BoooqdGlassTone = BoooqdGlassTone.CARD,
+    borderColor: Color = LocalBoooqdGlass.current.border,
+    topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
+    borderWidth: Dp = 1.dp,
+    shadowElevation: Dp = 0.dp,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val glass = LocalBoooqdGlass.current
+    val fillColor = tone.resolveColor(glass)
+    val stroke = boooqdGlassStroke(
+        borderColor = borderColor,
+        topHighlightColor = topHighlightColor,
+        width = borderWidth,
+    )
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = modifier,
+            shape = shape,
+            color = fillColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = stroke,
+            shadowElevation = shadowElevation,
+            content = content,
+        )
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = shape,
+            color = fillColor,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = stroke,
+            shadowElevation = shadowElevation,
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun BoooqdAtmosphericBackdrop(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val glass = LocalBoooqdGlass.current
+    val baseBg = MaterialTheme.colorScheme.background
+    val primaryGlow = glass.auraPrimary
+    val secondaryGlow = glass.auraSecondary
+    val specularWash = if (glass.isDark) Color(0x0DFFFFFF) else Color(0x4DFFFFFF)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(baseBg),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (w <= 0f || h <= 0f) return@Canvas
+            val maxDim = maxOf(w, h)
+
+            // Top-right soft chromatic aura
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow, Color.Transparent),
+                    center = Offset(w * 0.88f, h * 0.08f),
+                    radius = maxDim * 0.65f,
+                ),
+                radius = maxDim * 0.65f,
+                center = Offset(w * 0.88f, h * 0.08f),
+            )
+            // Mid-left depth aura
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(secondaryGlow, Color.Transparent),
+                    center = Offset(w * 0.08f, h * 0.44f),
+                    radius = maxDim * 0.60f,
+                ),
+                radius = maxDim * 0.60f,
+                center = Offset(w * 0.08f, h * 0.44f),
+            )
+            // Bottom ambient balance glow
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(primaryGlow.copy(alpha = primaryGlow.alpha * 0.72f), Color.Transparent),
+                    center = Offset(w * 0.72f, h * 0.92f),
+                    radius = maxDim * 0.58f,
+                ),
+                radius = maxDim * 0.58f,
+                center = Offset(w * 0.72f, h * 0.92f),
+            )
+            // Gentle top ambient sheen for Light/Dark edge-to-edge clarity
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(specularWash, Color.Transparent),
+                    startY = 0f,
+                    endY = h * 0.30f,
+                ),
+            )
+        }
+        content()
+    }
 }
 
 @Composable
@@ -98,32 +267,32 @@ fun OpenShelfTheme(
         val bg = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.DarkBg
             ColorTone.TINTED -> lerp(OpenShelfColors.DarkBg, primary, 0.06f)
-            ColorTone.VIVID -> lerp(OpenShelfColors.DarkBg, primary, 0.11f)
+            ColorTone.VIVID -> lerp(OpenShelfColors.DarkBg, primary, 0.12f)
         }
         val surface = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.DarkSurface
-            ColorTone.TINTED -> lerp(OpenShelfColors.DarkSurface, primary, 0.04f)
-            ColorTone.VIVID -> lerp(Color(0xFF08080A), primary, 0.08f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.DarkSurface, primary, 0.05f)
+            ColorTone.VIVID -> lerp(Color(0xFF090B10), primary, 0.10f)
         }
         val surfaceSubtle = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.DarkSurfaceSubtle
-            ColorTone.TINTED -> lerp(OpenShelfColors.DarkSurfaceSubtle, primary, 0.08f)
-            ColorTone.VIVID -> lerp(Color(0xFF0D0D11), primary, 0.13f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.DarkSurfaceSubtle, primary, 0.09f)
+            ColorTone.VIVID -> lerp(Color(0xFF0E1018), primary, 0.15f)
         }
         val surfaceElevated = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.DarkSurfaceElevated
-            ColorTone.TINTED -> lerp(OpenShelfColors.DarkSurfaceElevated, primary, 0.06f)
-            ColorTone.VIVID -> lerp(Color(0xFF101014), primary, 0.10f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.DarkSurfaceElevated, primary, 0.07f)
+            ColorTone.VIVID -> lerp(Color(0xFF12151E), primary, 0.12f)
         }
         val line = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.DarkLine
-            ColorTone.TINTED -> lerp(OpenShelfColors.DarkLine, primary, 0.20f)
-            ColorTone.VIVID -> lerp(Color(0xFF1F1F26), primary, 0.28f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.DarkLine, primary, 0.22f)
+            ColorTone.VIVID -> lerp(Color(0xFF212430), primary, 0.30f)
         }
         val lineSubtle = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.DarkLineSubtle
-            ColorTone.TINTED -> lerp(OpenShelfColors.DarkLineSubtle, primary, 0.13f)
-            ColorTone.VIVID -> lerp(Color(0xFF16161B), primary, 0.20f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.DarkLineSubtle, primary, 0.14f)
+            ColorTone.VIVID -> lerp(Color(0xFF171A22), primary, 0.22f)
         }
         darkColorScheme(
             primary = primary,
@@ -160,28 +329,28 @@ fun OpenShelfTheme(
         }
         val bg = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightBg
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightBg, primary, 0.05f)
-            ColorTone.VIVID -> lerp(Color(0xFFFAFAFA), primary, 0.10f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightBg, primary, 0.055f)
+            ColorTone.VIVID -> lerp(Color(0xFFF6F7FB), primary, 0.11f)
         }
         val surface = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightSurface
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurface, primary, 0.02f)
-            ColorTone.VIVID -> lerp(OpenShelfColors.LightSurface, primary, 0.04f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurface, primary, 0.03f)
+            ColorTone.VIVID -> lerp(OpenShelfColors.LightSurface, primary, 0.06f)
         }
         val surfaceSubtle = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightSurfaceSubtle
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurfaceSubtle, primary, 0.08f)
-            ColorTone.VIVID -> lerp(Color(0xFFEFEFF2), primary, 0.14f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurfaceSubtle, primary, 0.09f)
+            ColorTone.VIVID -> lerp(Color(0xFFECEFF6), primary, 0.15f)
         }
         val line = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightLine
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightLine, primary, 0.16f)
-            ColorTone.VIVID -> lerp(Color(0xFFDCDCE0), primary, 0.24f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightLine, primary, 0.18f)
+            ColorTone.VIVID -> lerp(Color(0xFFD8DCE6), primary, 0.26f)
         }
         val lineSubtle = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightLineSubtle
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightLineSubtle, primary, 0.10f)
-            ColorTone.VIVID -> lerp(Color(0xFFEBEBEF), primary, 0.16f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightLineSubtle, primary, 0.12f)
+            ColorTone.VIVID -> lerp(Color(0xFFE7EAF2), primary, 0.18f)
         }
         lightColorScheme(
             primary = primary,
@@ -207,25 +376,63 @@ fun OpenShelfTheme(
         )
     }
 
+    val glassTintStrength = when (colorTone) {
+        ColorTone.NEUTRAL -> 0.04f
+        ColorTone.TINTED -> 0.09f
+        ColorTone.VIVID -> 0.15f
+    }
+    val auraPrimaryAlpha = when (colorTone) {
+        ColorTone.NEUTRAL -> if (isDark) 0.13f else 0.09f
+        ColorTone.TINTED -> if (isDark) 0.21f else 0.14f
+        ColorTone.VIVID -> if (isDark) 0.30f else 0.20f
+    }
+    val auraSecondaryAlpha = when (colorTone) {
+        ColorTone.NEUTRAL -> if (isDark) 0.09f else 0.07f
+        ColorTone.TINTED -> if (isDark) 0.15f else 0.10f
+        ColorTone.VIVID -> if (isDark) 0.22f else 0.14f
+    }
+
     val glassTokens = if (isDark) {
+        val barBase = lerp(Color(0xFF0A0C12), colorScheme.primary, glassTintStrength * 0.8f)
+        val cardBase = lerp(Color(0xFF10131C), colorScheme.primary, glassTintStrength)
+        val sheetBase = lerp(Color(0xFF0D1018), colorScheme.primary, glassTintStrength * 0.7f)
         BoooqdGlassTokens(
             isDark = true,
-            barBg = Color(0xEB050508),
-            orbBg = Color(0xEB08080A),
-            border = Color(0x26FFFFFF),
-            topHighlight = Color(0x24FFFFFF),
-            lensBg = Color(0x18FFFFFF),
-            lensBorder = Color(0x3DFFFFFF),
+            barBg = barBase.copy(alpha = 0.78f),
+            orbBg = cardBase.copy(alpha = 0.82f),
+            cardBg = cardBase.copy(alpha = 0.66f),
+            cardSubtleBg = cardBase.copy(alpha = 0.48f),
+            sheetBg = sheetBase.copy(alpha = 0.90f),
+            pillBg = cardBase.copy(alpha = 0.56f),
+            border = Color(0x2BFFFFFF),
+            borderSubtle = Color(0x16FFFFFF),
+            topHighlight = Color(0x4DFFFFFF),
+            lensBg = colorScheme.primary.copy(alpha = 0.20f),
+            lensBorder = colorScheme.primary.copy(alpha = 0.42f),
+            auraPrimary = colorScheme.primary.copy(alpha = auraPrimaryAlpha),
+            auraSecondary = colorScheme.tertiary.copy(alpha = auraSecondaryAlpha),
         )
     } else {
+        val barBase = lerp(Color(0xFFFFFFFF), colorScheme.primary, glassTintStrength * 0.45f)
+        val cardBase = lerp(Color(0xFFFFFFFF), colorScheme.primary, glassTintStrength * 0.5f)
+        val subtleBase = lerp(Color(0xFFF3F6FB), colorScheme.primary, glassTintStrength * 0.6f)
         BoooqdGlassTokens(
             isDark = false,
-            barBg = Color(0xEBFFFFFF),
-            orbBg = Color(0xF2FFFFFF),
-            border = Color(0x14000000),
-            topHighlight = Color(0xE8FFFFFF),
-            lensBg = Color(0x0F000000),
-            lensBorder = Color(0x1C000000),
+            barBg = barBase.copy(alpha = 0.80f),
+            orbBg = Color.White.copy(alpha = 0.86f),
+            cardBg = cardBase.copy(alpha = 0.76f),
+            cardSubtleBg = subtleBase.copy(alpha = 0.66f),
+            sheetBg = barBase.copy(alpha = 0.92f),
+            pillBg = subtleBase.copy(alpha = 0.74f),
+            border = colorScheme.primary.copy(alpha = 0.14f).let { tintBorder ->
+                lerp(Color(0x1D09090B), tintBorder, 0.45f)
+            },
+            borderSubtle = Color(0x1009090B),
+            topHighlight = Color(0xFCFFFFFF),
+            lensBg = colorScheme.primary.copy(alpha = 0.12f),
+            lensBorder = colorScheme.primary.copy(alpha = 0.30f),
+            auraPrimary = colorScheme.primary.copy(alpha = auraPrimaryAlpha),
+            auraSecondary = colorScheme.tertiary.copy(alpha = auraSecondaryAlpha),
         )
     }
 

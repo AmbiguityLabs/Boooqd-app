@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -52,6 +53,8 @@ import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.CreatorHeroCard
 import com.example.openshelf.ui.components.CreatorStatSpec
+import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,36 +87,38 @@ fun PublicProfileScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = profile?.displayName ?: if (isBn) "কন্ট্রিবিউটর প্রোফাইল" else "Contributor Profile",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("public_profile_back")) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
-                    }
-                },
-                actions = {
-                    if (shareProfileAction != null) {
-                        IconButton(
-                            onClick = shareProfileAction,
-                            modifier = Modifier.testTag("public_profile_share"),
-                        ) {
-                            Icon(Icons.Outlined.Share, contentDescription = if (isBn) "শেয়ার করুন" else "Share profile")
+    BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
+        val glass = LocalBoooqdGlass.current
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = profile?.displayName ?: if (isBn) "কন্ট্রিবিউটর প্রোফাইল" else "Contributor Profile",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("public_profile_back")) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { innerPadding ->
+                    },
+                    actions = {
+                        if (shareProfileAction != null) {
+                            IconButton(
+                                onClick = shareProfileAction,
+                                modifier = Modifier.testTag("public_profile_share"),
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = if (isBn) "শেয়ার করুন" else "Share profile")
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = glass.barBg),
+                )
+            },
+            containerColor = Color.Transparent,
+        ) { innerPadding ->
         if (isLoading && profile == null) {
             Box(
                 modifier = Modifier
@@ -279,5 +284,6 @@ fun PublicProfileScreen(
                 }
             }
         }
+    }
     }
 }

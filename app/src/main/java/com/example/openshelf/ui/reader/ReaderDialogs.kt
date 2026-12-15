@@ -79,7 +79,11 @@ import com.example.openshelf.model.PdfOutlineEntry
 import com.example.openshelf.model.PdfSearchHit
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 
 /**
  * Production PDF Directory Sheet:
@@ -101,6 +105,7 @@ fun ReaderDirectorySheet(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var activeTab by remember { mutableIntStateOf(if (outlines.isNotEmpty()) 0 else 2) }
     var pageInput by remember { mutableStateOf((currentPage + 1).toString()) }
@@ -112,6 +117,7 @@ fun ReaderDirectorySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = glass.sheetBg,
     ) {
         Column(
             modifier = Modifier
@@ -168,17 +174,14 @@ fun ReaderDirectorySheet(
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(outlines) { entry ->
-                                Surface(
+                                BoooqdGlassSurface(
                                     onClick = {
                                         onJumpToPage(entry.pageIndex)
                                         onDismiss()
                                     },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (entry.pageIndex == currentPage) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    tone = if (entry.pageIndex == currentPage) BoooqdGlassTone.PILL else BoooqdGlassTone.SUBTLE,
+                                    borderColor = if (entry.pageIndex == currentPage) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else glass.border,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -224,13 +227,13 @@ fun ReaderDirectorySheet(
                             items(combinedPages, key = { it }) { pageIdx ->
                                 val isBm = bookmarkedPages.contains(pageIdx)
                                 val pageMarks = annotatedPages[pageIdx].orEmpty()
-                                Surface(
+                                BoooqdGlassSurface(
                                     onClick = {
                                         onJumpToPage(pageIdx)
                                         onDismiss()
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    tone = BoooqdGlassTone.SUBTLE,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -304,10 +307,10 @@ fun ReaderDirectorySheet(
                                     onJumpToPage(pageIdx)
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                border = if (isBm && !selected) BorderStroke(1.5.dp, Color(0xFF10B981)) else null,
-                                modifier = Modifier.height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primary else glass.pillBg,
+                                border = if (isBm && !selected) BorderStroke(1.5.dp, Color(0xFF10B981)) else if (!selected) boooqdGlassStroke(width = 0.75.dp) else null,
+                                modifier = Modifier.height(48.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -342,8 +345,10 @@ fun ReaderSearchDialog(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
         title = { Text(if (isBn) "বইয়ের ভেতর খুঁজুন" else "Search Inside PDF") },
         text = {
             Column(
@@ -392,13 +397,13 @@ fun ReaderSearchDialog(
                     else -> {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(hits) { hit ->
-                                Surface(
+                                BoooqdGlassSurface(
                                     onClick = {
                                         onSelectHitPage(hit.pageIndex)
                                         onDismiss()
                                     },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    tone = BoooqdGlassTone.SUBTLE,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
@@ -465,7 +470,11 @@ fun ReaderViewSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val glass = LocalBoooqdGlass.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -499,12 +508,9 @@ fun ReaderViewSettingsSheet(
                     val selected = readerTheme == th
                     Surface(
                         onClick = { onChangeTheme(th) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            if (selected) 2.dp else 1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        ),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else boooqdGlassStroke(),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else glass.cardSubtleBg,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("reader_theme_${th.name.lowercase()}"),
@@ -610,11 +616,13 @@ fun PdfSignaturePadDialog(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     val strokes = remember { mutableStateListOf<List<PageMarkPoint>>() }
     var currentPts by remember { mutableStateOf<List<PageMarkPoint>>(emptyList()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
         title = { Text(if (isBn) "স্বাক্ষর আঁকুন" else "Sign PDF Page") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -29,8 +29,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -40,14 +42,15 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material.icons.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +58,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -97,8 +103,11 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookOpeningLoader
 import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.TopTenShelfShowcase
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +120,7 @@ import kotlin.math.abs
  *   and Ranks 4–10 leaning inside a 3D bookshelf with numbered level plaques 4..10
  * - All secondary sections cleanly folded by default with liquid-glass headers & quick previews
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: OpenShelfUiState,
@@ -127,12 +137,14 @@ fun HomeScreen(
     onOpenUpload: () -> Unit,
     onDismissAnnouncement: () -> Unit,
     onRetry: () -> Unit,
+    onRefresh: () -> Unit,
     onLoadMoreHomeFeed: () -> Unit = {},
     onRetryHomeFeed: () -> Unit = {},
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
     val bnDigits = state.useBnDigits
+    val glass = LocalBoooqdGlass.current
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
 
@@ -190,24 +202,55 @@ fun HomeScreen(
     }
 
     if (state.homeError != null && state.trendingBooks.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = state.homeError,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
+        val errorPullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshingHome,
+            onRefresh = onRefresh,
+            state = errorPullState,
+            modifier = Modifier.fillMaxSize(),
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = errorPullState,
+                    isRefreshing = state.isRefreshingHome,
+                    containerColor = glass.orbBg,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopCenter),
                 )
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onRetry, modifier = Modifier.testTag("home_retry_button")) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (isBn) "আবার চেষ্টা করুন" else "Try Again")
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    tone = BoooqdGlassTone.CARD,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = state.homeError,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                        )
+                        Button(
+                            onClick = onRetry,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("home_retry_button"),
+                        ) {
+                            Text(if (isBn) "আবার চেষ্টা করুন" else "Try Again")
+                        }
+                    }
                 }
             }
         }
@@ -231,7 +274,22 @@ fun HomeScreen(
     val safeHeroIdx = if (heroPosters.isNotEmpty()) heroIndex.coerceIn(0, heroPosters.lastIndex) else 0
     val activeHeroBookId = heroPosters.getOrNull(safeHeroIdx)?.id
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshingHome,
+        onRefresh = onRefresh,
+        state = pullState,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = state.isRefreshingHome,
+                containerColor = glass.orbBg,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -242,10 +300,10 @@ fun HomeScreen(
             val announcement = state.activeAnnouncement
             if (announcement != null && !state.announcementDismissed) {
                 item(key = "live_announcement") {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        tone = BoooqdGlassTone.BAR,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
@@ -279,12 +337,15 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = onDismissAnnouncement, modifier = Modifier.size(32.dp)) {
+                            IconButton(
+                                onClick = onDismissAnnouncement,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
                                 Icon(
                                     Icons.Outlined.Close,
                                     contentDescription = "Dismiss",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -518,11 +579,11 @@ fun HomeScreen(
                             )
                         } else {
                             topReqs.forEach { req ->
-                                Surface(
+                                BoooqdGlassSurface(
                                     onClick = onOpenDemandHub,
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shape = RoundedCornerShape(14.dp),
+                                    tone = BoooqdGlassTone.SUBTLE,
+                                    borderWidth = 0.75.dp,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Row(
@@ -563,14 +624,13 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Surface(
+                            BoooqdGlassSurface(
                                 onClick = onOpenDemandHub,
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                tone = BoooqdGlassTone.PILL,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(44.dp),
+                                    .height(48.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -583,11 +643,11 @@ fun HomeScreen(
                             Surface(
                                 onClick = onOpenUpload,
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                color = glass.lensBg,
+                                border = BorderStroke(1.dp, glass.lensBorder),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(44.dp),
+                                    .height(48.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -637,6 +697,8 @@ fun HomeScreen(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(8.dp))
                                                 .clickable { onSelectCategory(cat.name) }
                                                 .testTag("topic_chip_${cat.id}"),
                                         ) {
@@ -957,16 +1019,18 @@ fun HomeScreen(
                                     onClick = onRetryHomeFeed,
                                     shape = CircleShape,
                                     color = glass.barBg,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                                    modifier = Modifier.testTag("home_shelf_retry_more"),
+                                    border = boooqdGlassStroke(borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("home_shelf_retry_more"),
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Refresh,
+                                            imageVector = Icons.Outlined.CloudDownload,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp),
@@ -995,7 +1059,6 @@ fun HomeScreen(
         }
 
         // Scroll-to-Top Floating Liquid-Glass Orb (`ScrollToTopButton`)
-        val glass = LocalBoooqdGlass.current
         AnimatedVisibility(
             visible = showScrollTop,
             enter = BoooqdMotion.fabEnter(),
@@ -1010,7 +1073,7 @@ fun HomeScreen(
                 },
                 shape = CircleShape,
                 color = glass.orbBg,
-                border = BorderStroke(1.dp, glass.border),
+                border = boooqdGlassStroke(),
                 modifier = Modifier
                     .size(48.dp)
                     .shadow(elevation = 8.dp, shape = CircleShape, clip = false),
@@ -1020,7 +1083,7 @@ fun HomeScreen(
                         imageVector = Icons.Outlined.ArrowUpward,
                         contentDescription = if (isBn) "উপরে যান" else "Back to top",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -1053,10 +1116,9 @@ private fun FoldedSectionPanel(
         label = "${testTag}_chevron",
     )
 
-    Surface(
+    BoooqdGlassSurface(
         shape = RoundedCornerShape(18.dp),
-        color = glass.barBg,
-        border = BorderStroke(1.dp, glass.border),
+        tone = BoooqdGlassTone.BAR,
         shadowElevation = if (glass.isDark) 0.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -1151,9 +1213,9 @@ private fun FoldedSectionPanel(
                     }
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(0.75.dp, glass.border),
-                        modifier = Modifier.size(32.dp),
+                        color = glass.orbBg,
+                        border = boooqdGlassStroke(width = 0.75.dp),
+                        modifier = Modifier.size(34.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -1271,9 +1333,9 @@ private fun CenteredPosterDeckHero(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to bgColor.copy(alpha = 0.45f),
+                            0f to bgColor.copy(alpha = 0.16f),
                             0.45f to Color.Transparent,
-                            1f to bgColor,
+                            1f to bgColor.copy(alpha = 0.28f),
                         ),
                     ),
             )
@@ -1282,10 +1344,10 @@ private fun CenteredPosterDeckHero(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            0f to bgColor.copy(alpha = 0.85f),
+                            0f to bgColor.copy(alpha = 0.30f),
                             0.25f to Color.Transparent,
                             0.75f to Color.Transparent,
-                            1f to bgColor.copy(alpha = 0.85f),
+                            1f to bgColor.copy(alpha = 0.30f),
                         ),
                     ),
             )
@@ -1359,12 +1421,13 @@ private fun CenteredPosterDeckHero(
                     onClick = { onChangeIndex(activeIndex - 1) },
                     shape = CircleShape,
                     color = glass.orbBg,
-                    border = BorderStroke(1.dp, glass.border),
+                    border = boooqdGlassStroke(),
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = 12.dp)
-                        .size(38.dp)
+                        .padding(start = 10.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(42.dp)
                         .zIndex(40f)
                         .testTag("hero_prev_button"),
                 ) {
@@ -1380,12 +1443,13 @@ private fun CenteredPosterDeckHero(
                     onClick = { onChangeIndex(activeIndex + 1) },
                     shape = CircleShape,
                     color = glass.orbBg,
-                    border = BorderStroke(1.dp, glass.border),
+                    border = boooqdGlassStroke(),
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 12.dp)
-                        .size(38.dp)
+                        .padding(end = 10.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(42.dp)
                         .zIndex(40f)
                         .testTag("hero_next_button"),
                 ) {
@@ -1446,14 +1510,11 @@ private fun ContinueReadingRowCard(
     useBnDigits: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        tone = BoooqdGlassTone.SUBTLE,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -1514,11 +1575,10 @@ private fun FeaturedAuthorVerticalCard(
     useBnDigits: Boolean,
     onClick: () -> Unit,
 ) {
-    Surface(
+    BoooqdGlassSurface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
         modifier = Modifier.width(136.dp),
     ) {
         Column(

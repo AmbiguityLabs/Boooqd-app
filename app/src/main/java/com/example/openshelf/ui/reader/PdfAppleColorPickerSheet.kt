@@ -35,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.ui.theme.MonoFontFamily
 import kotlin.math.roundToInt
 
@@ -80,6 +83,7 @@ fun PdfAppleColorPickerSheet(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var tabIndex by remember { mutableIntStateOf(0) } // 0 = Grid, 1 = Spectrum, 2 = Sliders
 
@@ -91,6 +95,7 @@ fun PdfAppleColorPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        containerColor = glass.sheetBg,
     ) {
         Column(
             modifier = Modifier
@@ -313,8 +318,10 @@ fun PdfAppleColorPickerSheet(
                     Surface(
                         onClick = { onToggleCustomSwatch(selectedColorArgb) },
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = glass.pillBg,
+                        border = boooqdGlassStroke(width = 0.75.dp),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .size(40.dp)
                             .testTag("save_custom_swatch_button"),
                     ) {
@@ -384,8 +391,8 @@ fun PdfAppleColorPickerSheet(
                             Surface(
                                 onClick = { onChangeStrokeLevel(idx) },
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else glass.cardSubtleBg,
+                                border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else boooqdGlassStroke(),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)

@@ -50,11 +50,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 
 /**
  * Modern Architectural Top 10 Showcase:
@@ -259,10 +261,9 @@ fun TopTenShelfShowcase(
                 Color.White.copy(alpha = 0.90f)
             }
 
-            Surface(
+            BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
-                color = glass.barBg,
-                border = BorderStroke(1.dp, glass.border),
+                tone = BoooqdGlassTone.BAR,
                 shadowElevation = if (glass.isDark) 0.dp else 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -442,25 +443,24 @@ fun TopTenShelfShowcase(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = if (isHighlighted) primary else MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(
-                                                width = 1.dp,
-                                                color = if (isHighlighted) primary else MaterialTheme.colorScheme.outline,
-                                            ),
+                                            color = if (isHighlighted) primary else glass.orbBg,
+                                            border = if (isHighlighted) {
+                                                BorderStroke(1.dp, primary)
+                                            } else {
+                                                boooqdGlassStroke()
+                                            },
                                             shadowElevation = 2.dp,
                                         ) {
                                             Text(
                                                 text = rankLabel,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
                                                 color = if (isHighlighted) {
                                                     MaterialTheme.colorScheme.onPrimary
                                                 } else {
                                                     primary
                                                 },
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 1.dp),
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
                                             )
                                         }
                                     }
@@ -561,8 +561,8 @@ private fun PodiumBookColumn(
         } else {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                color = glass.orbBg,
+                border = boooqdGlassStroke(),
                 modifier = Modifier.padding(bottom = 6.dp),
             ) {
                 Text(

@@ -1,6 +1,5 @@
 package com.example.openshelf.ui.reader
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -26,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import kotlin.math.roundToInt
 
 /**
@@ -93,17 +95,25 @@ fun TopScrollablePageBar(
         }
     }
 
-    val panelColor = if (isDarkUi) Color(0xFF0F172A).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.94f)
+    val glass = LocalBoooqdGlass.current
+    val panelColor = when {
+        isDarkUi && glass.isDark -> glass.barBg
+        isDarkUi -> Color(0xFF0F172A).copy(alpha = 0.80f)
+        !isDarkUi && !glass.isDark -> glass.barBg
+        else -> Color.White.copy(alpha = 0.84f)
+    }
     val contentColor = if (isDarkUi) Color(0xFFF1F5F9) else Color(0xFF0F172A)
     val subColor = if (isDarkUi) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val panelBorder = if (isDarkUi) Color(0x2BFFFFFF) else Color(0x1D09090B)
+    val panelTopHighlight = if (isDarkUi) Color(0x4DFFFFFF) else Color(0xF0FFFFFF)
     val primaryColor = MaterialTheme.colorScheme.primary
 
     Surface(
         color = panelColor,
         contentColor = contentColor,
-        tonalElevation = 2.dp,
-        border = BorderStroke(1.dp, subColor.copy(alpha = 0.18f)),
-        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 0.dp,
+        border = boooqdGlassStroke(borderColor = panelBorder, topHighlightColor = panelTopHighlight, width = 1.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -122,8 +132,11 @@ fun TopScrollablePageBar(
                 Surface(
                     onClick = onOpenDirectory,
                     shape = RoundedCornerShape(99.dp),
-                    color = primaryColor.copy(alpha = 0.12f),
-                    modifier = Modifier.testTag("open_directory_chip"),
+                    color = primaryColor.copy(alpha = 0.14f),
+                    border = boooqdGlassStroke(borderColor = primaryColor.copy(alpha = 0.25f), topHighlightColor = panelTopHighlight, width = 0.75.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("open_directory_chip"),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -235,7 +248,7 @@ fun TopScrollablePageBar(
                 IconButton(
                     onClick = { onToggleBookmark(currentPage) },
                     modifier = Modifier
-                        .size(38.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("reader_bookmark_page_button"),
                 ) {
                     Icon(

@@ -38,8 +38,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +77,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
@@ -87,6 +85,10 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import java.util.Locale
 
 private data class ArchivalBookEdition(
@@ -238,10 +240,8 @@ fun BookCoverVisual(
             )
             Text(
                 text = Formatters.digits(rankBadge.toString(), useBnDigits),
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                ),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -268,7 +268,7 @@ private fun ArchivalTypographicCover(book: Book, edition: ArchivalBookEdition) {
         ) {
             Text(
                 text = book.category.ifBlank { "Digital Edition" },
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = edition.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -297,7 +297,7 @@ private fun ArchivalTypographicCover(book: Book, edition: ArchivalBookEdition) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = book.author.ifBlank { "Unknown" },
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     color = edition.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -319,14 +319,12 @@ fun BookCardItem(
     onBookmarkClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .testTag("book_card_${book.id}"),
+    val glass = LocalBoooqdGlass.current
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = modifier.testTag("book_card_${book.id}"),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Box {
@@ -338,12 +336,13 @@ fun BookCardItem(
                 Surface(
                     onClick = onBookmarkClick,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+                    color = glass.orbBg,
+                    border = boooqdGlassStroke(width = 0.75.dp),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
-                        .size(32.dp),
+                        .minimumInteractiveComponentSize()
+                        .size(34.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -454,14 +453,11 @@ fun CollectionCardItem(
         else -> if (lang == AppLang.BN) "সিরিজ" else "Series"
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("collection_card_${collection.id}"),
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = modifier.testTag("collection_card_${collection.id}"),
     ) {
         Column {
             // Top Showcase: Collection Cover OR Archival Multi-Volume Spine Shelf
@@ -642,14 +638,13 @@ fun SpotlightSearchDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
+        BoooqdGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 40.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            tonalElevation = 6.dp,
+            shape = RoundedCornerShape(24.dp),
+            tone = BoooqdGlassTone.SHEET,
+            shadowElevation = 12.dp,
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -791,11 +786,10 @@ fun AuthModalDialog(
     var passwordVisible by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 10.dp,
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(26.dp),
+            tone = BoooqdGlassTone.SHEET,
+            shadowElevation = 12.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -823,10 +817,11 @@ fun AuthModalDialog(
                 }
 
                 // Mode Switcher: Sign In / Create Account
+                val glass = LocalBoooqdGlass.current
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    color = glass.pillBg,
+                    border = boooqdGlassStroke(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -1057,8 +1052,8 @@ fun AuthModalDialog(
                     onClick = { if (!isLoading) onContinueWithGoogle() },
                     enabled = !isLoading,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    color = glass.pillBg,
+                    border = boooqdGlassStroke(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -1191,10 +1186,9 @@ fun MoodCheckInModal(
     val rows = com.example.openshelf.model.BOOOQD_MOOD_PRESETS.chunked(4)
 
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
+        BoooqdGlassSurface(
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tone = BoooqdGlassTone.SHEET,
             shadowElevation = 12.dp,
         ) {
             Column(
@@ -1283,12 +1277,12 @@ fun NotificationsDialog(
     val isBn = lang == AppLang.BN
     val hasUnread = notifications.any { !it.isRead }
 
+    val glass = LocalBoooqdGlass.current
     Dialog(onDismissRequest = onDismiss) {
-        Surface(
+        BoooqdGlassSurface(
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 10.dp,
+            tone = BoooqdGlassTone.SHEET,
+            shadowElevation = 12.dp,
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
@@ -1332,11 +1326,14 @@ fun NotificationsDialog(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (!item.isRead) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                    glass.lensBg
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                    glass.cardSubtleBg
                                 },
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+                                border = boooqdGlassStroke(
+                                    borderColor = if (!item.isRead) glass.lensBorder else glass.border,
+                                    width = 0.75.dp,
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column(

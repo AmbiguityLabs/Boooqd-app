@@ -3,7 +3,6 @@ package com.example.openshelf.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,8 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MailOutline
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -33,6 +30,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,6 +39,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.LegalDocKind
+import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
 
 private data class LegalSection(val heading: String, val body: String)
 
@@ -98,29 +100,31 @@ fun LegalScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = when (docKind) {
-                            LegalDocKind.PRIVACY -> if (isBn) "গোপনীয়তা নীতি" else "Privacy Policy"
-                            LegalDocKind.DMCA -> if (isBn) "DMCA ও কপিরাইট" else "DMCA & Copyright"
-                            LegalDocKind.TERMS -> if (isBn) "ব্যবহারের শর্তাবলি" else "Terms of Service"
-                        },
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("legal_back_button")) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { innerPadding ->
+    BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
+        val glass = LocalBoooqdGlass.current
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = when (docKind) {
+                                LegalDocKind.PRIVACY -> if (isBn) "গোপনীয়তা নীতি" else "Privacy Policy"
+                                LegalDocKind.DMCA -> if (isBn) "DMCA ও কপিরাইট" else "DMCA & Copyright"
+                                LegalDocKind.TERMS -> if (isBn) "ব্যবহারের শর্তাবলি" else "Terms of Service"
+                            },
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("legal_back_button")) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = glass.barBg),
+                )
+            },
+            containerColor = Color.Transparent,
+        ) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -149,10 +153,10 @@ fun LegalScreen(
             }
 
             items(sections) { sec ->
-                Card(
+                BoooqdGlassSurface(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    tone = BoooqdGlassTone.CARD,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -188,5 +192,6 @@ fun LegalScreen(
                 }
             }
         }
+    }
     }
 }

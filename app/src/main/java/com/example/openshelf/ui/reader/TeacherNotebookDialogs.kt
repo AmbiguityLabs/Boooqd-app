@@ -1,6 +1,5 @@
 package com.example.openshelf.ui.reader
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +59,8 @@ import com.example.openshelf.model.NotebookFontScale
 import com.example.openshelf.model.NotebookPaperStyle
 import com.example.openshelf.model.NotebookPaperTint
 import com.example.openshelf.model.NotebookWorkspacePrefs
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 
 /**
  * Paper & Studio Customization Bottom Sheet for the Teacher Notepad:
@@ -74,7 +75,11 @@ fun NotebookStudioCustomizerSheet(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val glass = LocalBoooqdGlass.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -249,6 +254,7 @@ fun NotebookNoteComposerDialog(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     var text by remember { mutableStateOf(initialText) }
     var isSticky by remember { mutableStateOf(true) }
     var keyCard by remember { mutableStateOf(false) }
@@ -256,6 +262,7 @@ fun NotebookNoteComposerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -341,7 +348,8 @@ fun NotebookNoteComposerDialog(
                         Surface(
                             onClick = { text += sym },
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = glass.pillBg,
+                            border = boooqdGlassStroke(width = 0.75.dp),
                         ) {
                             Text(
                                 text = sym,
@@ -417,8 +425,10 @@ fun NotebookExportDialog(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
         title = { Text(if (isBn) "নোটবুক এক্সপোর্ট করুন" else "Export Teacher Notebook") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -466,8 +476,10 @@ fun ConfirmClearSheetDialog(
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
         title = { Text(if (isBn) "এই পাতার সব চিহ্ন মুছবেন?" else "Clear Sheet ${pageIndex + 1}?") },
         text = {
             Text(

@@ -6,7 +6,6 @@
     <string name="nav_hub">Explore</string>
     <string name="nav_profile">Profile</string>
     <string name="action_search">Search books and authors</string>
-    <string name="action_refresh">Refresh library</string>
     <string name="action_read_online">Read Online</string>
     <string name="action_download_pdf">Download PDF</string>
     <string name="action_bookmark">Bookmark</string>

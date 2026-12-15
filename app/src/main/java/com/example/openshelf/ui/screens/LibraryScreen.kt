@@ -39,8 +39,6 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -72,6 +70,8 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.CollectionCardItem
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -352,14 +352,11 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(state.readingProgress, key = { "rp_${it.bookId}" }) { prog ->
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onResumeReading(prog) },
+                            BoooqdGlassSurface(
+                                onClick = { onResumeReading(prog) },
+                                shape = RoundedCornerShape(18.dp),
+                                tone = BoooqdGlassTone.CARD,
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -507,6 +504,7 @@ fun LibraryScreen(
         var desc by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showCreateColDialog = false },
+            containerColor = glass.sheetBg,
             title = { Text(if (isBn) "নতুন বুকলিস্ট তৈরি" else "Create Personal Booklist") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -552,14 +550,11 @@ private fun ShelfBookRow(
     useBnDigits: Boolean,
     onClick: () -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -596,14 +591,11 @@ private fun UploadLibraryRow(
         "rejected" -> if (isBn) "বাতিল" else "Rejected"
         else -> if (isBn) "অপেক্ষমান" else "Pending"
     }
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),

@@ -50,14 +50,15 @@ import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.AutoFixHigh
-import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Flare
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Highlight
+import androidx.compose.material.icons.outlined.HistoryEdu
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.Search
@@ -74,6 +75,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -136,6 +138,8 @@ import com.example.openshelf.ui.reader.ReaderViewSettingsSheet
 import com.example.openshelf.ui.reader.TeacherNotebookSheet
 import com.example.openshelf.ui.reader.TopScrollablePageBar
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.viewmodel.ActiveReaderSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -501,7 +505,15 @@ fun PdfReaderScreen(
         }
     }
 
-    val barContainer = if (isDarkUi) Color(0xFF0F172A).copy(alpha = 0.95f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    val glass = LocalBoooqdGlass.current
+    val barContainer = when {
+        isDarkUi && glass.isDark -> glass.barBg
+        isDarkUi -> Color(0xFF0F172A).copy(alpha = 0.82f)
+        !isDarkUi && !glass.isDark -> glass.barBg
+        else -> Color(0xFFF8FAFC).copy(alpha = 0.86f)
+    }
+    val barBorderColor = if (isDarkUi) Color(0x2BFFFFFF) else Color(0x1D09090B)
+    val barTopHighlight = if (isDarkUi) Color(0x4DFFFFFF) else Color(0xF0FFFFFF)
     val barContent = if (isDarkUi) Color(0xFFF8FAFC) else MaterialTheme.colorScheme.onSurface
 
     Box(
@@ -682,7 +694,12 @@ fun PdfReaderScreen(
                 Surface(
                     color = barContainer,
                     contentColor = barContent,
-                    shadowElevation = 4.dp,
+                    shadowElevation = 2.dp,
+                    border = boooqdGlassStroke(
+                        borderColor = barBorderColor,
+                        topHighlightColor = barTopHighlight,
+                        width = 0.75.dp,
+                    ),
                 ) {
                     Row(
                         modifier = Modifier
@@ -818,11 +835,17 @@ fun PdfReaderScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(99.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                shadowElevation = 6.dp,
+                                color = barContainer,
+                                contentColor = barContent,
+                                shadowElevation = 4.dp,
+                                border = boooqdGlassStroke(
+                                    borderColor = barBorderColor,
+                                    topHighlightColor = barTopHighlight,
+                                ),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     listOf(
@@ -846,8 +869,11 @@ fun PdfReaderScreen(
                             shape = RoundedCornerShape(22.dp),
                             color = barContainer,
                             contentColor = barContent,
-                            shadowElevation = 8.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 6.dp,
+                            border = boooqdGlassStroke(
+                                borderColor = barBorderColor,
+                                topHighlightColor = barTopHighlight,
+                            ),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -856,10 +882,18 @@ fun PdfReaderScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                IconButton(onClick = onUndoMark, enabled = canUndo, modifier = Modifier.size(38.dp)) {
+                                IconButton(
+                                    onClick = onUndoMark,
+                                    enabled = canUndo,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
                                     Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Undo")
                                 }
-                                IconButton(onClick = onRedoMark, enabled = canRedo, modifier = Modifier.size(38.dp)) {
+                                IconButton(
+                                    onClick = onRedoMark,
+                                    enabled = canRedo,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
                                     Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "Redo")
                                 }
                                 MarkupPill(Icons.Outlined.PanTool, "Scroll", activeTool == PdfMarkupTool.SCROLL) {
@@ -868,7 +902,7 @@ fun PdfReaderScreen(
                                 MarkupPill(Icons.Outlined.Edit, "Pen", activeTool == PdfMarkupTool.PEN) {
                                     activeTool = PdfMarkupTool.PEN
                                 }
-                                MarkupPill(Icons.Outlined.Draw, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
+                                MarkupPill(Icons.Outlined.HistoryEdu, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
                                     activeTool = PdfMarkupTool.FOUNTAIN
                                 }
                                 MarkupPill(Icons.Outlined.Highlight, "Marker", activeTool == PdfMarkupTool.MARKER) {
@@ -892,7 +926,7 @@ fun PdfReaderScreen(
                                 MarkupPill(Icons.Outlined.Draw, "Sign", activeTool == PdfMarkupTool.SIGNATURE) {
                                     showSignaturePad = true
                                 }
-                                MarkupPill(Icons.Outlined.BorderColor, "Laser", activeTool == PdfMarkupTool.LASER) {
+                                MarkupPill(Icons.Outlined.Flare, "Laser", activeTool == PdfMarkupTool.LASER) {
                                     activeTool = PdfMarkupTool.LASER
                                 }
                                 MarkupPill(Icons.Outlined.Visibility, "Focus", activeTool == PdfMarkupTool.SPOTLIGHT) {
@@ -900,7 +934,8 @@ fun PdfReaderScreen(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .size(34.dp)
                                         .clip(CircleShape)
                                         .background(Color(activeColorArgb))
                                         .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
@@ -909,7 +944,7 @@ fun PdfReaderScreen(
                                 )
                                 IconButton(
                                     onClick = { showClearReaderConfirm = true },
-                                    modifier = Modifier.size(38.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(Icons.Outlined.DeleteSweep, contentDescription = "Clear", tint = MaterialTheme.colorScheme.error)
                                 }
@@ -921,8 +956,11 @@ fun PdfReaderScreen(
                         shape = RoundedCornerShape(99.dp),
                         color = barContainer,
                         contentColor = barContent,
-                        shadowElevation = 6.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shadowElevation = 4.dp,
+                        border = boooqdGlassStroke(
+                            borderColor = barBorderColor,
+                            topHighlightColor = barTopHighlight,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -934,7 +972,9 @@ fun PdfReaderScreen(
                                     zoomScale = (zoomScale - 0.35f).coerceAtLeast(1f)
                                     if (zoomScale <= 1.02f) { panX = 0f; panY = 0f }
                                 },
-                                modifier = Modifier.size(40.dp).testTag("reader_zoom_out_button"),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("reader_zoom_out_button"),
                             ) {
                                 Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
                             }
@@ -948,7 +988,9 @@ fun PdfReaderScreen(
                             )
                             IconButton(
                                 onClick = { zoomScale = (zoomScale + 0.35f).coerceAtMost(4.5f) },
-                                modifier = Modifier.size(40.dp).testTag("reader_zoom_in_button"),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("reader_zoom_in_button"),
                             ) {
                                 Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in")
                             }
@@ -1143,7 +1185,9 @@ private fun MarkupPill(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier.height(38.dp),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(40.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

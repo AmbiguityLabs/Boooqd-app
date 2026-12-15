@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +74,11 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.ui.theme.MonoFontFamily
 
 /**
@@ -136,15 +140,13 @@ fun BookReadOpeningStageOverlay(
         onDismissRequest = { onDismiss?.invoke() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
+        BoooqdGlassSurface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp),
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 16.dp,
+            tone = BoooqdGlassTone.SHEET,
+            shadowElevation = 14.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -258,10 +260,10 @@ fun BookDownloadSignatureCard(
     val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
     val isComplete = progress >= 0.99f
 
-    Surface(
+    BoooqdGlassSurface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        tone = BoooqdGlassTone.CARD,
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
@@ -377,11 +379,10 @@ fun BookUploadManuscriptCard(
     )
     val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
 
-    Surface(
+    BoooqdGlassSurface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        tone = BoooqdGlassTone.CARD,
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
         shadowElevation = 6.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -668,10 +669,9 @@ fun CreatorHeroCard(
         }
 
         // Main Vector Creator Showcase Card
-        Surface(
+        BoooqdGlassSurface(
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tone = BoooqdGlassTone.CARD,
             modifier = Modifier
                 .fillMaxWidth()
                 .animateContentSize(animationSpec = BoooqdMotion.spatialSpring()),
@@ -773,7 +773,7 @@ fun CreatorHeroCard(
                                         Brush.verticalGradient(
                                             listOf(
                                                 Color.Transparent,
-                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                                glass.cardBg.copy(alpha = 0.88f),
                                             )
                                         )
                                     ),
@@ -791,8 +791,10 @@ fun CreatorHeroCard(
                                         onClick = onShare,
                                         shape = CircleShape,
                                         color = glass.orbBg,
-                                        border = BorderStroke(1.dp, glass.border),
-                                        modifier = Modifier.size(36.dp),
+                                        border = boooqdGlassStroke(),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(Icons.Outlined.Share, contentDescription = "Share", modifier = Modifier.size(16.dp))
@@ -805,8 +807,10 @@ fun CreatorHeroCard(
                                             onClick = { menuExpanded = true },
                                             shape = CircleShape,
                                             color = glass.orbBg,
-                                            border = BorderStroke(1.dp, glass.border),
-                                            modifier = Modifier.size(36.dp),
+                                            border = boooqdGlassStroke(),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(38.dp),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
@@ -846,7 +850,7 @@ fun CreatorHeroCard(
                                 avatarUrl = avatarUrl,
                                 fallbackLetter = avatarFallbackLetter,
                                 sizeDp = 80.dp,
-                                borderColor = MaterialTheme.colorScheme.surface,
+                                borderColor = glass.cardBg,
                             )
                             if (onEditAvatar != null) {
                                 Surface(
@@ -854,13 +858,14 @@ fun CreatorHeroCard(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.surface),
+                                    border = BorderStroke(2.dp, glass.cardBg),
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .size(26.dp),
+                                        .minimumInteractiveComponentSize()
+                                        .size(28.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Outlined.CameraAlt, contentDescription = "Edit photo", modifier = Modifier.size(13.dp))
+                                        Icon(Icons.Outlined.CameraAlt, contentDescription = "Edit photo", modifier = Modifier.size(14.dp))
                                     }
                                 }
                             }
@@ -1060,10 +1065,9 @@ fun CreatorHeroCard(
 
                         // 4-Column Metrics Strip
                         if (stats.isNotEmpty()) {
-                            Surface(
+                            BoooqdGlassSurface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                tone = BoooqdGlassTone.SUBTLE,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -1150,10 +1154,10 @@ fun CreatorHeroCard(
                                 } else {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         badges.forEach { b ->
-                                            Surface(
+                                            BoooqdGlassSurface(
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+                                                tone = BoooqdGlassTone.SUBTLE,
+                                                borderWidth = 0.75.dp,
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
                                                 Row(
@@ -1186,13 +1190,14 @@ fun CreatorHeroCard(
                                     exit = BoooqdMotion.collapsePanelExit(),
                                 ) {
                                     inspectedBadge?.let { b ->
-                                        Surface(
+                                        BoooqdGlassSurface(
                                             shape = RoundedCornerShape(12.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                            tone = BoooqdGlassTone.SUBTLE,
+                                            borderColor = glass.lensBorder,
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(10.dp),
+                                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
@@ -1200,13 +1205,16 @@ fun CreatorHeroCard(
                                                     Text(b.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                                     Text(b.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
-                                                Icon(
-                                                    Icons.Outlined.Close,
-                                                    contentDescription = "Close",
-                                                    modifier = Modifier
-                                                        .size(18.dp)
-                                                        .clickable { inspectedBadge = null },
-                                                )
+                                                androidx.compose.material3.IconButton(
+                                                    onClick = { inspectedBadge = null },
+                                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Outlined.Close,
+                                                        contentDescription = "Close",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }

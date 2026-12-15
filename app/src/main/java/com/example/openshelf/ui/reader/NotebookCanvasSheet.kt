@@ -34,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.InkPenStyle
@@ -410,10 +409,8 @@ fun NotebookCanvasSheet(
             if (paperStyle == NotebookPaperStyle.CORNELL) {
                 Text(
                     text = if (isBn) "মূল সূত্র / প্রশ্ন" else "CUES",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = surfaceColors.secondaryText.copy(alpha = 0.72f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -421,10 +418,8 @@ fun NotebookCanvasSheet(
                 )
                 Text(
                     text = if (isBn) "সারাংশ" else "SUMMARY",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = surfaceColors.secondaryText.copy(alpha = 0.72f),
                     modifier = Modifier
                         .align(Alignment.BottomStart)

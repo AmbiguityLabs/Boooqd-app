@@ -155,6 +155,10 @@ data class OpenShelfUiState(
     val adminPendingBooks: List<Book> = emptyList(),
     val adminReports: List<BookReport> = emptyList(),
     val isLoadingAdmin: Boolean = false,
+    val isRefreshingHome: Boolean = false,
+    val isRefreshingBrowse: Boolean = false,
+    val isRefreshingHub: Boolean = false,
+    val isRefreshingAdmin: Boolean = false,
 ) {
     val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
     val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
@@ -468,10 +472,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun refreshHome() {
+    fun refreshHome(isUserPull: Boolean = false) {
         viewModelScope.launch {
             val hasCachedContent = _uiState.value.trendingBooks.isNotEmpty()
-            _uiState.update { it.copy(isLoadingHome = !hasCachedContent, homeError = null) }
+            _uiState.update {
+                it.copy(
+                    isLoadingHome = !hasCachedContent,
+                    isRefreshingHome = isUserPull,
+                    homeError = null,
+                )
+            }
             try {
                 supervisorScope {
                     val trendingDef = async { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }
@@ -513,6 +523,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update { state ->
                         state.copy(
                             isLoadingHome = false,
+                            isRefreshingHome = false,
                             homeError = null,
                             trendingBooks = trending,
                             newestBooks = newest,
@@ -535,9 +546,52 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isLoadingHome = false,
+                        isRefreshingHome = false,
                         homeError = if (it.trendingBooks.isEmpty()) (e.message ?: "Failed to load library catalog") else null,
                     )
                 }
+            }
+        }
+    }
+
+    fun refreshHub() {
+        if (_uiState.value.isRefreshingHub) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingHub = true) }
+            try {
+                supervisorScope {
+                    val trendingDef = async { runCatching { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }.getOrNull() }
+                    val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrNull() }
+                    val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrNull() }
+                    val catsDef = async { runCatching { api.fetchCategories() }.getOrNull() }
+
+                    val trending = trendingDef.await() ?: _uiState.value.trendingBooks
+                    val newest = newestDef.await() ?: _uiState.value.newestBooks
+                    val reqs = reqsDef.await() ?: _uiState.value.bookRequests
+                    val cats = catsDef.await() ?: _uiState.value.categories
+
+                    val mergedMap = LinkedHashMap<String, Book>()
+                    (trending + newest + _uiState.value.allCachedBooks + _uiState.value.bookmarks).forEach { mergedMap[it.id] = it }
+                    val mergedList = mergedMap.values.toList()
+                    BoooqdNativeCore.rebuildSearchIndex(mergedList)
+                    val cols = runCatching { api.fetchPublicCollections(mergedMap) }.getOrNull() ?: _uiState.value.publicCollections
+                    val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
+
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isRefreshingHub = false,
+                            trendingBooks = trending,
+                            newestBooks = newest,
+                            allCachedBooks = mergedList,
+                            categories = cats,
+                            publicCollections = cols,
+                            authors = authors,
+                            bookRequests = reqs,
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isRefreshingHub = false) }
             }
         }
     }
@@ -661,12 +715,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         reloadBrowse()
     }
 
-    fun reloadBrowse(loadMore: Boolean = false) {
+    fun refreshBrowse() {
+        reloadBrowse(loadMore = false, isUserPull = true)
+    }
+
+    fun reloadBrowse(loadMore: Boolean = false, isUserPull: Boolean = false) {
         browseJob?.cancel()
         browseJob = viewModelScope.launch {
             val s = _uiState.value
             val offset = if (loadMore) s.browseResults.size else 0
-            _uiState.update { it.copy(isLoadingBrowse = true) }
+            _uiState.update {
+                it.copy(
+                    isLoadingBrowse = !isUserPull,
+                    isRefreshingBrowse = isUserPull,
+                )
+            }
             try {
                 val fetched = api.fetchBooks(
                     query = s.browseQuery,
@@ -682,6 +745,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     state.copy(
                         browseResults = combined,
                         isLoadingBrowse = false,
+                        isRefreshingBrowse = false,
                         hasMoreBrowse = fetched.size >= 24,
                     )
                 }
@@ -689,6 +753,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isLoadingBrowse = false,
+                        isRefreshingBrowse = false,
                         snackbarMessage = e.message ?: "Search failed",
                     )
                 }
@@ -1992,11 +2057,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun loadAdminQueue() {
+    fun loadAdminQueue(isUserPull: Boolean = false) {
         val session = _uiState.value.prefs.session ?: return
         if (_uiState.value.userProfile?.isAdminOrMod != true) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingAdmin = true) }
+            _uiState.update {
+                it.copy(
+                    isLoadingAdmin = !isUserPull,
+                    isRefreshingAdmin = isUserPull,
+                )
+            }
             runCatching {
                 val activeSession = runCatching { ensureFreshSession(forceRefresh = false) }.getOrNull() ?: session
                 supervisorScope {
@@ -2007,11 +2077,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             adminPendingBooks = pendingDef.await(),
                             adminReports = reportsDef.await(),
                             isLoadingAdmin = false,
+                            isRefreshingAdmin = false,
                         )
                     }
                 }
             }.onFailure {
-                _uiState.update { it.copy(isLoadingAdmin = false) }
+                _uiState.update { it.copy(isLoadingAdmin = false, isRefreshingAdmin = false) }
             }
         }
     }

@@ -59,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,7 +89,12 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
+import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 
 /**
  * Exact native port of `BookvoidBd-main/src/components/screens/BookDetailScreen.tsx`:
@@ -133,15 +139,15 @@ fun BookDetailScreen(
     val context = LocalContext.current
     val isBn = lang == AppLang.BN
 
+    val glass = LocalBoooqdGlass.current
     var showAddToColDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var reviewRating by remember { mutableIntStateOf(5) }
     var reviewBody by remember { mutableStateOf("") }
 
-    Surface(
+    BoooqdAtmosphericBackdrop(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
     ) {
         LazyColumn(
             modifier = Modifier
@@ -161,9 +167,10 @@ fun BookDetailScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(CircleShape)
                             .clickable(onClick = onBack)
-                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
                             .testTag("detail_back_button"),
                     ) {
                         Icon(
@@ -200,8 +207,8 @@ fun BookDetailScreen(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f),
-                                    MaterialTheme.colorScheme.background,
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f),
+                                    Color.Transparent,
                                 )
                             )
                         )
@@ -239,7 +246,8 @@ fun BookDetailScreen(
                                 }
                                 Surface(
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    color = glass.pillBg,
+                                    border = boooqdGlassStroke(width = 0.75.dp),
                                 ) {
                                     Text(
                                         text = Formatters.langLabel(book.language, lang),
@@ -313,8 +321,11 @@ fun BookDetailScreen(
                                 Surface(
                                     onClick = { onOpenPublicProfile(book.uploaderId) },
                                     shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.testTag("detail_uploader_chip"),
+                                    color = glass.pillBg,
+                                    border = boooqdGlassStroke(width = 0.75.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("detail_uploader_chip"),
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -359,10 +370,10 @@ fun BookDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         tags.forEach { tag ->
-                            Surface(
+                            BoooqdGlassSurface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                tone = BoooqdGlassTone.PILL,
+                                borderWidth = 0.75.dp,
                             ) {
                                 Text(
                                     text = tag,
@@ -533,14 +544,11 @@ fun BookDetailScreen(
                             .padding(horizontal = 18.dp, vertical = 6.dp)
                             .animateContentSize(animationSpec = BoooqdMotion.spatialSpring()),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { descriptionExpanded = !descriptionExpanded },
+                        BoooqdGlassSurface(
+                            onClick = { descriptionExpanded = !descriptionExpanded },
+                            shape = RoundedCornerShape(18.dp),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
@@ -715,6 +723,7 @@ fun BookDetailScreen(
     if (showAddToColDialog) {
         AlertDialog(
             onDismissRequest = { showAddToColDialog = false },
+            containerColor = glass.sheetBg,
             title = { Text(if (isBn) "বুকলিস্ট নির্বাচন করুন" else "Choose a Personal Booklist") },
             text = {
                 if (localCollections.isEmpty()) {
@@ -724,13 +733,13 @@ fun BookDetailScreen(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         localCollections.forEach { col ->
-                            Surface(
+                            BoooqdGlassSurface(
                                 onClick = {
                                     onAddToCollection(col.id, book)
                                     showAddToColDialog = false
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                shape = RoundedCornerShape(12.dp),
+                                tone = BoooqdGlassTone.SUBTLE,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
@@ -765,6 +774,7 @@ fun BookDetailScreen(
 
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
+            containerColor = glass.sheetBg,
             title = { Text(if (isBn) "বইটি রিপোর্ট করুন" else "Report this Book") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -814,12 +824,15 @@ private fun DetailActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val glass = LocalBoooqdGlass.current
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (active) activeColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, if (active) activeColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline),
-        modifier = modifier.height(38.dp),
+        color = if (active) activeColor.copy(alpha = 0.16f) else glass.pillBg,
+        border = if (active) BorderStroke(1.dp, activeColor.copy(alpha = 0.42f)) else boooqdGlassStroke(),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(40.dp),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),

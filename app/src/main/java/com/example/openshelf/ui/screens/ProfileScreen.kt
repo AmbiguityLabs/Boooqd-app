@@ -51,8 +51,6 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +99,8 @@ import com.example.openshelf.ui.components.CreatorHeroCard
 import com.example.openshelf.ui.components.CreatorMenuSpec
 import com.example.openshelf.ui.components.CreatorStatSpec
 import com.example.openshelf.ui.components.CreatorTabSpec
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
@@ -278,10 +279,9 @@ fun ProfileScreen(
 
             if (activeTabId == "overview") {
                 item(key = "guest_hero") {
-                    Card(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        tone = BoooqdGlassTone.CARD,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -421,10 +421,9 @@ fun ProfileScreen(
                 if (session != null && state.userQuota != null) {
                     val q = state.userQuota
                     item(key = "quotas") {
-                        Card(
+                        BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            tone = BoooqdGlassTone.CARD,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -511,10 +510,10 @@ fun ProfileScreen(
 
                 if (state.bookmarks.isNotEmpty()) {
                     item(key = "overview_recent_saved") {
-                        Card(
+                        BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -560,10 +559,10 @@ fun ProfileScreen(
             "books" -> {
                 if (state.myUploads.isEmpty()) {
                     item(key = "uploads_empty") {
-                        Card(
+                        BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
                                 modifier = Modifier
@@ -586,10 +585,9 @@ fun ProfileScreen(
                     }
                 } else {
                     items(state.myUploads, key = { "prof_up_${it.id}" }) { book ->
-                        Surface(
+                        BoooqdGlassSurface(
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            tone = BoooqdGlassTone.CARD,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -626,7 +624,7 @@ fun ProfileScreen(
                                 }
                                 IconButton(
                                     onClick = { onToggleBookVisibility(book.id, !book.isPrivate) },
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(
                                         imageVector = if (book.isPrivate) Icons.Filled.Lock else Icons.Outlined.Public,
@@ -636,7 +634,7 @@ fun ProfileScreen(
                                 }
                                 IconButton(
                                     onClick = { deleteCandidateBook = book },
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
@@ -653,10 +651,10 @@ fun ProfileScreen(
             "playlists" -> {
                 if (state.localCollections.isEmpty()) {
                     item(key = "playlists_empty") {
-                        Card(
+                        BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
                                 modifier = Modifier
@@ -691,10 +689,10 @@ fun ProfileScreen(
 
             "about" -> {
                 item(key = "about_legal") {
-                    Card(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        tone = BoooqdGlassTone.CARD,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -730,10 +728,10 @@ fun ProfileScreen(
                 }
 
                 item(key = "legal_docs") {
-                    Card(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        tone = BoooqdGlassTone.CARD,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -775,10 +773,9 @@ fun ProfileScreen(
             else -> {
                 // Settings Sub-Tab: Theme, Palettes, Tone, Language, Bengali Numerals, Cache, Sign Out
                 item(key = "appearance") {
-                    Card(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        tone = BoooqdGlassTone.CARD,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -848,7 +845,8 @@ fun ProfileScreen(
                                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
                                         ),
                                         modifier = Modifier
-                                            .size(44.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .size(48.dp)
                                             .clip(CircleShape)
                                             .clickable { onSelectPalette(pal) },
                                     ) {
@@ -887,10 +885,9 @@ fun ProfileScreen(
                 }
 
                 item(key = "language") {
-                    Card(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        tone = BoooqdGlassTone.CARD,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -934,10 +931,9 @@ fun ProfileScreen(
                 }
 
                 item(key = "offline_cache") {
-                    Card(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        tone = BoooqdGlassTone.CARD,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -1006,6 +1002,7 @@ fun ProfileScreen(
 
         AlertDialog(
             onDismissRequest = { showEditProfileDialog = false },
+            containerColor = glass.sheetBg,
             title = { Text(if (isBn) "প্রোফাইল সম্পাদনা" else "Edit Profile") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1056,6 +1053,7 @@ fun ProfileScreen(
     deleteCandidateBook?.let { book ->
         AlertDialog(
             onDismissRequest = { deleteCandidateBook = null },
+            containerColor = glass.sheetBg,
             title = { Text(if (isBn) "আপলোড মুছে ফেলবেন?" else "Delete Upload Permanently?") },
             text = { Text(book.title) },
             confirmButton = {

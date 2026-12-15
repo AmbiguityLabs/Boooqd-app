@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.Bookmark
@@ -58,6 +59,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,8 +91,11 @@ import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import java.util.Locale
 
@@ -108,6 +116,7 @@ fun BrowseScreen(
     onSelectAuthor: (String) -> Unit,
     onToggleBookmark: (Book) -> Unit,
     onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -211,10 +220,15 @@ fun BrowseScreen(
                     Surface(
                         onClick = { showFilterSheet = true },
                         shape = CircleShape,
-                        color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primaryContainer else glass.orbBg,
-                        border = BorderStroke(1.dp, if (activeFilterCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else glass.border),
+                        color = if (activeFilterCount > 0) glass.lensBg else glass.orbBg,
+                        border = if (activeFilterCount > 0) {
+                            BorderStroke(1.dp, glass.lensBorder)
+                        } else {
+                            boooqdGlassStroke()
+                        },
                         modifier = Modifier
-                            .height(38.dp)
+                            .minimumInteractiveComponentSize()
+                            .height(40.dp)
                             .testTag("browse_filter_button"),
                     ) {
                         Row(
@@ -256,9 +270,10 @@ fun BrowseScreen(
                         },
                         shape = CircleShape,
                         color = glass.orbBg,
-                        border = BorderStroke(1.dp, glass.border),
+                        border = boooqdGlassStroke(),
                         modifier = Modifier
-                            .size(38.dp)
+                            .minimumInteractiveComponentSize()
+                            .size(40.dp)
                             .testTag("browse_layout_toggle"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -306,12 +321,28 @@ fun BrowseScreen(
                 .testTag("browse_search_input"),
         )
 
-        AnimatedContent(
-            targetState = entityMode,
-            transitionSpec = { BoooqdMotion.fadeThrough() },
-            label = "browse_entity_mode",
+        val pullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshingBrowse,
+            onRefresh = onRefresh,
+            state = pullState,
             modifier = Modifier.weight(1f),
-        ) { currentEntityMode ->
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = state.isRefreshingBrowse,
+                    containerColor = glass.orbBg,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            },
+        ) {
+            AnimatedContent(
+                targetState = entityMode,
+                transitionSpec = { BoooqdMotion.fadeThrough() },
+                label = "browse_entity_mode",
+                modifier = Modifier.fillMaxSize(),
+            ) { currentEntityMode ->
             if (currentEntityMode == BrowseEntityMode.BOOKS) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Spacer(Modifier.height(8.dp))
@@ -383,29 +414,31 @@ fun BrowseScreen(
                             }
                         }
                 state.browseResults.isEmpty() -> {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(32.dp),
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = if (isBn) "এই ফিল্টারে কোনো বই পাওয়া যায়নি।" else "No books match these filters.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (activeFilterCount > 0 || state.browseQuery.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        onQueryChange("")
-                                        onCategorySelect(null)
-                                        onLanguageSelect(null)
-                                        onClearAuthor()
-                                    },
-                                ) {
-                                    Text(if (isBn) "সব ফিল্টার মুছুন" else "Reset Filters")
-                                }
+                        Text(
+                            text = if (isBn) "এই ফিল্টারে কোনো বই পাওয়া যায়নি।" else "No books match these filters.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (activeFilterCount > 0 || state.browseQuery.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    onQueryChange("")
+                                    onCategorySelect(null)
+                                    onLanguageSelect(null)
+                                    onClearAuthor()
+                                },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Text(if (isBn) "সব ফিল্টার মুছুন" else "Reset Filters")
                             }
                         }
                     }
@@ -477,7 +510,14 @@ fun BrowseScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     Spacer(Modifier.height(8.dp))
                     if (filteredAuthors.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Text(
                                 text = if (isBn) "কোনো লেখক পাওয়া যায়নি।" else "No authors found.",
                                 style = MaterialTheme.typography.bodyLarge,
@@ -506,12 +546,13 @@ fun BrowseScreen(
                 }
             }
         }
+        }
     }
 
     if (showFilterSheet) {
         ModalBottomSheet(
             onDismissRequest = { showFilterSheet = false },
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = glass.sheetBg,
         ) {
             Column(
                 modifier = Modifier
@@ -654,14 +695,11 @@ private fun BrowseListBookRow(
     onQuickRead: () -> Unit,
     onBookmarkClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -724,13 +762,15 @@ private fun BrowseListBookRow(
             }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Surface(
                     onClick = onQuickRead,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(40.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(40.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -743,13 +783,13 @@ private fun BrowseListBookRow(
                 }
                 IconButton(
                     onClick = onBookmarkClick,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Icon(
                         imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = stringResource(R.string.action_bookmark),
                         tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
@@ -767,14 +807,11 @@ private fun BrowseAuthorShowcaseRow(
     val coverBackdrop = remember(author.previewCovers) {
         author.previewCovers.firstOrNull { !it.isNullOrBlank() }
     }
-    Surface(
+    BoooqdGlassSurface(
+        onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!coverBackdrop.isNullOrBlank()) {

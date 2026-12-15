@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,8 +46,6 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -94,7 +91,11 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.BookUploadManuscriptCard
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassStroke
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,6 +139,7 @@ fun UploadScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
 
     var stagedPdf by remember { mutableStateOf<StagedPdfInfo?>(null) }
@@ -276,10 +278,9 @@ fun UploadScreen(
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Card(
+            BoooqdGlassSurface(
                 shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tone = BoooqdGlassTone.CARD,
             ) {
                 Column(
                     modifier = Modifier.padding(24.dp),
@@ -397,25 +398,14 @@ fun UploadScreen(
 
         // PDF Drop / Picker Card
         item {
-            Card(
+            BoooqdGlassSurface(
+                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                enabled = !isUploading && !isAnalyzingPdf && !isOptimizingPdf,
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (stagedPdf != null) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                ),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (stagedPdf != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                ),
+                tone = if (stagedPdf != null) BoooqdGlassTone.SUBTLE else BoooqdGlassTone.CARD,
+                borderColor = if (stagedPdf != null) MaterialTheme.colorScheme.primary else glass.border,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable(enabled = !isUploading && !isAnalyzingPdf && !isOptimizingPdf) {
-                        pdfPicker.launch(arrayOf("application/pdf"))
-                    }
                     .testTag("upload_pick_pdf_card"),
             ) {
                 Row(
@@ -482,10 +472,10 @@ fun UploadScreen(
         if (stagedPdf?.rustTriage != null) {
             val triage = stagedPdf!!.rustTriage!!
             item(key = "rust_triage_panel") {
-                Card(
+                BoooqdGlassSurface(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    tone = BoooqdGlassTone.CARD,
+                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("upload_rust_triage_card"),
@@ -668,10 +658,10 @@ fun UploadScreen(
         // Cover preview & Zero-permission Photo Picker override
         if (stagedPdf != null) {
             item {
-                Card(
+                BoooqdGlassSurface(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    tone = BoooqdGlassTone.CARD,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -832,10 +822,10 @@ fun UploadScreen(
 
         // Privacy + Rights Confirmation
         item {
-            Card(
+            BoooqdGlassSurface(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tone = BoooqdGlassTone.CARD,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -971,8 +961,8 @@ fun UploadScreen(
 private fun TriageBadgePill(label: String) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+        color = LocalBoooqdGlass.current.pillBg,
+        border = boooqdGlassStroke(width = 0.75.dp),
     ) {
         Text(
             text = label,

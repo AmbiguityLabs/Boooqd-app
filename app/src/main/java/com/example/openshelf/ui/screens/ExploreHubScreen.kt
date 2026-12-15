@@ -46,8 +46,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -59,6 +57,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,7 +79,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
@@ -90,6 +91,8 @@ import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.HexBadgeMedallion
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -128,6 +131,7 @@ fun ExploreHubScreen(
     onSelectCollection: (BookCollection) -> Unit,
     onSelectAuthor: (String) -> Unit,
     onSelectBook: (Book) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -204,12 +208,28 @@ fun ExploreHubScreen(
             }
         }
 
-        AnimatedContent(
-            targetState = tabIdx,
-            transitionSpec = { BoooqdMotion.fadeThrough() },
-            label = "hub_tab_content",
+        val pullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = state.isRefreshingHub,
+            onRefresh = onRefresh,
+            state = pullState,
             modifier = Modifier.weight(1f),
-        ) { currentTab ->
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = state.isRefreshingHub,
+                    containerColor = glass.orbBg,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
+            },
+        ) {
+            AnimatedContent(
+                targetState = tabIdx,
+                transitionSpec = { BoooqdMotion.fadeThrough() },
+                label = "hub_tab_content",
+                modifier = Modifier.fillMaxSize(),
+            ) { currentTab ->
             when (currentTab) {
             0 -> {
                 val filteredRequests = remember(state.bookRequests, demandTab, demandQuery, demandSortNewest) {
@@ -424,6 +444,7 @@ fun ExploreHubScreen(
             }
         }
         }
+        }
     }
 
     // Author Spotlight Modal Bottom Sheet (shows books by author + Browse All button)
@@ -435,7 +456,7 @@ fun ExploreHubScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { spotlightAuthor = null },
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = glass.sheetBg,
         ) {
             Column(
                 modifier = Modifier
@@ -506,14 +527,14 @@ fun ExploreHubScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     authorBooks.take(4).forEach { bk ->
-                        Surface(
+                        BoooqdGlassSurface(
                             onClick = {
                                 spotlightAuthor = null
                                 onSelectBook(bk)
                             },
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline),
+                            tone = BoooqdGlassTone.SUBTLE,
+                            borderWidth = 0.75.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -557,6 +578,7 @@ fun ExploreHubScreen(
         var note by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showRequestDialog = false },
+            containerColor = glass.sheetBg,
             title = { Text(if (isBn) "নতুন বইয়ের অনুরোধ" else "Request a Book") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -616,18 +638,11 @@ private fun DemandRequestCard(
     val (bgColor, ruleColor) = REQUEST_EDITION_COLORS[paletteIdx]
     val voteOrange = Color(0xFFF59E0B)
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .then(
-                if (fulfilledBookId != null) {
-                    Modifier.clickable { onOpenFulfilledBook(fulfilledBookId) }
-                } else Modifier
-            ),
+    BoooqdGlassSurface(
+        onClick = fulfilledBookId?.let { id -> { onOpenFulfilledBook(id) } },
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -656,15 +671,15 @@ private fun DemandRequestCard(
                     )
                     Text(
                         text = request.title,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, lineHeight = 10.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = request.author,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp),
-                        color = Color.White.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -723,6 +738,7 @@ private fun DemandRequestCard(
                 contentColor = if (voted) Color.White else voteOrange,
                 border = BorderStroke(1.dp, voteOrange.copy(alpha = if (voted) 1f else 0.35f)),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .width(56.dp)
                     .testTag("vote_req_${request.id}"),
             ) {
@@ -785,14 +801,14 @@ private fun AuthorDirectoryShowcaseCard(
         )
     }
 
-    Card(
+    val glass = LocalBoooqdGlass.current
+
+    BoooqdGlassSurface(
+        onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        tone = BoooqdGlassTone.CARD,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
             .testTag("author_showcase_${author.name}"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -806,7 +822,7 @@ private fun AuthorDirectoryShowcaseCard(
                             Brush.linearGradient(
                                 listOf(
                                     MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                    MaterialTheme.colorScheme.primaryContainer,
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                                 )
                             )
                         ),
@@ -835,7 +851,7 @@ private fun AuthorDirectoryShowcaseCard(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                                    listOf(Color.Transparent, glass.cardBg.copy(alpha = 0.85f))
                                 )
                             ),
                     )
@@ -916,10 +932,10 @@ private fun AuthorDirectoryShowcaseCard(
                 }
 
                 // 3-Column Metrics Strip (`Books | Downloads | ★`)
-                Surface(
+                BoooqdGlassSurface(
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tone = BoooqdGlassTone.SUBTLE,
+                    borderWidth = 0.75.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
