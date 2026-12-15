@@ -193,7 +193,17 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee "${{ runner.temp }}/unit-test.log"
+
+      - name: Surface unit test failure reason
+        if: failure()
+        shell: bash
+        run: |
+          MSG=$(grep -E -A4 "FAILED|^e: |What went wrong|error:" "${{ runner.temp }}/unit-test.log" | head -c 3000 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
+          echo "::error title=Unit test failure::${MSG}"
 
       - name: Build Release APK
         run: |
