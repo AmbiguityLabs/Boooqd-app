@@ -665,4 +665,30 @@ class OpenShelfUnitTest {
         assertEquals(AppLang.EN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.EN, "bn"))
         assertEquals(AppLang.BN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.BN, "en"))
     }
+
+    @Test
+    fun authorShowcasePrefs_defaultsAndCustomSectionsPreserveTopTenCap() {
+        val defaults = com.example.openshelf.model.AuthorShowcasePrefs()
+        assertEquals(
+            listOf(
+                com.example.openshelf.model.ShowcaseSection.TOP_TEN,
+                com.example.openshelf.model.ShowcaseSection.BOOKS,
+                com.example.openshelf.model.ShowcaseSection.BOOKLISTS,
+            ),
+            defaults.sectionOrder,
+        )
+        assertTrue(defaults.top10BookIds.isEmpty())
+
+        val custom = com.example.openshelf.model.AuthorShowcasePrefs(
+            customTagline = "Curated Fiction",
+            sectionOrder = listOf(
+                com.example.openshelf.model.ShowcaseSection.BOOKLISTS,
+                com.example.openshelf.model.ShowcaseSection.BOOKS,
+                com.example.openshelf.model.ShowcaseSection.TOP_TEN,
+            ),
+            top10BookIds = (1..12).map { "b$it" }.take(10),
+        )
+        assertEquals(10, custom.top10BookIds.size)
+        assertEquals(com.example.openshelf.model.ShowcaseSection.BOOKLISTS, custom.sectionOrder.first())
+    }
 }

@@ -4,8 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +25,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +58,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,15 +66,16 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -91,12 +94,22 @@ import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BookGridSkeletonRows
+import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.DissolvingSearchInput
+import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
+import com.example.openshelf.ui.components.RollingNumberText
+import com.example.openshelf.ui.components.ShimmerSweepText
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 
 private enum class BrowseEntityMode { BOOKS, AUTHORS }
@@ -127,6 +140,25 @@ fun BrowseScreen(
     var layoutMode by remember { mutableStateOf(BrowseLayoutMode.GRID) }
     var showFilterSheet by remember { mutableStateOf(false) }
 
+    val gridState = rememberLazyGridState()
+    val booksListState = rememberLazyListState()
+    val authorsListState = rememberLazyListState()
+    val scrollCollapse = LocalBoooqdScrollCollapse.current
+    val browseHeaderTitle = if (isBn) "ক্যাটালগ" else "Browse Catalog"
+
+    LaunchedEffect(entityMode, layoutMode, isBn) {
+        snapshotFlow {
+            when {
+                entityMode == BrowseEntityMode.AUTHORS -> authorsListState.firstVisibleItemIndex to authorsListState.firstVisibleItemScrollOffset
+                layoutMode == BrowseLayoutMode.GRID -> gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                else -> booksListState.firstVisibleItemIndex to booksListState.firstVisibleItemScrollOffset
+            }
+        }.collectLatest { (idx, off) ->
+            val fraction = if (idx > 0) 1f else (off / 160f).coerceIn(0f, 1f)
+            scrollCollapse?.reportScroll(OpenShelfTab.BROWSE, browseHeaderTitle, fraction)
+        }
+    }
+
     BackHandler(enabled = showFilterSheet) {
         showFilterSheet = false
     }
@@ -154,23 +186,27 @@ fun BrowseScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     val booksActive = entityMode == BrowseEntityMode.BOOKS
+                    val booksInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { entityMode = BrowseEntityMode.BOOKS },
+                        interactionSource = booksInteraction,
                         shape = CircleShape,
                         color = if (booksActive) glass.lensBg else Color.Transparent,
                         border = if (booksActive) BorderStroke(1.dp, glass.lensBorder) else null,
-                        modifier = Modifier.testTag("browse_mode_books"),
+                        modifier = Modifier
+                            .boooqdPressScale(booksInteraction)
+                            .testTag("browse_mode_books"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Icon(
-                                if (booksActive) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                            BoooqdIconSwap(
+                                icon = if (booksActive) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
                                 contentDescription = null,
                                 tint = if (booksActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
+                                size = 15.dp,
                             )
                             Text(
                                 text = if (isBn) "বই" else "Books",
@@ -182,23 +218,27 @@ fun BrowseScreen(
                     }
 
                     val authorsActive = entityMode == BrowseEntityMode.AUTHORS
+                    val authorsInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { entityMode = BrowseEntityMode.AUTHORS },
+                        interactionSource = authorsInteraction,
                         shape = CircleShape,
                         color = if (authorsActive) glass.lensBg else Color.Transparent,
                         border = if (authorsActive) BorderStroke(1.dp, glass.lensBorder) else null,
-                        modifier = Modifier.testTag("browse_mode_authors"),
+                        modifier = Modifier
+                            .boooqdPressScale(authorsInteraction)
+                            .testTag("browse_mode_authors"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
-                            Icon(
-                                if (authorsActive) Icons.Filled.Group else Icons.Outlined.Group,
+                            BoooqdIconSwap(
+                                icon = if (authorsActive) Icons.Filled.Group else Icons.Outlined.Group,
                                 contentDescription = null,
                                 tint = if (authorsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
+                                size = 15.dp,
                             )
                             Text(
                                 text = if (isBn) "লেখক" else "Authors",
@@ -217,8 +257,10 @@ fun BrowseScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Filter Drawer Trigger Pill
+                    val filterInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { showFilterSheet = true },
+                        interactionSource = filterInteraction,
                         shape = CircleShape,
                         color = if (activeFilterCount > 0) glass.lensBg else glass.orbBg,
                         border = if (activeFilterCount > 0) {
@@ -227,6 +269,7 @@ fun BrowseScreen(
                             boooqdGlassStroke()
                         },
                         modifier = Modifier
+                            .boooqdPressScale(filterInteraction)
                             .minimumInteractiveComponentSize()
                             .height(40.dp)
                             .testTag("browse_filter_button"),
@@ -253,9 +296,10 @@ fun BrowseScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                 ) {
-                                    Text(
+                                    RollingNumberText(
                                         text = Formatters.digits(activeFilterCount.toString(), bnDigits),
                                         style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                     )
                                 }
@@ -264,27 +308,31 @@ fun BrowseScreen(
                     }
 
                     // Grid / List Toggle Pill
+                    val toggleInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = {
                             layoutMode = if (layoutMode == BrowseLayoutMode.GRID) BrowseLayoutMode.LIST else BrowseLayoutMode.GRID
                         },
+                        interactionSource = toggleInteraction,
                         shape = CircleShape,
                         color = glass.orbBg,
                         border = boooqdGlassStroke(),
                         modifier = Modifier
+                            .boooqdPressScale(toggleInteraction)
                             .minimumInteractiveComponentSize()
                             .size(40.dp)
                             .testTag("browse_layout_toggle"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (layoutMode == BrowseLayoutMode.GRID) {
+                            BoooqdIconSwap(
+                                icon = if (layoutMode == BrowseLayoutMode.GRID) {
                                     Icons.AutoMirrored.Outlined.FormatListBulleted
                                 } else {
                                     Icons.Outlined.GridView
                                 },
                                 contentDescription = if (layoutMode == BrowseLayoutMode.GRID) "List view" else "Grid view",
-                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                size = 18.dp,
                             )
                         }
                     }
@@ -292,34 +340,39 @@ fun BrowseScreen(
             }
         }
 
-        // Search Input
-        OutlinedTextField(
-            value = state.browseQuery,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            placeholder = {
-                Text(
-                    if (entityMode == BrowseEntityMode.AUTHORS) {
-                        if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors..."
-                    } else {
-                        if (isBn) "বই বা লেখকের নাম লিখুন..." else "Search catalog by title, author..."
-                    },
-                )
-            },
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-            trailingIcon = {
-                if (state.browseQuery.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
-                    }
-                }
-            },
+        // Dissolving Search Input (#11)
+        BoooqdGlassSurface(
             shape = CircleShape,
+            tone = BoooqdGlassTone.BAR,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .testTag("browse_search_input"),
-        )
+                .height(48.dp),
+        ) {
+            DissolvingSearchInput(
+                query = state.browseQuery,
+                onQueryChange = onQueryChange,
+                placeholder = if (entityMode == BrowseEntityMode.AUTHORS) {
+                    if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors..."
+                } else {
+                    if (isBn) "বই বা লেখকের নাম লিখুন..." else "Search catalog by title, author..."
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = 12.dp, end = 6.dp)
+                            .size(19.dp),
+                    )
+                },
+                testTagName = "browse_search_input",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
+            )
+        }
 
         val pullState = rememberPullToRefreshState()
         PullToRefreshBox(
@@ -406,11 +459,18 @@ fun BrowseScreen(
 
                     when {
                         state.isLoadingBrowse && state.browseResults.isEmpty() -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    strokeCap = StrokeCap.Round,
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                ShimmerSweepText(
+                                    text = if (isBn) "বই লোড হচ্ছে..." else "Fetching catalog...",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    baseColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                BookGridSkeletonRows(rows = 3)
                             }
                         }
                 state.browseResults.isEmpty() -> {
@@ -445,19 +505,21 @@ fun BrowseScreen(
                 }
                 layoutMode == BrowseLayoutMode.GRID -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Adaptive(minSize = 156.dp),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 136.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(state.browseResults, key = { it.id }) { book ->
+                        itemsIndexed(state.browseResults, key = { _, it -> it.id }) { idx, book ->
                             BookCardItem(
                                 book = book,
                                 isBookmarked = state.bookmarkedIds.contains(book.id),
                                 useBnDigits = bnDigits,
                                 onClick = { onSelectBook(book) },
                                 onBookmarkClick = { onToggleBookmark(book) },
+                                modifier = Modifier.boooqdStaggeredEntrance(idx),
                             )
                         }
                         if (state.hasMoreBrowse) {
@@ -473,11 +535,12 @@ fun BrowseScreen(
                 }
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                        state = booksListState,
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 136.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(state.browseResults, key = { "list_${it.id}" }) { book ->
+                        itemsIndexed(state.browseResults, key = { _, it -> "list_${it.id}" }) { idx, book ->
                             BrowseListBookRow(
                                 book = book,
                                 isBookmarked = state.bookmarkedIds.contains(book.id),
@@ -486,6 +549,7 @@ fun BrowseScreen(
                                 onClick = { onSelectBook(book) },
                                 onQuickRead = { onQuickRead(book) },
                                 onBookmarkClick = { onToggleBookmark(book) },
+                                modifier = Modifier.boooqdStaggeredEntrance(idx),
                             )
                         }
                         if (state.hasMoreBrowse) {
@@ -526,11 +590,12 @@ fun BrowseScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                            state = authorsListState,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 136.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(filteredAuthors, key = { "bauth_${it.name}" }) { author ->
+                            itemsIndexed(filteredAuthors, key = { _, it -> "bauth_${it.name}" }) { idx, author ->
                                 BrowseAuthorShowcaseRow(
                                     author = author,
                                     isBn = isBn,
@@ -539,6 +604,7 @@ fun BrowseScreen(
                                         entityMode = BrowseEntityMode.BOOKS
                                         onSelectAuthor(author.name)
                                     },
+                                    modifier = Modifier.boooqdStaggeredEntrance(idx),
                                 )
                             }
                         }
@@ -694,12 +760,16 @@ private fun BrowseListBookRow(
     onClick: () -> Unit,
     onQuickRead: () -> Unit,
     onBookmarkClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val rowInteraction = remember { MutableInteractionSource() }
     BoooqdGlassSurface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .boooqdPressScale(rowInteraction)
+            .fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -803,15 +873,19 @@ private fun BrowseAuthorShowcaseRow(
     isBn: Boolean,
     useBnDigits: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val coverBackdrop = remember(author.previewCovers) {
         author.previewCovers.firstOrNull { !it.isNullOrBlank() }
     }
+    val rowInteraction = remember { MutableInteractionSource() }
     BoooqdGlassSurface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .boooqdPressScale(rowInteraction)
+            .fillMaxWidth(),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!coverBackdrop.isNullOrBlank()) {

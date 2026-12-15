@@ -136,7 +136,7 @@ fun BoooqdGlassSurface(
     tone: BoooqdGlassTone = BoooqdGlassTone.CARD,
     borderColor: Color = LocalBoooqdGlass.current.border,
     topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = 0.dp,
     shadowElevation: Dp = 0.dp,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
@@ -144,11 +144,15 @@ fun BoooqdGlassSurface(
 ) {
     val glass = LocalBoooqdGlass.current
     val fillColor = tone.resolveColor(glass)
-    val stroke = boooqdGlassStroke(
-        borderColor = borderColor,
-        topHighlightColor = topHighlightColor,
-        width = borderWidth,
-    )
+    val stroke = if (borderWidth > 0.dp) {
+        boooqdGlassStroke(
+            borderColor = borderColor,
+            topHighlightColor = topHighlightColor,
+            width = borderWidth,
+        )
+    } else {
+        null
+    }
     if (onClick != null) {
         Surface(
             onClick = onClick,

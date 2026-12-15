@@ -6,10 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +19,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,14 +39,13 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -69,7 +70,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -86,15 +86,29 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookReview
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.components.AnimatedLikePill
+import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
+import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.LearnMoreAccordionCard
+import com.example.openshelf.ui.components.LocalBoooqdCelebration
+import com.example.openshelf.ui.components.MaskedTextReveal
+import com.example.openshelf.ui.components.SwappingStateText
+import com.example.openshelf.ui.components.boooqd3DTilt
+import com.example.openshelf.ui.components.boooqdErrorShake
+import com.example.openshelf.ui.components.boooqdSharedBounds
+import com.example.openshelf.ui.components.boooqdSharedElement
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import kotlinx.coroutines.delay
 
 /**
  * Exact native port of `BookvoidBd-main/src/components/screens/BookDetailScreen.tsx`:
@@ -140,11 +154,22 @@ fun BookDetailScreen(
     val isBn = lang == AppLang.BN
 
     val glass = LocalBoooqdGlass.current
+    val celebration = LocalBoooqdCelebration.current
     var showAddToColDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
+    var detailsExpanded by remember { mutableStateOf(false) }
     var reviewRating by remember { mutableIntStateOf(5) }
     var reviewBody by remember { mutableStateOf("") }
+    var reviewErrorShake by remember { mutableIntStateOf(0) }
+    var reviewSubmittedCheck by remember { mutableStateOf(false) }
+
+    LaunchedEffect(reviewSubmittedCheck) {
+        if (reviewSubmittedCheck) {
+            delay(2000L)
+            reviewSubmittedCheck = false
+        }
+    }
 
     BoooqdAtmosphericBackdrop(
         modifier = Modifier.fillMaxSize(),
@@ -152,8 +177,9 @@ fun BookDetailScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
-            contentPadding = PaddingValues(bottom = 36.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 42.dp),
         ) {
             // Minimal Editorial Top Bar (`BookDetailScreen.tsx`: Back left, Report right)
             item(key = "topbar") {
@@ -217,7 +243,10 @@ fun BookDetailScreen(
                     Row(verticalAlignment = Alignment.Top) {
                         BookCoverVisual(
                             book = book,
-                            modifier = Modifier.width(122.dp),
+                            modifier = Modifier
+                                .width(122.dp)
+                                .boooqdSharedElement(BoooqdSharedKeys.bookCover(book.id))
+                                .boooqd3DTilt(maxAngleDeg = 8f),
                             cornerRadius = 11.dp,
                         )
                         Spacer(Modifier.width(16.dp))
@@ -247,7 +276,6 @@ fun BookDetailScreen(
                                 Surface(
                                     shape = CircleShape,
                                     color = glass.pillBg,
-                                    border = boooqdGlassStroke(width = 0.75.dp),
                                 ) {
                                     Text(
                                         text = Formatters.langLabel(book.language, lang),
@@ -266,11 +294,12 @@ fun BookDetailScreen(
                                 }
                             }
 
-                            Text(
+                            MaskedTextReveal(
                                 text = book.title,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onBackground,
+                                delayMs = BoooqdMotion.DetailSettleStepMs,
+                                modifier = Modifier.boooqdSharedBounds(BoooqdSharedKeys.bookTitle(book.id)),
                             )
 
                             Row(
@@ -322,7 +351,6 @@ fun BookDetailScreen(
                                     onClick = { onOpenPublicProfile(book.uploaderId) },
                                     shape = CircleShape,
                                     color = glass.pillBg,
-                                    border = boooqdGlassStroke(width = 0.75.dp),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("detail_uploader_chip"),
@@ -373,7 +401,6 @@ fun BookDetailScreen(
                             BoooqdGlassSurface(
                                 shape = CircleShape,
                                 tone = BoooqdGlassTone.PILL,
-                                borderWidth = 0.75.dp,
                             ) {
                                 Text(
                                     text = tag,
@@ -399,11 +426,14 @@ fun BookDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        val readInteraction = remember { MutableInteractionSource() }
                         Button(
                             onClick = { onReadOnline(book) },
                             enabled = !isPreparingPdf,
+                            interactionSource = readInteraction,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
+                                .boooqdPressScale(readInteraction)
                                 .weight(1.15f)
                                 .height(50.dp)
                                 .testTag("detail_read_online_button"),
@@ -416,45 +446,50 @@ fun BookDetailScreen(
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (isBn) "প্রস্তুত..." else "Opening...", maxLines = 1)
+                                SwappingStateText(
+                                    text = if (isBn) "প্রস্তুত..." else "Opening...",
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
                             } else {
                                 Icon(Icons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(7.dp))
-                                Text(
+                                SwappingStateText(
                                     text = if (isCachedOffline) {
                                         if (isBn) "পড়ুন (অফলাইন)" else "Read Offline"
                                     } else {
                                         if (isBn) "অনলাইনে পড়ুন" else "Read Online"
                                     },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                 )
                             }
                         }
 
+                        val dlInteraction = remember { MutableInteractionSource() }
                         OutlinedButton(
                             onClick = { onDownloadPdf(book) },
                             enabled = !isPreparingPdf,
+                            interactionSource = dlInteraction,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
+                                .boooqdPressScale(dlInteraction)
                                 .weight(0.85f)
                                 .height(50.dp)
                                 .testTag("detail_download_pdf_button"),
                         ) {
-                            Icon(
-                                imageVector = if (isCachedOffline) Icons.Filled.DownloadDone else Icons.Outlined.Download,
+                            BoooqdIconSwap(
+                                icon = if (isCachedOffline) Icons.Filled.DownloadDone else Icons.Outlined.Download,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                                size = 18.dp,
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(
+                            SwappingStateText(
                                 text = if (isCachedOffline) {
                                     if (isBn) "এক্সপোর্ট" else "Export PDF"
                                 } else {
                                     if (isBn) "ডাউনলোড" else "Download"
                                 },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -474,16 +509,21 @@ fun BookDetailScreen(
                         )
                     }
 
-                    // Secondary Icon-First Pill Row (Bookmark, Add to List, Like + Count, Share, Web)
+                    // Secondary Icon-First Pill Row (Bookmark, Add to List, AnimatedLikePill, Share, Web)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         DetailActionPill(
                             icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                            label = if (isBn) "বুকমার্ক" else "Bookmark",
+                            label = if (isBookmarked) {
+                                if (isBn) "সংরক্ষিত" else "Saved"
+                            } else {
+                                if (isBn) "বুকমার্ক" else "Bookmark"
+                            },
                             active = isBookmarked,
                             onClick = { onToggleBookmark(book) },
                             modifier = Modifier.testTag("detail_bookmark_button"),
@@ -496,10 +536,11 @@ fun BookDetailScreen(
                             modifier = Modifier.testTag("detail_add_collection_button"),
                         )
                         val likesLabel = Formatters.number(book.likeCount + if (isLiked) 1 else 0, useBnDigits)
-                        DetailActionPill(
-                            icon = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        AnimatedLikePill(
+                            isActive = isLiked,
+                            activeIcon = Icons.Filled.Favorite,
+                            inactiveIcon = Icons.Outlined.FavoriteBorder,
                             label = likesLabel,
-                            active = isLiked,
                             activeColor = MaterialTheme.colorScheme.error,
                             onClick = { onToggleLike(book) },
                             modifier = Modifier.testTag("detail_like_button"),
@@ -520,7 +561,7 @@ fun BookDetailScreen(
                             modifier = Modifier.testTag("detail_share_button"),
                         )
                         DetailActionPill(
-                            icon = Icons.Outlined.OpenInBrowser,
+                            icon = Icons.Rounded.Public,
                             label = if (isBn) "ওয়েব" else "Web",
                             active = false,
                             onClick = {
@@ -535,62 +576,69 @@ fun BookDetailScreen(
                 }
             }
 
-            // Folded Synopsis / Description by default (`BookDetailScreen.tsx`)
+            // Learn More Synopsis / Description + Technical Archive Specs (#19)
             if (!book.description.isNullOrBlank()) {
                 item(key = "desc") {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 6.dp)
-                            .animateContentSize(animationSpec = BoooqdMotion.spatialSpring()),
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
                     ) {
-                        BoooqdGlassSurface(
-                            onClick = { descriptionExpanded = !descriptionExpanded },
-                            shape = RoundedCornerShape(18.dp),
-                            tone = BoooqdGlassTone.CARD,
-                            modifier = Modifier.fillMaxWidth(),
+                        LearnMoreAccordionCard(
+                            title = if (isBn) "বইয়ের বিবরণ" else "Synopsis & About",
+                            expanded = descriptionExpanded,
+                            onToggle = { descriptionExpanded = !descriptionExpanded },
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = if (isBn) "বইয়ের বিবরণ" else "Synopsis & About",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    val chevronRot by animateFloatAsState(
-                                        targetValue = if (descriptionExpanded) 180f else 0f,
-                                        animationSpec = BoooqdMotion.effectsSpring(),
-                                        label = "desc_rot",
-                                    )
-                                    Icon(
-                                        Icons.Outlined.ExpandMore,
-                                        contentDescription = "Expand",
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .rotate(chevronRot),
-                                    )
-                                }
-                                AnimatedVisibility(
-                                    visible = descriptionExpanded,
-                                    enter = BoooqdMotion.expandPanelEnter(),
-                                    exit = BoooqdMotion.collapsePanelExit(),
-                                ) {
-                                    Column {
-                                        Spacer(Modifier.height(8.dp))
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                        Spacer(Modifier.height(8.dp))
-                                        Text(
-                                            text = book.description,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
+                            Text(
+                                text = book.description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "tech_details") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                ) {
+                    LearnMoreAccordionCard(
+                        title = if (isBn) "ফাইল ও আর্কাইভ তথ্য" else "Learn more • Edition & PDF Details",
+                        expanded = detailsExpanded,
+                        onToggle = { detailsExpanded = !detailsExpanded },
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "${if (isBn) "ভাষা" else "Language"}: ${Formatters.langLabel(book.language, lang)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            book.pages?.let { p ->
+                                Text(
+                                    text = "${if (isBn) "মোট পৃষ্ঠা" else "Pages"}: ${Formatters.digits(p.toString(), useBnDigits)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
+                            Formatters.fileSize(book.sizeBytes, useBnDigits).takeIf { it.isNotEmpty() }?.let { sz ->
+                                Text(
+                                    text = "${if (isBn) "ফাইলের আকার" else "Archive Size"}: $sz",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Text(
+                                text = if (isCachedOffline) {
+                                    if (isBn) "অবস্থা: অফলাইন পড়ার জন্য সংরক্ষিত" else "Status: Cached locally for offline reading"
+                                } else {
+                                    if (isBn) "অবস্থা: স্ট্রিমিং / PDFGate থেকে সহজলভ্য" else "Status: Ready via PDFGate cloud stream"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
@@ -607,11 +655,12 @@ fun BookDetailScreen(
                     )
                 }
                 val relatedPairs = relatedBooks.take(6).chunked(2)
-                items(relatedPairs, key = { "relrow_${it.first().id}" }) { pair ->
+                itemsIndexed(relatedPairs, key = { _, pair -> "relrow_${pair.first().id}" }) { rowIdx, pair ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 5.dp),
+                            .padding(horizontal = 18.dp, vertical = 5.dp)
+                            .boooqdStaggeredEntrance(rowIdx),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         BookCardItem(
@@ -666,32 +715,53 @@ fun BookDetailScreen(
                         placeholder = {
                             Text(if (isBn) "এই বই সম্পর্কে আপনার মতামত লিখুন..." else "Write your thoughts on this book...")
                         },
+                        isError = reviewErrorShake > 0 && reviewBody.isBlank(),
                         minLines = 2,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .boooqdErrorShake(reviewErrorShake),
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            if (reviewBody.isNotBlank()) {
-                                onSubmitReview(reviewRating, reviewBody)
-                                reviewBody = ""
-                            }
-                        },
-                        enabled = reviewBody.isNotBlank(),
-                        shape = CircleShape,
-                        modifier = Modifier.testTag("detail_post_review_button"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(if (isBn) "রিভিউ পোস্ট করুন" else "Post Review")
+                        val postInteraction = remember { MutableInteractionSource() }
+                        Button(
+                            onClick = {
+                                if (reviewBody.isNotBlank()) {
+                                    onSubmitReview(reviewRating, reviewBody)
+                                    reviewBody = ""
+                                    reviewSubmittedCheck = true
+                                    celebration?.fireConfetti()
+                                } else {
+                                    reviewErrorShake++
+                                }
+                            },
+                            interactionSource = postInteraction,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .boooqdPressScale(postInteraction)
+                                .testTag("detail_post_review_button"),
+                        ) {
+                            Text(if (isBn) "রিভিউ পোস্ট করুন" else "Post Review")
+                        }
+                        AnimatedSuccessCheck(
+                            visible = reviewSubmittedCheck,
+                            size = 32.dp,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             }
 
-            items(reviews, key = { "rev_${it.id}" }) { rev ->
+            itemsIndexed(reviews, key = { _, rev -> "rev_${rev.id}" }) { idx, rev ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 18.dp)
+                        .boooqdStaggeredEntrance(idx),
                 ) {
                     Column(modifier = Modifier.padding(vertical = 10.dp)) {
                         Row(
@@ -736,6 +806,7 @@ fun BookDetailScreen(
                             BoooqdGlassSurface(
                                 onClick = {
                                     onAddToCollection(col.id, book)
+                                    celebration?.fireConfetti()
                                     showAddToColDialog = false
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -825,12 +896,14 @@ private fun DetailActionPill(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalBoooqdGlass.current
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interaction,
         shape = CircleShape,
         color = if (active) activeColor.copy(alpha = 0.16f) else glass.pillBg,
-        border = if (active) BorderStroke(1.dp, activeColor.copy(alpha = 0.42f)) else boooqdGlassStroke(),
         modifier = modifier
+            .boooqdPressScale(interaction)
             .minimumInteractiveComponentSize()
             .height(40.dp),
     ) {
@@ -839,18 +912,17 @@ private fun DetailActionPill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(
-                imageVector = icon,
+            BoooqdIconSwap(
+                icon = icon,
                 contentDescription = null,
                 tint = if (active) activeColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
+                size = 16.dp,
             )
-            Text(
+            SwappingStateText(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 color = if (active) activeColor else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
             )
         }
     }

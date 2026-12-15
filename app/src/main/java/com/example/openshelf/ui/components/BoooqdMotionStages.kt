@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,8 +38,6 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -60,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import coil.compose.SubcomposeAsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -79,6 +80,8 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.ui.theme.MonoFontFamily
 
 /**
@@ -187,11 +190,11 @@ fun BookReadOpeningStageOverlay(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
-                    Text(
+                    ShimmerSweepText(
                         text = if (isBn) "বইটি খোলা হচ্ছে..." else "Opening Manuscript...",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        baseColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        highlightColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     )
                 }
@@ -222,12 +225,23 @@ fun BookReadOpeningStageOverlay(
                     strokeCap = StrokeCap.Round,
                 )
 
-                Text(
-                    text = "${Formatters.digits("$pct%", useBnDigits)}" +
-                        if (book.sizeBytes > 0L) " • ${Formatters.fileSize(book.sizeBytes, useBnDigits)}" else "",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    RollingNumberText(
+                        text = Formatters.digits("$pct%", useBnDigits),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (book.sizeBytes > 0L) {
+                        Text(
+                            text = "• ${Formatters.fileSize(book.sizeBytes, useBnDigits)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
 
                 if (onDismiss != null) {
                     TextButton(onClick = onDismiss) {
@@ -278,21 +292,27 @@ fun BookDownloadSignatureCard(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.size(44.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(34.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isComplete) Icons.Filled.CheckCircle else Icons.Outlined.Download,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                    if (isComplete) {
+                        AnimatedSuccessCheck(
+                            visible = true,
+                            size = 38.dp,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Download,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
-                    }
-                    if (!isComplete) {
                         CircularProgressIndicator(
                             progress = { animatedProgress },
                             modifier = Modifier.fillMaxSize(),
@@ -305,16 +325,20 @@ fun BookDownloadSignatureCard(
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isComplete) {
-                            if (isBn) "অফলাইন সংরক্ষণ সম্পন্ন" else "Saved Offline"
-                        } else {
-                            if (isBn) "ডিজিটাল কপি ডাউনলোড হচ্ছে..." else "Downloading PDF..."
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    if (isComplete) {
+                        SwappingStateText(
+                            text = if (isBn) "অফলাইন সংরক্ষণ সম্পন্ন" else "Saved Offline",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    } else {
+                        ShimmerSweepText(
+                            text = if (isBn) "ডিজিটাল কপি ডাউনলোড হচ্ছে..." else "Downloading PDF...",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            baseColor = MaterialTheme.colorScheme.onSurface,
+                            highlightColor = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Text(
                         text = bookTitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -324,10 +348,9 @@ fun BookDownloadSignatureCard(
                     )
                 }
 
-                Text(
+                RollingNumberText(
                     text = Formatters.digits("$pct%", useBnDigits),
-                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                    fontWeight = FontWeight.ExtraBold,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -425,11 +448,11 @@ fun BookUploadManuscriptCard(
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
+                    ShimmerSweepText(
                         text = if (isBn) "পাণ্ডুলিপি আর্কাইভে জমা হচ্ছে..." else "Uploading Manuscript to Archive...",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        baseColor = MaterialTheme.colorScheme.primary,
+                        highlightColor = MaterialTheme.colorScheme.tertiary,
                     )
                     Text(
                         text = title.ifBlank { if (isBn) "শিরোনামহীন পাণ্ডুলিপি" else "Untitled Book" },
@@ -463,6 +486,7 @@ fun BookUploadManuscriptCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = listOfNotNull(
@@ -472,10 +496,9 @@ fun BookUploadManuscriptCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(
+                RollingNumberText(
                     text = Formatters.digits("$pct%", useBnDigits),
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -535,11 +558,7 @@ fun HexBadgeMedallion(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = activeToneColor.copy(alpha = if (badge.unlocked) 0.16f else 0.08f),
-        border = BorderStroke(
-            width = 1.25.dp,
-            color = activeToneColor.copy(alpha = if (badge.unlocked) 0.55f else 0.25f),
-        ),
+        color = activeToneColor.copy(alpha = if (badge.unlocked) 0.18f else 0.08f),
         tonalElevation = if (badge.unlocked) 2.dp else 0.dp,
         modifier = modifier
             .size(sizeDp)
@@ -610,12 +629,11 @@ fun CreatorHeroCard(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Optional Top Horizontal Frosted Dock Tab Strip
+        // Optional Top Horizontal Frosted Dock Tab Strip (minimal, borderless)
         if (tabs.isNotEmpty() && onSelectTab != null) {
             Surface(
                 shape = CircleShape,
                 color = glass.barBg,
-                border = BorderStroke(1.dp, glass.border),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -627,12 +645,15 @@ fun CreatorHeroCard(
                 ) {
                     tabs.forEach { tab ->
                         val active = tab.id == activeTabId
+                        val tabInteraction = remember(tab.id) { MutableInteractionSource() }
                         Surface(
                             onClick = { onSelectTab(tab.id) },
+                            interactionSource = tabInteraction,
                             shape = CircleShape,
                             color = if (active) glass.lensBg else Color.Transparent,
-                            border = if (active) BorderStroke(1.dp, glass.lensBorder) else null,
-                            modifier = Modifier.testTag("creator_tab_${tab.id}"),
+                            modifier = Modifier
+                                .boooqdPressScale(tabInteraction)
+                                .testTag("creator_tab_${tab.id}"),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -640,11 +661,11 @@ fun CreatorHeroCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 tab.icon?.let { ic ->
-                                    Icon(
-                                        imageVector = ic,
+                                    BoooqdIconSwap(
+                                        icon = ic,
                                         contentDescription = null,
                                         tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp),
+                                        size = 15.dp,
                                     )
                                 }
                                 Text(
@@ -655,7 +676,7 @@ fun CreatorHeroCard(
                                     maxLines = 1,
                                 )
                                 if ((tab.count ?: 0) > 0) {
-                                    Text(
+                                    RollingNumberText(
                                         text = tab.count.toString(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -720,7 +741,6 @@ fun CreatorHeroCard(
                             onClick = onShare,
                             shape = CircleShape,
                             color = glass.orbBg,
-                            border = BorderStroke(1.dp, glass.border),
                             modifier = Modifier.size(38.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -791,7 +811,6 @@ fun CreatorHeroCard(
                                         onClick = onShare,
                                         shape = CircleShape,
                                         color = glass.orbBg,
-                                        border = boooqdGlassStroke(),
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
                                             .size(38.dp),
@@ -802,12 +821,11 @@ fun CreatorHeroCard(
                                     }
                                 }
                                 if (menuOptions.isNotEmpty()) {
-                                    Box {
+                                    Box(contentAlignment = Alignment.TopEnd) {
                                         Surface(
-                                            onClick = { menuExpanded = true },
+                                            onClick = { menuExpanded = !menuExpanded },
                                             shape = CircleShape,
                                             color = glass.orbBg,
-                                            border = boooqdGlassStroke(),
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
                                                 .size(38.dp),
@@ -816,23 +834,31 @@ fun CreatorHeroCard(
                                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
                                             }
                                         }
-                                        DropdownMenu(
-                                            expanded = menuExpanded,
-                                            onDismissRequest = { menuExpanded = false },
+                                        MorphingGlassDropdown(
+                                            visible = menuExpanded,
+                                            origin = TransformOrigin(1f, 0f),
+                                            modifier = Modifier
+                                                .padding(top = 44.dp)
+                                                .width(196.dp)
+                                                .zIndex(20f),
                                         ) {
                                             menuOptions.forEach { opt ->
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = opt.label,
-                                                            color = if (opt.isDanger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                                        )
-                                                    },
+                                                Surface(
                                                     onClick = {
                                                         menuExpanded = false
                                                         opt.onClick()
                                                     },
-                                                )
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = Color.Transparent,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Text(
+                                                        text = opt.label,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = if (opt.isDanger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -959,7 +985,6 @@ fun CreatorHeroCard(
                                         onClick = onSideAction,
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                         modifier = Modifier
                                             .size(46.dp)
                                             .testTag("creator_side_action"),
@@ -997,7 +1022,6 @@ fun CreatorHeroCard(
                                         onClick = onSecondaryLeftAction,
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(44.dp),
@@ -1031,7 +1055,6 @@ fun CreatorHeroCard(
                                         onClick = onSecondaryRightAction,
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(44.dp),
@@ -1080,12 +1103,10 @@ fun CreatorHeroCard(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier.weight(1f),
                                         ) {
-                                            Text(
+                                            RollingNumberText(
                                                 text = st.value,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.ExtraBold,
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
                                             )
                                             Text(
                                                 text = st.label,
@@ -1153,12 +1174,14 @@ fun CreatorHeroCard(
                                     }
                                 } else {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        badges.forEach { b ->
+                                        badges.forEachIndexed { bIdx, b ->
                                             BoooqdGlassSurface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 tone = BoooqdGlassTone.SUBTLE,
                                                 borderWidth = 0.75.dp,
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .boooqdStaggeredEntrance(bIdx),
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(10.dp),

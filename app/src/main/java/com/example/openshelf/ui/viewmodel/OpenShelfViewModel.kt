@@ -5,11 +5,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.openshelf.auth.AuthDiagnosticInfo
-import com.example.openshelf.auth.GoogleSha1MismatchException
+import com.example.PdfIntentBus
 import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
-import com.example.openshelf.auth.OAuthRedirectBus
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.data.AuthRefreshResult
@@ -22,6 +20,7 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppNotification
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.AuthorShowcasePrefs
 import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
@@ -31,6 +30,8 @@ import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BooklistCandidateSource
+import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
@@ -64,7 +65,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, ADMIN }
+enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, SETTINGS, ADMIN }
 
 data class ActiveReaderSession(
     val book: Book,
@@ -139,7 +140,6 @@ data class OpenShelfUiState(
     val showAuthDialog: Boolean = false,
     val authLoading: Boolean = false,
     val authError: String? = null,
-    val authDiagnostic: AuthDiagnosticInfo? = null,
     val snackbarMessage: String? = null,
     // Account, quotas, uploads, notifications, announcements, modals & admin
     val userProfile: UserProfile? = null,
@@ -164,6 +164,17 @@ data class OpenShelfUiState(
     val isRefreshingBrowse: Boolean = false,
     val isRefreshingHub: Boolean = false,
     val isRefreshingAdmin: Boolean = false,
+    // Booklist Search Studio
+    val booklistSearchQuery: String = "",
+    val booklistSearchResults: List<BooklistSearchCandidate> = emptyList(),
+    val isBooklistSearching: Boolean = false,
+    // Customizable Author Profile Mini-App
+    val activeAuthorMiniApp: String? = null,
+    val activeAuthorMiniAppBooks: List<Book> = emptyList(),
+    val activeAuthorMiniAppCollections: List<BookCollection> = emptyList(),
+    val activeAuthorMiniAppTab: Int = 0,
+    val isLoadingAuthorMiniApp: Boolean = false,
+    val showcasePrefsMap: Map<String, AuthorShowcasePrefs> = emptyMap(),
 ) {
     val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
     val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
@@ -178,9 +189,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<OpenShelfUiState> = _uiState.asStateFlow()
 
     private var spotlightJob: Job? = null
+    private var booklistSearchJob: Job? = null
     private var browseJob: Job? = null
     private var homeFeedJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
+    private var hasInitializedUserScope: Boolean = false
+    private var lastScopedStorageId: String? = null
     private var saveMarksJob: Job? = null
     private var readingEventJob: Job? = null
     private var pendingReadingEvent: Pair<String, Int>? = null
@@ -189,6 +203,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private val systemLanguageFlow = MutableStateFlow(Locale.getDefault().language)
     private val markUndoStack = ArrayDeque<List<PageMark>>()
     private val markRedoStack = ArrayDeque<List<PageMark>>()
+
+    private fun currentUserId(): String? = _uiState.value.prefs.session?.userId?.takeIf { it.isNotBlank() }
 
     private data class CachedPdfTicket(
         val ticket: PdfTicket,
@@ -346,6 +362,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }.collect { prefs ->
                 _uiState.update { it.copy(prefs = prefs) }
                 val sess = prefs.session
+                val nextScopedId = sess?.userId?.takeIf { it.isNotBlank() }
+                if (!hasInitializedUserScope || nextScopedId != lastScopedStorageId) {
+                    hasInitializedUserScope = true
+                    lastScopedStorageId = nextScopedId
+                    reloadUserScopedShelf(nextScopedId)
+                }
                 if (sess != null && sess.userId != lastLoadedAccountUserId) {
                     lastLoadedAccountUserId = sess.userId
                     cachedPdfTickets.clear()
@@ -367,10 +389,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         viewModelScope.launch {
-            OAuthRedirectBus.pendingUri.collect { uri ->
+            PdfIntentBus.pendingUri.collect { uri ->
                 if (uri != null) {
-                    OAuthRedirectBus.clear()
-                    handleOAuthRedirectUri(uri)
+                    PdfIntentBus.clear()
+                    openLocalPdfFromUri(uri)
                 }
             }
         }
@@ -379,15 +401,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 supervisorScope {
                     // 1. Instant Stale-While-Revalidate disk snapshot hydration (< 15ms cold start)
                     val snapshotDef = async { runCatching { store.loadHomeSnapshot() }.getOrNull() }
-                    val bookmarksDef = async { runCatching { store.loadBookmarks() }.getOrDefault(emptyList()) }
-                    val historyDef = async { runCatching { store.loadHistory() }.getOrDefault(emptyList()) }
-                    val likesDef = async { runCatching { store.loadLikedIds() }.getOrDefault(emptySet()) }
-                    val votedDef = async { runCatching { store.loadVotedRequestIds() }.getOrDefault(emptySet()) }
-                    val progressDef = async { runCatching { store.loadReadingProgress() }.getOrDefault(emptyList()) }
-                    val notesDef = async { runCatching { store.loadPageNotes() }.getOrDefault(emptyList()) }
-                    val localColsDef = async { runCatching { store.loadLocalCollections() }.getOrDefault(emptyList()) }
+                    val showcaseDef = async { runCatching { store.loadAllShowcasePrefs() }.getOrDefault(emptyMap()) }
+                    val uid = currentUserId()
+                    val bookmarksDef = async { runCatching { store.loadBookmarks(uid) }.getOrDefault(emptyList()) }
+                    val historyDef = async { runCatching { store.loadHistory(uid) }.getOrDefault(emptyList()) }
+                    val likesDef = async { runCatching { store.loadLikedIds(uid) }.getOrDefault(emptySet()) }
+                    val votedDef = async { runCatching { store.loadVotedRequestIds(uid) }.getOrDefault(emptySet()) }
+                    val progressDef = async { runCatching { store.loadReadingProgress(uid) }.getOrDefault(emptyList()) }
+                    val notesDef = async { runCatching { store.loadPageNotes(uid) }.getOrDefault(emptyList()) }
+                    val localColsDef = async { runCatching { store.loadLocalCollections(uid) }.getOrDefault(emptyList()) }
 
                     val snapshot = snapshotDef.await()
+                    val showcases = showcaseDef.await()
                     val bookmarks = bookmarksDef.await()
                     val history = historyDef.await()
                     val likes = likesDef.await()
@@ -423,6 +448,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 readingProgress = progress,
                                 pageNotes = notes,
                                 localCollections = localCols,
+                                showcasePrefsMap = showcases,
                             )
                         }
                     } else {
@@ -435,6 +461,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 readingProgress = progress,
                                 pageNotes = notes,
                                 localCollections = localCols,
+                                showcasePrefsMap = showcases,
                             )
                         }
                     }
@@ -442,6 +469,44 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             refreshCacheStats()
             refreshHome()
+        }
+    }
+
+    private fun reloadUserScopedShelf(userId: String?) {
+        viewModelScope.launch {
+            runCatching {
+                supervisorScope {
+                    val bookmarksDef = async { runCatching { store.loadBookmarks(userId) }.getOrDefault(emptyList()) }
+                    val historyDef = async { runCatching { store.loadHistory(userId) }.getOrDefault(emptyList()) }
+                    val likesDef = async { runCatching { store.loadLikedIds(userId) }.getOrDefault(emptySet()) }
+                    val votedDef = async { runCatching { store.loadVotedRequestIds(userId) }.getOrDefault(emptySet()) }
+                    val progressDef = async { runCatching { store.loadReadingProgress(userId) }.getOrDefault(emptyList()) }
+                    val notesDef = async { runCatching { store.loadPageNotes(userId) }.getOrDefault(emptyList()) }
+                    val localColsDef = async { runCatching { store.loadLocalCollections(userId) }.getOrDefault(emptyList()) }
+
+                    val bookmarks = bookmarksDef.await()
+                    val history = historyDef.await()
+                    val likes = likesDef.await()
+                    val voted = votedDef.await()
+                    val progress = progressDef.await()
+                    val notes = notesDef.await()
+                    val localCols = localColsDef.await()
+
+                    _uiState.update { state ->
+                        state.copy(
+                            bookmarks = bookmarks,
+                            history = history,
+                            likedBookIds = likes,
+                            votedRequestIds = voted,
+                            readingProgress = progress,
+                            pageNotes = notes,
+                            localCollections = localCols,
+                            booklistSearchQuery = "",
+                            booklistSearchResults = emptyList(),
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -909,7 +974,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val current = _uiState.value.bookmarks
             val exists = current.any { it.id == book.id }
             val updated = if (exists) current.filterNot { it.id == book.id } else listOf(book) + current
-            store.saveBookmarks(updated)
+            store.saveBookmarks(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update {
                 it.copy(
@@ -935,7 +1000,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val current = _uiState.value.likedBookIds
             val willLike = !current.contains(book.id)
             val updated = if (willLike) current + book.id else current - book.id
-            store.saveLikedIds(updated)
+            store.saveLikedIds(updated, currentUserId())
             _uiState.update { it.copy(likedBookIds = updated) }
             if (_uiState.value.prefs.session != null && !book.id.startsWith("local_")) {
                 runCatching {
@@ -947,22 +1012,160 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun createLocalCollection(name: String, description: String) {
+        saveOrUpdateLocalCollection(
+            existingId = null,
+            name = name,
+            description = description,
+            accentTone = "evergreen",
+            orderedBooks = emptyList(),
+        )
+    }
+
+    fun saveOrUpdateLocalCollection(
+        existingId: String?,
+        name: String,
+        description: String,
+        accentTone: String,
+        orderedBooks: List<Book>,
+    ) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            val col = BookCollection(
-                id = "local_${UUID.randomUUID()}",
-                name = clean,
-                description = description.trim().ifBlank { null },
-                kind = "personal",
-                isPublic = false,
-                isLocal = true,
-                bookIds = emptyList(),
-            )
-            val updated = listOf(col) + _uiState.value.localCollections
-            store.saveLocalCollections(updated)
-            _uiState.update { it.copy(localCollections = updated) }
+            val cleanDesc = description.trim().ifBlank { null }
+            val distinctBooks = orderedBooks.distinctBy { it.id }
+            val bookIds = distinctBooks.map { it.id }
+            val previewCovers = distinctBooks.mapNotNull { it.coverUrl }.take(4)
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+
+            val current = _uiState.value.localCollections
+            val existing = existingId?.let { id -> current.firstOrNull { it.id == id } }
+            val updated = if (existing != null) {
+                current.map { col ->
+                    if (col.id == existing.id) {
+                        col.copy(
+                            name = clean,
+                            description = cleanDesc,
+                            accentTone = accentTone,
+                            bookIds = bookIds,
+                            previewCovers = previewCovers,
+                            bookCount = bookIds.size,
+                        )
+                    } else col
+                }
+            } else {
+                val created = BookCollection(
+                    id = "local_${UUID.randomUUID()}",
+                    name = clean,
+                    description = cleanDesc,
+                    kind = "personal",
+                    accentTone = accentTone,
+                    isPublic = false,
+                    isLocal = true,
+                    bookIds = bookIds,
+                    previewCovers = previewCovers,
+                    bookCount = bookIds.size,
+                )
+                listOf(created) + current
+            }
+            store.saveLocalCollections(updated, currentUserId())
+            _uiState.update { state ->
+                val activeCol = state.selectedCollection
+                state.copy(
+                    localCollections = updated,
+                    selectedCollection = if (activeCol?.id == existingId) {
+                        updated.firstOrNull { it.id == existingId }
+                    } else activeCol,
+                    selectedCollectionBooks = if (activeCol?.id == existingId) distinctBooks else state.selectedCollectionBooks,
+                    snackbarMessage = if (existing != null) {
+                        if (isBn) "বুকলিস্ট আপডেট হয়েছে" else "Booklist updated"
+                    } else {
+                        if (isBn) "বুকলিস্ট তৈরি হয়েছে" else "Booklist created"
+                    },
+                )
+            }
         }
+    }
+
+    fun onBooklistSearchQueryChanged(query: String) {
+        _uiState.update { it.copy(booklistSearchQuery = query) }
+        booklistSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(booklistSearchResults = emptyList(), isBooklistSearching = false) }
+            return
+        }
+
+        val immediate = computeBooklistCandidates(trimmed, remoteCatalog = emptyList())
+        _uiState.update { it.copy(booklistSearchResults = immediate, isBooklistSearching = trimmed.length >= 2) }
+
+        if (trimmed.length < 2) return
+        booklistSearchJob = viewModelScope.launch {
+            delay(200)
+            val remote = runCatching {
+                api.fetchBooks(query = trimmed, sort = BookSort.POPULAR, limit = 18)
+            }.getOrDefault(emptyList())
+            val merged = computeBooklistCandidates(trimmed, remote)
+            _uiState.update { cur ->
+                cur.copy(
+                    booklistSearchResults = merged,
+                    isBooklistSearching = false,
+                    allCachedBooks = (cur.allCachedBooks + remote).distinctBy { it.id },
+                )
+            }
+        }
+    }
+
+    private fun computeBooklistCandidates(query: String, remoteCatalog: List<Book>): List<BooklistSearchCandidate> {
+        val state = _uiState.value
+        val q = query.lowercase(Locale.US)
+        fun Book.matchesQuery(): Boolean =
+            title.lowercase(Locale.US).contains(q) ||
+                author.lowercase(Locale.US).contains(q) ||
+                category.lowercase(Locale.US).contains(q)
+
+        val candidateSources = LinkedHashMap<String, MutableSet<BooklistCandidateSource>>()
+        val booksById = LinkedHashMap<String, Book>()
+
+        fun addBook(book: Book, source: BooklistCandidateSource) {
+            if (!book.matchesQuery()) return
+            booksById.putIfAbsent(book.id, book)
+            candidateSources.getOrPut(book.id) { linkedSetOf() }.add(source)
+        }
+
+        // 1. User Reading History (highest priority)
+        state.history.forEach { addBook(it, BooklistCandidateSource.HISTORY) }
+
+        // 2. User Activities (bookmarks, likes, active progress, own uploads)
+        val poolById = (state.allCachedBooks + state.bookmarks + state.history + state.myUploads + state.browseResults)
+            .associateBy { it.id }
+        state.bookmarks.forEach { addBook(it, BooklistCandidateSource.ACTIVITY) }
+        state.myUploads.forEach { addBook(it, BooklistCandidateSource.ACTIVITY) }
+        state.readingProgress.forEach { prog ->
+            val match = poolById[prog.bookId] ?: Book(
+                id = prog.bookId,
+                title = prog.bookTitle,
+                author = prog.bookAuthor,
+                category = "",
+                coverUrl = prog.coverUrl,
+                localFilePath = prog.localFilePath,
+            )
+            addBook(match, BooklistCandidateSource.ACTIVITY)
+        }
+        state.likedBookIds.forEach { likedId ->
+            poolById[likedId]?.let { addBook(it, BooklistCandidateSource.ACTIVITY) }
+        }
+
+        // 3. Full Catalog Database (cached + live query)
+        (state.allCachedBooks + state.browseResults + remoteCatalog).forEach {
+            addBook(it, BooklistCandidateSource.CATALOG)
+        }
+
+        return booksById.values.map { book ->
+            BooklistSearchCandidate(
+                book = book,
+                sources = candidateSources[book.id] ?: setOf(BooklistCandidateSource.CATALOG),
+            )
+        }.take(24)
     }
 
     fun addBookToLocalCollection(collectionId: String, book: Book) {
@@ -977,7 +1180,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 } else col
             }
-            store.saveLocalCollections(updated)
+            store.saveLocalCollections(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update {
                 it.copy(
@@ -996,7 +1199,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     col.copy(bookIds = newIds, bookCount = newIds.size)
                 } else col
             }
-            store.saveLocalCollections(updated)
+            store.saveLocalCollections(updated, currentUserId())
             _uiState.update { state ->
                 val activeCol = state.selectedCollection
                 state.copy(
@@ -1015,7 +1218,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteLocalCollection(collectionId: String) {
         viewModelScope.launch {
             val updated = _uiState.value.localCollections.filterNot { it.id == collectionId }
-            store.saveLocalCollections(updated)
+            store.saveLocalCollections(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update { state ->
                 state.copy(
@@ -1023,6 +1226,93 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     selectedCollection = if (state.selectedCollection?.id == collectionId) null else state.selectedCollection,
                     selectedCollectionBooks = if (state.selectedCollection?.id == collectionId) emptyList() else state.selectedCollectionBooks,
                     snackbarMessage = if (isBn) "বুকলিস্ট মুছে ফেলা হয়েছে" else "Booklist deleted",
+                )
+            }
+        }
+    }
+
+    // --- Customizable Author Profile Mini-App ---
+
+    fun showcaseKeyForAuthor(authorName: String): String =
+        "author_${authorName.trim().lowercase(Locale.US)}"
+
+    fun openAuthorMiniApp(authorName: String) {
+        val cleanName = authorName.trim()
+        if (cleanName.isEmpty()) return
+        val state = _uiState.value
+        val norm = cleanName.lowercase(Locale.US)
+        val cachedMatches = (state.allCachedBooks + state.myUploads + state.bookmarks + state.browseResults)
+            .distinctBy { it.id }
+            .filter { it.author.trim().lowercase(Locale.US) == norm || it.author.trim().lowercase(Locale.US).contains(norm) }
+        val matchingCols = (state.publicCollections + state.localCollections).filter { col ->
+            col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
+                col.bookIds.any { id -> cachedMatches.any { it.id == id } }
+        }
+        _uiState.update {
+            it.copy(
+                activeAuthorMiniApp = cleanName,
+                activeAuthorMiniAppBooks = cachedMatches,
+                activeAuthorMiniAppCollections = matchingCols,
+                activeAuthorMiniAppTab = 0,
+                isLoadingAuthorMiniApp = true,
+            )
+        }
+        viewModelScope.launch {
+            val remoteBooks = runCatching {
+                api.fetchBooks(author = cleanName, sort = BookSort.POPULAR, limit = 40)
+            }.getOrDefault(emptyList())
+            val queryFallback = if (remoteBooks.isEmpty()) {
+                runCatching {
+                    api.fetchBooks(query = cleanName, sort = BookSort.POPULAR, limit = 24)
+                        .filter { it.author.trim().lowercase(Locale.US).contains(norm) }
+                }.getOrDefault(emptyList())
+            } else emptyList()
+
+            val mergedBooks = (remoteBooks + queryFallback + cachedMatches).distinctBy { it.id }
+            val mergedBookIds = mergedBooks.map { it.id }.toSet()
+            val refreshedCols = (_uiState.value.publicCollections + _uiState.value.localCollections).filter { col ->
+                col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
+                    col.bookIds.any { it in mergedBookIds }
+            }
+            _uiState.update { cur ->
+                if (cur.activeAuthorMiniApp == cleanName) {
+                    cur.copy(
+                        activeAuthorMiniAppBooks = mergedBooks,
+                        activeAuthorMiniAppCollections = refreshedCols,
+                        allCachedBooks = (cur.allCachedBooks + mergedBooks).distinctBy { it.id },
+                        isLoadingAuthorMiniApp = false,
+                    )
+                } else cur
+            }
+        }
+    }
+
+    fun closeAuthorMiniApp() {
+        _uiState.update {
+            it.copy(
+                activeAuthorMiniApp = null,
+                activeAuthorMiniAppBooks = emptyList(),
+                activeAuthorMiniAppCollections = emptyList(),
+                isLoadingAuthorMiniApp = false,
+            )
+        }
+    }
+
+    fun selectAuthorMiniAppTab(tab: Int) {
+        _uiState.update { it.copy(activeAuthorMiniAppTab = tab.coerceIn(0, 3)) }
+    }
+
+    fun saveShowcasePrefs(key: String, prefs: AuthorShowcasePrefs) {
+        viewModelScope.launch {
+            val updated = _uiState.value.showcasePrefsMap.toMutableMap().apply {
+                put(key, prefs.copy(top10BookIds = prefs.top10BookIds.distinct().take(10)))
+            }
+            store.saveShowcasePrefsMap(updated)
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    showcasePrefsMap = updated,
+                    snackbarMessage = if (isBn) "প্রোফাইল সাজানো সংরক্ষিত হয়েছে" else "Mini-app showcase updated",
                 )
             }
         }
@@ -1462,7 +1752,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 localFilePath = book.localFilePath,
             )
             val updated = listOf(entry) + _uiState.value.readingProgress.filterNot { it.bookId == book.id }
-            store.saveReadingProgress(updated)
+            store.saveReadingProgress(updated, currentUserId())
             _uiState.update { it.copy(readingProgress = updated) }
 
             if (_uiState.value.prefs.session != null && !book.id.startsWith("local_")) {
@@ -1504,7 +1794,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 createdAtMillis = System.currentTimeMillis(),
             )
             val updated = listOf(note) + _uiState.value.pageNotes
-            store.savePageNotes(updated)
+            store.savePageNotes(updated, currentUserId())
             _uiState.update { it.copy(pageNotes = updated) }
         }
     }
@@ -1512,7 +1802,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun deletePageNote(noteId: String) {
         viewModelScope.launch {
             val updated = _uiState.value.pageNotes.filterNot { it.id == noteId }
-            store.savePageNotes(updated)
+            store.savePageNotes(updated, currentUserId())
             _uiState.update { it.copy(pageNotes = updated) }
         }
     }
@@ -1548,7 +1838,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val voted = _uiState.value.votedRequestIds.contains(req.id)
             val nextVoted = if (voted) _uiState.value.votedRequestIds - req.id else _uiState.value.votedRequestIds + req.id
             val delta = if (voted) -1 else 1
-            store.saveVotedRequestIds(nextVoted)
+            store.saveVotedRequestIds(nextVoted, currentUserId())
             _uiState.update { state ->
                 state.copy(
                     votedRequestIds = nextVoted,
@@ -1590,15 +1880,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- Native Google Sign-In, Auto Client Resolution, Browser PKCE Fallback & Preferences ---
+    // --- Native Google Sign-In & Clean One-Way Email/Password Auth ---
 
     fun setAuthDialogOpen(open: Boolean) {
-        _uiState.update { it.copy(showAuthDialog = open, authError = null, authDiagnostic = null) }
+        _uiState.update { it.copy(showAuthDialog = open, authError = null) }
     }
 
     fun signInWithGoogle(activityContext: Context) {
         viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, authError = null, authDiagnostic = null) }
+            _uiState.update { it.copy(authLoading = true, authError = null) }
             try {
                 val remoteClientId = runCatching { api.fetchPublicGoogleClientId() }.getOrNull()
                 val googlePayload = NativeGoogleAuthManager.signInWithGoogle(
@@ -1617,7 +1907,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         prefs = it.prefs.copy(session = session),
                         authLoading = false,
                         showAuthDialog = false,
-                        authDiagnostic = null,
                         snackbarMessage = if (it.prefs.lang == AppLang.BN) {
                             "স্বাগতম, ${session.displayName}!"
                         } else {
@@ -1627,19 +1916,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (_: GoogleSignInCancelledException) {
                 _uiState.update { it.copy(authLoading = false, authError = null) }
-            } catch (e: GoogleSha1MismatchException) {
-                val isBn = _uiState.value.prefs.lang == AppLang.BN
-                _uiState.update {
-                    it.copy(
-                        authLoading = false,
-                        authDiagnostic = e.diagnostic,
-                        authError = if (isBn) {
-                            "এই USB ডিবাগ APK-এর SHA-1 Google Cloud Console-এ যুক্ত না থাকায় Native One-Tap চালু হয়নি। নিচের ব্রাউজার Google লগইন ব্যবহার করুন অথবা SHA-1 কপি করে যোগ করুন।"
-                        } else {
-                            "Native Google One-Tap needs this USB APK's SHA-1 added in Google Cloud Console. Use Browser Google OAuth below or copy your SHA-1."
-                        },
-                    )
-                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -1651,12 +1927,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun signInWithEmail(
-        email: String,
-        password: String,
-        isSignUp: Boolean,
-        displayName: String = "",
-    ) {
+    fun signInWithEmail(email: String, password: String) {
         val isBn = _uiState.value.prefs.lang == AppLang.BN
         val validationError = NativeGoogleAuthManager.validateEmailPassword(email, password, isBn)
         if (validationError != null) {
@@ -1664,12 +1935,31 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, authError = null, authDiagnostic = null) }
+            _uiState.update { it.copy(authLoading = true, authError = null) }
             try {
-                val session = if (isSignUp) {
-                    api.signUpWithEmailPassword(email = email, password = password, displayName = displayName)
-                } else {
-                    api.signInWithEmailPassword(email = email, password = password)
+                val cleanEmail = email.trim()
+                val session = try {
+                    api.signInWithEmailPassword(email = cleanEmail, password = password)
+                } catch (signInErr: OpenShelfApiException) {
+                    if (signInErr.statusCode !in listOf(400, 401, 404)) throw signInErr
+                    val defaultDisplayName = cleanEmail.substringBefore("@")
+                        .ifBlank { "Reader" }
+                    try {
+                        api.signUpWithEmailPassword(
+                            email = cleanEmail,
+                            password = password,
+                            displayName = defaultDisplayName,
+                        )
+                    } catch (signUpErr: OpenShelfApiException) {
+                        val msgLow = signUpErr.message.orEmpty().lowercase()
+                        if (msgLow.contains("already registered") || msgLow.contains("already exists")) {
+                            throw OpenShelfApiException(
+                                401,
+                                if (isBn) "ইমেইল বা পাসওয়ার্ড সঠিক নয়।" else "Incorrect password for this account.",
+                            )
+                        }
+                        throw signUpErr
+                    }
                 }
                 store.saveSession(session)
                 _uiState.update {
@@ -1677,7 +1967,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         prefs = it.prefs.copy(session = session),
                         authLoading = false,
                         showAuthDialog = false,
-                        authDiagnostic = null,
                         snackbarMessage = if (it.prefs.lang == AppLang.BN) {
                             "স্বাগতম, ${session.displayName}!"
                         } else {
@@ -1690,88 +1979,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         authLoading = false,
                         authError = e.message ?: if (isBn) "ইমেইল সাইন-ইন ব্যর্থ হয়েছে" else "Email sign-in failed",
-                    )
-                }
-            }
-        }
-    }
-
-    fun signInWithBrowserOAuth(context: Context) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, authError = null) }
-            try {
-                val verifier = NativeGoogleAuthManager.generatePkceVerifier()
-                store.savePkceCodeVerifier(verifier)
-                val challenge = NativeGoogleAuthManager.pkceCodeChallengeS256(verifier)
-                val authUrl = NativeGoogleAuthManager.buildSupabaseGoogleOAuthUrl(challenge)
-                NativeGoogleAuthManager.launchBrowserOAuth(context, authUrl)
-                _uiState.update { it.copy(authLoading = false) }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        authLoading = false,
-                        authError = e.message ?: "Could not open browser Google sign-in",
-                    )
-                }
-            }
-        }
-    }
-
-    fun handleOAuthRedirectUri(uri: Uri) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, authError = null, showAuthDialog = true) }
-            try {
-                val fragmentParams = uri.fragment
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { Uri.parse("https://localhost/?$it") }
-
-                val errDesc = uri.getQueryParameter("error_description")
-                    ?: uri.getQueryParameter("error")
-                    ?: fragmentParams?.getQueryParameter("error_description")
-                    ?: fragmentParams?.getQueryParameter("error")
-                if (!errDesc.isNullOrBlank()) {
-                    throw OpenShelfApiException(400, errDesc)
-                }
-
-                val code = uri.getQueryParameter("code")
-                val accessToken = fragmentParams?.getQueryParameter("access_token")
-                val refreshToken = fragmentParams?.getQueryParameter("refresh_token").orEmpty()
-
-                val session = when {
-                    !code.isNullOrBlank() -> {
-                        val verifier = store.peekPkceCodeVerifier()
-                            ?: throw OpenShelfApiException(400, "Missing PKCE verifier; please try signing in again.")
-                        api.exchangePkceAuthCode(code, verifier).also {
-                            store.savePkceCodeVerifier(null)
-                        }
-                    }
-                    !accessToken.isNullOrBlank() -> {
-                        store.savePkceCodeVerifier(null)
-                        api.fetchUserSessionFromTokens(accessToken, refreshToken)
-                    }
-                    else -> throw OpenShelfApiException(400, "No sign-in token returned from Google OAuth.")
-                }
-
-                store.saveSession(session)
-                _uiState.update {
-                    it.copy(
-                        prefs = it.prefs.copy(session = session),
-                        authLoading = false,
-                        showAuthDialog = false,
-                        authDiagnostic = null,
-                        snackbarMessage = if (it.prefs.lang == AppLang.BN) {
-                            "স্বাগতম, ${session.displayName}!"
-                        } else {
-                            "Welcome, ${session.displayName}!"
-                        },
-                    )
-                }
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        authLoading = false,
-                        showAuthDialog = true,
-                        authError = e.message ?: "Could not finish Google sign-in",
                     )
                 }
             }
@@ -1849,7 +2056,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearHistory() {
         viewModelScope.launch {
-            store.saveHistory(emptyList())
+            store.saveHistory(emptyList(), currentUserId())
             _uiState.update { it.copy(history = emptyList()) }
         }
     }
@@ -1896,8 +2103,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val usedSession = withFreshAuth { fresh ->
                     api.updateUserProfile(fresh.userId, displayName, username, bio, fresh.accessToken)
-                    fresh
+                    fresh.copy(displayName = displayName.trim().ifBlank { fresh.displayName })
                 }
+                store.saveSession(usedSession)
+                _uiState.update { it.copy(prefs = it.prefs.copy(session = usedSession)) }
                 loadAccountData(usedSession)
                 _uiState.update {
                     it.copy(snackbarMessage = if (isBn) "প্রোফাইল আপডেট হয়েছে" else "Profile updated")
@@ -2237,7 +2446,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private fun recordHistory(book: Book) {
         viewModelScope.launch {
             val updated = listOf(book) + _uiState.value.history.filterNot { it.id == book.id }
-            store.saveHistory(updated)
+            store.saveHistory(updated, currentUserId())
             _uiState.update { it.copy(history = updated) }
         }
     }

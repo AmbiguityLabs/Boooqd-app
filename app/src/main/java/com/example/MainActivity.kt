@@ -1,26 +1,54 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.IntentCompat
 import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.example.openshelf.auth.OAuthRedirectBus
 import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.ui.OpenShelfApp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+object PdfIntentBus {
+    private val _pendingUri = MutableStateFlow<Uri?>(null)
+    val pendingUri: StateFlow<Uri?> = _pendingUri.asStateFlow()
+
+    fun emitFromIntent(intent: Intent?) {
+        if (intent == null) return
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        if (uri != null) {
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            if (scheme == "content" || scheme == "file") {
+                _pendingUri.value = uri
+            }
+        }
+    }
+
+    fun clear() {
+        _pendingUri.value = null
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        OAuthRedirectBus.emit(intent?.data)
+        PdfIntentBus.emitFromIntent(intent)
         configureFastCoverImageLoader()
         enableEdgeToEdge()
         setContent {
@@ -31,7 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        OAuthRedirectBus.emit(intent.data)
+        PdfIntentBus.emitFromIntent(intent)
     }
 
     /**

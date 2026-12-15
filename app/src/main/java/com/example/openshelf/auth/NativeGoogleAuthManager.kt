@@ -247,7 +247,7 @@ object NativeGoogleAuthManager {
                         sha1Fingerprint = sha1,
                         webClientId = webClientId,
                     ),
-                    message = "Native Google One-Tap needs this APK's SHA-1 registered in Google Cloud Console, or use Browser OAuth below.",
+                    message = "Native Google Sign-In unavailable on this device right now. Please sign in with Email & Password.",
                 )
             } catch (e: GetCredentialException) {
                 throw Exception(e.errorMessage?.toString()?.ifBlank { e.message } ?: "Google sign-in failed")

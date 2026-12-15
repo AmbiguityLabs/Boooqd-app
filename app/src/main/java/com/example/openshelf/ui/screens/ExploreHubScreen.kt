@@ -2,11 +2,12 @@ package com.example.openshelf.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MenuBook
@@ -50,7 +50,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -62,10 +61,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -73,6 +75,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -86,16 +89,27 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.components.AvatarStackGroup
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
+import com.example.openshelf.ui.components.DissolvingSearchInput
 import com.example.openshelf.ui.components.HexBadgeMedallion
+import com.example.openshelf.ui.components.LocalBoooqdCelebration
+import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
+import com.example.openshelf.ui.components.RollingNumberText
+import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 
 private data class HubTabSpec(
@@ -147,6 +161,20 @@ fun ExploreHubScreen(
     var authorQuery by remember { mutableStateOf("") }
     var spotlightAuthor by remember { mutableStateOf<AuthorSummary?>(null) }
 
+    val listStates = remember { List(3) { androidx.compose.foundation.lazy.LazyListState() } }
+    val scrollCollapse = LocalBoooqdScrollCollapse.current
+    val celebration = LocalBoooqdCelebration.current
+    val hubTitle = if (isBn) "কমিউনিটি হাব" else "Community Hub"
+
+    LaunchedEffect(tabIdx, isBn) {
+        val activeList = listStates[tabIdx]
+        snapshotFlow { activeList.firstVisibleItemIndex to activeList.firstVisibleItemScrollOffset }
+            .collectLatest { (idx, off) ->
+                val fraction = if (idx > 0) 1f else (off / 160f).coerceIn(0f, 1f)
+                scrollCollapse?.reportScroll(OpenShelfTab.HUB, hubTitle, fraction)
+            }
+    }
+
     BackHandler(enabled = spotlightAuthor != null) {
         spotlightAuthor = null
     }
@@ -158,11 +186,10 @@ fun ExploreHubScreen(
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Liquid-Glass 3-Section Capsule
+        // Borderless Liquid-Glass 3-Section Capsule
         Surface(
             shape = CircleShape,
             color = glass.barBg,
-            border = BorderStroke(1.dp, glass.border),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -173,13 +200,15 @@ fun ExploreHubScreen(
             ) {
                 tabs.forEach { tab ->
                     val active = tabIdx == tab.index
+                    val tabInteraction = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { onSelectSection(tab.index) },
+                        interactionSource = tabInteraction,
                         shape = CircleShape,
                         color = if (active) glass.lensBg else Color.Transparent,
-                        border = if (active) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .weight(1f)
+                            .boooqdPressScale(tabInteraction)
                             .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}"),
                     ) {
                         Row(
@@ -187,11 +216,11 @@ fun ExploreHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
-                            Icon(
-                                imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
+                            BoooqdIconSwap(
+                                icon = if (active) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = null,
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
+                                size = 15.dp,
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
@@ -247,7 +276,8 @@ fun ExploreHubScreen(
                 }
 
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
+                    state = listStates[0],
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item(key = "req_header") {
@@ -282,22 +312,32 @@ fun ExploreHubScreen(
                                 }
                             }
 
-                            OutlinedTextField(
-                                value = demandQuery,
-                                onValueChange = { demandQuery = it },
-                                singleLine = true,
-                                placeholder = { Text(if (isBn) "অনুরোধ খুঁজুন..." else "Filter requested books...") },
-                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                                trailingIcon = {
-                                    if (demandQuery.isNotEmpty()) {
-                                        IconButton(onClick = { demandQuery = "" }) {
-                                            Icon(Icons.Outlined.Close, contentDescription = "Clear")
-                                        }
-                                    }
-                                },
+                            BoooqdGlassSurface(
                                 shape = CircleShape,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                                tone = BoooqdGlassTone.BAR,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                            ) {
+                                DissolvingSearchInput(
+                                    query = demandQuery,
+                                    onQueryChange = { demandQuery = it },
+                                    placeholder = if (isBn) "অনুরোধ খুঁজুন..." else "Filter requested books...",
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(start = 12.dp, end = 6.dp)
+                                                .size(18.dp),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 4.dp),
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -345,7 +385,7 @@ fun ExploreHubScreen(
                             }
                         }
                     } else {
-                        items(filteredRequests, key = { "req_${it.id}" }) { req ->
+                        itemsIndexed(filteredRequests, key = { _, it -> "req_${it.id}" }) { idx, req ->
                             val voted = state.votedRequestIds.contains(req.id)
                             val fulfilledId = req.fulfilledBookId?.takeIf { req.status == "fulfilled" && it.isNotBlank() }
                             DemandRequestCard(
@@ -356,6 +396,7 @@ fun ExploreHubScreen(
                                 bnDigits = bnDigits,
                                 onToggleVote = { onToggleVote(req) },
                                 onOpenFulfilledBook = onOpenFulfilledBook,
+                                modifier = Modifier.boooqdStaggeredEntrance(idx),
                             )
                         }
                     }
@@ -370,7 +411,8 @@ fun ExploreHubScreen(
                     }
                 }
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
+                    state = listStates[1],
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "col_filters") {
@@ -394,13 +436,15 @@ fun ExploreHubScreen(
                             }
                         }
                     }
-                    items(filteredCollections, key = { "hubcol_${it.id}" }) { col ->
+                    itemsIndexed(filteredCollections, key = { _, it -> "hubcol_${it.id}" }) { idx, col ->
                         CollectionCardItem(
                             collection = col,
                             lang = lang,
                             useBnDigits = bnDigits,
                             onClick = { onSelectCollection(col) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .boooqdStaggeredEntrance(idx)
+                                .fillMaxWidth(),
                         )
                     }
                 }
@@ -411,33 +455,66 @@ fun ExploreHubScreen(
                     if (q.isEmpty()) state.authors else state.authors.filter { it.name.lowercase(Locale.US).contains(q) }
                 }
                 LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
+                    state = listStates[2],
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "auth_search") {
-                        OutlinedTextField(
-                            value = authorQuery,
-                            onValueChange = { authorQuery = it },
-                            singleLine = true,
-                            placeholder = { Text(if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors...") },
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (authorQuery.isNotEmpty()) {
-                                    IconButton(onClick = { authorQuery = "" }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Clear")
-                                    }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BoooqdGlassSurface(
+                                shape = CircleShape,
+                                tone = BoooqdGlassTone.BAR,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp),
+                            ) {
+                                DissolvingSearchInput(
+                                    query = authorQuery,
+                                    onQueryChange = { authorQuery = it },
+                                    placeholder = if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors...",
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(start = 12.dp, end = 6.dp)
+                                                .size(18.dp),
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 4.dp),
+                                )
+                            }
+                            if (filteredAuthors.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp),
+                                ) {
+                                    AvatarStackGroup(
+                                        authors = filteredAuthors,
+                                        onAuthorClick = { spotlightAuthor = it },
+                                    )
+                                    Text(
+                                        text = if (isBn) "লেখক দেখতে ট্যাপ করুন" else "Tap avatars to fan & spotlight",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
-                            },
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                            }
+                        }
                     }
-                    items(filteredAuthors, key = { "hubauth_${it.name}" }) { author ->
+                    itemsIndexed(filteredAuthors, key = { _, it -> "hubauth_${it.name}" }) { idx, author ->
                         AuthorDirectoryShowcaseCard(
                             author = author,
                             isBn = isBn,
                             useBnDigits = bnDigits,
-                            onClick = { spotlightAuthor = author },
+                            onClick = { onSelectAuthor(author.name) },
+                            modifier = Modifier.boooqdStaggeredEntrance(idx),
                         )
                     }
                 }
@@ -534,7 +611,6 @@ fun ExploreHubScreen(
                             },
                             shape = RoundedCornerShape(14.dp),
                             tone = BoooqdGlassTone.SUBTLE,
-                            borderWidth = 0.75.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -576,17 +652,22 @@ fun ExploreHubScreen(
         var title by remember { mutableStateOf("") }
         var author by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
+        var shakeTrigger by remember { mutableIntStateOf(0) }
         AlertDialog(
             onDismissRequest = { showRequestDialog = false },
             containerColor = glass.sheetBg,
             title = { Text(if (isBn) "নতুন বইয়ের অনুরোধ" else "Request a Book") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.boooqdErrorShake(shakeTrigger),
+                ) {
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
                         label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
                         singleLine = true,
+                        isError = shakeTrigger > 0 && title.isBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -594,6 +675,7 @@ fun ExploreHubScreen(
                         onValueChange = { author = it },
                         label = { Text(if (isBn) "লেখকের নাম" else "Author") },
                         singleLine = true,
+                        isError = shakeTrigger > 0 && author.isBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -607,10 +689,14 @@ fun ExploreHubScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onCreateRequest(title, author, null, note.ifBlank { null })
-                        showRequestDialog = false
+                        if (title.isBlank() || author.isBlank()) {
+                            shakeTrigger++
+                        } else {
+                            onCreateRequest(title, author, null, note.ifBlank { null })
+                            celebration?.fireConfetti()
+                            showRequestDialog = false
+                        }
                     },
-                    enabled = title.isNotBlank() && author.isNotBlank(),
                 ) {
                     Text(if (isBn) "জমা দিন" else "Submit")
                 }
@@ -633,6 +719,7 @@ private fun DemandRequestCard(
     bnDigits: Boolean,
     onToggleVote: () -> Unit,
     onOpenFulfilledBook: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val paletteIdx = (request.title.length + (request.author.firstOrNull()?.code ?: 0)) % REQUEST_EDITION_COLORS.size
     val (bgColor, ruleColor) = REQUEST_EDITION_COLORS[paletteIdx]
@@ -642,7 +729,7 @@ private fun DemandRequestCard(
         onClick = fulfilledBookId?.let { id -> { onOpenFulfilledBook(id) } },
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -656,7 +743,6 @@ private fun DemandRequestCard(
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 6.dp, bottomEnd = 6.dp))
                     .background(bgColor)
-                    .border(0.75.dp, ruleColor.copy(alpha = 0.65f))
                     .padding(5.dp),
             ) {
                 Column(
@@ -730,32 +816,59 @@ private fun DemandRequestCard(
                 }
             }
 
-            // Orange/Amber VoteButton Pill (`DemandScreen.tsx`)
-            Surface(
-                onClick = onToggleVote,
-                shape = RoundedCornerShape(14.dp),
-                color = if (voted) voteOrange else voteOrange.copy(alpha = 0.14f),
-                contentColor = if (voted) Color.White else voteOrange,
-                border = BorderStroke(1.dp, voteOrange.copy(alpha = if (voted) 1f else 0.35f)),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .width(56.dp)
-                    .testTag("vote_req_${request.id}"),
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+            // Orange/Amber Animated VoteButton Pill (#18 Animated Like/Vote + #2 Number pop-in)
+            val voteInteraction = remember { MutableInteractionSource() }
+            val ringProgress = remember { Animatable(1f) }
+            var pulseSeed by remember { mutableIntStateOf(0) }
+            LaunchedEffect(voted) {
+                if (voted && pulseSeed > 0) {
+                    ringProgress.snapTo(0f)
+                    ringProgress.animateTo(1f, tween(380, easing = BoooqdMotion.EaseOutCurve))
+                }
+            }
+
+            Box(contentAlignment = Alignment.Center) {
+                if (ringProgress.value < 1f) {
+                    val p = ringProgress.value
+                    Canvas(modifier = Modifier.size(62.dp)) {
+                        drawCircle(
+                            color = voteOrange.copy(alpha = (1f - p) * 0.55f),
+                            radius = size.minDimension * (0.30f + p * 0.42f),
+                            style = Stroke(width = 2.5f * (1f - p * 0.5f)),
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        pulseSeed++
+                        onToggleVote()
+                    },
+                    interactionSource = voteInteraction,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (voted) voteOrange else voteOrange.copy(alpha = 0.14f),
+                    contentColor = if (voted) Color.White else voteOrange,
+                    modifier = Modifier
+                        .boooqdPressScale(voteInteraction)
+                        .minimumInteractiveComponentSize()
+                        .width(56.dp)
+                        .testTag("vote_req_${request.id}"),
                 ) {
-                    Icon(
-                        imageVector = if (voted) Icons.Filled.ArrowUpward else Icons.Outlined.ArrowUpward,
-                        contentDescription = "Upvote",
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = Formatters.number(request.voteCount, bnDigits),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
+                    Column(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BoooqdIconSwap(
+                            icon = if (voted) Icons.Filled.ArrowUpward else Icons.Outlined.ArrowUpward,
+                            contentDescription = "Upvote",
+                            tint = if (voted) Color.White else voteOrange,
+                            size = 18.dp,
+                        )
+                        RollingNumberText(
+                            text = Formatters.number(request.voteCount, bnDigits),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = if (voted) Color.White else voteOrange,
+                        )
+                    }
                 }
             }
         }
@@ -768,6 +881,7 @@ private fun AuthorDirectoryShowcaseCard(
     isBn: Boolean,
     useBnDigits: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val validCovers = remember(author.previewCovers) {
         author.previewCovers.filterNotNull().filter { it.isNotBlank() }.take(3)
@@ -807,7 +921,7 @@ private fun AuthorDirectoryShowcaseCard(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("author_showcase_${author.name}"),
     ) {
@@ -861,7 +975,6 @@ private fun AuthorDirectoryShowcaseCard(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(3.dp, MaterialTheme.colorScheme.surface),
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -944,10 +1057,9 @@ private fun AuthorDirectoryShowcaseCard(
                             .padding(vertical = 8.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
+                            RollingNumberText(
                                 text = Formatters.number(author.bookCount, useBnDigits),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             )
                             Text(
                                 text = if (isBn) "বই" else "Books",
@@ -956,10 +1068,9 @@ private fun AuthorDirectoryShowcaseCard(
                             )
                         }
                         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
+                            RollingNumberText(
                                 text = Formatters.number(author.totalDownloads, useBnDigits),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             )
                             Text(
                                 text = if (isBn) "ডাউনলোড" else "Downloads",
@@ -971,10 +1082,9 @@ private fun AuthorDirectoryShowcaseCard(
                             val ratingStr = if (author.avgRating > 0.0) {
                                 Formatters.digits(String.format(Locale.US, "%.1f ★", author.avgRating), useBnDigits)
                             } else "—"
-                            Text(
+                            RollingNumberText(
                                 text = ratingStr,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color(0xFFF59E0B),
                             )
                             Text(

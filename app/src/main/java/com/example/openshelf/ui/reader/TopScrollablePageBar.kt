@@ -45,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import kotlin.math.roundToInt
@@ -150,10 +152,9 @@ fun TopScrollablePageBar(
                             modifier = Modifier.size(15.dp),
                         )
                         val pct = (((previewPage + 1).toFloat() / totalPages.toFloat()) * 100f).roundToInt()
-                        Text(
+                        RollingNumberText(
                             text = Formatters.digits("${previewPage + 1}/$totalPages ($pct%)", useBnDigits),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = primaryColor,
                         )
                     }
@@ -251,11 +252,11 @@ fun TopScrollablePageBar(
                         .minimumInteractiveComponentSize()
                         .testTag("reader_bookmark_page_button"),
                 ) {
-                    Icon(
-                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    BoooqdIconSwap(
+                        icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = if (isBn) "পাতা বুকমার্ক" else "Bookmark page",
                         tint = if (isBookmarked) Color(0xFF10B981) else subColor,
-                        modifier = Modifier.size(20.dp),
+                        size = 20.dp,
                     )
                 }
             }

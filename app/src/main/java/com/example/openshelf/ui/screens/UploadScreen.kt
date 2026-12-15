@@ -15,6 +15,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,7 +40,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Image
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -56,10 +56,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,13 +92,24 @@ import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
+import com.example.openshelf.ui.components.AnimatedCheckToggle
+import com.example.openshelf.ui.components.AnimatedStretchSwitch
+import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.BookUploadManuscriptCard
+import com.example.openshelf.ui.components.LearnMoreAccordionCard
+import com.example.openshelf.ui.components.LocalBoooqdCelebration
+import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
+import com.example.openshelf.ui.components.ShimmerSweepText
+import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -140,6 +153,8 @@ fun UploadScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val glass = LocalBoooqdGlass.current
+    val scrollCollapse = LocalBoooqdScrollCollapse.current
+    val celebration = LocalBoooqdCelebration.current
     val isBn = lang == AppLang.BN
 
     var stagedPdf by remember { mutableStateOf<StagedPdfInfo?>(null) }
@@ -164,6 +179,16 @@ fun UploadScreen(
     var editionLabel by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(false) }
     var rightsConfirmed by remember { mutableStateOf(false) }
+    var submitErrorShake by remember { mutableIntStateOf(0) }
+    var uploadSuccessCheck by remember { mutableStateOf(false) }
+    var pipelineLearnMore by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uploadSuccessCheck) {
+        if (uploadSuccessCheck) {
+            delay(2400L)
+            uploadSuccessCheck = false
+        }
+    }
 
     // Zero-permission SAF PDF picker
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -341,9 +366,25 @@ fun UploadScreen(
         chosenCategory != null &&
         rightsConfirmed
 
+    val uploadListState = rememberLazyListState()
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (uploadListState.firstVisibleItemIndex > 0) 1f
+            else (uploadListState.firstVisibleItemScrollOffset / 180f).coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(collapseFraction, isBn) {
+        scrollCollapse?.reportScroll(
+            OpenShelfTab.UPLOAD,
+            if (isBn) "বই আপলোড" else "Upload",
+            collapseFraction,
+        )
+    }
+
     LazyColumn(
+        state = uploadListState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
@@ -568,10 +609,11 @@ fun UploadScreen(
                                     .height(5.dp)
                                     .clip(CircleShape),
                             )
-                            Text(
+                            ShimmerSweepText(
                                 text = prog?.currentDetail ?: if (isBn) "পাইপলাইন চলছে..." else "Running Rust PDF pipeline...",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                baseColor = MaterialTheme.colorScheme.primary,
+                                highlightColor = MaterialTheme.colorScheme.tertiary,
                             )
                         } else if (optimizedResult != null) {
                             val res = optimizedResult!!
@@ -586,7 +628,11 @@ fun UploadScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    AnimatedSuccessCheck(
+                                        visible = true,
+                                        size = 24.dp,
+                                        accentColor = MaterialTheme.colorScheme.primary,
+                                    )
                                     val modeLabelBn = if (res.mode == RustCompressionMode.MRC_VISUALLY_LOSSLESS) "ভিজ্যুয়াল লসলেস (MRC)" else "যাচাইকৃত লসলেস"
                                     val modeLabelEn = if (res.mode == RustCompressionMode.MRC_VISUALLY_LOSSLESS) "Visually Lossless MRC" else "Verified Lossless"
                                     Text(
@@ -820,14 +866,16 @@ fun UploadScreen(
             }
         }
 
-        // Privacy + Rights Confirmation
+        // Privacy + Rights Confirmation (#5 stretch switch + #20 animated check)
         item {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(18.dp),
                 tone = BoooqdGlassTone.CARD,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .boooqdErrorShake(submitErrorShake),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -856,101 +904,118 @@ fun UploadScreen(
                                 )
                             }
                         }
-                        Switch(
+                        AnimatedStretchSwitch(
                             checked = isPrivate,
-                            onCheckedChange = { isPrivate = it },
-                            enabled = !isUploading,
+                            onCheckedChange = { if (!isUploading) isPrivate = it },
                         )
                     }
 
-                    Row(
+                    AnimatedCheckToggle(
+                        checked = rightsConfirmed,
+                        onCheckedChange = { if (!isUploading) rightsConfirmed = it },
+                        label = if (isBn) {
+                            "আমি নিশ্চিত করছি যে এই বইটি পাবলিক ডোমেইন, ওপেন-লাইসেন্সড অথবা শেয়ার করার অনুমতি আমার রয়েছে।"
+                        } else {
+                            "I confirm this work is public domain, openly licensed, or I hold permission to share it."
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(enabled = !isUploading) { rightsConfirmed = !rightsConfirmed }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = rightsConfirmed,
-                            onCheckedChange = { rightsConfirmed = it },
-                            enabled = !isUploading,
-                            modifier = Modifier.testTag("upload_rights_checkbox"),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            Icons.Filled.VerifiedUser,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isBn) {
-                                "আমি নিশ্চিত করছি যে এই বইটি পাবলিক ডোমেইন, ওপেন-লাইসেন্সড অথবা শেয়ার করার অনুমতি আমার রয়েছে।"
-                            } else {
-                                "I confirm this work is public domain, openly licensed, or I hold permission to share it."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                            .testTag("upload_rights_checkbox"),
+                    )
                 }
             }
         }
 
-        // Submit CTA
+        // Learn more about Dual Rust PDF Pipeline (#19)
         item {
-            Button(
-                onClick = {
-                    val info = stagedPdf ?: return@Button
-                    val submitFile = effectivePdfFile ?: info.file
-                    val cat = chosenCategory ?: return@Button
-                    val coverToUse = customCoverFile ?: info.autoCoverFile
-                    val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
-                    onUploadBook(
-                        submitFile,
-                        coverToUse,
-                        title.trim(),
-                        author.trim(),
-                        cat.name,
-                        cat.id,
-                        language,
-                        description.trim(),
-                        year,
-                        editionLabel.trim().ifBlank { null },
-                        isPrivate,
-                    ) {
-                        stagedPdf = null
-                        optimizedResult = null
-                        optimizedFile = null
-                        optimizeProgress = null
-                        customCoverFile = null
-                        customCoverUri = null
-                        title = ""
-                        author = ""
-                        description = ""
-                        publishedYearText = ""
-                        editionLabel = ""
-                        rightsConfirmed = false
-                    }
-                },
-                enabled = canSubmit,
-                shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("upload_submit_button"),
+            LearnMoreAccordionCard(
+                title = if (isBn) "আরও জানুন • Rust PDF ও প্রকাশনা নির্দেশিকা" else "Learn more • Rust PDF pipeline & open-book guidelines",
+                expanded = pipelineLearnMore,
+                onToggle = { pipelineLearnMore = !pipelineLearnMore },
             ) {
-                Icon(Icons.Outlined.CloudUpload, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isUploading) {
-                        if (isBn) "আপলোড হচ্ছে..." else "Uploading..."
+                    text = if (isBn) {
+                        "boooqd আপলোডের আগে ডিভাইসেই SHA-256 যাচাই, ডুপ্লিকেট অবজেক্ট স্ট্রিম শনাক্তকরণ এবং MRC ভিজ্যুয়াল লসলেস সংকোচন সম্পন্ন করে। প্রথম পৃষ্ঠা থেকে স্বয়ংক্রিয় কভার তৈরি হয়।"
                     } else {
-                        if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
+                        "Every manuscript is probed locally for SHA-256 integrity, duplicate streams, and optional MRC visually-lossless compression before entering the archive."
                     },
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Submit CTA with validation shake & confetti celebration
+        item {
+            val submitInteraction = remember { MutableInteractionSource() }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        if (!canSubmit) {
+                            submitErrorShake++
+                            return@Button
+                        }
+                        val info = stagedPdf ?: return@Button
+                        val submitFile = effectivePdfFile ?: info.file
+                        val cat = chosenCategory ?: return@Button
+                        val coverToUse = customCoverFile ?: info.autoCoverFile
+                        val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
+                        onUploadBook(
+                            submitFile,
+                            coverToUse,
+                            title.trim(),
+                            author.trim(),
+                            cat.name,
+                            cat.id,
+                            language,
+                            description.trim(),
+                            year,
+                            editionLabel.trim().ifBlank { null },
+                            isPrivate,
+                        ) {
+                            celebration?.fireConfetti()
+                            uploadSuccessCheck = true
+                            stagedPdf = null
+                            optimizedResult = null
+                            optimizedFile = null
+                            optimizeProgress = null
+                            customCoverFile = null
+                            customCoverUri = null
+                            title = ""
+                            author = ""
+                            description = ""
+                            publishedYearText = ""
+                            editionLabel = ""
+                            rightsConfirmed = false
+                        }
+                    },
+                    enabled = !isUploading && !isOptimizingPdf,
+                    interactionSource = submitInteraction,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .boooqdPressScale(submitInteraction)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("upload_submit_button"),
+                ) {
+                    Icon(Icons.Outlined.CloudUpload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUploading) {
+                            if (isBn) "আপলোড হচ্ছে..." else "Uploading..."
+                        } else {
+                            if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                AnimatedSuccessCheck(
+                    visible = uploadSuccessCheck,
+                    size = 44.dp,
+                    accentColor = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -962,7 +1027,6 @@ private fun TriageBadgePill(label: String) {
     Surface(
         shape = CircleShape,
         color = LocalBoooqdGlass.current.pillBg,
-        border = boooqdGlassStroke(width = 0.75.dp),
     ) {
         Text(
             text = label,

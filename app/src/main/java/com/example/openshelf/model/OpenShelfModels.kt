@@ -220,6 +220,33 @@ data class AuthorSummary(
     val previewCovers: List<String?>,
 )
 
+enum class ShowcaseSection {
+    TOP_TEN,
+    BOOKS,
+    BOOKLISTS,
+}
+
+data class AuthorShowcasePrefs(
+    val sectionOrder: List<ShowcaseSection> = listOf(
+        ShowcaseSection.TOP_TEN,
+        ShowcaseSection.BOOKS,
+        ShowcaseSection.BOOKLISTS,
+    ),
+    val top10BookIds: List<String> = emptyList(),
+    val customTagline: String = "",
+)
+
+enum class BooklistCandidateSource {
+    HISTORY,
+    ACTIVITY,
+    CATALOG,
+}
+
+data class BooklistSearchCandidate(
+    val book: Book,
+    val sources: Set<BooklistCandidateSource>,
+)
+
 data class BookRequest(
     val id: String,
     val title: String,

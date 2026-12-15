@@ -1,14 +1,11 @@
 package com.example.openshelf.ui.screens
 
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,53 +16,46 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Login
-import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OfflinePin
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Gavel
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.LibraryBooks
-import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.Mood
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LibraryBooks
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,27 +63,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.engine.rust.NativeRustPdfBridge
-import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
-import com.example.openshelf.model.AppLangSetting
-import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.AuthorShowcasePrefs
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
-import com.example.openshelf.model.BrandPalette
-import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.Formatters
-import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.model.QuotaBucket
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
@@ -101,12 +85,15 @@ import com.example.openshelf.ui.components.CreatorHeroCard
 import com.example.openshelf.ui.components.CreatorMenuSpec
 import com.example.openshelf.ui.components.CreatorStatSpec
 import com.example.openshelf.ui.components.CreatorTabSpec
+import com.example.openshelf.ui.components.LocalBoooqdCelebration
+import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     state: OpenShelfUiState,
@@ -114,50 +101,44 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     onUpdateProfile: (String, String?, String?) -> Unit,
     onOpenPublicProfile: (String) -> Unit,
+    onOpenAuthorMiniApp: (String) -> Unit,
+    onSaveShowcasePrefs: (String, AuthorShowcasePrefs) -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenMoodModal: () -> Unit,
     onOpenAdmin: () -> Unit,
-    onOpenLegal: (LegalDocKind) -> Unit,
     onToggleBookVisibility: (String, Boolean) -> Unit,
     onDeleteOwnBook: (String) -> Unit,
     onSelectBook: (Book) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenUpload: () -> Unit,
     onSelectCollection: (BookCollection) -> Unit,
-    onSelectLangSetting: (AppLangSetting) -> Unit,
-    onSelectTheme: (AppThemeSetting) -> Unit,
-    onSelectPalette: (BrandPalette) -> Unit,
-    onSelectColorTone: (ColorTone) -> Unit,
-    onToggleBengaliDigits: (Boolean) -> Unit,
-    onClearPdfCache: () -> Unit,
 ) {
     val context = LocalContext.current
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
     val bnDigits = state.useBnDigits
     val glass = LocalBoooqdGlass.current
+    val scrollCollapse = LocalBoooqdScrollCollapse.current
+    val celebration = LocalBoooqdCelebration.current
     val session = state.prefs.session
     val profile = state.userProfile
     val unreadCount = state.notifications.count { !it.isRead }
 
     var activeTabId by remember { mutableStateOf("overview") }
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showMiniAppCustomizer by remember { mutableStateOf(false) }
     var deleteCandidateBook by remember { mutableStateOf<Book?>(null) }
 
     val channelTabs = remember(isBn, state.myUploads.size, state.localCollections.size, session) {
         if (session == null) {
             listOf(
-                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Outlined.Person),
-                CreatorTabSpec("settings", if (isBn) "সেটিংস" else "Settings", Icons.Outlined.Tune),
-                CreatorTabSpec("about", if (isBn) "তথ্য" else "About", Icons.Outlined.Info),
+                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Rounded.Person),
             )
         } else {
             listOf(
-                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Outlined.Person),
-                CreatorTabSpec("books", if (isBn) "বই" else "Books", Icons.Outlined.MenuBook, state.myUploads.size),
-                CreatorTabSpec("playlists", if (isBn) "বুকলিস্ট" else "Playlists", Icons.Outlined.CollectionsBookmark, state.localCollections.size),
-                CreatorTabSpec("about", if (isBn) "তথ্য" else "About", Icons.Outlined.Info),
-                CreatorTabSpec("settings", if (isBn) "সেটিংস" else "Settings", Icons.Outlined.Tune),
+                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Rounded.Person),
+                CreatorTabSpec("books", if (isBn) "বই" else "Books", Icons.Rounded.MenuBook, state.myUploads.size),
+                CreatorTabSpec("playlists", if (isBn) "বুকলিস্ট" else "Booklists", Icons.Rounded.CollectionsBookmark, state.localCollections.size),
             )
         }
     }
@@ -223,126 +204,89 @@ fun ProfileScreen(
         )
     }
 
+    val profileListState = rememberLazyListState()
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (profileListState.firstVisibleItemIndex > 0) 1f
+            else (profileListState.firstVisibleItemScrollOffset / 180f).coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(collapseFraction, isBn) {
+        scrollCollapse?.reportScroll(
+            OpenShelfTab.PROFILE,
+            if (isBn) "প্রোফাইল" else "Profile",
+            collapseFraction,
+        )
+    }
+
     LazyColumn(
+        state = profileListState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 136.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (session == null) {
-            // Guest Channel Header + Tab Capsule (`ProfileScreen.tsx`)
-            item(key = "guest_tabs") {
-                Surface(
-                    shape = CircleShape,
-                    color = glass.barBg,
-                    border = BorderStroke(1.dp, glass.border),
+            item(key = "guest_hero") {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    tone = BoooqdGlassTone.CARD,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        channelTabs.forEach { tab ->
-                            val active = activeTabId == tab.id
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
                             Surface(
-                                onClick = { activeTabId = tab.id },
                                 shape = CircleShape,
-                                color = if (active) glass.lensBg else Color.Transparent,
-                                border = if (active) BorderStroke(1.dp, glass.lensBorder) else null,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("creator_tab_${tab.id}"),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(58.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                ) {
-                                    tab.icon?.let { ic ->
-                                        Icon(
-                                            ic,
-                                            contentDescription = null,
-                                            tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                    }
-                                    Text(
-                                        text = tab.label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(30.dp),
                                     )
                                 }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isBn) "অতিথি পাঠক" else "Guest Reader",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (isBn) {
+                                        "আপনার ব্যক্তিগত প্রোফাইল, আপলোড ও কাস্টম শেলফ সিঙ্ক করতে সাইন ইন করুন।"
+                                    } else {
+                                        "Sign in with email or Google to unlock your author showcase, uploads & cloud sync."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
-                    }
-                }
-            }
-
-            if (activeTabId == "overview") {
-                item(key = "guest_hero") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(22.dp),
-                        tone = BoooqdGlassTone.CARD,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        Button(
+                            onClick = onOpenAuth,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_signin_button"),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(58.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            Icons.Filled.Person,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(30.dp),
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isBn) "অতিথি পাঠক" else "Guest Reader",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = if (isBn) {
-                                            "PDFGate রিডার, আপলোড, রিভিউ ও বুকমার্ক সিঙ্ক করতে Google দিয়ে সাইন ইন করুন।"
-                                        } else {
-                                            "Sign in with Google for PDFGate reading tickets, uploads, reviews & cloud sync."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = onOpenAuth,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("profile_signin_button"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(if (isBn) "Google দিয়ে সাইন ইন করুন" else "Continue with Google")
-                            }
+                            Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (isBn) "সাইন ইন করুন" else "Sign In")
                         }
                     }
                 }
             }
         } else {
-            // Signed-In Exact CreatorHeroCard (`CreatorHeroCard.tsx`)
             item(key = "creator_hero") {
                 val displayName = profile?.displayName ?: session.displayName
                 val handle = profile?.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
@@ -358,7 +302,7 @@ fun ProfileScreen(
                         CreatorStatSpec(if (isBn) "পড়ছেন" else "Reading", Formatters.number(state.readingProgress.size, bnDigits)),
                         CreatorStatSpec(if (isBn) "বুকমার্ক" else "Saved", Formatters.number(state.bookmarks.size, bnDigits)),
                         CreatorStatSpec(if (isBn) "আপলোড" else "Uploads", Formatters.number(state.myUploads.size, bnDigits)),
-                        CreatorStatSpec(if (isBn) "অফলাইন" else "Cached", Formatters.number(state.cachedPdfCount, bnDigits)),
+                        CreatorStatSpec(if (isBn) "বুকলিস্ট" else "Lists", Formatters.number(state.localCollections.size, bnDigits)),
                     ),
                     tabs = channelTabs,
                     activeTabId = activeTabId,
@@ -382,10 +326,18 @@ fun ProfileScreen(
                     },
                     menuOptions = listOf(
                         CreatorMenuSpec(
-                            label = if (isBn) "পাবলিক চ্যানেল দেখুন" else "View Public Channel",
+                            label = if (isBn) "মিনি-অ্যাপ প্রিভিউ" else "Preview Mini-App",
+                            onClick = { onOpenAuthorMiniApp(displayName) },
+                        ),
+                        CreatorMenuSpec(
+                            label = if (isBn) "পাবলিক চ্যানেল" else "Public Channel",
                             onClick = {
                                 onOpenPublicProfile(profile?.username?.takeIf { it.isNotBlank() } ?: session.userId)
                             },
+                        ),
+                        CreatorMenuSpec(
+                            label = if (isBn) "সেটিংস" else "Settings",
+                            onClick = onOpenSettings,
                         ),
                         CreatorMenuSpec(
                             label = if (isBn) "সাইন আউট" else "Sign Out",
@@ -394,20 +346,20 @@ fun ProfileScreen(
                         ),
                     ),
                     primaryActionLabel = if (isBn) "প্রোফাইল এডিট" else "Edit Profile",
-                    primaryActionIcon = Icons.Outlined.Edit,
+                    primaryActionIcon = Icons.Rounded.Edit,
                     onPrimaryAction = { showEditProfileDialog = true },
-                    sideActionIcon = if (unreadCount > 0) Icons.Filled.Notifications else Icons.Outlined.Notifications,
+                    sideActionIcon = if (unreadCount > 0) Icons.Filled.Notifications else Icons.Rounded.Notifications,
                     sideActionBadgeCount = unreadCount,
                     onSideAction = onOpenNotifications,
                     secondaryLeftLabel = if (isBn) "বই আপলোড" else "Upload Book",
-                    secondaryLeftIcon = Icons.Outlined.CloudUpload,
+                    secondaryLeftIcon = Icons.Rounded.CloudUpload,
                     onSecondaryLeftAction = onOpenUpload,
                     secondaryRightLabel = if (isAdminOrMod) {
                         if (isBn) "অ্যাডমিন প্যানেল" else "Admin Panel"
                     } else {
                         if (isBn) "আমার লাইব্রেরি" else "My Library"
                     },
-                    secondaryRightIcon = if (isAdminOrMod) Icons.Outlined.AdminPanelSettings else Icons.Outlined.LibraryBooks,
+                    secondaryRightIcon = if (isAdminOrMod) Icons.Rounded.AdminPanelSettings else Icons.Rounded.LibraryBooks,
                     onSecondaryRightAction = if (isAdminOrMod) onOpenAdmin else onOpenLibrary,
                     badges = earnedBadges,
                     badgesTitle = if (isBn) "অর্জন ও ব্যাজ" else "Badges & Milestones",
@@ -420,6 +372,95 @@ fun ProfileScreen(
         // Sub-Tab Content
         when (activeTabId) {
             "overview" -> {
+                if (session != null) {
+                    val displayName = profile?.displayName ?: session.displayName
+                    item(key = "miniapp_customizer_card") {
+                        BoooqdGlassSurface(
+                            shape = RoundedCornerShape(20.dp),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(40.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.DashboardCustomize,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isBn) "আপনার প্রোফাইল মিনি-অ্যাপ" else "Author Profile Mini-App",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = if (isBn) {
+                                                "বই, বুকলিস্ট ও সেরা ১০ তালিকা নিজের মতো সাজিয়ে নিন"
+                                            } else {
+                                                "Reorder Books, Booklists & curate up to 10 showcase picks"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        onClick = { showMiniAppCustomizer = true },
+                                        shape = CircleShape,
+                                        color = glass.orbBg,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .testTag("profile_customize_miniapp"),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                        ) {
+                                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isBn) "সাজান" else "Customize",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { onOpenAuthorMiniApp(displayName) },
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(42.dp)
+                                            .testTag("profile_preview_miniapp"),
+                                    ) {
+                                        Text(
+                                            text = if (isBn) "মিনি-অ্যাপ দেখুন" else "Open Showcase",
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (session != null && state.userQuota != null) {
                     val q = state.userQuota
                     item(key = "quotas") {
@@ -466,50 +507,6 @@ fun ProfileScreen(
                     }
                 }
 
-                // Mood Check-In Quick Banner
-                item(key = "mood_card") {
-                    Surface(
-                        onClick = onOpenMoodModal,
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("profile_mood_checkin_button"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(42.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.Mood, contentDescription = null, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isBn) "আজ আপনার মুড কেমন?" else "Mood Check-In",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = if (isBn) "মুড অনুযায়ী পড়ার রঙ ও আবহ সাজান" else "Match reading colors & atmosphere to how you feel",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-
                 if (state.bookmarks.isNotEmpty()) {
                     item(key = "overview_recent_saved") {
                         BoooqdGlassSurface(
@@ -535,7 +532,7 @@ fun ProfileScreen(
                                         Text(if (isBn) "লাইব্রেরি" else "Open Library")
                                     }
                                 }
-                                state.bookmarks.take(3).forEach { bk ->
+                                state.bookmarks.take(4).forEach { bk ->
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -573,7 +570,7 @@ fun ProfileScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(Icons.Outlined.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
                                 Text(
                                     text = if (isBn) "এখনো কোনো বই আপলোড করেননি" else "No uploaded books yet",
                                     style = MaterialTheme.typography.titleMedium,
@@ -586,11 +583,13 @@ fun ProfileScreen(
                         }
                     }
                 } else {
-                    items(state.myUploads, key = { "prof_up_${it.id}" }) { book ->
+                    itemsIndexed(state.myUploads, key = { _, b -> "prof_up_${b.id}" }) { idx, book ->
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(16.dp),
                             tone = BoooqdGlassTone.CARD,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .boooqdStaggeredEntrance(idx),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -628,10 +627,11 @@ fun ProfileScreen(
                                     onClick = { onToggleBookVisibility(book.id, !book.isPrivate) },
                                     modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
-                                    Icon(
-                                        imageVector = if (book.isPrivate) Icons.Filled.Lock else Icons.Outlined.Public,
+                                    BoooqdIconSwap(
+                                        icon = if (book.isPrivate) Icons.Filled.Lock else Icons.Rounded.Public,
                                         contentDescription = if (isBn) "প্রাইভেসি পরিবর্তন" else "Toggle privacy",
                                         tint = MaterialTheme.colorScheme.primary,
+                                        size = 20.dp,
                                     )
                                 }
                                 IconButton(
@@ -639,7 +639,7 @@ fun ProfileScreen(
                                     modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        imageVector = Icons.Rounded.DeleteOutline,
                                         contentDescription = if (isBn) "মুছুন" else "Delete upload",
                                         tint = MaterialTheme.colorScheme.error,
                                     )
@@ -650,7 +650,7 @@ fun ProfileScreen(
                 }
             }
 
-            "playlists" -> {
+            else -> {
                 if (state.localCollections.isEmpty()) {
                     item(key = "playlists_empty") {
                         BoooqdGlassSurface(
@@ -677,353 +677,16 @@ fun ProfileScreen(
                         }
                     }
                 } else {
-                    items(state.localCollections, key = { "prof_col_${it.id}" }) { col ->
+                    itemsIndexed(state.localCollections, key = { _, c -> "prof_col_${c.id}" }) { idx, col ->
                         CollectionCardItem(
                             collection = col,
                             lang = lang,
                             useBnDigits = bnDigits,
                             onClick = { onSelectCollection(col) },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .boooqdStaggeredEntrance(idx),
                         )
-                    }
-                }
-            }
-
-            "about" -> {
-                item(key = "about_legal") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.CARD,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = if (isBn) "boooqd সম্পর্কে" else "About boooqd",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (isBn) {
-                                    "boooqd (boooqd.com) • নেটিভ Google সাইন-ইন, PDFGate রিডার ও Rust কোর সংযুক্ত অ্যান্ড্রয়েড সংস্করণ।"
-                                } else {
-                                    "boooqd (boooqd.com) • Native Android edition with Google Sign-In, PDFGate reader & Rust cores."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Text(
-                                text = "Catalog Engine: ${BoooqdNativeCore.engineLabel()}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "PDF Compression Engine: ${NativeRustPdfBridge.engineVersionLabel()}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-
-                item(key = "legal_docs") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.CARD,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Outlined.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = if (isBn) "নীতিমালা ও আইনি তথ্য" else "Legal & Policies",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { onOpenLegal(LegalDocKind.PRIVACY) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(if (isBn) "গোপনীয়তা" else "Privacy", maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = { onOpenLegal(LegalDocKind.DMCA) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text("DMCA", maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = { onOpenLegal(LegalDocKind.TERMS) },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(if (isBn) "শর্তাবলি" else "Terms", maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                // Settings Sub-Tab: Theme, Palettes, Tone, Language, Bengali Numerals, Cache, Sign Out
-                item(key = "appearance") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.CARD,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (isBn) "থিম ও ডিজাইন" else "Appearance",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                OutlinedButton(
-                                    onClick = onOpenMoodModal,
-                                    modifier = Modifier.testTag("profile_mood_checkin_button"),
-                                ) {
-                                    Icon(Icons.Outlined.Mood, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (isBn) "মুড চেক-ইন" else "Mood Check-In", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AppThemeSetting.entries.forEach { mode ->
-                                    val label = when (mode) {
-                                        AppThemeSetting.SYSTEM -> if (isBn) "সিস্টেম" else "System"
-                                        AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "OLED White"
-                                        AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "OLED Black"
-                                    }
-                                    FilterChip(
-                                        selected = state.prefs.themeSetting == mode,
-                                        onClick = { onSelectTheme(mode) },
-                                        label = { Text(label) },
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = if (isBn) "ব্র্যান্ড কালার প্যালেট" else "Brand Palette",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                val swatches = listOf(
-                                    BrandPalette.EVERGREEN to Color(0xFF0F5E54),
-                                    BrandPalette.COBALT to Color(0xFF0369A1),
-                                    BrandPalette.INDIGO to Color(0xFF364FC7),
-                                    BrandPalette.PLUM to Color(0xFF6D28D9),
-                                    BrandPalette.CRIMSON to Color(0xFF9F1239),
-                                    BrandPalette.AMBER to Color(0xFFB45309),
-                                    BrandPalette.ROSE to Color(0xFFBE185D),
-                                    BrandPalette.EMERALD to Color(0xFF15803D),
-                                )
-                                swatches.forEach { (pal, swatchColor) ->
-                                    val selected = state.prefs.palette == pal
-                                    Surface(
-                                        shape = CircleShape,
-                                        border = BorderStroke(
-                                            width = if (selected) 3.dp else 1.dp,
-                                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
-                                        ),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onSelectPalette(pal) }
-                                            .testTag("settings_palette_${pal.name.lowercase()}"),
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(4.dp)
-                                                .clip(CircleShape)
-                                                .background(swatchColor),
-                                        ) {
-                                            if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            Text(
-                                text = if (isBn) "পটভূমির আভা (Atmosphere)" else "Surface Atmosphere",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ColorTone.entries.forEach { tone ->
-                                    val label = when (tone) {
-                                        ColorTone.NEUTRAL -> if (isBn) "পিওর OLED" else "Pure OLED"
-                                        ColorTone.TINTED -> if (isBn) "হালকা আভা" else "Tinted"
-                                        ColorTone.VIVID -> if (isBn) "উজ্জ্বল আভা" else "Vivid"
-                                    }
-                                    FilterChip(
-                                        selected = state.prefs.colorTone == tone,
-                                        onClick = { onSelectColorTone(tone) },
-                                        label = { Text(label) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "language") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.CARD,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = if (isBn) "ভাষা ও সংখ্যা" else "Language & Numerals",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (isBn) {
-                                    "ডিফল্ট হিসেবে ইংরেজি এবং সিস্টেম ভাষা অনুসরণ করে; বাংলা দ্বিতীয় ভাষা হিসেবে যুক্ত।"
-                                } else {
-                                    "Follows your system language (defaults to English, with Bengali as secondary)."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                FilterChip(
-                                    selected = state.prefs.langSetting == AppLangSetting.SYSTEM,
-                                    onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
-                                    label = { Text(if (isBn) "সিস্টেম" else "System") },
-                                    modifier = Modifier.testTag("settings_lang_system"),
-                                )
-                                FilterChip(
-                                    selected = state.prefs.langSetting == AppLangSetting.EN,
-                                    onClick = { onSelectLangSetting(AppLangSetting.EN) },
-                                    label = { Text("English") },
-                                    modifier = Modifier.testTag("settings_lang_en"),
-                                )
-                                FilterChip(
-                                    selected = state.prefs.langSetting == AppLangSetting.BN,
-                                    onClick = { onSelectLangSetting(AppLangSetting.BN) },
-                                    label = { Text("বাংলা") },
-                                    modifier = Modifier.testTag("settings_lang_bn"),
-                                )
-                            }
-                            if (lang == AppLang.BN) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "বাংলা সংখ্যা ব্যবহার করুন (১২৩)",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Switch(
-                                        checked = state.prefs.bengaliDigits,
-                                        onCheckedChange = onToggleBengaliDigits,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "offline_cache") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.CARD,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isBn) "অফলাইন পিডিএফ ক্যাশ" else "Offline PDF Cache",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                val sizeText = Formatters.fileSize(state.cachedPdfBytes, bnDigits).ifEmpty {
-                                    Formatters.digits("0 KB", bnDigits)
-                                }
-                                Text(
-                                    text = if (isBn) {
-                                        "${Formatters.number(state.cachedPdfCount, bnDigits)} টি ফাইল • $sizeText"
-                                    } else {
-                                        "${state.cachedPdfCount} cached PDFs • $sizeText"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onClearPdfCache,
-                                enabled = state.cachedPdfCount > 0,
-                                modifier = Modifier.testTag("profile_clear_cache_button"),
-                            ) {
-                                Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isBn) "পরিষ্কার" else "Clear")
-                            }
-                        }
-                    }
-                }
-
-                if (session != null) {
-                    item(key = "sign_out_btn") {
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("profile_signout_button"),
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isBn) "সাইন আউট" else "Sign Out")
-                        }
                     }
                 }
             }
@@ -1070,6 +733,7 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         onUpdateProfile(nameInput, usernameInput.ifBlank { null }, bioInput)
+                        celebration?.fireConfetti()
                         showEditProfileDialog = false
                     },
                     enabled = nameInput.trim().length >= 2,
@@ -1082,6 +746,26 @@ fun ProfileScreen(
                     Text(if (isBn) "বাতিল" else "Cancel")
                 }
             },
+        )
+    }
+
+    if (showMiniAppCustomizer && session != null) {
+        val displayName = profile?.displayName ?: session.displayName
+        val showcaseKey = "author_${displayName.trim().lowercase()}"
+        val currentPrefs = state.showcasePrefsMap[showcaseKey] ?: AuthorShowcasePrefs()
+        val candidateBooks = (state.myUploads + state.bookmarks + state.history + state.allCachedBooks)
+            .distinctBy { it.id }
+            .take(40)
+        AuthorMiniAppCustomizerDialog(
+            authorName = displayName,
+            availableBooks = candidateBooks,
+            initialPrefs = currentPrefs,
+            lang = lang,
+            onSave = { prefs ->
+                onSaveShowcasePrefs(showcaseKey, prefs)
+                showMiniAppCustomizer = false
+            },
+            onDismiss = { showMiniAppCustomizer = false },
         )
     }
 

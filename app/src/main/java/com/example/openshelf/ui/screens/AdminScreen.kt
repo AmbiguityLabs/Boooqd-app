@@ -1,5 +1,6 @@
 package com.example.openshelf.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +42,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,9 +61,15 @@ import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.LocalBoooqdCelebration
+import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
+import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.viewmodel.OpenShelfTab
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +92,8 @@ fun AdminScreen(
 ) {
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
+    val scrollCollapse = LocalBoooqdScrollCollapse.current
+    val celebration = LocalBoooqdCelebration.current
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Pending Books, 1 = Reports
     var rejectTargetBook by remember { mutableStateOf<Book?>(null) }
     var rejectReason by remember { mutableStateOf("") }
@@ -152,9 +163,25 @@ fun AdminScreen(
             )
         },
     ) {
+        val adminListState = rememberLazyListState()
+        val collapseFraction by remember {
+            derivedStateOf {
+                if (adminListState.firstVisibleItemIndex > 0) 1f
+                else (adminListState.firstVisibleItemScrollOffset / 180f).coerceIn(0f, 1f)
+            }
+        }
+        LaunchedEffect(collapseFraction, isBn) {
+            scrollCollapse?.reportScroll(
+                OpenShelfTab.ADMIN,
+                if (isBn) "অ্যাডমিন" else "Admin",
+                collapseFraction,
+            )
+        }
+
         LazyColumn(
+            state = adminListState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
@@ -191,10 +218,17 @@ fun AdminScreen(
                         selected = activeSubTab == 0,
                         onClick = { activeSubTab = 0 },
                         label = {
-                            Text(
-                                if (isBn) "অপেক্ষমান বই (${Formatters.number(pendingBooks.size, useBnDigits)})"
-                                else "Pending Books (${pendingBooks.size})"
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(if (isBn) "অপেক্ষমান বই" else "Pending Books")
+                                RollingNumberText(
+                                    text = Formatters.number(pendingBooks.size, useBnDigits),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         },
                         modifier = Modifier.testTag("admin_tab_pending"),
                     )
@@ -202,10 +236,17 @@ fun AdminScreen(
                         selected = activeSubTab == 1,
                         onClick = { activeSubTab = 1 },
                         label = {
-                            Text(
-                                if (isBn) "রিপোর্ট (${Formatters.number(reports.size, useBnDigits)})"
-                                else "Reports (${reports.size})"
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(if (isBn) "রিপোর্ট" else "Reports")
+                                RollingNumberText(
+                                    text = Formatters.number(reports.size, useBnDigits),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         },
                         modifier = Modifier.testTag("admin_tab_reports"),
                     )
@@ -229,11 +270,13 @@ fun AdminScreen(
                         }
                     }
                 } else {
-                    items(pendingBooks, key = { it.id }) { book ->
+                    itemsIndexed(pendingBooks, key = { _, b -> b.id }) { idx, book ->
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(20.dp),
                             tone = BoooqdGlassTone.CARD,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .boooqdStaggeredEntrance(idx),
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -262,10 +305,17 @@ fun AdminScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    val approveInteraction = remember { MutableInteractionSource() }
                                     Button(
-                                        onClick = { onApproveBook(book.id) },
+                                        onClick = {
+                                            onApproveBook(book.id)
+                                            celebration?.fireConfetti()
+                                        },
+                                        interactionSource = approveInteraction,
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .boooqdPressScale(approveInteraction)
+                                            .weight(1f),
                                     ) {
                                         Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -315,11 +365,13 @@ fun AdminScreen(
                         }
                     }
                 } else {
-                    items(reports, key = { it.id }) { report ->
+                    itemsIndexed(reports, key = { _, r -> r.id }) { idx, report ->
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(20.dp),
                             tone = BoooqdGlassTone.CARD,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .boooqdStaggeredEntrance(idx),
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(

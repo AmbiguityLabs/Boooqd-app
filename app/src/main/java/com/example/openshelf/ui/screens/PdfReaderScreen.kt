@@ -126,6 +126,11 @@ import com.example.openshelf.model.PdfOutlineEntry
 import com.example.openshelf.model.PdfSearchHit
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.TransformOrigin
+import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.MorphingGlassDropdown
+import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.reader.AnnotationCanvasRenderer
 import com.example.openshelf.ui.reader.ConfirmClearSheetDialog
 import com.example.openshelf.ui.reader.NotebookNoteComposerDialog
@@ -140,6 +145,7 @@ import com.example.openshelf.ui.reader.TopScrollablePageBar
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.viewmodel.ActiveReaderSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -740,20 +746,22 @@ fun PdfReaderScreen(
                             },
                             modifier = Modifier.testTag("reader_markup_toggle"),
                         ) {
-                            Icon(
-                                Icons.Outlined.Draw,
+                            BoooqdIconSwap(
+                                icon = Icons.Outlined.Draw,
                                 contentDescription = if (isBn) "মার্কআপ" else "Annotate",
                                 tint = if (isMarkupOpen) MaterialTheme.colorScheme.primary else barContent,
+                                size = 21.dp,
                             )
                         }
                         IconButton(
                             onClick = { isNotebookOpen = !isNotebookOpen },
                             modifier = Modifier.testTag("reader_notebook_toggle"),
                         ) {
-                            Icon(
-                                Icons.Outlined.EditNote,
+                            BoooqdIconSwap(
+                                icon = Icons.Outlined.EditNote,
                                 contentDescription = if (isBn) "টিচার নোটবুক" else "Teacher Notebook",
                                 tint = if (isNotebookOpen) MaterialTheme.colorScheme.primary else barContent,
+                                size = 21.dp,
                             )
                         }
                         IconButton(
@@ -828,39 +836,27 @@ fun PdfReaderScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        AnimatedVisibility(
+                        MorphingGlassDropdown(
                             visible = showShapeStrip,
-                            enter = BoooqdMotion.expandPanelEnter(),
-                            exit = BoooqdMotion.collapsePanelExit(),
+                            origin = TransformOrigin(0.5f, 1f),
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(99.dp),
-                                color = barContainer,
-                                contentColor = barContent,
-                                shadowElevation = 4.dp,
-                                border = boooqdGlassStroke(
-                                    borderColor = barBorderColor,
-                                    topHighlightColor = barTopHighlight,
-                                ),
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    listOf(
-                                        PdfMarkupTool.ARROW to "Arrow",
-                                        PdfMarkupTool.LINE to "Line",
-                                        PdfMarkupTool.RECT to "Box",
-                                        PdfMarkupTool.CIRCLE to "Circle",
-                                        PdfMarkupTool.TRIANGLE to "Tri",
-                                    ).forEach { (tool, lbl) ->
-                                        FilterChip(
-                                            selected = activeTool == tool,
-                                            onClick = { activeTool = tool; showShapeStrip = false },
-                                            label = { Text(lbl) },
-                                        )
-                                    }
+                                listOf(
+                                    PdfMarkupTool.ARROW to "Arrow",
+                                    PdfMarkupTool.LINE to "Line",
+                                    PdfMarkupTool.RECT to "Box",
+                                    PdfMarkupTool.CIRCLE to "Circle",
+                                    PdfMarkupTool.TRIANGLE to "Tri",
+                                ).forEach { (tool, lbl) ->
+                                    FilterChip(
+                                        selected = activeTool == tool,
+                                        onClick = { activeTool = tool; showShapeStrip = false },
+                                        label = { Text(lbl) },
+                                    )
                                 }
                             }
                         }
@@ -978,10 +974,10 @@ fun PdfReaderScreen(
                             ) {
                                 Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
                             }
-                            Text(
+                            RollingNumberText(
                                 text = "${(zoomScale * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = barContent,
                                 modifier = Modifier
                                     .clickable { zoomScale = 1f; panX = 0f; panY = 0f }
                                     .padding(horizontal = 6.dp),
@@ -1181,11 +1177,14 @@ private fun MarkupPill(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interaction,
         shape = RoundedCornerShape(14.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         modifier = Modifier
+            .boooqdPressScale(interaction)
             .minimumInteractiveComponentSize()
             .height(40.dp),
     ) {
@@ -1194,7 +1193,12 @@ private fun MarkupPill(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier.padding(horizontal = 8.dp),
         ) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+            BoooqdIconSwap(
+                icon = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                size = 18.dp,
+            )
             if (selected) {
                 Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }

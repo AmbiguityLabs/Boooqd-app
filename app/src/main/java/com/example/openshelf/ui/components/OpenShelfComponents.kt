@@ -1,9 +1,12 @@
 package com.example.openshelf.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +32,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -58,7 +60,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +73,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -100,8 +105,11 @@ import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
 import java.util.Locale
 
 private data class ArchivalBookEdition(
@@ -333,36 +341,56 @@ fun BookCardItem(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalBoooqdGlass.current
+    val cardInteraction = remember { MutableInteractionSource() }
+    val bookmarkPulse = remember { Animatable(1f) }
+    var wasBookmarked by remember { mutableStateOf(isBookmarked) }
+    LaunchedEffect(isBookmarked) {
+        if (isBookmarked && !wasBookmarked) {
+            bookmarkPulse.snapTo(0.86f)
+            bookmarkPulse.animateTo(BoooqdMotion.SuccessPulseScale, tween(160, easing = BoooqdMotion.EaseOutCurve))
+            bookmarkPulse.animateTo(1f, BoooqdMotion.entranceTween(180))
+        }
+        wasBookmarked = isBookmarked
+    }
+
     BoooqdGlassSurface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = modifier.testTag("book_card_${book.id}"),
+        modifier = modifier
+            .boooqdPressScale(cardInteraction)
+            .boooqd3DTilt(maxAngleDeg = 5.5f)
+            .testTag("book_card_${book.id}"),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Box {
                 BookCoverVisual(
                     book = book,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .boooqdSharedElement(BoooqdSharedKeys.bookCover(book.id)),
                     cornerRadius = 8.dp,
                 )
                 Surface(
                     onClick = onBookmarkClick,
                     shape = CircleShape,
                     color = glass.orbBg,
-                    border = boooqdGlassStroke(width = 0.75.dp),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .minimumInteractiveComponentSize()
-                        .size(34.dp),
+                        .size(34.dp)
+                        .graphicsLayer {
+                            scaleX = bookmarkPulse.value
+                            scaleY = bookmarkPulse.value
+                        },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        BoooqdIconSwap(
+                            icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = stringResource(R.string.action_bookmark),
                             tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
+                            size = 16.dp,
                         )
                     }
                 }
@@ -374,6 +402,7 @@ fun BookCardItem(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.boooqdSharedBounds(BoooqdSharedKeys.bookTitle(book.id)),
             )
             Spacer(Modifier.height(1.dp))
             Text(
@@ -466,11 +495,15 @@ fun CollectionCardItem(
         else -> if (lang == AppLang.BN) "সিরিজ" else "Series"
     }
 
+    val cardInteraction = remember { MutableInteractionSource() }
     BoooqdGlassSurface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = modifier.testTag("collection_card_${collection.id}"),
+        modifier = modifier
+            .boooqdPressScale(cardInteraction)
+            .boooqd3DTilt(maxAngleDeg = 4.5f)
+            .testTag("collection_card_${collection.id}"),
     ) {
         Column {
             // Top Showcase: Collection Cover OR Archival Multi-Volume Spine Shelf
@@ -508,17 +541,16 @@ fun CollectionCardItem(
                 Surface(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.58f),
-                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.22f)),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp),
                 ) {
-                    Text(
+                    RollingNumberText(
                         text = "${Formatters.number(countVal, useBnDigits)}" +
                             if (lang == AppLang.BN) "টি বই" else " books",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White,
+                        useMonoTabular = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -784,26 +816,29 @@ fun AuthModalDialog(
     lang: AppLang,
     isLoading: Boolean,
     errorMessage: String?,
-    diagnostic: com.example.openshelf.auth.AuthDiagnosticInfo? = null,
-    onContinueWithEmail: (email: String, password: String, isSignUp: Boolean, displayName: String) -> Unit = { _, _, _, _ -> },
+    onContinueWithEmail: (email: String, password: String) -> Unit,
     onContinueWithGoogle: () -> Unit,
-    onContinueWithBrowserOAuth: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    var copiedSha1 by remember { mutableStateOf(false) }
-    var isSignUp by remember { mutableStateOf(false) }
-    var displayName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+
+    var shakeTrigger by remember { mutableIntStateOf(0) }
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) {
+            shakeTrigger++
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         BoooqdGlassSurface(
             shape = RoundedCornerShape(26.dp),
             tone = BoooqdGlassTone.SHEET,
             shadowElevation = 12.dp,
+            modifier = Modifier.boooqdErrorShake(shakeTrigger),
         ) {
+            val glass = LocalBoooqdGlass.current
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
@@ -819,59 +854,13 @@ fun AuthModalDialog(
                         BoooqdBrandLogo(modifier = Modifier.size(30.dp))
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (lang == AppLang.BN) "boooqd-এ সাইন ইন" else "Sign in to boooqd",
+                            text = if (lang == AppLang.BN) "boooqd" else "Continue to boooqd",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
-                    }
-                }
-
-                // Mode Switcher: Sign In / Create Account
-                val glass = LocalBoooqdGlass.current
-                Surface(
-                    shape = CircleShape,
-                    color = glass.pillBg,
-                    border = boooqdGlassStroke(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val tabs = listOf(
-                            false to (if (lang == AppLang.BN) "সাইন ইন" else "Sign In"),
-                            true to (if (lang == AppLang.BN) "নতুন অ্যাকাউন্ট" else "Create Account"),
-                        )
-                        tabs.forEach { (tabSignUp, label) ->
-                            val selected = isSignUp == tabSignUp
-                            Surface(
-                                onClick = { isSignUp = tabSignUp },
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(40.dp)
-                                    .testTag(if (tabSignUp) "auth_mode_signup" else "auth_mode_signin"),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -890,32 +879,17 @@ fun AuthModalDialog(
                     }
                 }
 
-                if (isSignUp) {
-                    OutlinedTextField(
-                        value = displayName,
-                        onValueChange = { displayName = it },
-                        singleLine = true,
-                        label = { Text(if (lang == AppLang.BN) "আপনার নাম" else "Full name") },
-                        leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("auth_name_input"),
-                    )
-                }
-
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
                     singleLine = true,
-                    label = { Text(if (lang == AppLang.BN) "ইমেইল" else "Email address") },
+                    placeholder = { Text(if (lang == AppLang.BN) "ইমেইল" else "Email address") },
                     leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next,
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("auth_email_input"),
@@ -925,7 +899,7 @@ fun AuthModalDialog(
                     value = password,
                     onValueChange = { password = it },
                     singleLine = true,
-                    label = { Text(if (lang == AppLang.BN) "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" else "Password (min 6 chars)") },
+                    placeholder = { Text(if (lang == AppLang.BN) "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" else "Password (min 6 chars)") },
                     leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -943,18 +917,18 @@ fun AuthModalDialog(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             if (!isLoading) {
-                                onContinueWithEmail(email, password, isSignUp, displayName)
+                                onContinueWithEmail(email, password)
                             }
                         },
                     ),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("auth_password_input"),
                 )
 
                 Button(
-                    onClick = { if (!isLoading) onContinueWithEmail(email, password, isSignUp, displayName) },
+                    onClick = { if (!isLoading) onContinueWithEmail(email, password) },
                     enabled = !isLoading,
                     shape = CircleShape,
                     modifier = Modifier
@@ -971,12 +945,7 @@ fun AuthModalDialog(
                         )
                     } else {
                         Text(
-                            text = when {
-                                isSignUp && lang == AppLang.BN -> "ইমেইল দিয়ে অ্যাকাউন্ট খুলুন"
-                                isSignUp -> "Create Account with Email"
-                                lang == AppLang.BN -> "ইমেইল ও পাসওয়ার্ডে সাইন ইন"
-                                else -> "Sign in with Email"
-                            },
+                            text = if (lang == AppLang.BN) "ইমেইল দিয়ে চালিয়ে যান" else "Continue with Email",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -988,86 +957,24 @@ fun AuthModalDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                     Text(
                         text = if (lang == AppLang.BN) "অথবা" else "OR",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                 }
 
-                if (diagnostic != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "Package: ${diagnostic.packageName}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "SHA-1: ${diagnostic.sha1Fingerprint}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Redirect URI: ${diagnostic.redirectUri}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic.sha1Fingerprint))
-                                        copiedSha1 = true
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = when {
-                                            copiedSha1 && lang == AppLang.BN -> "SHA-1 কপি হয়েছে"
-                                            copiedSha1 -> "SHA-1 Copied"
-                                            lang == AppLang.BN -> "SHA-1 কপি"
-                                            else -> "Copy SHA-1"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic.redirectUri))
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = if (lang == AppLang.BN) "Redirect URI কপি" else "Copy Redirect",
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
+                val googleInteraction = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { if (!isLoading) onContinueWithGoogle() },
+                    interactionSource = googleInteraction,
                     enabled = !isLoading,
                     shape = CircleShape,
                     color = glass.pillBg,
-                    border = boooqdGlassStroke(),
                     modifier = Modifier
+                        .boooqdPressScale(googleInteraction)
                         .fillMaxWidth()
                         .height(50.dp)
                         .testTag("auth_google_signin_button"),
@@ -1089,35 +996,6 @@ fun AuthModalDialog(
                         )
                     }
                 }
-
-                OutlinedButton(
-                    onClick = { if (!isLoading) onContinueWithBrowserOAuth() },
-                    enabled = !isLoading,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("auth_browser_oauth_button"),
-                ) {
-                    Text(
-                        text = if (lang == AppLang.BN) {
-                            "ব্রাউজারে Google লগইন (OAuth)"
-                        } else {
-                            "Sign in via Browser (Google OAuth)"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-
-                Text(
-                    text = if (lang == AppLang.BN) {
-                        "Supabase ইমেইল/পাসওয়ার্ড ও Google লগইন সাপোর্টেড"
-                    } else {
-                        "Supports Supabase Email/Password & Google Sign-In"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
@@ -1239,16 +1117,22 @@ fun MoodCheckInModal(
                             rowItems.forEach { preset ->
                                 val selected = preset.palette == currentPalette
                                 val swatch = if (isDark) preset.darkSwatch else preset.lightSwatch
+                                val swatchInteraction = remember { MutableInteractionSource() }
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .boooqdPressScale(swatchInteraction)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onSelectMood(preset) }
+                                        .clickable(
+                                            interactionSource = swatchInteraction,
+                                            indication = null,
+                                        ) { onSelectMood(preset) }
                                         .padding(vertical = 6.dp)
                                         .testTag("mood_preset_${preset.id}"),
                                 ) {
                                     Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
@@ -1260,7 +1144,13 @@ fun MoodCheckInModal(
                                             .padding(4.dp)
                                             .clip(CircleShape)
                                             .background(swatch),
-                                    )
+                                    ) {
+                                        AnimatedSuccessCheck(
+                                            visible = selected,
+                                            size = 24.dp,
+                                            accentColor = if (isDark) Color(0xFF041916) else Color.White,
+                                        )
+                                    }
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = if (isBn) preset.labelBn else preset.labelEn,
@@ -1506,12 +1396,17 @@ fun ThemeCustomizationDialog(
                                     val selected = preset.palette == palette
                                     val swatch = if (isDark) preset.darkSwatch else preset.lightSwatch
                                     val name = paletteLabels[preset.palette] ?: preset.labelEn
+                                    val swatchInteraction = remember { MutableInteractionSource() }
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier
                                             .weight(1f)
+                                            .boooqdPressScale(swatchInteraction)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { onSelectPalette(preset.palette) }
+                                            .clickable(
+                                                interactionSource = swatchInteraction,
+                                                indication = null,
+                                            ) { onSelectPalette(preset.palette) }
                                             .padding(vertical = 4.dp)
                                             .testTag("theme_palette_${preset.palette.name.lowercase()}"),
                                     ) {
@@ -1529,14 +1424,11 @@ fun ThemeCustomizationDialog(
                                                 .clip(CircleShape)
                                                 .background(swatch),
                                         ) {
-                                            if (selected) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Check,
-                                                    contentDescription = null,
-                                                    tint = if (isDark) Color(0xFF041916) else Color.White,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
+                                            AnimatedSuccessCheck(
+                                                visible = selected,
+                                                size = 22.dp,
+                                                accentColor = if (isDark) Color(0xFF041916) else Color.White,
+                                            )
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Text(

@@ -13,8 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MailOutline
@@ -29,6 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -39,10 +42,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.LegalDocKind
+import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
-import com.example.openshelf.ui.theme.BoooqdGlassSurface
-import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 
 private data class LegalSection(val heading: String, val body: String)
 
@@ -152,26 +155,22 @@ fun LegalScreen(
                 }
             }
 
-            items(sections) { sec ->
-                BoooqdGlassSurface(
-                    shape = RoundedCornerShape(18.dp),
-                    tone = BoooqdGlassTone.CARD,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = sec.heading,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = sec.body,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            item {
+                var expandedIndex by remember(docKind) { mutableIntStateOf(0) }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    sections.forEachIndexed { idx, sec ->
+                        LearnMoreAccordionCard(
+                            title = sec.heading,
+                            expanded = expandedIndex == idx,
+                            onToggle = { expandedIndex = if (expandedIndex == idx) -1 else idx },
+                            modifier = Modifier.boooqdStaggeredEntrance(idx),
+                        ) {
+                            Text(
+                                text = sec.body,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

@@ -1,9 +1,8 @@
 package com.example.openshelf.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,8 +55,10 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdGlassStroke
+import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 
 /**
  * Modern Architectural Top 10 Showcase:
@@ -108,7 +110,6 @@ fun TopTenShelfShowcase(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    border = BorderStroke(0.75.dp, primary.copy(alpha = 0.22f)),
                 ) {
                     Text(
                         text = if (isBn) "জনপ্রিয় বই" else "Trending Now",
@@ -361,13 +362,19 @@ fun TopTenShelfShowcase(
                                     topEnd = 8.dp,
                                     bottomEnd = 8.dp,
                                 )
+                                val shelfInteraction = remember { MutableInteractionSource() }
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .width(106.dp)
+                                        .boooqdStaggeredEntrance(sIdx)
+                                        .boooqdPressScale(shelfInteraction)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onSelectBook(book) }
+                                        .clickable(
+                                            interactionSource = shelfInteraction,
+                                            indication = null,
+                                        ) { onSelectBook(book) }
                                         .semantics {
                                             contentDescription = if (isBn) {
                                                 "স্তর $rankLabel: ${book.title}"
@@ -406,27 +413,24 @@ fun TopTenShelfShowcase(
                                             modifier = Modifier
                                                 .padding(bottom = 2.dp)
                                                 .width(74.dp)
+                                                .boooqd3DTilt(maxAngleDeg = 6f)
                                                 .graphicsLayer {
                                                     rotationZ = -9.5f
                                                     rotationY = 10f
                                                     cameraDistance = 12f * density
                                                     transformOrigin = TransformOrigin(0.5f, 1f)
                                                 }
-                                                .then(
-                                                    if (isHighlighted) {
-                                                        Modifier.border(2.dp, primary, bookShape)
-                                                    } else {
-                                                        Modifier.border(
-                                                            0.6.dp,
-                                                            Color.White.copy(alpha = if (glass.isDark) 0.14f else 0.35f),
-                                                            bookShape,
-                                                        )
-                                                    },
+                                                .shadow(
+                                                    elevation = if (isHighlighted) 10.dp else 4.dp,
+                                                    shape = bookShape,
+                                                    clip = false,
                                                 ),
                                         ) {
                                             BookCoverVisual(
                                                 book = book,
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .boooqdSharedElement(BoooqdSharedKeys.bookCover(book.id)),
                                                 cornerRadius = 8.dp,
                                                 rankBadge = null,
                                                 useBnDigits = useBnDigits,
@@ -444,17 +448,11 @@ fun TopTenShelfShowcase(
                                         Surface(
                                             shape = CircleShape,
                                             color = if (isHighlighted) primary else glass.orbBg,
-                                            border = if (isHighlighted) {
-                                                BorderStroke(1.dp, primary)
-                                            } else {
-                                                boooqdGlassStroke()
-                                            },
                                             shadowElevation = 2.dp,
                                         ) {
-                                            Text(
+                                            RollingNumberText(
                                                 text = rankLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.ExtraBold,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = if (isHighlighted) {
                                                     MaterialTheme.colorScheme.onPrimary
                                                 } else {
@@ -522,11 +520,18 @@ private fun PodiumBookColumn(
         bottomEnd = bookCorner,
     )
 
+    val podiumInteraction = remember { MutableInteractionSource() }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
+            .boooqdPressScale(podiumInteraction)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = podiumInteraction,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(top = topOffset, start = 2.dp, end = 2.dp, bottom = 4.dp)
             .semantics {
                 contentDescription = "#$rankLabel ${book.title}"
@@ -551,10 +556,10 @@ private fun PodiumBookColumn(
                         contentDescription = null,
                         modifier = Modifier.size(13.dp),
                     )
-                    Text(
+                    RollingNumberText(
                         text = "#$rankLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
             }
@@ -562,13 +567,11 @@ private fun PodiumBookColumn(
             Surface(
                 shape = CircleShape,
                 color = glass.orbBg,
-                border = boooqdGlassStroke(),
                 modifier = Modifier.padding(bottom = 6.dp),
             ) {
-                Text(
+                RollingNumberText(
                     text = "#$rankLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
@@ -578,6 +581,7 @@ private fun PodiumBookColumn(
         Box(
             modifier = Modifier
                 .width(coverWidth)
+                .boooqd3DTilt(maxAngleDeg = 7f)
                 .graphicsLayer {
                     rotationZ = tiltZ
                     rotationY = tiltY
@@ -585,25 +589,16 @@ private fun PodiumBookColumn(
                     transformOrigin = TransformOrigin(pivotX, 0.88f)
                 }
                 .shadow(
-                    elevation = if (isElevatedCenter) 14.dp else 8.dp,
+                    elevation = if (isElevatedCenter) 16.dp else 8.dp,
                     shape = bookShape,
                     clip = false,
-                )
-                .then(
-                    when {
-                        isHighlighted -> Modifier.border(2.dp, primary, bookShape)
-                        isElevatedCenter -> Modifier.border(1.2.dp, primary.copy(alpha = 0.55f), bookShape)
-                        else -> Modifier.border(
-                            0.75.dp,
-                            Color.White.copy(alpha = if (glass.isDark) 0.16f else 0.42f),
-                            bookShape,
-                        )
-                    },
                 ),
         ) {
             BookCoverVisual(
                 book = book,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .boooqdSharedElement(BoooqdSharedKeys.bookCover(book.id)),
                 cornerRadius = bookCorner,
                 rankBadge = rank,
                 useBnDigits = useBnDigits,

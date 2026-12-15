@@ -591,7 +591,10 @@ fun ReaderViewSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (isBn) "পিডিএফ রঙ ইনভার্ট (ডার্ক)" else "Invert PDF Colors (Dark)")
-                Switch(checked = invertDark, onCheckedChange = onToggleInvertDark)
+                com.example.openshelf.ui.components.AnimatedStretchSwitch(
+                    checked = invertDark,
+                    onCheckedChange = onToggleInvertDark,
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -599,7 +602,10 @@ fun ReaderViewSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(if (isBn) "পড়ার সময় স্ক্রিন চালু রাখুন" else "Keep Screen On While Reading")
-                Switch(checked = keepScreenOn, onCheckedChange = onToggleKeepScreenOn)
+                com.example.openshelf.ui.components.AnimatedStretchSwitch(
+                    checked = keepScreenOn,
+                    onCheckedChange = onToggleKeepScreenOn,
+                )
             }
         }
     }

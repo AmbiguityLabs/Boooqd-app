@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.AuthorShowcasePrefs
 import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -34,6 +35,7 @@ import com.example.openshelf.model.PdfFitMode
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.ReadingProgress
+import com.example.openshelf.model.ShowcaseSection
 import com.example.openshelf.model.UserSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -99,6 +101,23 @@ class LocalShelfStore(private val context: Context) {
 
     private val marksDir: File
         get() = File(stateDir, "reader_marks").apply { mkdirs() }
+
+    private fun userScopeDir(userId: String?): File {
+        val raw = userId?.trim().takeIf { !it.isNullOrBlank() } ?: "guest"
+        val safe = raw.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        return File(File(stateDir, "users"), safe).apply { mkdirs() }
+    }
+
+    private fun scopedFile(userId: String?, name: String): File {
+        val scoped = File(userScopeDir(userId), name)
+        if (!scoped.exists()) {
+            val legacy = File(stateDir, name)
+            if (legacy.exists()) {
+                runCatching { legacy.copyTo(scoped, overwrite = false) }
+            }
+        }
+        return scoped
+    }
 
     val prefsFlow: Flow<ShelfPrefs> = context.openShelfDataStore.data.map { p ->
         val token = p[Keys.AUTH_TOKEN]
@@ -264,16 +283,16 @@ class LocalShelfStore(private val context: Context) {
         return found?.takeIf { it.isNotBlank() }
     }
 
-    // --- Bookmarks, History, Progress, Likes, Notes, Custom Collections ---
+    // --- Per-User Bookmarks, History, Progress, Likes, Notes, Custom Booklists ---
 
-    suspend fun loadBookmarks(): List<Book> = readBookListFile("bookmarks.json")
-    suspend fun saveBookmarks(books: List<Book>) = writeBookListFile("bookmarks.json", books)
+    suspend fun loadBookmarks(userId: String? = null): List<Book> = readBookListFile("bookmarks.json", userId)
+    suspend fun saveBookmarks(books: List<Book>, userId: String? = null) = writeBookListFile("bookmarks.json", books, userId)
 
-    suspend fun loadHistory(): List<Book> = readBookListFile("history.json")
-    suspend fun saveHistory(books: List<Book>) = writeBookListFile("history.json", books.take(40))
+    suspend fun loadHistory(userId: String? = null): List<Book> = readBookListFile("history.json", userId)
+    suspend fun saveHistory(books: List<Book>, userId: String? = null) = writeBookListFile("history.json", books.take(50), userId)
 
-    suspend fun loadLikedIds(): Set<String> = withContext(Dispatchers.IO) {
-        val file = File(stateDir, "likes.json")
+    suspend fun loadLikedIds(userId: String? = null): Set<String> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "likes.json")
         if (!file.exists()) return@withContext emptySet()
         runCatching {
             val arr = JSONArray(file.readText())
@@ -281,14 +300,14 @@ class LocalShelfStore(private val context: Context) {
         }.getOrDefault(emptySet())
     }
 
-    suspend fun saveLikedIds(ids: Set<String>) = withContext(Dispatchers.IO) {
+    suspend fun saveLikedIds(ids: Set<String>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         ids.forEach { arr.put(it) }
-        File(stateDir, "likes.json").writeText(arr.toString())
+        scopedFile(userId, "likes.json").writeText(arr.toString())
     }
 
-    suspend fun loadVotedRequestIds(): Set<String> = withContext(Dispatchers.IO) {
-        val file = File(stateDir, "voted_requests.json")
+    suspend fun loadVotedRequestIds(userId: String? = null): Set<String> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "voted_requests.json")
         if (!file.exists()) return@withContext emptySet()
         runCatching {
             val arr = JSONArray(file.readText())
@@ -296,14 +315,14 @@ class LocalShelfStore(private val context: Context) {
         }.getOrDefault(emptySet())
     }
 
-    suspend fun saveVotedRequestIds(ids: Set<String>) = withContext(Dispatchers.IO) {
+    suspend fun saveVotedRequestIds(ids: Set<String>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         ids.forEach { arr.put(it) }
-        File(stateDir, "voted_requests.json").writeText(arr.toString())
+        scopedFile(userId, "voted_requests.json").writeText(arr.toString())
     }
 
-    suspend fun loadReadingProgress(): List<ReadingProgress> = withContext(Dispatchers.IO) {
-        val file = File(stateDir, "reading_progress.json")
+    suspend fun loadReadingProgress(userId: String? = null): List<ReadingProgress> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "reading_progress.json")
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
@@ -323,7 +342,7 @@ class LocalShelfStore(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun saveReadingProgress(items: List<ReadingProgress>) = withContext(Dispatchers.IO) {
+    suspend fun saveReadingProgress(items: List<ReadingProgress>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         for (p in items.take(30)) {
             arr.put(
@@ -339,11 +358,11 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        File(stateDir, "reading_progress.json").writeText(arr.toString())
+        scopedFile(userId, "reading_progress.json").writeText(arr.toString())
     }
 
-    suspend fun loadPageNotes(): List<PageNote> = withContext(Dispatchers.IO) {
-        val file = File(stateDir, "page_notes.json")
+    suspend fun loadPageNotes(userId: String? = null): List<PageNote> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "page_notes.json")
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
@@ -360,7 +379,7 @@ class LocalShelfStore(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun savePageNotes(notes: List<PageNote>) = withContext(Dispatchers.IO) {
+    suspend fun savePageNotes(notes: List<PageNote>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         for (n in notes) {
             arr.put(
@@ -373,7 +392,7 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        File(stateDir, "page_notes.json").writeText(arr.toString())
+        scopedFile(userId, "page_notes.json").writeText(arr.toString())
     }
 
     suspend fun loadBookAnnotations(bookId: String): BookReaderAnnotations = withContext(Dispatchers.IO) {
@@ -516,8 +535,8 @@ class LocalShelfStore(private val context: Context) {
         }
     }
 
-    suspend fun loadLocalCollections(): List<BookCollection> = withContext(Dispatchers.IO) {
-        val file = File(stateDir, "local_collections.json")
+    suspend fun loadLocalCollections(userId: String? = null): List<BookCollection> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "local_collections.json")
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
@@ -525,21 +544,25 @@ class LocalShelfStore(private val context: Context) {
                 val o = arr.getJSONObject(i)
                 val idsArr = o.optJSONArray("bookIds") ?: JSONArray()
                 val ids = (0 until idsArr.length()).map { idsArr.getString(it) }
+                val covArr = o.optJSONArray("previewCovers") ?: JSONArray()
+                val covers = (0 until covArr.length()).mapNotNull { j -> covArr.optString(j).takeIf { it.isNotBlank() } }
                 BookCollection(
                     id = o.getString("id"),
                     name = o.getString("name"),
                     description = o.optString("description").takeIf { it.isNotBlank() },
                     kind = "personal",
+                    accentTone = o.optString("accentTone", "evergreen"),
                     isPublic = false,
                     isLocal = true,
                     bookIds = ids,
+                    previewCovers = covers,
                     bookCount = ids.size,
                 )
             }
         }.getOrDefault(emptyList())
     }
 
-    suspend fun saveLocalCollections(cols: List<BookCollection>) = withContext(Dispatchers.IO) {
+    suspend fun saveLocalCollections(cols: List<BookCollection>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         for (c in cols) {
             arr.put(
@@ -547,11 +570,59 @@ class LocalShelfStore(private val context: Context) {
                     put("id", c.id)
                     put("name", c.name)
                     put("description", c.description ?: "")
+                    put("accentTone", c.accentTone)
                     put("bookIds", JSONArray(c.bookIds))
+                    put("previewCovers", JSONArray(c.previewCovers.filterNotNull()))
                 }
             )
         }
-        File(stateDir, "local_collections.json").writeText(arr.toString())
+        scopedFile(userId, "local_collections.json").writeText(arr.toString())
+    }
+
+    suspend fun loadAllShowcasePrefs(): Map<String, AuthorShowcasePrefs> = withContext(Dispatchers.IO) {
+        val file = File(stateDir, "author_showcases.json")
+        if (!file.exists()) return@withContext emptyMap()
+        runCatching {
+            val root = JSONObject(file.readText())
+            val out = mutableMapOf<String, AuthorShowcasePrefs>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val obj = root.optJSONObject(key) ?: continue
+                val orderArr = obj.optJSONArray("sectionOrder") ?: JSONArray()
+                val parsedOrder = (0 until orderArr.length()).mapNotNull { idx ->
+                    runCatching { ShowcaseSection.valueOf(orderArr.getString(idx)) }.getOrNull()
+                }.ifEmpty {
+                    listOf(ShowcaseSection.TOP_TEN, ShowcaseSection.BOOKS, ShowcaseSection.BOOKLISTS)
+                }.distinct().let { existing ->
+                    val missing = ShowcaseSection.entries.filterNot { it in existing }
+                    existing + missing
+                }
+                val topArr = obj.optJSONArray("top10BookIds") ?: JSONArray()
+                val topIds = (0 until topArr.length()).map { topArr.getString(it) }.take(10)
+                out[key] = AuthorShowcasePrefs(
+                    sectionOrder = parsedOrder,
+                    top10BookIds = topIds,
+                    customTagline = obj.optString("customTagline", ""),
+                )
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveShowcasePrefsMap(map: Map<String, AuthorShowcasePrefs>) = withContext(Dispatchers.IO) {
+        val root = JSONObject()
+        for ((k, v) in map) {
+            root.put(
+                k,
+                JSONObject().apply {
+                    put("sectionOrder", JSONArray(v.sectionOrder.map { it.name }))
+                    put("top10BookIds", JSONArray(v.top10BookIds.take(10)))
+                    put("customTagline", v.customTagline)
+                }
+            )
+        }
+        File(stateDir, "author_showcases.json").writeText(root.toString())
     }
 
     fun getCachedPdfFile(bookId: String): File = File(pdfCacheDir, "book_$bookId.pdf")
@@ -590,8 +661,8 @@ class LocalShelfStore(private val context: Context) {
         outFile to displayName
     }
 
-    private suspend fun readBookListFile(name: String): List<Book> = withContext(Dispatchers.IO) {
-        val file = File(stateDir, name)
+    private suspend fun readBookListFile(name: String, userId: String? = null): List<Book> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, name)
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
@@ -617,7 +688,7 @@ class LocalShelfStore(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun writeBookListFile(name: String, books: List<Book>) = withContext(Dispatchers.IO) {
+    private suspend fun writeBookListFile(name: String, books: List<Book>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         for (b in books) {
             arr.put(
@@ -639,7 +710,7 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        File(stateDir, name).writeText(arr.toString())
+        scopedFile(userId, name).writeText(arr.toString())
     }
 
     // --- Fast Stale-While-Revalidate Home Catalog Snapshot (< 15ms cold startup) ---
