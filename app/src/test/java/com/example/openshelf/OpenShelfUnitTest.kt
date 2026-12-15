@@ -7,6 +7,7 @@ import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.ReadingProgress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -524,5 +525,66 @@ class OpenShelfUnitTest {
         val hits = com.example.openshelf.core.PdfDocumentInspector.searchPdfStreams(pdfFile, "physics", pageCount = 2)
         assertEquals(1, hits.size)
         assertEquals(1, hits.first().pageIndex)
+    }
+
+    @Test
+    fun apiClient_validatesCachedPdfTicketAgainstExpirationAndBlankUrl() {
+        val now = 1_750_000_000L
+        val validTicket = PdfTicket(
+            url = "https://api.boooqd.com/file/123e4567-e89b-12d3-a456-426614174000?t=tok",
+            scope = "read",
+            bookId = "123e4567-e89b-12d3-a456-426614174000",
+            exp = now + 600L,
+        )
+        assertTrue(
+            OpenShelfApiClient.isTicketStillValid(
+                ticket = validTicket,
+                cachedAtEpochSec = now,
+                nowEpochSec = now,
+            ),
+        )
+
+        val expiringSoonTicket = validTicket.copy(exp = now + 30L)
+        assertFalse(
+            OpenShelfApiClient.isTicketStillValid(
+                ticket = expiringSoonTicket,
+                cachedAtEpochSec = now,
+                nowEpochSec = now,
+            ),
+        )
+
+        val expiredTicket = validTicket.copy(exp = now - 10L)
+        assertFalse(
+            OpenShelfApiClient.isTicketStillValid(
+                ticket = expiredTicket,
+                cachedAtEpochSec = now - 300L,
+                nowEpochSec = now,
+            ),
+        )
+
+        val fallbackFreshTicket = validTicket.copy(exp = 0L)
+        assertTrue(
+            OpenShelfApiClient.isTicketStillValid(
+                ticket = fallbackFreshTicket,
+                cachedAtEpochSec = now - 100L,
+                nowEpochSec = now,
+            ),
+        )
+        assertFalse(
+            OpenShelfApiClient.isTicketStillValid(
+                ticket = fallbackFreshTicket,
+                cachedAtEpochSec = now - 1000L,
+                nowEpochSec = now,
+            ),
+        )
+
+        val blankUrlTicket = validTicket.copy(url = "   ")
+        assertFalse(
+            OpenShelfApiClient.isTicketStillValid(
+                ticket = blankUrlTicket,
+                cachedAtEpochSec = now,
+                nowEpochSec = now,
+            ),
+        )
     }
 }

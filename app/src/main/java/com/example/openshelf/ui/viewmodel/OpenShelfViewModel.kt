@@ -167,9 +167,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var browseJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
     private var saveMarksJob: Job? = null
+    private var readingEventJob: Job? = null
+    private var pendingReadingEvent: Pair<String, Int>? = null
+    private var lastReportedReadingEvent: Pair<String, Int>? = null
     private val sessionRefreshMutex = Mutex()
     private val markUndoStack = ArrayDeque<List<PageMark>>()
     private val markRedoStack = ArrayDeque<List<PageMark>>()
+
+    private data class CachedPdfTicket(
+        val ticket: PdfTicket,
+        val cachedAtEpochSec: Long,
+    )
+
+    private val cachedPdfTickets = java.util.concurrent.ConcurrentHashMap<String, CachedPdfTicket>()
 
     private class SessionExpiredException(message: String) : Exception(message)
 
@@ -232,6 +242,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private suspend fun getOrRequestPdfTicket(bookId: String, scope: String): PdfTicket {
+        val session = ensureFreshSession(forceRefresh = false)
+            ?: throw SessionExpiredException(expiredSessionMessage())
+        val key = "${session.userId}:$bookId:$scope"
+        val nowSec = System.currentTimeMillis() / 1000L
+        val cached = cachedPdfTickets[key]
+        if (cached != null && OpenShelfApiClient.isTicketStillValid(cached.ticket, cached.cachedAtEpochSec, nowSec)) {
+            return cached.ticket
+        }
+        val freshTicket = withFreshAuth { fresh ->
+            api.requestPdfTicket(bookId, scope, fresh.accessToken)
+        }
+        cachedPdfTickets["${session.userId}:$bookId:$scope"] = CachedPdfTicket(freshTicket, System.currentTimeMillis() / 1000L)
+        return freshTicket
+    }
+
     private suspend fun downloadWithTicketRetry(
         bookId: String,
         initialTicket: PdfTicket,
@@ -244,8 +270,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } catch (e: OpenShelfApiException) {
             if (e.statusCode in listOf(401, 403, 410)) {
+                val uid = _uiState.value.prefs.session?.userId.orEmpty()
+                cachedPdfTickets.remove("$uid:$bookId:${activeTicket.scope}")
                 activeTicket = withFreshAuth { fresh ->
                     api.requestPdfTicket(bookId, activeTicket.scope, fresh.accessToken)
+                }
+                if (uid.isNotBlank()) {
+                    cachedPdfTickets["$uid:$bookId:${activeTicket.scope}"] =
+                        CachedPdfTicket(activeTicket, System.currentTimeMillis() / 1000L)
                 }
                 api.downloadPdfWithTicket(activeTicket, targetFile) { prog ->
                     _uiState.update { it.copy(pdfDownloadProgress = prog) }
@@ -264,9 +296,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val sess = prefs.session
                 if (sess != null && sess.userId != lastLoadedAccountUserId) {
                     lastLoadedAccountUserId = sess.userId
+                    cachedPdfTickets.clear()
                     loadAccountData(sess)
                 } else if (sess == null && lastLoadedAccountUserId != null) {
                     lastLoadedAccountUserId = null
+                    cachedPdfTickets.clear()
                     _uiState.update {
                         it.copy(
                             userProfile = null,
@@ -870,9 +904,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val session = _uiState.value.prefs.session
                 var initialPage = savedPage
                 if (session != null) {
-                    val initialTicket = withFreshAuth { fresh ->
-                        api.requestPdfTicket(book.id, "read", fresh.accessToken)
-                    }
+                    val initialTicket = getOrRequestPdfTicket(book.id, "read")
                     val usedTicket = downloadWithTicketRetry(book.id, initialTicket, cachedFile)
                     if (initialPage == 0 && usedTicket.lastPage > 1) {
                         initialPage = usedTicket.lastPage - 1
@@ -960,15 +992,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val targetFile = store.getCachedPdfFile(book.id)
                 if (session != null) {
                     val ticket = try {
-                        withFreshAuth { fresh ->
-                            api.requestPdfTicket(book.id, "download", fresh.accessToken)
-                        }
+                        getOrRequestPdfTicket(book.id, "download")
                     } catch (e: OpenShelfApiException) {
                         // When Worker requires Turnstile on scope="download", seamlessly stream via "read" ticket
                         if (e.statusCode == 403) {
-                            withFreshAuth { fresh ->
-                                api.requestPdfTicket(book.id, "read", fresh.accessToken)
-                            }
+                            getOrRequestPdfTicket(book.id, "read")
                         } else {
                             throw e
                         }
@@ -1090,6 +1118,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun closeReader() {
         saveMarksJob?.cancel()
+        readingEventJob?.cancel()
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
+            flushPendingReadingEvent()
+        }
         _uiState.value.activeBookAnnotations?.let { ann ->
             viewModelScope.launch { store.saveBookAnnotations(ann) }
         }
@@ -1257,10 +1289,28 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(readingProgress = updated) }
 
             if (_uiState.value.prefs.session != null && !book.id.startsWith("local_")) {
-                runCatching {
-                    val fresh = ensureFreshSession(forceRefresh = false)
-                    if (fresh != null) api.reportReadingProgress(book.id, pageIndex + 1, fresh.accessToken)
+                pendingReadingEvent = book.id to (pageIndex + 1)
+                readingEventJob?.cancel()
+                readingEventJob = viewModelScope.launch {
+                    delay(12_000L)
+                    flushPendingReadingEvent()
                 }
+            }
+        }
+    }
+
+    private suspend fun flushPendingReadingEvent() {
+        val pending = pendingReadingEvent ?: return
+        if (pending == lastReportedReadingEvent) {
+            pendingReadingEvent = null
+            return
+        }
+        pendingReadingEvent = null
+        lastReportedReadingEvent = pending
+        runCatching {
+            val fresh = ensureFreshSession(forceRefresh = false)
+            if (fresh != null) {
+                api.reportReadingProgress(pending.first, pending.second, fresh.accessToken)
             }
         }
     }

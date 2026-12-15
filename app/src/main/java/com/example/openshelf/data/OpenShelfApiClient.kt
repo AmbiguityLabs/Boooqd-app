@@ -130,6 +130,20 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             if (tail == "*") return null
             return tail.toLongOrNull()?.takeIf { it > 0L }
         }
+
+        fun isTicketStillValid(
+            ticket: PdfTicket,
+            cachedAtEpochSec: Long,
+            nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+            bufferSec: Long = 60L,
+        ): Boolean {
+            if (ticket.url.isBlank()) return false
+            return if (ticket.exp > 0L) {
+                ticket.exp > nowEpochSec + bufferSec
+            } else {
+                (nowEpochSec - cachedAtEpochSec) < 900L
+            }
+        }
     }
 
     private val client: OkHttpClient = OkHttpClient.Builder().apply {
@@ -1389,6 +1403,9 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 }.getOrDefault(false)
 
                 if (!directOk && canProxy && proxySig.isNotBlank()) {
+                    if (pdfFile.length() > 95L * 1024L * 1024L) {
+                        throw OpenShelfApiException(413, "File exceeds 95 MB Cloudflare proxy limit when direct upload is blocked")
+                    }
                     val encUrl = URLEncoder.encode(directUrl, "UTF-8")
                     val encSig = URLEncoder.encode(proxySig, "UTF-8")
                     val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$proxyExp"
@@ -1399,7 +1416,12 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                         .build()
                     client.newCall(proxyReq).execute().use { r ->
                         if (!r.isSuccessful) {
-                            throw OpenShelfApiException(r.code, "PDF binary transfer failed (${r.code})")
+                            val msg = if (r.code == 413) {
+                                "File exceeds 95 MB Cloudflare proxy limit (HTTP 413)"
+                            } else {
+                                parseErrorBody(r.body?.string(), "PDF binary transfer failed (${r.code})")
+                            }
+                            throw OpenShelfApiException(r.code, msg)
                         }
                         r.header("ETag")?.let { etags.add(it.trim('"')) }
                     }
