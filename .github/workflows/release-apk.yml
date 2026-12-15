@@ -31,6 +31,17 @@ jobs:
   build-release-apk:
     name: Build & Release Android APK
     runs-on: ubuntu-latest
+    env:
+      GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com' }}
+      VITE_WORKER_URL: ${{ vars.VITE_WORKER_URL || 'https://api.boooqd.com' }}
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://msuetondmaoivismldpy.supabase.co' }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zdWV0b25kbWFvaXZpc21sZHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5MTgwODMsImV4cCI6MjEwODQ5NDA4M30.WfZtHf2N6mV7uGnXQIVWRbSjK4jEcgPN_z_TrNgMpWo' }}
+      VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.VITE_GOOGLE_CLIENT_ID || '693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com' }}
+      VITE_TURNSTILE_SITEKEY: ${{ vars.VITE_TURNSTILE_SITEKEY || '0x4AAAAAAFn18Pcbur-M0UOb' }}
+      MAX_ACTIVE_UPLOADS: ${{ vars.MAX_ACTIVE_UPLOADS || '6' }}
+      PROXY_ALLOWED_HOSTS: ${{ vars.PROXY_ALLOWED_HOSTS || 'huggingface.co,hf.co,amazonaws.com,cloudfront.net' }}
+      PROXY_ENFORCE: ${{ vars.PROXY_ENFORCE || 'false' }}
+      VITE_PWA_DEV: ${{ vars.VITE_PWA_DEV || 'false' }}
 
     steps:
       - name: Checkout repository
@@ -95,8 +106,6 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Build Release APK
-        env:
-          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Prepare release metadata and APK assets
