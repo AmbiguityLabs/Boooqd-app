@@ -10,6 +10,8 @@ import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.core.NotebookGeometry
+import com.example.openshelf.data.AppUpdateChecker
+import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.data.AuthRefreshResult
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfApiClient
@@ -35,7 +37,14 @@ import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
+import com.example.openshelf.model.ExploreFeedSectionId
+import com.example.openshelf.model.FeedLangFilter
+import com.example.openshelf.model.FeedPreferences
+import com.example.openshelf.model.HeroFeedMode
+import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.LegalDocKind
+import com.example.openshelf.model.LibraryFeedId
+import com.example.openshelf.model.MenuShortcutId
 import com.example.openshelf.model.MoodPreset
 import com.example.openshelf.model.NotebookWorkspacePrefs
 import com.example.openshelf.model.PageMark
@@ -176,6 +185,9 @@ data class OpenShelfUiState(
     val activeAuthorMiniAppTab: Int = 0,
     val isLoadingAuthorMiniApp: Boolean = false,
     val showcasePrefsMap: Map<String, AuthorShowcasePrefs> = emptyMap(),
+    // In-place release update checker
+    val appUpdateInfo: AppUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
 ) {
     val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
     val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
@@ -195,6 +207,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var homeFeedJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
     private var hasInitializedUserScope: Boolean = false
+    private var hasSyncedDefaultBrowsePrefs: Boolean = false
+    private var hasUserChangedBrowseSort: Boolean = false
     private var lastScopedStorageId: String? = null
     private var saveMarksJob: Job? = null
     private var readingEventJob: Job? = null
@@ -361,7 +375,29 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             combine(store.prefsFlow, systemLanguageFlow) { prefs, sysLang ->
                 prefs.copy(lang = resolveAppLang(prefs.langSetting, sysLang))
             }.collect { prefs ->
-                _uiState.update { it.copy(prefs = prefs) }
+                _uiState.update { state ->
+                    val shouldApplyDefaults = !hasSyncedDefaultBrowsePrefs
+                    if (shouldApplyDefaults) {
+                        hasSyncedDefaultBrowsePrefs = true
+                    }
+                    state.copy(
+                        prefs = prefs,
+                        browseSort = if (shouldApplyDefaults && !hasUserChangedBrowseSort) {
+                            prefs.feedPrefs.defaultBrowseSort
+                        } else {
+                            state.browseSort
+                        },
+                        browseLanguage = if (shouldApplyDefaults && state.browseLanguage == null) {
+                            when (prefs.feedPrefs.feedLangFilter) {
+                                FeedLangFilter.ALL -> null
+                                FeedLangFilter.BN -> "bn"
+                                FeedLangFilter.EN -> "en"
+                            }
+                        } else {
+                            state.browseLanguage
+                        },
+                    )
+                }
                 val sess = prefs.session
                 val nextScopedId = sess?.userId?.takeIf { it.isNotBlank() }
                 if (!hasInitializedUserScope || nextScopedId != lastScopedStorageId) {
@@ -470,6 +506,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             refreshCacheStats()
             refreshHome()
+            if (AppUpdateChecker.isConfigured()) {
+                checkForAppUpdate(manual = false)
+            }
         }
     }
 
@@ -794,6 +833,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         author: String? = _uiState.value.browseAuthor,
         sort: BookSort = _uiState.value.browseSort,
     ) {
+        if (sort != _uiState.value.browseSort) {
+            hasUserChangedBrowseSort = true
+        }
         _uiState.update {
             it.copy(
                 browseQuery = query,
@@ -868,24 +910,59 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(spotlightQuery = query) }
         spotlightJob?.cancel()
         val trimmed = query.trim()
-        if (trimmed.length < 2) {
+        if (trimmed.isEmpty()) {
             _uiState.update { it.copy(spotlightResults = emptyList(), isSpotlightSearching = false) }
             return
         }
 
         // Instant sub-millisecond local hits via Rust/Native trigram index (0ms perceived lag)
-        val localMap = (_uiState.value.allCachedBooks + _uiState.value.browseResults + _uiState.value.bookmarks)
+        val localMap = (_uiState.value.allCachedBooks + _uiState.value.browseResults + _uiState.value.bookmarks + _uiState.value.trendingBooks + _uiState.value.newestBooks)
             .associateBy { it.id }
-        val instantHits = BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 10)
-        _uiState.update { it.copy(spotlightResults = instantHits, isSpotlightSearching = instantHits.isEmpty()) }
+        val instantHits = BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 12)
+        _uiState.update { it.copy(spotlightResults = instantHits, isSpotlightSearching = true) }
 
-        // Background live Supabase sync to merge remote books not yet cached locally
+        // Background live Supabase database sync to merge remote books not yet cached locally
         spotlightJob = viewModelScope.launch {
-            delay(180)
+            delay(160)
             val remote = runCatching {
-                api.fetchBooks(query = trimmed, sort = BookSort.POPULAR, limit = 12)
+                api.fetchBooks(query = trimmed, sort = _uiState.value.browseSort, limit = 16)
             }.getOrDefault(emptyList())
-            val merged = (instantHits + remote).distinctBy { it.id }.take(12)
+            val merged = (instantHits + remote).distinctBy { it.id }.take(16)
+            _uiState.update { it.copy(spotlightResults = merged, isSpotlightSearching = false) }
+        }
+    }
+
+    /**
+     * Immediate database query when user clicks Search (in Top Search or Settings parallel search).
+     */
+    fun submitDatabaseSearch(query: String) {
+        val trimmed = query.trim()
+        spotlightJob?.cancel()
+        val localMap = (_uiState.value.allCachedBooks + _uiState.value.browseResults + _uiState.value.bookmarks + _uiState.value.trendingBooks + _uiState.value.newestBooks)
+            .associateBy { it.id }
+        val instantHits = if (trimmed.isEmpty()) {
+            (_uiState.value.trendingBooks + _uiState.value.newestBooks + _uiState.value.allCachedBooks)
+                .distinctBy { it.id }
+                .take(16)
+        } else {
+            BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 12)
+        }
+        _uiState.update {
+            it.copy(
+                spotlightQuery = query,
+                spotlightResults = instantHits,
+                isSpotlightSearching = true,
+            )
+        }
+        spotlightJob = viewModelScope.launch {
+            val remote = runCatching {
+                api.fetchBooks(
+                    query = trimmed,
+                    sort = _uiState.value.browseSort,
+                    limit = 20,
+                )
+            }.getOrDefault(emptyList())
+            val merged = (remote + instantHits).distinctBy { it.id }.take(20)
             _uiState.update { it.copy(spotlightResults = merged, isSpotlightSearching = false) }
         }
     }
@@ -2072,6 +2149,193 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { store.setNotebookPrefs(prefs) }
     }
 
+    private fun updateFeedPrefs(transform: (FeedPreferences) -> FeedPreferences) {
+        val next = transform(_uiState.value.prefs.feedPrefs)
+        _uiState.update { it.copy(prefs = it.prefs.copy(feedPrefs = next)) }
+        viewModelScope.launch { store.setFeedPreferences(next) }
+    }
+
+    private fun <T> moveListItem(list: List<T>, item: T, direction: Int): List<T> {
+        val idx = list.indexOf(item)
+        if (idx < 0) return list
+        val target = idx + direction
+        if (target !in list.indices) return list
+        val mutable = list.toMutableList()
+        mutable[idx] = mutable[target]
+        mutable[target] = item
+        return mutable
+    }
+
+    fun setHeroFeedMode(mode: HeroFeedMode) {
+        updateFeedPrefs { it.copy(heroMode = mode) }
+    }
+
+    fun setShowHomeAnnouncements(show: Boolean) {
+        updateFeedPrefs { it.copy(showHomeAnnouncements = show) }
+    }
+
+    fun moveHomeFeedSection(id: HomeFeedSectionId, direction: Int) {
+        updateFeedPrefs { prefs ->
+            prefs.copy(homeOrder = moveListItem(prefs.homeOrder, id, direction))
+        }
+    }
+
+    fun toggleHomeFeedSection(id: HomeFeedSectionId) {
+        updateFeedPrefs { prefs ->
+            val hidden = prefs.homeHidden.toMutableSet()
+            if (id in hidden) {
+                hidden.remove(id)
+            } else {
+                val visibleCount = prefs.homeOrder.count { it !in hidden }
+                if (visibleCount <= 1) return@updateFeedPrefs prefs
+                hidden.add(id)
+            }
+            prefs.copy(homeHidden = hidden)
+        }
+    }
+
+    fun resetHomeFeedPrefs() {
+        updateFeedPrefs {
+            it.copy(
+                heroMode = HeroFeedMode.MIXED,
+                showHomeAnnouncements = true,
+                homeOrder = HomeFeedSectionId.entries,
+                homeHidden = emptySet(),
+            )
+        }
+    }
+
+    fun moveExploreFeedSection(id: ExploreFeedSectionId, direction: Int) {
+        updateFeedPrefs { prefs ->
+            prefs.copy(exploreOrder = moveListItem(prefs.exploreOrder, id, direction))
+        }
+    }
+
+    fun toggleExploreFeedSection(id: ExploreFeedSectionId) {
+        updateFeedPrefs { prefs ->
+            val hidden = prefs.exploreHidden.toMutableSet()
+            if (id in hidden) {
+                hidden.remove(id)
+            } else {
+                val visibleCount = prefs.exploreOrder.count { it !in hidden }
+                if (visibleCount <= 1) return@updateFeedPrefs prefs
+                hidden.add(id)
+            }
+            prefs.copy(exploreHidden = hidden)
+        }
+    }
+
+    fun resetExploreFeedPrefs() {
+        updateFeedPrefs {
+            it.copy(
+                exploreOrder = ExploreFeedSectionId.entries,
+                exploreHidden = emptySet(),
+                feedLangFilter = FeedLangFilter.ALL,
+                defaultBrowseSort = BookSort.POPULAR,
+                preferredCategories = emptySet(),
+            )
+        }
+        hasUserChangedBrowseSort = false
+        _uiState.update { it.copy(browseSort = BookSort.POPULAR, browseLanguage = null) }
+        if (_uiState.value.browseResults.isNotEmpty() || _uiState.value.activeTab == OpenShelfTab.BROWSE) {
+            reloadBrowse()
+        }
+    }
+
+    fun moveLibraryFeedSection(id: LibraryFeedId, direction: Int) {
+        updateFeedPrefs { prefs ->
+            prefs.copy(libraryOrder = moveListItem(prefs.libraryOrder, id, direction))
+        }
+    }
+
+    fun toggleLibraryFeedSection(id: LibraryFeedId) {
+        updateFeedPrefs { prefs ->
+            val hidden = prefs.libraryHidden.toMutableSet()
+            if (id in hidden) {
+                hidden.remove(id)
+            } else {
+                val visibleCount = prefs.libraryOrder.count { it !in hidden }
+                if (visibleCount <= 1) return@updateFeedPrefs prefs
+                hidden.add(id)
+            }
+            prefs.copy(libraryHidden = hidden)
+        }
+    }
+
+    fun resetLibraryFeedPrefs() {
+        updateFeedPrefs {
+            it.copy(
+                libraryOrder = LibraryFeedId.entries,
+                libraryHidden = emptySet(),
+            )
+        }
+    }
+
+    fun moveMenuShortcut(id: MenuShortcutId, direction: Int) {
+        updateFeedPrefs { prefs ->
+            prefs.copy(menuOrder = moveListItem(prefs.menuOrder, id, direction))
+        }
+    }
+
+    fun toggleMenuShortcut(id: MenuShortcutId) {
+        updateFeedPrefs { prefs ->
+            val hidden = prefs.menuHidden.toMutableSet()
+            if (id in hidden) {
+                hidden.remove(id)
+            } else {
+                val visibleCount = prefs.menuOrder.count { it !in hidden }
+                if (visibleCount <= 1) return@updateFeedPrefs prefs
+                hidden.add(id)
+            }
+            prefs.copy(menuHidden = hidden)
+        }
+    }
+
+    fun resetMenuShortcuts() {
+        updateFeedPrefs {
+            it.copy(
+                menuOrder = MenuShortcutId.entries,
+                menuHidden = setOf(MenuShortcutId.CONTINUE_READING, MenuShortcutId.TOGGLE_THEME),
+            )
+        }
+    }
+
+    fun setFeedLangFilter(filter: FeedLangFilter) {
+        updateFeedPrefs { it.copy(feedLangFilter = filter) }
+        val langCode = when (filter) {
+            FeedLangFilter.ALL -> null
+            FeedLangFilter.BN -> "bn"
+            FeedLangFilter.EN -> "en"
+        }
+        _uiState.update { it.copy(browseLanguage = langCode) }
+        if (_uiState.value.browseResults.isNotEmpty() || _uiState.value.activeTab == OpenShelfTab.BROWSE) {
+            reloadBrowse()
+        }
+    }
+
+    fun setDefaultBrowseSort(sort: BookSort) {
+        hasUserChangedBrowseSort = true
+        updateFeedPrefs { it.copy(defaultBrowseSort = sort) }
+        _uiState.update { it.copy(browseSort = sort) }
+        if (_uiState.value.browseResults.isNotEmpty() || _uiState.value.activeTab == OpenShelfTab.BROWSE) {
+            reloadBrowse()
+        }
+    }
+
+    fun togglePreferredCategory(categoryName: String) {
+        val clean = categoryName.trim()
+        if (clean.isEmpty()) return
+        updateFeedPrefs { prefs ->
+            val next = prefs.preferredCategories.toMutableSet()
+            if (clean in next) next.remove(clean) else next.add(clean)
+            prefs.copy(preferredCategories = next)
+        }
+    }
+
+    fun clearPreferredCategories() {
+        updateFeedPrefs { it.copy(preferredCategories = emptySet()) }
+    }
+
     fun clearHistory() {
         viewModelScope.launch {
             store.saveHistory(emptyList(), currentUserId())
@@ -2459,6 +2723,40 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun closeLegalDoc() {
         _uiState.update { it.copy(activeLegalDoc = null) }
+    }
+
+    fun checkForAppUpdate(manual: Boolean = true) {
+        if (!AppUpdateChecker.isConfigured() || _uiState.value.isCheckingUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true) }
+            val result = AppUpdateChecker.checkLatestRelease(getApplication())
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            result.onSuccess { info ->
+                _uiState.update { state ->
+                    val toast = if (!manual) {
+                        state.snackbarMessage
+                    } else if (info.isUpdateAvailable && info.certMatches) {
+                        if (isBn) "নতুন ভার্সন পাওয়া গেছে: v${info.latestVersionName}" else "Update available: v${info.latestVersionName}"
+                    } else if (info.isUpdateAvailable && !info.certMatches) {
+                        if (isBn) "রিলিজের সাইনিং কী ভিন্ন — ডেটা রক্ষায় সতর্ক থাকুন" else "Signing key differs on release; clean install needed"
+                    } else {
+                        if (isBn) "আপনি সর্বশেষ ভার্সনটি ব্যবহার করছেন" else "You are on the latest version"
+                    }
+                    state.copy(
+                        isCheckingUpdate = false,
+                        appUpdateInfo = info,
+                        snackbarMessage = toast,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        isCheckingUpdate = false,
+                        snackbarMessage = if (manual) (err.message ?: "Update check failed") else state.snackbarMessage,
+                    )
+                }
+            }
+        }
     }
 
     private fun recordHistory(book: Book) {

@@ -5,6 +5,7 @@ package com.example.openshelf.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,6 +13,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -82,7 +86,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -97,6 +104,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.Formatters
@@ -128,6 +136,7 @@ import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
+import com.example.openshelf.ui.components.TopThreeDotsSettingsSheet
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
@@ -161,7 +170,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabItemSpec> = listOf(
+private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
     CapsuleTabItemSpec(
         tab = OpenShelfTab.HOME,
         labelEn = "Home",
@@ -170,25 +179,22 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabItemSpec> = 
         unselectedIcon = Icons.Outlined.Home,
         tag = "nav_tab_home",
     ),
-    if (isSignedIn) {
-        CapsuleTabItemSpec(
-            tab = OpenShelfTab.UPLOAD,
-            labelEn = "Upload",
-            labelBn = "আপলোড",
-            selectedIcon = Icons.Rounded.CloudUpload,
-            unselectedIcon = Icons.Outlined.CloudUpload,
-            tag = "nav_tab_upload",
-        )
-    } else {
-        CapsuleTabItemSpec(
-            tab = OpenShelfTab.BROWSE,
-            labelEn = "Explore",
-            labelBn = "এক্সপ্লোর",
-            selectedIcon = Icons.Rounded.Explore,
-            unselectedIcon = Icons.Outlined.Explore,
-            tag = "nav_tab_browse",
-        )
-    },
+    CapsuleTabItemSpec(
+        tab = OpenShelfTab.BROWSE,
+        labelEn = "Explore",
+        labelBn = "এক্সপ্লোর",
+        selectedIcon = Icons.Rounded.Explore,
+        unselectedIcon = Icons.Outlined.Explore,
+        tag = "nav_tab_browse",
+    ),
+    CapsuleTabItemSpec(
+        tab = OpenShelfTab.UPLOAD,
+        labelEn = "Upload",
+        labelBn = "আপলোড",
+        selectedIcon = Icons.Rounded.CloudUpload,
+        unselectedIcon = Icons.Outlined.CloudUpload,
+        tag = "nav_tab_upload",
+    ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.LIBRARY,
         labelEn = "Library",
@@ -212,9 +218,6 @@ private fun hubPopoverItemsFor(isSignedIn: Boolean, isAdminOrMod: Boolean): List
     add(HubMenuItemSpec(HubDestinationAction.Section(1), "Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, "hub_menu_collections"))
     add(HubMenuItemSpec(HubDestinationAction.Section(0), "Requests", "চাহিদা", Icons.Rounded.LocalFireDepartment, "hub_menu_demand"))
     add(HubMenuItemSpec(HubDestinationAction.Section(2), "Authors", "লেখক", Icons.Rounded.Group, "hub_menu_authors"))
-    if (isSignedIn) {
-        add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.BROWSE), "Browse", "খুঁজুন", Icons.Rounded.Explore, "hub_menu_browse"))
-    }
     add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.PROFILE), "Profile", "প্রোফাইল", Icons.Rounded.Person, "hub_menu_profile"))
     add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.SETTINGS), "Settings", "সেটিংস", Icons.Rounded.Settings, "hub_menu_settings"))
     if (isSignedIn && isAdminOrMod) {
@@ -247,6 +250,7 @@ fun OpenShelfApp(
 
     var hubMenuOpen by remember { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
+    var topMoreMenuOpen by remember { mutableStateOf(false) }
     var activeToastMessage by remember { mutableStateOf<String?>(null) }
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
@@ -297,17 +301,21 @@ fun OpenShelfApp(
         }
     }
 
-    BackHandler(enabled = drawerOpen) {
+    BackHandler(enabled = topMoreMenuOpen) {
+        topMoreMenuOpen = false
+    }
+    BackHandler(enabled = !topMoreMenuOpen && drawerOpen) {
         drawerOpen = false
     }
-    BackHandler(enabled = !drawerOpen && state.showSpotlightSearch) {
+    BackHandler(enabled = !topMoreMenuOpen && !drawerOpen && state.showSpotlightSearch) {
         viewModel.setSpotlightOpen(false)
     }
-    BackHandler(enabled = !drawerOpen && !state.showSpotlightSearch && hubMenuOpen) {
+    BackHandler(enabled = !topMoreMenuOpen && !drawerOpen && !state.showSpotlightSearch && hubMenuOpen) {
         hubMenuOpen = false
     }
     BackHandler(
-        enabled = !drawerOpen &&
+        enabled = !topMoreMenuOpen &&
+            !drawerOpen &&
             !hubMenuOpen &&
             state.activeTab != OpenShelfTab.HOME &&
             state.activeAuthorMiniApp == null &&
@@ -355,58 +363,112 @@ fun OpenShelfApp(
             }
         }
 
-        SharedTransitionLayout {
-            CompositionLocalProvider(
-                LocalBoooqdSharedTransitionScope provides this,
-                LocalBoooqdScrollCollapse provides scrollCollapseState,
-                LocalBoooqdCelebration provides celebrationController,
-            ) {
-                BoooqdAtmosphericBackdrop {
-                    val isSignedIn = state.prefs.session != null
-                    val isAdminOrMod = state.userProfile?.isAdminOrMod == true
-                    val mainTabs = remember(isSignedIn) { capsuleMainTabsFor(isSignedIn) }
-                    val hubItems = remember(isSignedIn, isAdminOrMod) { hubPopoverItemsFor(isSignedIn, isAdminOrMod) }
-                    val unreadNotifs = remember(state.notifications) { state.notifications.count { !it.isRead } }
-                    val isBn = state.prefs.lang == AppLang.BN
+        CompositionLocalProvider(
+            LocalBoooqdScrollCollapse provides scrollCollapseState,
+            LocalBoooqdCelebration provides celebrationController,
+        ) {
+            BoooqdAtmosphericBackdrop {
+                val isSignedIn = state.prefs.session != null
+                val isAdminOrMod = state.userProfile?.isAdminOrMod == true
+                val mainTabs = remember { capsuleMainTabsFor() }
+                val hubItems = remember(isSignedIn, isAdminOrMod) { hubPopoverItemsFor(isSignedIn, isAdminOrMod) }
+                val unreadNotifs = remember(state.notifications) { state.notifications.count { !it.isRead } }
+                val isBn = state.prefs.lang == AppLang.BN
 
-                    // Synchronized HorizontalPager for main bottom-capsule tabs (#6 Swipe to switch tabs)
-                    val pagerState = rememberPagerState(initialPage = 0, pageCount = { mainTabs.size })
-                    val isOnMainCapsuleTab = mainTabs.any { it.tab == state.activeTab }
-                    var pendingProgrammaticPage by remember { mutableStateOf<Int?>(null) }
+                // Smoothly blur & recess the underlying stage when Slide-Over Menu, Top 3-Dots Sheet, Hub Popover, or Modals open
+                val shouldBlurStage = drawerOpen ||
+                    topMoreMenuOpen ||
+                    hubMenuOpen ||
+                    state.showMoodModal ||
+                    state.showThemeDialog ||
+                    state.showNotificationsDialog ||
+                    state.showAuthDialog
+                val backdropBlurDp by animateDpAsState(
+                    targetValue = if (shouldBlurStage) 18.dp else 0.dp,
+                    animationSpec = BoooqdMotion.silkyEnterTween(380),
+                    label = "backdrop_blur_dp",
+                )
+                val backdropScale by animateFloatAsState(
+                    targetValue = if (drawerOpen || topMoreMenuOpen) 0.968f else 1f,
+                    animationSpec = BoooqdMotion.silkyEnterTween(420),
+                    label = "backdrop_recess_scale",
+                )
+                val dimAlpha by animateFloatAsState(
+                    targetValue = when {
+                        drawerOpen || topMoreMenuOpen -> if (glass.isDark) 0.34f else 0.20f
+                        hubMenuOpen -> if (glass.isDark) 0.16f else 0.10f
+                        else -> 0f
+                    },
+                    animationSpec = BoooqdMotion.silkyEnterTween(360),
+                    label = "backdrop_dim_alpha",
+                )
 
-                    LaunchedEffect(state.activeTab, mainTabs) {
-                        val idx = mainTabs.indexOfFirst { it.tab == state.activeTab }
-                        if (idx >= 0 && pagerState.currentPage != idx) {
-                            pendingProgrammaticPage = idx
-                            try {
-                                pagerState.animateScrollToPage(idx, animationSpec = BoooqdMotion.moveTween(250))
-                            } finally {
-                                if (pendingProgrammaticPage == idx) pendingProgrammaticPage = null
-                            }
+                val quickContinueReading: () -> Unit = {
+                    val latest = state.readingProgress.firstOrNull()
+                    if (latest != null) resumeReadingAction(latest)
+                }
+                val toggleDarkLight: () -> Unit = {
+                    viewModel.setTheme(if (glass.isDark) AppThemeSetting.LIGHT else AppThemeSetting.DARK)
+                }
+
+                // Synchronized HorizontalPager for main bottom-capsule tabs (#6 Swipe to switch tabs)
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { mainTabs.size })
+                val isOnMainCapsuleTab = mainTabs.any { it.tab == state.activeTab }
+                var pendingProgrammaticPage by remember { mutableStateOf<Int?>(null) }
+
+                LaunchedEffect(state.activeTab, mainTabs) {
+                    val idx = mainTabs.indexOfFirst { it.tab == state.activeTab }
+                    if (idx >= 0 && pagerState.currentPage != idx) {
+                        pendingProgrammaticPage = idx
+                        try {
+                            pagerState.animateScrollToPage(idx, animationSpec = BoooqdMotion.moveTween(250))
+                        } finally {
+                            if (pendingProgrammaticPage == idx) pendingProgrammaticPage = null
                         }
                     }
+                }
 
-                    LaunchedEffect(pagerState, mainTabs) {
-                        snapshotFlow { Triple(pagerState.settledPage, pagerState.isScrollInProgress, state.activeTab) }
-                            .collect { (settled, scrolling, currentActive) ->
-                                val activeInMain = mainTabs.any { it.tab == currentActive }
-                                if (activeInMain && !scrolling && pendingProgrammaticPage == null) {
-                                    val target = mainTabs[settled.coerceIn(0, mainTabs.lastIndex)].tab
-                                    if (target != currentActive) {
-                                        viewModel.selectTab(target)
-                                    }
+                LaunchedEffect(pagerState, mainTabs) {
+                    snapshotFlow { Triple(pagerState.settledPage, pagerState.isScrollInProgress, state.activeTab) }
+                        .collect { (settled, scrolling, currentActive) ->
+                            val activeInMain = mainTabs.any { it.tab == currentActive }
+                            if (activeInMain && !scrolling && pendingProgrammaticPage == null) {
+                                val target = mainTabs[settled.coerceIn(0, mainTabs.lastIndex)].tab
+                                if (target != currentActive) {
+                                    viewModel.selectTab(target)
                                 }
                             }
-                    }
+                        }
+                }
 
-                    val livePagerSlotFraction = if (isOnMainCapsuleTab) {
-                        pagerState.currentPage + pagerState.currentPageOffsetFraction
-                    } else {
-                        null
-                    }
+                val livePagerSlotFraction = if (isOnMainCapsuleTab) {
+                    pagerState.currentPage + pagerState.currentPageOffsetFraction
+                } else {
+                    null
+                }
 
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val isWide = maxWidth >= 600.dp
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Main stage wrapped in SharedTransitionLayout — overlays outside this Box can never suffer book-cover z-bleed!
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = backdropScale
+                                scaleY = backdropScale
+                            }
+                            .then(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurDp > 0.5.dp) {
+                                    Modifier.blur(backdropBlurDp)
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        SharedTransitionLayout {
+                            CompositionLocalProvider(LocalBoooqdSharedTransitionScope provides this) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                        val isWide = maxWidth >= 600.dp
 
                         if (isWide) {
                             Row(modifier = Modifier.fillMaxSize()) {
@@ -471,22 +533,6 @@ fun OpenShelfApp(
                                         label = null,
                                         modifier = Modifier.testTag("nav_tab_settings"),
                                     )
-                                    if (isSignedIn) {
-                                        val browseSel = state.activeTab == OpenShelfTab.BROWSE
-                                        NavigationRailItem(
-                                            selected = browseSel,
-                                            onClick = { viewModel.selectTab(OpenShelfTab.BROWSE) },
-                                            icon = {
-                                                BoooqdIconSwap(
-                                                    icon = if (browseSel) Icons.Rounded.Explore else Icons.Outlined.Explore,
-                                                    contentDescription = if (isBn) "খুঁজুন" else "Browse",
-                                                    tint = if (browseSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    size = 22.dp,
-                                                )
-                                            },
-                                            label = null,
-                                        )
-                                    }
                                     val hubSel = state.activeTab == OpenShelfTab.HUB
                                     NavigationRailItem(
                                         selected = hubSel,
@@ -538,11 +584,23 @@ fun OpenShelfApp(
                                         sectionTitle = scrollCollapseState.collapsedTitle,
                                         isSearchOpen = state.showSpotlightSearch,
                                         searchQuery = state.spotlightQuery,
-                                        onOpenDrawer = { drawerOpen = true },
+                                        onOpenDrawer = {
+                                            topMoreMenuOpen = false
+                                            drawerOpen = true
+                                        },
+                                        onOpenMoreMenu = {
+                                            drawerOpen = false
+                                            hubMenuOpen = false
+                                            viewModel.setSpotlightOpen(false)
+                                            topMoreMenuOpen = !topMoreMenuOpen
+                                        },
                                         onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
                                         onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
                                         onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
-                                        onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
+                                        onSearchSubmit = { q ->
+                                            viewModel.setSpotlightOpen(true)
+                                            viewModel.submitDatabaseSearch(q)
+                                        },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -604,7 +662,14 @@ fun OpenShelfApp(
                                         searchQuery = state.spotlightQuery,
                                         onOpenDrawer = {
                                             hubMenuOpen = false
+                                            topMoreMenuOpen = false
                                             drawerOpen = true
+                                        },
+                                        onOpenMoreMenu = {
+                                            hubMenuOpen = false
+                                            drawerOpen = false
+                                            viewModel.setSpotlightOpen(false)
+                                            topMoreMenuOpen = !topMoreMenuOpen
                                         },
                                         onBrandClick = {
                                             hubMenuOpen = false
@@ -615,7 +680,10 @@ fun OpenShelfApp(
                                             viewModel.setSpotlightOpen(open)
                                         },
                                         onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
-                                        onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
+                                        onSearchSubmit = { q ->
+                                            viewModel.setSpotlightOpen(true)
+                                            viewModel.submitDatabaseSearch(q)
+                                        },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -674,6 +742,7 @@ fun OpenShelfApp(
                                     activeTab = state.activeTab,
                                     activeHubSection = state.activeHubSection,
                                     pagerSlotFraction = livePagerSlotFraction,
+                                    collapseFraction = scrollCollapseState.collapseFraction,
                                     avatarUrl = state.userProfile?.avatarUrl,
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
@@ -765,24 +834,6 @@ fun OpenShelfApp(
                                 )
                             }
                         }
-
-                        // Slide-over Side Menu (#9)
-                        BoooqdSlideOverDrawer(
-                            visible = drawerOpen,
-                            lang = state.prefs.lang,
-                            activeTab = state.activeTab,
-                            activeHubSection = state.activeHubSection,
-                            userProfile = state.userProfile,
-                            unreadNotificationCount = unreadNotifs,
-                            isAdminOrMod = isSignedIn && isAdminOrMod,
-                            onDismiss = { drawerOpen = false },
-                            onSelectTab = { tab -> viewModel.selectTab(tab) },
-                            onSelectHubSection = { idx -> viewModel.selectHubSection(idx) },
-                            onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
-                            onOpenMood = { viewModel.setMoodModalOpen(true) },
-                            onOpenNotifications = { viewModel.setNotificationsOpen(true) },
-                            onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-                        )
                     }
 
                     // Full-screen Author Mini-App overlay wrapped in EdgeSwipeBackWrapper
@@ -979,6 +1030,64 @@ fun OpenShelfApp(
                             )
                         }
                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (dimAlpha > 0.005f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = dimAlpha))
+                                .zIndex(55f),
+                        )
+                    }
+
+                    // Root Overlays placed OUTSIDE SharedTransitionLayout so NO book cover can ever bleed above them
+                    BoooqdSlideOverDrawer(
+                        visible = drawerOpen,
+                        lang = state.prefs.lang,
+                        activeTab = state.activeTab,
+                        activeHubSection = state.activeHubSection,
+                        userProfile = state.userProfile,
+                        unreadNotificationCount = unreadNotifs,
+                        isAdminOrMod = isSignedIn && isAdminOrMod,
+                        feedPrefs = state.prefs.feedPrefs,
+                        hasContinueReading = state.readingProgress.isNotEmpty(),
+                        onDismiss = { drawerOpen = false },
+                        onSelectTab = { tab -> viewModel.selectTab(tab) },
+                        onSelectHubSection = { idx -> viewModel.selectHubSection(idx) },
+                        onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
+                        onOpenMood = { viewModel.setMoodModalOpen(true) },
+                        onOpenNotifications = { viewModel.setNotificationsOpen(true) },
+                        onOpenAuth = { viewModel.setAuthDialogOpen(true) },
+                        onQuickContinueReading = quickContinueReading,
+                        onToggleDarkLight = toggleDarkLight,
+                        onCustomizeMenu = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+                    )
+
+                    TopThreeDotsSettingsSheet(
+                        visible = topMoreMenuOpen,
+                        state = state,
+                        onDismiss = { topMoreMenuOpen = false },
+                        onOpenFullSettings = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+                        onSelectTheme = { viewModel.setTheme(it) },
+                        onSelectPalette = { viewModel.setPalette(it) },
+                        onSelectLangSetting = { viewModel.setLangSetting(it) },
+                        onSelectReaderTheme = { viewModel.setReaderTheme(it) },
+                        onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
+                        onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
+                        onClearPdfCache = { viewModel.clearPdfCache() },
+                        onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                        onSelectTab = { tab -> viewModel.selectTab(tab) },
+                        onSelectHubSection = { idx -> viewModel.selectHubSection(idx) },
+                        onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
+                        onOpenMood = { viewModel.setMoodModalOpen(true) },
+                        onOpenNotifications = { viewModel.setNotificationsOpen(true) },
+                        onQuickContinueReading = quickContinueReading,
+                        onToggleDarkLight = toggleDarkLight,
+                    )
 
                     // Modals
                     if (state.showMoodModal) {
@@ -1224,6 +1333,35 @@ private fun SingleTabContent(
             onSelectColorTone = { viewModel.setColorTone(it) },
             onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },
+            onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
+            onSelectHeroMode = { viewModel.setHeroFeedMode(it) },
+            onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
+            onMoveHomeFeedSection = { id, dir -> viewModel.moveHomeFeedSection(id, dir) },
+            onToggleHomeFeedSection = { viewModel.toggleHomeFeedSection(it) },
+            onResetHomeFeed = { viewModel.resetHomeFeedPrefs() },
+            onMoveExploreFeedSection = { id, dir -> viewModel.moveExploreFeedSection(id, dir) },
+            onToggleExploreFeedSection = { viewModel.toggleExploreFeedSection(it) },
+            onResetExploreFeed = { viewModel.resetExploreFeedPrefs() },
+            onSelectFeedLangFilter = { viewModel.setFeedLangFilter(it) },
+            onSelectDefaultBrowseSort = { viewModel.setDefaultBrowseSort(it) },
+            onTogglePreferredCategory = { viewModel.togglePreferredCategory(it) },
+            onClearPreferredCategories = { viewModel.clearPreferredCategories() },
+            onMoveLibraryFeedSection = { id, dir -> viewModel.moveLibraryFeedSection(id, dir) },
+            onToggleLibraryFeedSection = { viewModel.toggleLibraryFeedSection(it) },
+            onResetLibraryFeed = { viewModel.resetLibraryFeedPrefs() },
+            onSelectReaderTheme = { viewModel.setReaderTheme(it) },
+            onSelectReaderViewMode = { viewModel.setReaderViewMode(it) },
+            onSelectReaderFitMode = { viewModel.setReaderFitMode(it) },
+            onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
+            onToggleReaderKeepScreenOn = { viewModel.setReaderKeepScreenOn(it) },
+            onMoveMenuShortcut = { id, dir -> viewModel.moveMenuShortcut(id, dir) },
+            onToggleMenuShortcut = { viewModel.toggleMenuShortcut(it) },
+            onResetMenuShortcuts = { viewModel.resetMenuShortcuts() },
+            onSearchBooksInDatabase = { viewModel.onSpotlightQueryChanged(it) },
+            onSubmitDatabaseSearch = { viewModel.submitDatabaseSearch(it) },
+            onSelectBook = { viewModel.openBookDetail(it) },
+            onQuickReadBook = { viewModel.openBookInReader(it) },
+            onOpenBrowseWithQuery = { viewModel.openBrowseWithQuery(it) },
         )
 
         OpenShelfTab.ADMIN -> AdminScreen(

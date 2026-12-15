@@ -38,6 +38,15 @@ android {
       "GOOGLE_WEB_CLIENT_ID_OVERRIDE",
       "\"${customWebClientId.trim().replace("\"", "\\\"")}\"",
     )
+
+    val updateRepo = (project.findProperty("GITHUB_REPOSITORY") as? String)
+      ?: System.getenv("GITHUB_REPOSITORY")
+      ?: ""
+    buildConfigField(
+      "String",
+      "UPDATE_REPO",
+      "\"${updateRepo.trim().replace("\"", "\\\"")}\"",
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

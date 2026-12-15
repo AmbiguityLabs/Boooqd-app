@@ -6,7 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,8 +29,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import kotlin.math.cos
-import kotlin.math.sin
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BrandPalette
@@ -141,26 +142,20 @@ fun BoooqdGlassTone.resolveColor(glass: BoooqdGlassTokens = LocalBoooqdGlass.cur
 }
 
 @Composable
+fun boooqdBottomNavClearance(extraBottom: Dp = 96.dp): Dp =
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + extraBottom
+
+@Composable
 fun BoooqdGlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(20.dp),
     tone: BoooqdGlassTone = BoooqdGlassTone.CARD,
     borderColor: Color = LocalBoooqdGlass.current.border,
     topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
-    borderWidth: Dp = 0.85.dp,
+    borderWidth: Dp = 0.75.dp,
     shadowElevation: Dp = 0.dp,
-    prismStrength: Float = when (tone) {
-        BoooqdGlassTone.BAR, BoooqdGlassTone.ORB -> 1.15f
-        BoooqdGlassTone.SHEET -> 0.95f
-        BoooqdGlassTone.PILL -> 1.0f
-        BoooqdGlassTone.CARD -> 0.82f
-        BoooqdGlassTone.SUBTLE -> 0.60f
-    },
-    prismAnimated: Boolean = (
-        tone == BoooqdGlassTone.BAR ||
-            tone == BoooqdGlassTone.ORB ||
-            tone == BoooqdGlassTone.SHEET
-        ),
+    prismStrength: Float = 0f,
+    prismAnimated: Boolean = false,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
@@ -168,47 +163,56 @@ fun BoooqdGlassSurface(
     val glass = LocalBoooqdGlass.current
     val primary = MaterialTheme.colorScheme.primary
     val fillColor = tone.resolveColor(glass)
-    val touchState = remember { PrismWarpTouchState() }
-    val phase by rememberPrismWarpPhase(animated = prismAnimated)
-    val shader = rememberPrismShaderHandle()
+    val usePrism = prismStrength > 0.01f
 
     val stroke = if (borderWidth > 0.dp) {
-        BorderStroke(
-            width = borderWidth,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    topHighlightColor,
-                    glass.prismCyan.copy(alpha = if (glass.isDark) 0.44f else 0.34f),
-                    primary.copy(alpha = if (glass.isDark) 0.28f else 0.18f),
-                    glass.prismViolet.copy(alpha = if (glass.isDark) 0.38f else 0.26f),
-                    borderColor,
+        if (usePrism) {
+            BorderStroke(
+                width = borderWidth,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        topHighlightColor,
+                        borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceAtLeast(0.06f)),
+                        topHighlightColor.copy(alpha = if (glass.isDark) 0.24f else 0.58f),
+                    ),
                 ),
-                start = Offset.Zero,
-                end = Offset(820f, 440f),
-            ),
-        )
+            )
+        } else {
+            boooqdGlassStroke(
+                borderColor = borderColor,
+                topHighlightColor = topHighlightColor,
+                width = borderWidth,
+            )
+        }
     } else {
         null
     }
 
-    val glassContent: @Composable () -> Unit = {
-        Box(
-            propagateMinConstraints = true,
-            modifier = Modifier
-                .prismPointerWarp(touchState = touchState, enabled = enabled)
-                .drawBehind {
-                    drawPrismWarpGlassInterior(
-                        glass = glass,
-                        primaryColor = primary,
-                        phaseRad = phase,
-                        touchState = touchState,
-                        prismStrength = prismStrength,
-                        cachedShader = shader,
-                    )
-                },
-        ) {
-            content()
+    val glassContent: @Composable () -> Unit = if (usePrism) {
+        @Composable {
+            val touchState = remember { PrismWarpTouchState() }
+            val phase by rememberPrismWarpPhase(animated = prismAnimated)
+            val shader = rememberPrismShaderHandle()
+            Box(
+                propagateMinConstraints = true,
+                modifier = Modifier
+                    .prismPointerWarp(touchState = touchState, enabled = enabled && prismAnimated)
+                    .drawBehind {
+                        drawPrismWarpGlassInterior(
+                            glass = glass,
+                            cornerRadiusPx = size.height * 0.5f,
+                            phaseRad = phase,
+                            touchState = touchState,
+                            prismStrength = prismStrength,
+                            cachedShader = shader,
+                        )
+                    },
+            ) {
+                content()
+            }
         }
+    } else {
+        content
     }
 
     if (onClick != null) {
@@ -243,65 +247,66 @@ fun BoooqdAtmosphericBackdrop(
 ) {
     val glass = LocalBoooqdGlass.current
     val baseBg = MaterialTheme.colorScheme.background
+    val surfaceBg = MaterialTheme.colorScheme.surface
+    val surfaceSubtle = MaterialTheme.colorScheme.surfaceVariant
     val primaryGlow = glass.auraPrimary
     val secondaryGlow = glass.auraSecondary
-    val prismPhase by rememberPrismWarpPhase(animated = true)
-    val specularWash = if (glass.isDark) Color(0x10FFFFFF) else Color(0x52FFFFFF)
+    val blendedMid = lerp(baseBg, surfaceSubtle, if (glass.isDark) 0.34f else 0.42f)
+    val blendedBottom = lerp(baseBg, surfaceBg, if (glass.isDark) 0.48f else 0.35f)
+    val specularWash = if (glass.isDark) Color(0x0BFFFFFF) else Color(0x52FFFFFF)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(baseBg),
+            .background(
+                brush = Brush.verticalGradient(
+                    0.0f to baseBg,
+                    0.45f to blendedMid,
+                    1.0f to blendedBottom,
+                ),
+            ),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
             val maxDim = maxOf(w, h)
-            val driftX = cos(prismPhase) * 0.045f
-            val driftY = sin(prismPhase) * 0.045f
 
-            // Top-right liquid prism caustic aura
+            // Soft top-right ambient wash
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryGlow,
-                        glass.prismCyan.copy(alpha = if (glass.isDark) 0.09f else 0.06f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(w * (0.86f + driftX), h * (0.09f + driftY)),
-                    radius = maxDim * 0.66f,
+                    0.0f to primaryGlow,
+                    0.55f to primaryGlow.copy(alpha = primaryGlow.alpha * 0.42f),
+                    1.0f to Color.Transparent,
+                    center = Offset(w * 0.85f, h * 0.12f),
+                    radius = maxDim * 0.78f,
                 ),
-                radius = maxDim * 0.66f,
-                center = Offset(w * (0.86f + driftX), h * (0.09f + driftY)),
+                radius = maxDim * 0.78f,
+                center = Offset(w * 0.85f, h * 0.12f),
             )
-            // Mid-left chromatic depth aura
+            // Soft mid-left depth wash
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        secondaryGlow,
-                        glass.prismViolet.copy(alpha = if (glass.isDark) 0.08f else 0.055f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(w * (0.08f - driftX), h * (0.44f - driftY)),
-                    radius = maxDim * 0.62f,
+                    0.0f to secondaryGlow,
+                    0.58f to secondaryGlow.copy(alpha = secondaryGlow.alpha * 0.38f),
+                    1.0f to Color.Transparent,
+                    center = Offset(w * 0.10f, h * 0.48f),
+                    radius = maxDim * 0.74f,
                 ),
-                radius = maxDim * 0.62f,
-                center = Offset(w * (0.08f - driftX), h * (0.44f - driftY)),
+                radius = maxDim * 0.74f,
+                center = Offset(w * 0.10f, h * 0.48f),
             )
-            // Bottom-right prism warm balance aura
+            // Soft bottom-right balancing wash so bottom nav & backdrop feel unified
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryGlow.copy(alpha = primaryGlow.alpha * 0.78f),
-                        glass.prismAmber.copy(alpha = if (glass.isDark) 0.055f else 0.04f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(w * (0.72f + driftY), h * (0.91f - driftX)),
-                    radius = maxDim * 0.58f,
+                    0.0f to primaryGlow.copy(alpha = primaryGlow.alpha * 0.65f),
+                    0.60f to secondaryGlow.copy(alpha = secondaryGlow.alpha * 0.25f),
+                    1.0f to Color.Transparent,
+                    center = Offset(w * 0.75f, h * 0.90f),
+                    radius = maxDim * 0.68f,
                 ),
-                radius = maxDim * 0.58f,
-                center = Offset(w * (0.72f + driftY), h * (0.91f - driftX)),
+                radius = maxDim * 0.68f,
+                center = Offset(w * 0.75f, h * 0.90f),
             )
             // Gentle top ambient sheen for Light/Dark edge-to-edge clarity
             drawRect(
@@ -479,7 +484,7 @@ fun OpenShelfTheme(
             orbBg = cardBase.copy(alpha = 0.82f),
             cardBg = cardBase.copy(alpha = 0.66f),
             cardSubtleBg = cardBase.copy(alpha = 0.48f),
-            sheetBg = sheetBase.copy(alpha = 0.90f),
+            sheetBg = sheetBase.copy(alpha = 0.94f),
             pillBg = cardBase.copy(alpha = 0.56f),
             border = Color(0x2BFFFFFF),
             borderSubtle = Color(0x16FFFFFF),
@@ -502,7 +507,7 @@ fun OpenShelfTheme(
             orbBg = Color.White.copy(alpha = 0.86f),
             cardBg = cardBase.copy(alpha = 0.76f),
             cardSubtleBg = subtleBase.copy(alpha = 0.66f),
-            sheetBg = barBase.copy(alpha = 0.92f),
+            sheetBg = barBase.copy(alpha = 0.96f),
             pillBg = subtleBase.copy(alpha = 0.74f),
             border = colorScheme.primary.copy(alpha = 0.14f).let { tintBorder ->
                 lerp(Color(0x1D09090B), tintBorder, 0.45f)

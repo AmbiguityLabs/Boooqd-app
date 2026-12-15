@@ -17,11 +17,19 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.BookRequest
+import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
+import com.example.openshelf.model.ExploreFeedSectionId
+import com.example.openshelf.model.FeedLangFilter
+import com.example.openshelf.model.FeedPreferences
+import com.example.openshelf.model.HeroFeedMode
+import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.InkPenStyle
+import com.example.openshelf.model.LibraryFeedId
 import com.example.openshelf.model.MarkShapeKind
+import com.example.openshelf.model.MenuShortcutId
 import com.example.openshelf.model.NotebookFontScale
 import com.example.openshelf.model.NotebookPaperStyle
 import com.example.openshelf.model.NotebookPaperTint
@@ -61,6 +69,7 @@ data class ShelfPrefs(
     val readerInvertDark: Boolean = false,
     val readerKeepScreenOn: Boolean = true,
     val notebookPrefs: NotebookWorkspacePrefs = NotebookWorkspacePrefs(),
+    val feedPrefs: FeedPreferences = FeedPreferences(),
     val session: UserSession? = null,
 )
 
@@ -91,6 +100,19 @@ class LocalShelfStore(private val context: Context) {
         val AUTH_EMAIL = stringPreferencesKey("auth_email")
         val AUTH_NAME = stringPreferencesKey("auth_name")
         val AUTH_PKCE_VERIFIER = stringPreferencesKey("auth_pkce_verifier")
+        val FEED_HERO_MODE = stringPreferencesKey("feed_hero_mode")
+        val FEED_SHOW_ANNOUNCEMENTS = booleanPreferencesKey("feed_show_announcements")
+        val FEED_HOME_ORDER = stringPreferencesKey("feed_home_order")
+        val FEED_HOME_HIDDEN = stringPreferencesKey("feed_home_hidden")
+        val FEED_EXPLORE_ORDER = stringPreferencesKey("feed_explore_order")
+        val FEED_EXPLORE_HIDDEN = stringPreferencesKey("feed_explore_hidden")
+        val FEED_LIBRARY_ORDER = stringPreferencesKey("feed_library_order")
+        val FEED_LIBRARY_HIDDEN = stringPreferencesKey("feed_library_hidden")
+        val FEED_MENU_ORDER = stringPreferencesKey("feed_menu_order")
+        val FEED_MENU_HIDDEN = stringPreferencesKey("feed_menu_hidden")
+        val FEED_LANG_FILTER = stringPreferencesKey("feed_lang_filter")
+        val FEED_DEFAULT_SORT = stringPreferencesKey("feed_default_sort")
+        val FEED_PREFERRED_CATEGORIES = stringPreferencesKey("feed_preferred_categories")
     }
 
     val pdfCacheDir: File
@@ -177,6 +199,83 @@ class LocalShelfStore(private val context: Context) {
                 sheetHeightFraction = (p[Keys.NB_SHEET_HEIGHT] ?: 0.56f).coerceIn(0.32f, 0.9f),
                 customPaletteArgb = customPalette,
             ),
+            feedPrefs = run {
+                val homeOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_HOME_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { HomeFeedSectionId.valueOf(token.trim()) }.getOrNull() },
+                    all = HomeFeedSectionId.entries,
+                )
+                val homeHidden = FeedPreferences.normalizeHidden(
+                    raw = p[Keys.FEED_HOME_HIDDEN].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { HomeFeedSectionId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet(),
+                    order = homeOrder,
+                )
+                val exploreOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_EXPLORE_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { ExploreFeedSectionId.valueOf(token.trim()) }.getOrNull() },
+                    all = ExploreFeedSectionId.entries,
+                )
+                val exploreHidden = FeedPreferences.normalizeHidden(
+                    raw = p[Keys.FEED_EXPLORE_HIDDEN].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { ExploreFeedSectionId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet(),
+                    order = exploreOrder,
+                )
+                val libraryOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_LIBRARY_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { LibraryFeedId.valueOf(token.trim()) }.getOrNull() },
+                    all = LibraryFeedId.entries,
+                )
+                val libraryHidden = FeedPreferences.normalizeHidden(
+                    raw = p[Keys.FEED_LIBRARY_HIDDEN].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { LibraryFeedId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet(),
+                    order = libraryOrder,
+                )
+                val menuOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_MENU_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { MenuShortcutId.valueOf(token.trim()) }.getOrNull() },
+                    all = MenuShortcutId.entries,
+                )
+                val rawMenuHiddenStr = p[Keys.FEED_MENU_HIDDEN]
+                val rawMenuHidden = if (rawMenuHiddenStr == null) {
+                    setOf(MenuShortcutId.CONTINUE_READING, MenuShortcutId.TOGGLE_THEME)
+                } else {
+                    rawMenuHiddenStr.split(',')
+                        .mapNotNull { token -> runCatching { MenuShortcutId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet()
+                }
+                val menuHidden = FeedPreferences.normalizeHidden(
+                    raw = rawMenuHidden,
+                    order = menuOrder,
+                )
+                val preferredCats = p[Keys.FEED_PREFERRED_CATEGORIES].orEmpty().split('|')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toSet()
+                FeedPreferences(
+                    heroMode = runCatching {
+                        HeroFeedMode.valueOf(p[Keys.FEED_HERO_MODE] ?: HeroFeedMode.MIXED.name)
+                    }.getOrDefault(HeroFeedMode.MIXED),
+                    showHomeAnnouncements = p[Keys.FEED_SHOW_ANNOUNCEMENTS] ?: true,
+                    homeOrder = homeOrder,
+                    homeHidden = homeHidden,
+                    exploreOrder = exploreOrder,
+                    exploreHidden = exploreHidden,
+                    libraryOrder = libraryOrder,
+                    libraryHidden = libraryHidden,
+                    menuOrder = menuOrder,
+                    menuHidden = menuHidden,
+                    feedLangFilter = runCatching {
+                        FeedLangFilter.valueOf(p[Keys.FEED_LANG_FILTER] ?: FeedLangFilter.ALL.name)
+                    }.getOrDefault(FeedLangFilter.ALL),
+                    defaultBrowseSort = runCatching {
+                        BookSort.valueOf(p[Keys.FEED_DEFAULT_SORT] ?: BookSort.POPULAR.name)
+                    }.getOrDefault(BookSort.POPULAR),
+                    preferredCategories = preferredCats,
+                )
+            },
             session = session,
         )
     }
@@ -235,6 +334,24 @@ class LocalShelfStore(private val context: Context) {
             p[Keys.NB_SMART_SHAPES] = prefs.smartShapes
             p[Keys.NB_SHEET_HEIGHT] = prefs.sheetHeightFraction.coerceIn(0.32f, 0.9f)
             p[Keys.NB_CUSTOM_COLORS] = prefs.customPaletteArgb.take(12).joinToString(",")
+        }
+    }
+
+    suspend fun setFeedPreferences(prefs: FeedPreferences) {
+        context.openShelfDataStore.edit { p ->
+            p[Keys.FEED_HERO_MODE] = prefs.heroMode.name
+            p[Keys.FEED_SHOW_ANNOUNCEMENTS] = prefs.showHomeAnnouncements
+            p[Keys.FEED_HOME_ORDER] = prefs.homeOrder.joinToString(",") { it.name }
+            p[Keys.FEED_HOME_HIDDEN] = prefs.homeHidden.joinToString(",") { it.name }
+            p[Keys.FEED_EXPLORE_ORDER] = prefs.exploreOrder.joinToString(",") { it.name }
+            p[Keys.FEED_EXPLORE_HIDDEN] = prefs.exploreHidden.joinToString(",") { it.name }
+            p[Keys.FEED_LIBRARY_ORDER] = prefs.libraryOrder.joinToString(",") { it.name }
+            p[Keys.FEED_LIBRARY_HIDDEN] = prefs.libraryHidden.joinToString(",") { it.name }
+            p[Keys.FEED_MENU_ORDER] = prefs.menuOrder.joinToString(",") { it.name }
+            p[Keys.FEED_MENU_HIDDEN] = prefs.menuHidden.joinToString(",") { it.name }
+            p[Keys.FEED_LANG_FILTER] = prefs.feedLangFilter.name
+            p[Keys.FEED_DEFAULT_SORT] = prefs.defaultBrowseSort.name
+            p[Keys.FEED_PREFERRED_CATEGORIES] = prefs.preferredCategories.joinToString("|")
         }
     }
 

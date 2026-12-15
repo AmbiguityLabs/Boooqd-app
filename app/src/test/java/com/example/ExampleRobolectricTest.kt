@@ -36,6 +36,10 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("browse_mode_explore").assertIsDisplayed()
 
+        composeTestRule.onNodeWithTag("nav_tab_upload").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("nav_tab_upload").performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("nav_tab_library").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("nav_tab_profile").performClick()
@@ -55,5 +59,6 @@ class ExampleRobolectricTest {
 
         composeTestRule.onNodeWithTag("nav_tab_home").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("bottom_nav_folded_dots").assertDoesNotExist()
     }
 }

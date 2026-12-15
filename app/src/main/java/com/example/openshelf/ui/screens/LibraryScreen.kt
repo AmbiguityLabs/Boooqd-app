@@ -101,6 +101,7 @@ import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BooklistCandidateSource
 import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.LibraryFeedId
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BoooqdIconSwap
@@ -113,6 +114,7 @@ import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
@@ -123,6 +125,7 @@ import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
 
 private data class LibraryIconTabSpec(
+    val feedId: LibraryFeedId,
     val id: String,
     val cdEn: String,
     val cdBn: String,
@@ -147,20 +150,27 @@ fun LibraryScreen(
     val bnDigits = state.useBnDigits
     val glass = LocalBoooqdGlass.current
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Booklists, 1=Continue, 2=Bookmarks, 3=History, 4=Uploads
+    val visibleFeeds = state.prefs.feedPrefs.visibleLibraryFeeds
+    var selectedFeedId by remember { mutableStateOf(state.prefs.feedPrefs.defaultLibraryFeed) }
+    LaunchedEffect(visibleFeeds) {
+        if (selectedFeedId !in visibleFeeds) {
+            selectedFeedId = visibleFeeds.first()
+        }
+    }
+
     var builderCollection by remember { mutableStateOf<BookCollection?>(null) }
     var showBuilderDialog by remember { mutableStateOf(false) }
     var gooeyExpanded by remember { mutableStateOf(false) }
     var colScope by remember { mutableStateOf("all") } // all, mine, public
     var colKind by remember { mutableStateOf("all") }
 
-    val listStates = remember { List(5) { androidx.compose.foundation.lazy.LazyListState() } }
+    val listStates = remember { LibraryFeedId.entries.associateWith { androidx.compose.foundation.lazy.LazyListState() } }
     val scrollCollapse = LocalBoooqdScrollCollapse.current
     val celebration = LocalBoooqdCelebration.current
     val libraryTitle = if (isBn) "লাইব্রেরি" else "Library"
 
-    LaunchedEffect(selectedTab, isBn) {
-        val activeList = listStates[selectedTab.coerceIn(0, 4)]
+    LaunchedEffect(selectedFeedId, isBn) {
+        val activeList = listStates[selectedFeedId] ?: return@LaunchedEffect
         snapshotFlow { activeList.firstVisibleItemIndex to activeList.firstVisibleItemScrollOffset }
             .collectLatest { (idx, off) ->
                 val fraction = if (idx > 0) 1f else (off / 160f).coerceIn(0f, 1f)
@@ -172,15 +182,17 @@ fun LibraryScreen(
         state.localCollections + state.publicCollections
     }
 
-    val iconTabs = listOf(
-        LibraryIconTabSpec("booklists", "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, allCols.size),
-        LibraryIconTabSpec("reading", "Continue Reading", "চলমান পড়া", Icons.Filled.AutoStories, Icons.Outlined.AutoStories, state.readingProgress.size),
-        LibraryIconTabSpec("bookmarks", "Bookmarks", "বুকমার্ক", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, state.bookmarks.size),
-        LibraryIconTabSpec("history", "History", "ইতিহাস", Icons.Filled.History, Icons.Outlined.History, state.history.size),
-        LibraryIconTabSpec("uploads", "Uploads", "আমার আপলোড", Icons.Filled.CloudUpload, Icons.Outlined.CloudUpload, state.myUploads.size),
-    )
+    val iconTabs = visibleFeeds.map { feedId ->
+        when (feedId) {
+            LibraryFeedId.BOOKLISTS -> LibraryIconTabSpec(feedId, "booklists", "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, allCols.size)
+            LibraryFeedId.READING -> LibraryIconTabSpec(feedId, "reading", "Continue Reading", "চলমান পড়া", Icons.Filled.AutoStories, Icons.Outlined.AutoStories, state.readingProgress.size)
+            LibraryFeedId.BOOKMARKS -> LibraryIconTabSpec(feedId, "bookmarks", "Bookmarks", "বুকমার্ক", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, state.bookmarks.size)
+            LibraryFeedId.HISTORY -> LibraryIconTabSpec(feedId, "history", "History", "ইতিহাস", Icons.Filled.History, Icons.Outlined.History, state.history.size)
+            LibraryFeedId.UPLOADS -> LibraryIconTabSpec(feedId, "uploads", "Uploads", "আমার আপলোড", Icons.Filled.CloudUpload, Icons.Outlined.CloudUpload, state.myUploads.size)
+        }
+    }
 
-    val activeSpec = iconTabs[selectedTab.coerceIn(0, iconTabs.lastIndex)]
+    val activeSpec = iconTabs.firstOrNull { it.feedId == selectedFeedId } ?: iconTabs.first()
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -205,7 +217,7 @@ fun LibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         iconTabs.forEachIndexed { idx, spec ->
-                            val active = selectedTab == idx
+                            val active = selectedFeedId == spec.feedId
                             val interaction = remember { MutableInteractionSource() }
                             val pillColor by animateColorAsState(
                                 targetValue = if (active) glass.lensBg else Color.Transparent,
@@ -231,7 +243,7 @@ fun LibraryScreen(
                                         interactionSource = interaction,
                                         indication = null,
                                         role = Role.Tab,
-                                    ) { selectedTab = idx }
+                                    ) { selectedFeedId = spec.feedId }
                                     .semantics { contentDescription = cd }
                                     .testTag("library_tab_${spec.id}"),
                             ) {
@@ -311,13 +323,13 @@ fun LibraryScreen(
             }
 
             AnimatedContent(
-                targetState = selectedTab,
+                targetState = selectedFeedId,
                 transitionSpec = { BoooqdMotion.fadeThrough() },
                 label = "library_tab_content",
                 modifier = Modifier.weight(1f),
-            ) { currentTab ->
-                when (currentTab) {
-                    0 -> {
+            ) { currentFeedId ->
+                when (currentFeedId) {
+                    LibraryFeedId.BOOKLISTS -> {
                         val filteredCols = remember(allCols, colScope, colKind) {
                             allCols.filter { col ->
                                 val scopeOk = when (colScope) {
@@ -392,8 +404,8 @@ fun LibraryScreen(
                                 )
                             } else {
                                 LazyColumn(
-                                    state = listStates[0],
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
+                                    state = listStates.getValue(LibraryFeedId.BOOKLISTS),
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     itemsIndexed(filteredCols, key = { _, it -> "libcol_${it.id}" }) { idx, col ->
@@ -438,7 +450,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    1 -> {
+                    LibraryFeedId.READING -> {
                         if (state.readingProgress.isEmpty()) {
                             EmptyShelfPlaceholder(
                                 icon = Icons.Outlined.AutoStories,
@@ -446,8 +458,8 @@ fun LibraryScreen(
                             )
                         } else {
                             LazyColumn(
-                                state = listStates[1],
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 136.dp),
+                                state = listStates.getValue(LibraryFeedId.READING),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 itemsIndexed(state.readingProgress, key = { _, it -> "rp_${it.bookId}" }) { idx, prog ->
@@ -518,7 +530,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    2 -> {
+                    LibraryFeedId.BOOKMARKS -> {
                         if (state.bookmarks.isEmpty()) {
                             EmptyShelfPlaceholder(
                                 icon = Icons.Outlined.Bookmarks,
@@ -526,8 +538,8 @@ fun LibraryScreen(
                             )
                         } else {
                             LazyColumn(
-                                state = listStates[2],
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 136.dp),
+                                state = listStates.getValue(LibraryFeedId.BOOKMARKS),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 itemsIndexed(state.bookmarks, key = { _, it -> "bm_${it.id}" }) { idx, book ->
@@ -542,7 +554,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    3 -> {
+                    LibraryFeedId.HISTORY -> {
                         if (state.history.isEmpty()) {
                             EmptyShelfPlaceholder(
                                 icon = Icons.Outlined.History,
@@ -550,8 +562,8 @@ fun LibraryScreen(
                             )
                         } else {
                             LazyColumn(
-                                state = listStates[3],
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 136.dp),
+                                state = listStates.getValue(LibraryFeedId.HISTORY),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 item(key = "clear_hist") {
@@ -578,7 +590,7 @@ fun LibraryScreen(
                             }
                         }
                     }
-                    else -> {
+                    LibraryFeedId.UPLOADS -> {
                         if (state.myUploads.isEmpty()) {
                             EmptyShelfWithAction(
                                 icon = Icons.Outlined.CloudUpload,
@@ -588,8 +600,8 @@ fun LibraryScreen(
                             )
                         } else {
                             LazyColumn(
-                                state = listStates[4],
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 136.dp),
+                                state = listStates.getValue(LibraryFeedId.UPLOADS),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 itemsIndexed(state.myUploads, key = { _, it -> "myup_${it.id}" }) { idx, book ->
@@ -631,7 +643,8 @@ fun LibraryScreen(
             onToggle = { gooeyExpanded = !gooeyExpanded },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 132.dp),
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 92.dp),
         )
     }
 

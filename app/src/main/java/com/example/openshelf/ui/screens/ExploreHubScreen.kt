@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -112,8 +114,8 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
-import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -229,11 +231,10 @@ fun ExploreHubScreen(
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Prism Warp Liquid-Glass 4-Section Capsule
+        // Clean Liquid-Glass 4-Section Capsule
         BoooqdGlassSurface(
             shape = CircleShape,
             tone = BoooqdGlassTone.BAR,
-            prismStrength = 1.25f,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -248,25 +249,13 @@ fun ExploreHubScreen(
                     val pillModifier = Modifier
                         .weight(1f)
                         .boooqdPressScale(tabInteraction)
-                        .clip(CircleShape)
-                        .let { base ->
-                            if (active) {
-                                base.boooqdPrismLensEffect(
-                                    cornerRadiusDp = 24f,
-                                    animated = true,
-                                    prismStrength = 1.15f,
-                                    borderWidthDp = 0.9f,
-                                )
-                            } else {
-                                base
-                            }
-                        }
                         .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}")
                     Surface(
                         onClick = { onSelectSection(tab.index) },
                         interactionSource = tabInteraction,
                         shape = CircleShape,
                         color = if (active) glass.lensBg else Color.Transparent,
+                        border = if (active) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = pillModifier,
                     ) {
                         Row(
@@ -326,7 +315,7 @@ fun ExploreHubScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listStates[3],
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = boooqdBottomNavClearance()),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -353,7 +342,8 @@ fun ExploreHubScreen(
                         exit = BoooqdMotion.fabExit(),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 96.dp),
+                            .navigationBarsPadding()
+                            .padding(end = 16.dp, bottom = 82.dp),
                     ) {
                         BoooqdGlassSurface(
                             onClick = {
@@ -393,7 +383,7 @@ fun ExploreHubScreen(
 
                 LazyColumn(
                     state = listStates[0],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item(key = "req_header") {
@@ -528,7 +518,7 @@ fun ExploreHubScreen(
                 }
                 LazyColumn(
                     state = listStates[1],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "col_filters") {
@@ -572,7 +562,7 @@ fun ExploreHubScreen(
                 }
                 LazyColumn(
                     state = listStates[2],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "auth_search") {

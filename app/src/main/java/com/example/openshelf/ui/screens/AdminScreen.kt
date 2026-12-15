@@ -67,6 +67,7 @@ import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
@@ -181,7 +182,7 @@ fun AdminScreen(
         LazyColumn(
             state = adminListState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance(108.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {

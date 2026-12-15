@@ -58,15 +58,18 @@ import kotlin.math.abs
 object BoooqdMotion {
     // 1 & 9. Primary Curves
     val EaseOutCurve = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val SilkyDecelCurve = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val EaseInOutCurve = CubicBezierEasing(0.45f, 0f, 0.55f, 1f)
     val EmphasizedDecelerateEasing = EaseOutCurve
     val EmphasizedAccelerateEasing = CubicBezierEasing(0.32f, 0f, 0.67f, 0.25f)
     val StandardEasing = EaseInOutCurve
 
     // 2, 3, 4, 5, 6, 8, 10, 15. Numeric Constants
-    const val DropdownEnterMs = 200
-    const val PanelEnterMs = 240
-    const val OverlayEnterMs = 280
+    const val DropdownEnterMs = 260
+    const val PanelEnterMs = 280
+    const val OverlayEnterMs = 380
+    const val SheetEnterMs = 420
+    const val DrawerEnterMs = 420
     const val FeedbackMs = 150
     const val StaggerRowStepMs = 30
     const val DetailSettleStepMs = 45
@@ -87,6 +90,22 @@ object BoooqdMotion {
         durationMillis = durationMillis,
         delayMillis = delayMillis,
         easing = EaseOutCurve,
+    )
+
+    fun <T> silkyEnterTween(
+        durationMillis: Int = SheetEnterMs,
+        delayMillis: Int = 0,
+    ): TweenSpec<T> = tween(
+        durationMillis = durationMillis,
+        delayMillis = delayMillis,
+        easing = SilkyDecelCurve,
+    )
+
+    fun <T> silkyExitTween(
+        enterDurationMillis: Int = SheetEnterMs,
+    ): TweenSpec<T> = tween(
+        durationMillis = exitDuration(enterDurationMillis),
+        easing = EaseInOutCurve,
     )
 
     fun <T> exitTween(
@@ -123,82 +142,82 @@ object BoooqdMotion {
     fun fadeThrough(): ContentTransform =
         (fadeIn(
             animationSpec = tween(
-                durationMillis = 220,
-                easing = EaseOutCurve,
+                durationMillis = 240,
+                easing = SilkyDecelCurve,
             ),
         ) + scaleIn(
             initialScale = PopoverInitialScale,
             animationSpec = tween(
-                durationMillis = 220,
-                easing = EaseOutCurve,
+                durationMillis = 240,
+                easing = SilkyDecelCurve,
             ),
         )).togetherWith(
             fadeOut(
                 animationSpec = tween(
-                    durationMillis = exitDuration(220),
+                    durationMillis = exitDuration(240),
                     easing = EmphasizedAccelerateEasing,
                 ),
             ) + scaleOut(
                 targetScale = 0.98f,
                 animationSpec = tween(
-                    durationMillis = exitDuration(220),
+                    durationMillis = exitDuration(240),
                     easing = EmphasizedAccelerateEasing,
                 ),
             ),
         )
 
-    // 2, 10, 11, 12, 15. Trigger-anchored popover/dropdown morph (150-250ms, start 0.95, 20% shorter exit)
+    // 2, 10, 11, 12, 15. Trigger-anchored popover/dropdown morph (slow silky glide, zero abrupt pop)
     fun dropdownEnter(origin: TransformOrigin = TransformOrigin(1f, 1f)): EnterTransition =
-        fadeIn(tween(durationMillis = DropdownEnterMs, easing = EaseOutCurve)) +
+        fadeIn(tween(durationMillis = DropdownEnterMs, easing = SilkyDecelCurve)) +
             scaleIn(
-                initialScale = PopoverInitialScale,
+                initialScale = 0.96f,
                 transformOrigin = origin,
-                animationSpec = tween(durationMillis = DropdownEnterMs, easing = EaseOutCurve),
+                animationSpec = tween(durationMillis = DropdownEnterMs, easing = SilkyDecelCurve),
             )
 
     fun dropdownExit(origin: TransformOrigin = TransformOrigin(1f, 1f)): ExitTransition {
         val outMs = exitDuration(DropdownEnterMs)
-        return fadeOut(tween(durationMillis = outMs, easing = EmphasizedAccelerateEasing)) +
+        return fadeOut(tween(durationMillis = outMs, easing = EaseInOutCurve)) +
             scaleOut(
-                targetScale = PopoverInitialScale,
+                targetScale = 0.96f,
                 transformOrigin = origin,
-                animationSpec = tween(durationMillis = outMs, easing = EmphasizedAccelerateEasing),
+                animationSpec = tween(durationMillis = outMs, easing = EaseInOutCurve),
             )
     }
 
     fun expandPanelEnter(): EnterTransition =
-        fadeIn(tween(durationMillis = PanelEnterMs, easing = EaseOutCurve)) +
+        fadeIn(tween(durationMillis = PanelEnterMs, easing = SilkyDecelCurve)) +
             expandVertically(
                 expandFrom = Alignment.Top,
-                animationSpec = tween(durationMillis = PanelEnterMs, easing = EaseOutCurve),
+                animationSpec = tween(durationMillis = PanelEnterMs, easing = SilkyDecelCurve),
             )
 
     fun collapsePanelExit(): ExitTransition {
         val outMs = exitDuration(PanelEnterMs)
-        return fadeOut(tween(durationMillis = outMs, easing = EmphasizedAccelerateEasing)) +
+        return fadeOut(tween(durationMillis = outMs, easing = EaseInOutCurve)) +
             shrinkVertically(
                 shrinkTowards = Alignment.Top,
-                animationSpec = tween(durationMillis = outMs, easing = EmphasizedAccelerateEasing),
+                animationSpec = tween(durationMillis = outMs, easing = EaseInOutCurve),
             )
     }
 
     fun overlayEnter(): EnterTransition =
-        fadeIn(tween(durationMillis = OverlayEnterMs, easing = EaseOutCurve)) +
+        fadeIn(tween(durationMillis = OverlayEnterMs, easing = SilkyDecelCurve)) +
             slideInVertically(
-                initialOffsetY = { (it * 0.05f).toInt() },
-                animationSpec = tween(durationMillis = OverlayEnterMs, easing = EaseOutCurve),
+                initialOffsetY = { (it * 0.08f).toInt() },
+                animationSpec = tween(durationMillis = OverlayEnterMs, easing = SilkyDecelCurve),
             ) +
             scaleIn(
-                initialScale = PopoverInitialScale,
-                animationSpec = tween(durationMillis = OverlayEnterMs, easing = EaseOutCurve),
+                initialScale = 0.975f,
+                animationSpec = tween(durationMillis = OverlayEnterMs, easing = SilkyDecelCurve),
             )
 
     fun overlayExit(): ExitTransition {
         val outMs = exitDuration(OverlayEnterMs)
-        return fadeOut(tween(durationMillis = outMs, easing = EmphasizedAccelerateEasing)) +
+        return fadeOut(tween(durationMillis = outMs, easing = EaseInOutCurve)) +
             slideOutVertically(
-                targetOffsetY = { (it * 0.04f).toInt() },
-                animationSpec = tween(durationMillis = outMs, easing = EmphasizedAccelerateEasing),
+                targetOffsetY = { (it * 0.06f).toInt() },
+                animationSpec = tween(durationMillis = outMs, easing = EaseInOutCurve),
             )
     }
 

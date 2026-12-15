@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,9 +115,9 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
-import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -261,7 +262,6 @@ fun BrowseScreen(
             BoooqdGlassSurface(
                 shape = CircleShape,
                 tone = BoooqdGlassTone.BAR,
-                prismStrength = 1.25f,
             ) {
                 Row(
                     modifier = Modifier.padding(3.dp),
@@ -274,19 +274,9 @@ fun BrowseScreen(
                         interactionSource = exploreInteraction,
                         shape = CircleShape,
                         color = if (exploreActive) glass.lensBg else Color.Transparent,
+                        border = if (exploreActive) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .boooqdPressScale(exploreInteraction)
-                            .clip(CircleShape)
-                            .let { base ->
-                                if (exploreActive) {
-                                    base.boooqdPrismLensEffect(
-                                        cornerRadiusDp = 24f,
-                                        animated = true,
-                                        prismStrength = 1.15f,
-                                        borderWidthDp = 0.9f,
-                                    )
-                                } else base
-                            }
                             .testTag("browse_mode_explore"),
                     ) {
                         Row(
@@ -318,19 +308,9 @@ fun BrowseScreen(
                         interactionSource = booksInteraction,
                         shape = CircleShape,
                         color = if (booksActive) glass.lensBg else Color.Transparent,
+                        border = if (booksActive) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .boooqdPressScale(booksInteraction)
-                            .clip(CircleShape)
-                            .let { base ->
-                                if (booksActive) {
-                                    base.boooqdPrismLensEffect(
-                                        cornerRadiusDp = 24f,
-                                        animated = true,
-                                        prismStrength = 1.15f,
-                                        borderWidthDp = 0.9f,
-                                    )
-                                } else base
-                            }
                             .testTag("browse_mode_books"),
                     ) {
                         Row(
@@ -362,19 +342,9 @@ fun BrowseScreen(
                         interactionSource = authorsInteraction,
                         shape = CircleShape,
                         color = if (authorsActive) glass.lensBg else Color.Transparent,
+                        border = if (authorsActive) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .boooqdPressScale(authorsInteraction)
-                            .clip(CircleShape)
-                            .let { base ->
-                                if (authorsActive) {
-                                    base.boooqdPrismLensEffect(
-                                        cornerRadiusDp = 24f,
-                                        animated = true,
-                                        prismStrength = 1.15f,
-                                        borderWidthDp = 0.9f,
-                                    )
-                                } else base
-                            }
                             .testTag("browse_mode_authors"),
                     ) {
                         Row(
@@ -542,7 +512,7 @@ fun BrowseScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = exploreListState,
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = boooqdBottomNavClearance()),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -572,7 +542,8 @@ fun BrowseScreen(
                         exit = BoooqdMotion.fabExit(),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 96.dp),
+                            .navigationBarsPadding()
+                            .padding(end = 16.dp, bottom = 82.dp),
                     ) {
                         BoooqdGlassSurface(
                             onClick = {
@@ -706,7 +677,7 @@ fun BrowseScreen(
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Adaptive(minSize = 156.dp),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = boooqdBottomNavClearance()),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -735,7 +706,7 @@ fun BrowseScreen(
                 else -> {
                     LazyColumn(
                         state = booksListState,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = boooqdBottomNavClearance()),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -791,7 +762,7 @@ fun BrowseScreen(
                     } else {
                         LazyColumn(
                             state = authorsListState,
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = boooqdBottomNavClearance()),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {

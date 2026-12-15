@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,6 +68,8 @@ import androidx.compose.ui.zIndex
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.HeroFeedMode
+import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookGridSkeletonRows
@@ -79,6 +82,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.flow.collectLatest
@@ -213,16 +217,23 @@ fun HomeScreen(
             return@AnimatedContent
         }
 
+        val feedPrefs = state.prefs.feedPrefs
         val topTen = remember(state.trendingBooks) { state.trendingBooks.take(10) }
-        val heroPosters = remember(state.newestBooks, state.trendingBooks) {
+        val heroPosters = remember(state.newestBooks, state.trendingBooks, feedPrefs.heroMode) {
             val newestPool = state.newestBooks.filter { !it.coverUrl.isNullOrBlank() }
                 .ifEmpty { state.newestBooks }
             val trendingPool = state.trendingBooks.filter { !it.coverUrl.isNullOrBlank() }
                 .ifEmpty { state.trendingBooks }
-            val half1 = newestPool.take(5)
-            val seen = half1.map { it.id }.toSet()
-            val half2 = trendingPool.filterNot { seen.contains(it.id) }.take(5)
-            (half1 + half2).ifEmpty { topTen }
+            when (feedPrefs.heroMode) {
+                HeroFeedMode.TRENDING -> trendingPool.take(10).ifEmpty { topTen }
+                HeroFeedMode.NEWEST -> newestPool.take(10).ifEmpty { topTen }
+                HeroFeedMode.MIXED -> {
+                    val half1 = newestPool.take(5)
+                    val seen = half1.map { it.id }.toSet()
+                    val half2 = trendingPool.filterNot { seen.contains(it.id) }.take(5)
+                    (half1 + half2).ifEmpty { topTen }
+                }
+            }
         }
         val rankById = remember(topTen) {
             topTen.mapIndexed { idx, book -> book.id to (idx + 1) }.toMap()
@@ -249,12 +260,12 @@ fun HomeScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp),
+                contentPadding = PaddingValues(top = 6.dp, bottom = boooqdBottomNavClearance()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 0. Live Site Announcement Banner
+                // 0. Live Site Announcement Banner (configurable in Settings)
                 val announcement = state.activeAnnouncement
-                if (announcement != null && !state.announcementDismissed) {
+                if (feedPrefs.showHomeAnnouncements && announcement != null && !state.announcementDismissed) {
                     item(key = "live_announcement") {
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),
@@ -309,98 +320,108 @@ fun HomeScreen(
                     }
                 }
 
-                // 1. Centered Poster Deck Hero + Waiting Period Dots Underneath
-                if (heroPosters.isNotEmpty()) {
-                    item(key = "hero_poster_deck") {
-                        CenteredPosterDeckHero(
-                            posters = heroPosters,
-                            activeIndex = safeHeroIdx,
-                            rankById = rankById,
-                            useBnDigits = bnDigits,
-                            onChangeIndex = { next ->
-                                heroIndex = ((next % heroPosters.size) + heroPosters.size) % heroPosters.size
-                            },
-                            onSelectBook = onSelectBook,
-                        )
-                    }
-                }
-
-                // 2. Top 10 Podium + Angled Bookshelf (Ranks 4..10)
-                if (topTen.isNotEmpty()) {
-                    item(key = "top_ten_chart") {
-                        TopTenShelfShowcase(
-                            topTen = topTen,
-                            activeHeroBookId = activeHeroBookId,
-                            isBn = isBn,
-                            useBnDigits = bnDigits,
-                            onSelectBook = onSelectBook,
-                            onExploreAllBooks = onExploreAllBooks,
-                        )
-                    }
-                }
-
-                // 3. Folded: Finish My Reading (`অসমাপ্ত পড়া`)
-                if (state.readingProgress.isNotEmpty()) {
-                    item(key = "continue_reading") {
-                        val first = state.readingProgress.first()
-                        val firstPct = (first.fraction * 100f).toInt().coerceIn(4, 100)
-                        FoldedSectionPanel(
-                            title = if (isBn) "অসমাপ্ত পড়া" else "Finish Reading",
-                            countText = Formatters.number(state.readingProgress.size, bnDigits),
-                            icon = Icons.Outlined.AutoStories,
-                            expanded = continueExpanded,
-                            onToggleExpand = { continueExpanded = !continueExpanded },
-                            testTag = "home_section_continue",
-                            collapsedPreview = {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onResumeReading(first) }
-                                        .padding(vertical = 2.dp),
-                                ) {
-                                    BookCoverVisual(
-                                        book = Book(
-                                            id = first.bookId,
-                                            title = first.bookTitle,
-                                            author = first.bookAuthor,
-                                            category = "",
-                                            coverUrl = first.coverUrl,
-                                        ),
-                                        modifier = Modifier.width(26.dp),
-                                        cornerRadius = 3.dp,
-                                    )
-                                    Text(
-                                        text = first.bookTitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "${Formatters.digits("${first.lastPage + 1}/${first.totalPages}", bnDigits)} (${Formatters.digits("$firstPct%", bnDigits)})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
+                feedPrefs.visibleHomeSections.forEach { sectionId ->
+                    when (sectionId) {
+                        HomeFeedSectionId.HERO_POSTER -> {
+                            // 1. Centered Poster Deck Hero + Waiting Period Dots Underneath
+                            if (heroPosters.isNotEmpty()) {
+                                item(key = "hero_poster_deck") {
+                                    CenteredPosterDeckHero(
+                                        posters = heroPosters,
+                                        activeIndex = safeHeroIdx,
+                                        rankById = rankById,
+                                        useBnDigits = bnDigits,
+                                        onChangeIndex = { next ->
+                                            heroIndex = ((next % heroPosters.size) + heroPosters.size) % heroPosters.size
+                                        },
+                                        onSelectBook = onSelectBook,
                                     )
                                 }
-                            },
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                state.readingProgress.take(6).forEach { prog ->
-                                    ContinueReadingRowCard(
-                                        prog = prog,
-                                        lang = lang,
+                            }
+                        }
+
+                        HomeFeedSectionId.TOP_TEN -> {
+                            // 2. Top 10 Podium + Angled Bookshelf (Ranks 4..10)
+                            if (topTen.isNotEmpty()) {
+                                item(key = "top_ten_chart") {
+                                    TopTenShelfShowcase(
+                                        topTen = topTen,
+                                        activeHeroBookId = activeHeroBookId,
+                                        isBn = isBn,
                                         useBnDigits = bnDigits,
-                                        onClick = { onResumeReading(prog) },
+                                        onSelectBook = onSelectBook,
+                                        onExploreAllBooks = onExploreAllBooks,
                                     )
+                                }
+                            }
+                        }
+
+                        HomeFeedSectionId.CONTINUE_READING -> {
+                            // 3. Folded: Finish My Reading (`অসমাপ্ত পড়া`)
+                            if (state.readingProgress.isNotEmpty()) {
+                                item(key = "continue_reading") {
+                                    val first = state.readingProgress.first()
+                                    val firstPct = (first.fraction * 100f).toInt().coerceIn(4, 100)
+                                    FoldedSectionPanel(
+                                        title = if (isBn) "অসমাপ্ত পড়া" else "Finish Reading",
+                                        countText = Formatters.number(state.readingProgress.size, bnDigits),
+                                        icon = Icons.Outlined.AutoStories,
+                                        expanded = continueExpanded,
+                                        onToggleExpand = { continueExpanded = !continueExpanded },
+                                        testTag = "home_section_continue",
+                                        collapsedPreview = {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(vertical = 8.dp),
+                                                color = MaterialTheme.colorScheme.outlineVariant,
+                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { onResumeReading(first) }
+                                                    .padding(vertical = 2.dp),
+                                            ) {
+                                                BookCoverVisual(
+                                                    book = Book(
+                                                        id = first.bookId,
+                                                        title = first.bookTitle,
+                                                        author = first.bookAuthor,
+                                                        category = "",
+                                                        coverUrl = first.coverUrl,
+                                                    ),
+                                                    modifier = Modifier.width(26.dp),
+                                                    cornerRadius = 3.dp,
+                                                )
+                                                Text(
+                                                    text = first.bookTitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    text = "${Formatters.digits("${first.lastPage + 1}/${first.totalPages}", bnDigits)} (${Formatters.digits("$firstPct%", bnDigits)})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            state.readingProgress.take(6).forEach { prog ->
+                                                ContinueReadingRowCard(
+                                                    prog = prog,
+                                                    lang = lang,
+                                                    useBnDigits = bnDigits,
+                                                    onClick = { onResumeReading(prog) },
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -408,14 +429,15 @@ fun HomeScreen(
                 }
             }
 
-            // Scroll-to-Top Floating Prism Warp Liquid Glass Orb
+            // Scroll-to-Top Floating Orb
             AnimatedVisibility(
                 visible = showScrollTop,
                 enter = BoooqdMotion.fabEnter(),
                 exit = BoooqdMotion.fabExit(),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 96.dp),
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 82.dp),
             ) {
                 BoooqdGlassSurface(
                     onClick = {

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -66,8 +68,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.engine.rust.NativeRustPdfBridge
 import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
@@ -85,9 +89,41 @@ import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.text.input.ImeAction
+import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.ExploreFeedSectionId
+import com.example.openshelf.model.FeedLangFilter
+import com.example.openshelf.model.HeroFeedMode
+import com.example.openshelf.model.HomeFeedSectionId
+import com.example.openshelf.model.LibraryFeedId
+import com.example.openshelf.model.MenuShortcutId
+import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfViewMode
+import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.DissolvingSearchInput
+import com.example.openshelf.ui.components.ExploreFeedConfiguratorCard
+import com.example.openshelf.ui.components.HomeFeedConfiguratorCard
+import com.example.openshelf.ui.components.LibraryFeedConfiguratorCard
+import com.example.openshelf.ui.components.MenuShortcutsConfiguratorCard
+import com.example.openshelf.ui.components.ReaderDefaultsSettingsCard
+import com.example.openshelf.ui.components.ShimmerSweepText
+import com.example.openshelf.ui.components.boooqdOrganicShimmer
+
+private enum class SettingsCategoryFilter { ALL, FEEDS, READER, APPEARANCE, ACCOUNT }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -105,6 +141,35 @@ fun SettingsScreen(
     onSelectColorTone: (ColorTone) -> Unit,
     onToggleBengaliDigits: (Boolean) -> Unit,
     onClearPdfCache: () -> Unit,
+    onCheckForUpdate: () -> Unit = {},
+    onSelectHeroMode: (HeroFeedMode) -> Unit = {},
+    onToggleHomeAnnouncements: (Boolean) -> Unit = {},
+    onMoveHomeFeedSection: (HomeFeedSectionId, Int) -> Unit = { _, _ -> },
+    onToggleHomeFeedSection: (HomeFeedSectionId) -> Unit = {},
+    onResetHomeFeed: () -> Unit = {},
+    onMoveExploreFeedSection: (ExploreFeedSectionId, Int) -> Unit = { _, _ -> },
+    onToggleExploreFeedSection: (ExploreFeedSectionId) -> Unit = {},
+    onResetExploreFeed: () -> Unit = {},
+    onSelectFeedLangFilter: (FeedLangFilter) -> Unit = {},
+    onSelectDefaultBrowseSort: (BookSort) -> Unit = {},
+    onTogglePreferredCategory: (String) -> Unit = {},
+    onClearPreferredCategories: () -> Unit = {},
+    onMoveLibraryFeedSection: (LibraryFeedId, Int) -> Unit = { _, _ -> },
+    onToggleLibraryFeedSection: (LibraryFeedId) -> Unit = {},
+    onResetLibraryFeed: () -> Unit = {},
+    onSelectReaderTheme: (ReaderTheme) -> Unit = {},
+    onSelectReaderViewMode: (PdfViewMode) -> Unit = {},
+    onSelectReaderFitMode: (PdfFitMode) -> Unit = {},
+    onToggleReaderInvertDark: (Boolean) -> Unit = {},
+    onToggleReaderKeepScreenOn: (Boolean) -> Unit = {},
+    onMoveMenuShortcut: (MenuShortcutId, Int) -> Unit = { _, _ -> },
+    onToggleMenuShortcut: (MenuShortcutId) -> Unit = {},
+    onResetMenuShortcuts: () -> Unit = {},
+    onSearchBooksInDatabase: (String) -> Unit = {},
+    onSubmitDatabaseSearch: (String) -> Unit = {},
+    onSelectBook: (Book) -> Unit = {},
+    onQuickReadBook: (Book) -> Unit = {},
+    onOpenBrowseWithQuery: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lang = state.prefs.lang
@@ -118,6 +183,30 @@ fun SettingsScreen(
 
     var showEditAccountDialog by remember { mutableStateOf(false) }
     var enginesExpanded by remember { mutableStateOf(false) }
+    var settingsQuery by remember { mutableStateOf("") }
+    var showDbSearchCard by remember { mutableStateOf(false) }
+    var selectedGroup by remember { mutableStateOf(SettingsCategoryFilter.ALL) }
+
+    val qNorm = settingsQuery.trim().lowercase()
+    fun matches(group: SettingsCategoryFilter, vararg keywords: String): Boolean {
+        val groupOk = selectedGroup == SettingsCategoryFilter.ALL || selectedGroup == group
+        if (!groupOk) return false
+        if (qNorm.isEmpty()) return true
+        return keywords.any { it.contains(qNorm) }
+    }
+
+    val showAccount = matches(SettingsCategoryFilter.ACCOUNT, "account", "sign", "profile", "handle", "username", "অ্যাকাউন্ট", "ইউজারনেম", "সাইন")
+    val showHomeFeed = matches(SettingsCategoryFilter.FEEDS, "feed", "home", "hero", "top", "announcement", "order", "ফিড", "হোম", "পোস্টার", "ঘোষণা")
+    val showExploreFeed = matches(SettingsCategoryFilter.FEEDS, "feed", "explore", "discover", "language", "sort", "topic", "category", "author", "booklist", "এক্সপ্লোর", "ফিড", "ভাষা", "বিষয়")
+    val showLibraryFeed = matches(SettingsCategoryFilter.FEEDS, "feed", "library", "tab", "bookmark", "history", "upload", "লাইব্রেরি", "ট্যাব", "বুকলিস্ট")
+    val showMenuShortcuts = matches(SettingsCategoryFilter.FEEDS, "menu", "shortcut", "drawer", "sidebar", "three", "dots", "মেনু", "শর্টকাট", "ড্রয়ার")
+    val showReader = matches(SettingsCategoryFilter.READER, "reader", "pdf", "paper", "sepia", "dark", "invert", "screen", "fit", "page", "রিডার", "পৃষ্ঠা", "থিম")
+    val showAppearance = matches(SettingsCategoryFilter.APPEARANCE, "theme", "appearance", "palette", "color", "mood", "oled", "surface", "থিম", "কালার", "মুড")
+    val showLanguage = matches(SettingsCategoryFilter.APPEARANCE, "language", "bengali", "english", "digits", "numeral", "ভাষা", "বাংলা", "সংখ্যা")
+    val showCache = matches(SettingsCategoryFilter.READER, "cache", "offline", "storage", "pdf", "clear", "ক্যাশ", "অফলাইন")
+    val showAbout = matches(SettingsCategoryFilter.ACCOUNT, "about", "web", "rust", "engine", "update", "version", "legal", "privacy", "dmca", "terms", "আপডেট", "ভার্সন", "নীতিমালা")
+
+    val hasAnySection = showAccount || showHomeFeed || showExploreFeed || showLibraryFeed || showMenuShortcuts || showReader || showAppearance || showLanguage || showCache || showAbout
 
     val listState = rememberLazyListState()
     val collapseFraction by remember {
@@ -137,19 +226,436 @@ fun SettingsScreen(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 136.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = boooqdBottomNavClearance(108.dp)),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "settings_header") {
-            Text(
-                text = if (isBn) "সেটিংস" else "Settings",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = if (isBn) "সেটিংস ও ফিড স্টুডিও" else "Settings & Feed Studio",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                BoooqdGlassSurface(
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.CARD,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .padding(end = 6.dp),
+                    ) {
+                        DissolvingSearchInput(
+                            query = settingsQuery,
+                            onQueryChange = { q ->
+                                settingsQuery = q
+                                if (q.isNotBlank()) showDbSearchCard = true
+                                onSearchBooksInDatabase(q)
+                            },
+                            placeholder = if (isBn) "বই খুঁজছেন?" else "Finding out books?",
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(start = 14.dp, end = 8.dp)
+                                        .size(18.dp),
+                                )
+                            },
+                            imeAction = ImeAction.Search,
+                            onSubmit = {
+                                showDbSearchCard = true
+                                onSubmitDatabaseSearch(settingsQuery)
+                            },
+                            testTagName = "settings_search_input",
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (settingsQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    settingsQuery = ""
+                                    showDbSearchCard = false
+                                    onSearchBooksInDatabase("")
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .minimumInteractiveComponentSize(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = if (isBn) "মুছুন" else "Clear search",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                showDbSearchCard = true
+                                onSubmitDatabaseSearch(settingsQuery)
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .height(36.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("settings_search_submit_button"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = if (isBn) "বই খুঁজুন" else "Search books",
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = if (isBn) "খুঁজুন" else "Search",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsCategoryFilter.entries.forEach { cat ->
+                        val label = when (cat) {
+                            SettingsCategoryFilter.ALL -> if (isBn) "সব" else "All"
+                            SettingsCategoryFilter.FEEDS -> if (isBn) "ফিড ও মেনু" else "Feeds & Menu"
+                            SettingsCategoryFilter.READER -> if (isBn) "রিডার" else "Reader"
+                            SettingsCategoryFilter.APPEARANCE -> if (isBn) "থিম ও ভাষা" else "Look & Lang"
+                            SettingsCategoryFilter.ACCOUNT -> if (isBn) "অ্যাকাউন্ট" else "Account"
+                        }
+                        FilterChip(
+                            selected = selectedGroup == cat,
+                            onClick = { selectedGroup = cat },
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = glass.orbBg,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("settings_filter_${cat.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
         }
 
-        // 1. Account & Username Setup (allows setting username after one-way email signup)
-        item(key = "settings_account") {
+        if (showDbSearchCard || qNorm.isNotEmpty()) {
+            item(key = "settings_db_books") {
+                val dbBooks = state.spotlightResults
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    tone = BoooqdGlassTone.SHEET,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_db_book_results_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isBn) "ডেটাবেস থেকে বই" else "Books from Database",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (state.isSpotlightSearching) {
+                                    ShimmerSweepText(
+                                        text = if (isBn) "ডেটাবেস অনুসন্ধান চলছে..." else "Querying database...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        baseColor = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (qNorm.isEmpty()) {
+                                            if (isBn) "${Formatters.number(dbBooks.size, bnDigits)} টি বই পাওয়া গেছে"
+                                            else "${dbBooks.size} books returned"
+                                        } else {
+                                            if (isBn) "\"$settingsQuery\" — ${Formatters.number(dbBooks.size, bnDigits)} টি ফলাফল"
+                                            else "${dbBooks.size} books matching \"$settingsQuery\""
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(
+                                    onClick = { onOpenBrowseWithQuery(settingsQuery.trim()) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                ) {
+                                    Text(if (isBn) "ক্যাটালগ" else "Catalog")
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                                if (qNorm.isEmpty()) {
+                                    IconButton(
+                                        onClick = { showDbSearchCard = false },
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        when {
+                            state.isSpotlightSearching && dbBooks.isEmpty() -> {
+                                repeat(3) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 36.dp, height = 50.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(glass.cardSubtleBg)
+                                                .boooqdOrganicShimmer(),
+                                        )
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.7f)
+                                                    .height(13.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(glass.cardSubtleBg)
+                                                    .boooqdOrganicShimmer(),
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.45f)
+                                                    .height(10.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(glass.cardSubtleBg)
+                                                    .boooqdOrganicShimmer(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            dbBooks.isEmpty() -> {
+                                Text(
+                                    text = if (isBn) "ডেটাবেসে কোনো মিল পাওয়া যায়নি।" else "No matching books found in the database.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                )
+                            }
+                            else -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    dbBooks.take(8).forEach { book ->
+                                        BoooqdGlassSurface(
+                                            onClick = { onSelectBook(book) },
+                                            shape = RoundedCornerShape(14.dp),
+                                            tone = BoooqdGlassTone.SUBTLE,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            ) {
+                                                BookCoverVisual(
+                                                    book = book,
+                                                    modifier = Modifier.width(36.dp),
+                                                    cornerRadius = 5.dp,
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = book.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = listOf(book.author, book.category)
+                                                            .filter { it.isNotBlank() }
+                                                            .joinToString(" · "),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                BoooqdGlassSurface(
+                                                    onClick = { onQuickReadBook(book) },
+                                                    shape = CircleShape,
+                                                    tone = BoooqdGlassTone.ORB,
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .minimumInteractiveComponentSize(),
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.AutoStories,
+                                                            contentDescription = if (isBn) "দ্রুত পড়ুন" else "Quick Read",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!hasAnySection) {
+            item(key = "settings_no_match") {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    tone = BoooqdGlassTone.CARD,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = if (isBn) "কোনো সেটিংস পাওয়া যায়নি" else "No matching settings found",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Button(
+                            onClick = {
+                                settingsQuery = ""
+                                selectedGroup = SettingsCategoryFilter.ALL
+                            },
+                            shape = CircleShape,
+                        ) {
+                            Text(if (isBn) "সব দেখুন" else "Reset Filter")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Self-Configurable Feeds (Home, Explore, Library)
+        if (showHomeFeed) {
+            item(key = "settings_home_feed") {
+                HomeFeedConfiguratorCard(
+                    feedPrefs = state.prefs.feedPrefs,
+                    isBn = isBn,
+                    useBnDigits = bnDigits,
+                    onHeroModeChange = onSelectHeroMode,
+                    onToggleAnnouncements = onToggleHomeAnnouncements,
+                    onMoveSection = onMoveHomeFeedSection,
+                    onToggleSection = onToggleHomeFeedSection,
+                    onReset = onResetHomeFeed,
+                )
+            }
+        }
+        if (showExploreFeed) {
+            item(key = "settings_explore_feed") {
+                ExploreFeedConfiguratorCard(
+                    feedPrefs = state.prefs.feedPrefs,
+                    categories = state.categories,
+                    isBn = isBn,
+                    useBnDigits = bnDigits,
+                    onMoveSection = onMoveExploreFeedSection,
+                    onToggleSection = onToggleExploreFeedSection,
+                    onSelectLangFilter = onSelectFeedLangFilter,
+                    onSelectDefaultSort = onSelectDefaultBrowseSort,
+                    onTogglePreferredCategory = onTogglePreferredCategory,
+                    onClearPreferredCategories = onClearPreferredCategories,
+                    onReset = onResetExploreFeed,
+                )
+            }
+        }
+        if (showLibraryFeed) {
+            item(key = "settings_library_feed") {
+                LibraryFeedConfiguratorCard(
+                    feedPrefs = state.prefs.feedPrefs,
+                    isBn = isBn,
+                    useBnDigits = bnDigits,
+                    onMoveSection = onMoveLibraryFeedSection,
+                    onToggleSection = onToggleLibraryFeedSection,
+                    onReset = onResetLibraryFeed,
+                )
+            }
+        }
+        if (showMenuShortcuts) {
+            item(key = "settings_menu_shortcuts") {
+                MenuShortcutsConfiguratorCard(
+                    feedPrefs = state.prefs.feedPrefs,
+                    isBn = isBn,
+                    useBnDigits = bnDigits,
+                    onMoveShortcut = onMoveMenuShortcut,
+                    onToggleShortcut = onToggleMenuShortcut,
+                    onReset = onResetMenuShortcuts,
+                )
+            }
+        }
+
+        // Reader Defaults
+        if (showReader) {
+            item(key = "settings_reader_defaults") {
+                ReaderDefaultsSettingsCard(
+                    readerTheme = state.prefs.readerTheme,
+                    viewMode = state.prefs.readerViewMode,
+                    fitMode = state.prefs.readerFitMode,
+                    invertDark = state.prefs.readerInvertDark,
+                    keepScreenOn = state.prefs.readerKeepScreenOn,
+                    isBn = isBn,
+                    onSelectReaderTheme = onSelectReaderTheme,
+                    onSelectViewMode = onSelectReaderViewMode,
+                    onSelectFitMode = onSelectReaderFitMode,
+                    onToggleInvertDark = onToggleReaderInvertDark,
+                    onToggleKeepScreenOn = onToggleReaderKeepScreenOn,
+                )
+            }
+        }
+
+        // Account & Username Setup
+        if (showAccount) {
+            item(key = "settings_account") {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
                 tone = BoooqdGlassTone.CARD,
@@ -271,10 +777,12 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
 
         // 2. Appearance, Color Palette (moved here from header & profile!) & Mood Check-In
-        item(key = "settings_appearance") {
+        if (showAppearance) {
+            item(key = "settings_appearance") {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
                 tone = BoooqdGlassTone.CARD,
@@ -429,10 +937,12 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
 
         // 3. Language & Numerals
-        item(key = "settings_language") {
+        if (showLanguage) {
+            item(key = "settings_language") {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
                 tone = BoooqdGlassTone.CARD,
@@ -515,10 +1025,12 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
 
         // 4. Offline PDF Cache
-        item(key = "settings_cache") {
+        if (showCache) {
+            item(key = "settings_cache") {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
                 tone = BoooqdGlassTone.CARD,
@@ -588,10 +1100,12 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
 
         // 5. Web Identity (World icon) + About Rust Engines + Legal
-        item(key = "settings_web_about") {
+        if (showAbout) {
+            item(key = "settings_web_about") {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
                 tone = BoooqdGlassTone.CARD,
@@ -676,6 +1190,121 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "settings_version_updates") {
+            val updateInfo = state.appUpdateInfo
+            val updatesConfigured = AppUpdateChecker.isConfigured()
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(22.dp),
+                tone = BoooqdGlassTone.CARD,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_version_card"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isBn) "অ্যাপ সংস্করণ ও আপডেট" else "App Version & Updates",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}) · ${BuildConfig.APPLICATION_ID}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (updateInfo != null && updateInfo.isUpdateAvailable) {
+                        Text(
+                            text = if (!updateInfo.certMatches) {
+                                if (isBn) {
+                                    "সতর্কতা: নতুন রিলিজের (v${updateInfo.latestVersionName}) সাইনিং কী বর্তমান অ্যাপের সাথে মেলে না।"
+                                } else {
+                                    "Notice: Release v${updateInfo.latestVersionName} uses a different signing key."
+                                }
+                            } else {
+                                if (isBn) {
+                                    "ইন-প্লেস আপডেট প্রস্তুত: v${updateInfo.latestVersionName} (ডেটা অক্ষত থাকবে)"
+                                } else {
+                                    "In-place update ready: v${updateInfo.latestVersionName} (keeps local shelf data)"
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateInfo.certMatches) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    if (updatesConfigured) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Surface(
+                                onClick = { if (!state.isCheckingUpdate) onCheckForUpdate() },
+                                shape = CircleShape,
+                                color = glass.orbBg,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .testTag("settings_check_update_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = when {
+                                            state.isCheckingUpdate -> if (isBn) "যাচাই হচ্ছে..." else "Checking..."
+                                            else -> if (isBn) "আপডেট যাচাই" else "Check Updates"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                            if (updateInfo != null && updateInfo.isUpdateAvailable && updateInfo.certMatches) {
+                                Button(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.apkDownloadUrl)))
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .testTag("settings_download_update_button"),
+                                ) {
+                                    Text(if (isBn) "আপডেট নিন" else "Download APK")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "settings_legal") {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(22.dp),
@@ -730,8 +1359,9 @@ fun SettingsScreen(
                 }
             }
         }
+        }
 
-        if (session != null && profile?.isAdminOrMod == true) {
+        if (showAccount && session != null && profile?.isAdminOrMod == true) {
             item(key = "settings_admin") {
                 Surface(
                     onClick = onOpenAdmin,
@@ -763,7 +1393,7 @@ fun SettingsScreen(
             }
         }
 
-        if (session != null) {
+        if (showAccount && session != null) {
             item(key = "settings_signout") {
                 Button(
                     onClick = onSignOut,

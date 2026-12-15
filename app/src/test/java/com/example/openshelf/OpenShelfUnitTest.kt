@@ -691,4 +691,71 @@ class OpenShelfUnitTest {
         assertEquals(10, custom.top10BookIds.size)
         assertEquals(com.example.openshelf.model.ShowcaseSection.BOOKLISTS, custom.sectionOrder.first())
     }
+
+    @Test
+    fun feedPreferences_normalizesOrderAndPreventsHidingAllSections() {
+        val rawOrder = listOf(
+            com.example.openshelf.model.HomeFeedSectionId.TOP_TEN,
+            com.example.openshelf.model.HomeFeedSectionId.TOP_TEN,
+        )
+        val normalized = com.example.openshelf.model.FeedPreferences.normalizeOrder(
+            raw = rawOrder,
+            all = com.example.openshelf.model.HomeFeedSectionId.entries,
+        )
+        assertEquals(
+            listOf(
+                com.example.openshelf.model.HomeFeedSectionId.TOP_TEN,
+                com.example.openshelf.model.HomeFeedSectionId.HERO_POSTER,
+                com.example.openshelf.model.HomeFeedSectionId.CONTINUE_READING,
+            ),
+            normalized,
+        )
+
+        val allHidden = com.example.openshelf.model.HomeFeedSectionId.entries.toSet()
+        val safeHidden = com.example.openshelf.model.FeedPreferences.normalizeHidden(allHidden, normalized)
+        assertFalse(com.example.openshelf.model.HomeFeedSectionId.TOP_TEN in safeHidden)
+        assertEquals(2, safeHidden.size)
+
+        val libPrefs = com.example.openshelf.model.FeedPreferences(
+            libraryOrder = listOf(
+                com.example.openshelf.model.LibraryFeedId.BOOKMARKS,
+                com.example.openshelf.model.LibraryFeedId.READING,
+                com.example.openshelf.model.LibraryFeedId.BOOKLISTS,
+                com.example.openshelf.model.LibraryFeedId.HISTORY,
+                com.example.openshelf.model.LibraryFeedId.UPLOADS,
+            ),
+            libraryHidden = setOf(com.example.openshelf.model.LibraryFeedId.BOOKMARKS),
+        )
+        assertEquals(com.example.openshelf.model.LibraryFeedId.READING, libPrefs.defaultLibraryFeed)
+        assertEquals(4, libPrefs.visibleLibraryFeeds.size)
+    }
+
+    @Test
+    fun menuShortcuts_normalizesOrderAndRespectsVisibleShortcuts() {
+        val defaultPrefs = com.example.openshelf.model.FeedPreferences()
+        assertFalse(com.example.openshelf.model.MenuShortcutId.TOGGLE_THEME in defaultPrefs.visibleMenuShortcuts)
+        assertFalse(com.example.openshelf.model.MenuShortcutId.CONTINUE_READING in defaultPrefs.visibleMenuShortcuts)
+        assertTrue(com.example.openshelf.model.MenuShortcutId.HOME in defaultPrefs.visibleMenuShortcuts)
+
+        val customOrder = com.example.openshelf.model.FeedPreferences.normalizeOrder(
+            raw = listOf(
+                com.example.openshelf.model.MenuShortcutId.SETTINGS,
+                com.example.openshelf.model.MenuShortcutId.TOGGLE_THEME,
+                com.example.openshelf.model.MenuShortcutId.SETTINGS,
+            ),
+            all = com.example.openshelf.model.MenuShortcutId.entries,
+        )
+        assertEquals(com.example.openshelf.model.MenuShortcutId.entries.size, customOrder.size)
+        assertEquals(com.example.openshelf.model.MenuShortcutId.SETTINGS, customOrder.first())
+
+        val allHidden = com.example.openshelf.model.MenuShortcutId.entries.toSet()
+        val safeHidden = com.example.openshelf.model.FeedPreferences.normalizeHidden(allHidden, customOrder)
+        assertFalse(com.example.openshelf.model.MenuShortcutId.SETTINGS in safeHidden)
+
+        val customPrefs = com.example.openshelf.model.FeedPreferences(
+            menuOrder = customOrder,
+            menuHidden = safeHidden,
+        )
+        assertEquals(listOf(com.example.openshelf.model.MenuShortcutId.SETTINGS), customPrefs.visibleMenuShortcuts)
+    }
 }

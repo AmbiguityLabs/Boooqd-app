@@ -3,21 +3,19 @@ package com.example.openshelf.ui.theme
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
@@ -32,91 +30,98 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.intellij.lang.annotations.Language
 import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
- * Prism Warp Liquid Glass rendering engine:
- * - API 33+ (`Build.VERSION_CODES.TIRAMISU`): Hardware AGSL `RuntimeShader` synthesizing organic
- *   liquid-caustic refraction waves, RGB spectral prism edge dispersion, and finger-reactive lens
- *   warping without distorting crisp foreground text or covers.
- * - API 24–32 & JVM/Robolectric tests: Graceful Compose gradient & multi-stop chromatic prism
- *   caustic fallback guarded safely with `runCatching`.
+ * Optical Liquid Glass rendering engine (Apple-style convex lens & twin-arc specular rim):
+ * - API 33+ (`Build.VERSION_CODES.TIRAMISU`): Hardware AGSL `RuntimeShader` computing exact
+ *   rounded-capsule SDF bevel distance, neutral crystal-clear optical interior, top & bottom
+ *   curved specular catchlights, and subtle razor-edge micro-dispersion ONLY along the rim bevel.
+ * - API 24–32 & JVM/Robolectric tests: Matching Compose optical glass gradient & rim stroke
+ *   fallback guarded safely with `runCatching`.
  */
 @Language("AGSL")
 private const val PRISM_WARP_AGSL_SRC = """
     uniform float2 uResolution;
+    uniform float uCornerRadius;
     uniform float uTime;
     uniform float2 uPointer;
     uniform float uEnergy;
     uniform float uPrismStrength;
     uniform float uIsDark;
-    uniform float4 uPrimary;
-    uniform float4 uCyan;
-    uniform float4 uViolet;
-    uniform float4 uAmber;
 
-    float waveField(float2 p, float t) {
-        float w1 = sin(p.x * 4.4 + t * 1.1 + cos(p.y * 3.1 - t * 0.7));
-        float w2 = cos(p.y * 5.2 - t * 0.9 + sin(p.x * 2.8 + t * 0.55));
-        return (w1 + w2) * 0.5;
+    float sdCapsule(float2 p, float2 halfSize, float r) {
+        float2 q = abs(p) - (halfSize - float2(r));
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
     }
 
     half4 main(float2 fragCoord) {
-        float2 res = max(uResolution, float2(1.0, 1.0));
+        float2 res = max(uResolution, float2(2.0, 2.0));
+        float2 halfSize = res * 0.5;
+        float radius = clamp(uCornerRadius, 1.0, min(halfSize.x, halfSize.y));
+        float2 centered = fragCoord - halfSize;
+
+        float sdf = sdCapsule(centered, halfSize, radius);
+        if (sdf > 0.5) {
+            return half4(0.0);
+        }
+
+        // Approximate inward surface normal from capsule SDF gradient
+        float eps = 1.5;
+        float2 normal = normalize(float2(
+            sdCapsule(centered + float2(eps, 0.0), halfSize, radius) -
+                sdCapsule(centered - float2(eps, 0.0), halfSize, radius),
+            sdCapsule(centered + float2(0.0, eps), halfSize, radius) -
+                sdCapsule(centered - float2(0.0, eps), halfSize, radius)
+        ) + float2(0.0001));
+
         float2 uv = fragCoord / res;
-        float aspect = res.x / res.y;
+        float distInside = max(-sdf, 0.0);
 
-        // Normalized aspect-corrected coordinates around touch focal point
-        float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
-        float2 ptr = float2((uPointer.x - 0.5) * aspect, uPointer.y - 0.5);
-        float2 dPtr = p - ptr;
-        float dist = length(dPtr) + 0.0001;
+        // Outer glass bevel zone (~5px from curved rim)
+        float bevel = 1.0 - smoothstep(0.0, 6.5, distInside);
+        float razorEdge = 1.0 - smoothstep(0.0, 2.2, distInside);
 
-        // Organic liquid warp displacement + touch lens bulge
-        float ripple = sin(dist * 14.0 - uTime * 3.8) * exp(-dist * 3.2) * (0.04 + 0.14 * uEnergy);
-        float2 warpOffset = float2(
-            waveField(uv + float2(0.0, uTime * 0.04), uTime) * 0.032,
-            waveField(uv.yx + float2(uTime * 0.03, 0.0), -uTime) * 0.032
-        ) + (dPtr / dist) * ripple;
+        // Twin-arc specular catchlights peaking at top and bottom curved arcs (quiet at left/right walls)
+        float topArc = pow(clamp(-normal.y, 0.0, 1.0), 1.65);
+        float bottomArc = pow(clamp(normal.y, 0.0, 1.0), 1.85);
+        float sideFade = pow(abs(normal.x), 2.0);
+        float rimCatchlight = (topArc * 0.95 + bottomArc * 0.72) * (1.0 - sideFade * 0.78);
 
-        float2 warpedUv = uv + warpOffset;
+        // Subtle animated specular glint sliding gently along the top/bottom curve ONLY during active touch
+        float sweepAngle = sin(uv.x * 3.14159 - uTime * 1.35) * 0.5 + 0.5;
+        float activeGlint = sweepAngle * (0.20 + 0.45 * uEnergy);
 
-        // Chromatic RGB channel separation across the warped caustic field
-        float causticR = waveField(warpedUv + float2(0.024, -0.012), uTime * 1.08);
-        float causticG = waveField(warpedUv, uTime);
-        float causticB = waveField(warpedUv - float2(0.024, 0.014), uTime * 0.94);
+        // Clean concave upper meniscus highlight (bright frosted crescent at top edge, crystal clear center)
+        float topMeniscus = exp(-uv.y * 8.5) * smoothstep(0.0, 4.0, distInside) * (uIsDark > 0.5 ? 0.14 : 0.34);
+        // Soft bottom inner bounce light
+        float bottomBounce = exp(-(1.0 - uv.y) * 11.0) * smoothstep(0.0, 3.0, distInside) * (uIsDark > 0.5 ? 0.08 : 0.18);
 
-        float ribR = smoothstep(0.18, 0.95, causticR * 0.5 + 0.5);
-        float ribG = smoothstep(0.22, 0.95, causticG * 0.5 + 0.5);
-        float ribB = smoothstep(0.18, 0.95, causticB * 0.5 + 0.5);
+        // Finger-following subtle optical lens glow (neutral crystal white, zero muddy green/purple haze)
+        float2 aspectDelta = float2((uv.x - uPointer.x) * (res.x / max(res.y, 1.0)), uv.y - uPointer.y);
+        float ptrDist = length(aspectDelta);
+        float pointerGlow = exp(-ptrDist * 4.8) * uEnergy * (uIsDark > 0.5 ? 0.13 : 0.22);
 
-        // Edge bevel factor for prism spectral refraction around glass rims
-        float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-        float edgeFactor = smoothstep(0.32, 0.0, edgeDist);
+        // Subtle micro-refraction dispersion ONLY inside the outer razor rim (cool ice vs warm silver split)
+        float rimSpec = razorEdge * (0.38 + rimCatchlight * 0.62 + activeGlint * 0.35);
+        float bevelBody = bevel * (0.12 + rimCatchlight * 0.36);
 
-        // Diagonal prism sweep along top-left -> bottom-right crystal bevel
-        float sweep = smoothstep(0.25, 0.85, sin((warpedUv.x * 1.35 + warpedUv.y * 0.85) * 4.2 + uTime * 0.65) * 0.5 + 0.5);
+        half3 rimColor = mix(
+            half3(0.94, 0.97, 1.0),
+            half3(0.86, 0.94, 1.0),
+            half(clamp(normal.x * 0.5 + 0.5, 0.0, 1.0))
+        );
+        // Hint of crystal edge warmth on opposite diagonal rim when actively squeezed
+        rimColor = mix(rimColor, half3(1.0, 0.96, 0.99), half(clamp(-normal.x * 0.5 + 0.5, 0.0, 1.0) * 0.35 * uEnergy));
 
-        half3 spectral =
-            uCyan.rgb * half(ribB * (0.48 + 0.45 * edgeFactor)) +
-            uViolet.rgb * half(ribR * (0.38 + 0.48 * edgeFactor)) +
-            uPrimary.rgb * half(ribG * 0.55) +
-            uAmber.rgb * half(sweep * (0.28 + 0.42 * edgeFactor));
+        float rimAlpha = (rimSpec * (uIsDark > 0.5 ? 0.62 : 0.80) + bevelBody * (uIsDark > 0.5 ? 0.24 : 0.36)) * uPrismStrength;
+        float innerAlpha = (topMeniscus + bottomBounce + pointerGlow) * min(uPrismStrength, 1.15);
 
-        // Crisp liquid top-edge specular meniscus + finger-tracking lens flare
-        float topMeniscus = exp(-uv.y * 8.5) * (0.42 + 0.35 * sweep);
-        float touchLensGlow = exp(-dist * 4.2) * (0.14 + 0.52 * uEnergy);
-
-        float baseAlpha = (uIsDark > 0.5 ? 0.14 : 0.12) * uPrismStrength;
-        float causticAlpha = (ribG * 0.08 + edgeFactor * 0.16 + sweep * 0.09) * uPrismStrength;
-        float glowAlpha = (topMeniscus * 0.24 + touchLensGlow * 0.28) * uPrismStrength;
-
-        half3 lit = spectral * half(0.75 + 0.35 * uIsDark) + half3(1.0) * half(topMeniscus * 0.72 + touchLensGlow * 0.58);
-        float outAlpha = clamp(baseAlpha + causticAlpha + glowAlpha, 0.0, 0.58);
+        float outAlpha = clamp(rimAlpha + innerAlpha, 0.0, 0.86);
+        half3 lit = mix(half3(1.0), rimColor, half(clamp(bevel, 0.0, 1.0)));
         return half4(lit * half(outAlpha), half(outAlpha));
     }
 """
@@ -147,24 +152,26 @@ class PrismWarpTouchState {
 
 @Composable
 fun rememberPrismWarpPhase(animated: Boolean): State<Float> {
-    if (!animated) {
-        return remember { mutableStateOf(0.85f) }
+    val phase = remember { mutableFloatStateOf(0.85f) }
+    LaunchedEffect(animated) {
+        if (!animated) return@LaunchedEffect
+        var lastNs = 0L
+        while (isActive) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
+                    phase.floatValue = (phase.floatValue + dtSec * 2.1f) % (2.0 * PI).toFloat()
+                }
+                lastNs = frameNs
+            }
+        }
     }
-    val transition = rememberInfiniteTransition(label = "prism_warp_ambient")
-    return transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "prism_warp_phase",
-    )
+    return phase
 }
 
 /**
- * Tracks touch contact without consuming gestures so clicking, swiping, or scrubbing
- * produces an immediate 1:1 optical liquid lens warp around the user's finger.
+ * Tracks touch contact without consuming gestures so clicking, holding, or sliding
+ * shifts the optical glass catchlight gently toward the user's finger.
  */
 fun Modifier.prismPointerWarp(
     touchState: PrismWarpTouchState,
@@ -191,7 +198,7 @@ fun Modifier.prismPointerWarp(
                     }
                 } else if (touchState.pressEnergy.value > 0.01f) {
                     scope.launch {
-                        touchState.pressEnergy.animateTo(0f, tween(340))
+                        touchState.pressEnergy.animateTo(0f, tween(280))
                     }
                 }
             }
@@ -202,26 +209,21 @@ fun Modifier.prismPointerWarp(
 @Composable
 fun boooqdPrismBorderStroke(
     glass: BoooqdGlassTokens = LocalBoooqdGlass.current,
-    primaryAccent: Color,
     width: Dp = 1.dp,
 ): BorderStroke = BorderStroke(
     width = width,
-    brush = Brush.linearGradient(
+    brush = Brush.verticalGradient(
         colors = listOf(
-            glass.topHighlight,
-            glass.prismCyan.copy(alpha = if (glass.isDark) 0.56f else 0.42f),
-            primaryAccent.copy(alpha = if (glass.isDark) 0.36f else 0.24f),
-            glass.prismViolet.copy(alpha = if (glass.isDark) 0.52f else 0.36f),
-            glass.border,
+            if (glass.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.96f),
+            if (glass.isDark) Color.White.copy(alpha = 0.08f) else glass.border.copy(alpha = 0.25f),
+            if (glass.isDark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.72f),
         ),
-        start = Offset.Zero,
-        end = Offset(900f, 420f),
     ),
 )
 
 internal fun DrawScope.drawPrismWarpGlassInterior(
     glass: BoooqdGlassTokens,
-    primaryColor: Color,
+    cornerRadiusPx: Float,
     phaseRad: Float,
     touchState: PrismWarpTouchState,
     prismStrength: Float,
@@ -241,39 +243,12 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
         runCatching {
             val shader = cachedShader as RuntimeShader
             shader.setFloatUniform("uResolution", w, h)
-            shader.setFloatUniform("uTime", phaseRad + energy * 1.4f)
+            shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
+            shader.setFloatUniform("uTime", phaseRad + energy * 0.9f)
             shader.setFloatUniform("uPointer", pointer.x, pointer.y)
             shader.setFloatUniform("uEnergy", energy)
             shader.setFloatUniform("uPrismStrength", prismStrength)
             shader.setFloatUniform("uIsDark", if (glass.isDark) 1f else 0f)
-            shader.setFloatUniform(
-                "uPrimary",
-                primaryColor.red,
-                primaryColor.green,
-                primaryColor.blue,
-                1f,
-            )
-            shader.setFloatUniform(
-                "uCyan",
-                glass.prismCyan.red,
-                glass.prismCyan.green,
-                glass.prismCyan.blue,
-                1f,
-            )
-            shader.setFloatUniform(
-                "uViolet",
-                glass.prismViolet.red,
-                glass.prismViolet.green,
-                glass.prismViolet.blue,
-                1f,
-            )
-            shader.setFloatUniform(
-                "uAmber",
-                glass.prismAmber.red,
-                glass.prismAmber.green,
-                glass.prismAmber.blue,
-                1f,
-            )
             drawRect(brush = ShaderBrush(shader))
             true
         }.getOrDefault(false)
@@ -282,65 +257,48 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
     }
 
     if (!drewAgsl) {
-        // Multi-stop optical prism & caustic fallback for API 24–32 and JVM Robolectric
-        val driftX = cos(phaseRad) * 0.14f
-        val driftY = sin(phaseRad) * 0.12f
-        val focusX = ((pointer.x + driftX).coerceIn(0.08f, 0.92f)) * w
-        val focusY = ((pointer.y + driftY).coerceIn(0.08f, 0.92f)) * h
-        val prismGain = (0.14f + energy * 0.14f) * prismStrength
-
+        // Clean optical glass sheen & top/bottom inner meniscus for API 24–32 and Robolectric
+        val strength = prismStrength.coerceIn(0f, 1.35f)
         drawRect(
-            brush = Brush.linearGradient(
+            brush = Brush.verticalGradient(
                 colors = listOf(
-                    glass.prismCyan.copy(alpha = prismGain * 0.85f),
-                    primaryColor.copy(alpha = prismGain * 0.55f),
-                    glass.prismViolet.copy(alpha = prismGain * 0.80f),
-                    glass.prismAmber.copy(alpha = prismGain * 0.42f),
-                ),
-                start = Offset(w * (0.1f + driftX * 0.4f), 0f),
-                end = Offset(w * (0.9f - driftX * 0.4f), h),
-            ),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = (if (glass.isDark) 0.16f else 0.34f) * (0.6f + energy * 0.7f) * prismStrength),
-                    glass.prismCyan.copy(alpha = 0.08f * prismStrength),
+                    Color.White.copy(alpha = (if (glass.isDark) 0.13f else 0.36f) * strength),
                     Color.Transparent,
+                    Color.Transparent,
+                    Color.White.copy(alpha = (if (glass.isDark) 0.07f else 0.20f) * strength),
                 ),
-                center = Offset(focusX, focusY),
-                radius = maxOf(w, h) * (0.55f + energy * 0.25f),
             ),
-            center = Offset(focusX, focusY),
-            radius = maxOf(w, h) * (0.55f + energy * 0.25f),
         )
+        if (energy > 0.02f) {
+            val focus = Offset(pointer.x * w, pointer.y * h)
+            val rad = maxOf(w, h) * 0.55f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = (if (glass.isDark) 0.12f else 0.24f) * energy),
+                        Color.Transparent,
+                    ),
+                    center = focus,
+                    radius = rad,
+                ),
+                center = focus,
+                radius = rad,
+            )
+        }
     }
-
-    // Top crystal meniscus highlight catching ambient light
-    drawRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                glass.topHighlight.copy(alpha = (if (glass.isDark) 0.20f else 0.42f) * prismStrength),
-                Color.Transparent,
-            ),
-            startY = 0f,
-            endY = h * 0.36f,
-        ),
-    )
 }
 
 /**
- * Standalone Prism Warp Liquid Glass modifier usable directly on capsule lenses,
- * chips, and custom Canvas shapes.
+ * Clean Apple-style Liquid Glass loupe modifier: crystal-clear optical interior with
+ * luminous top & bottom specular arcs and zero wavy colored haze.
  */
 fun Modifier.boooqdPrismLensEffect(
-    cornerRadiusDp: Float = 24f,
-    animated: Boolean = true,
-    prismStrength: Float = 1.15f,
-    borderWidthDp: Float = 1.1f,
+    cornerRadiusDp: Float = 32f,
+    animated: Boolean = false,
+    prismStrength: Float = 1.0f,
+    borderWidthDp: Float = 1.25f,
 ): Modifier = composed {
     val glass = LocalBoooqdGlass.current
-    val primary = androidx.compose.material3.MaterialTheme.colorScheme.primary
     val phase by rememberPrismWarpPhase(animated = animated)
     val touchState = remember { PrismWarpTouchState() }
     val shader = remember { PrismRuntimeShaderBridge.createShaderOrNull() }
@@ -348,28 +306,27 @@ fun Modifier.boooqdPrismLensEffect(
     this
         .prismPointerWarp(touchState = touchState, enabled = animated)
         .drawBehind {
+            val rPx = cornerRadiusDp * density
             drawPrismWarpGlassInterior(
                 glass = glass,
-                primaryColor = primary,
+                cornerRadiusPx = rPx,
                 phaseRad = phase,
                 touchState = touchState,
                 prismStrength = prismStrength,
                 cachedShader = shader,
             )
-            if (borderWidthDp > 0f) {
+            if (borderWidthDp > 0f && prismStrength > 0.01f) {
                 val strokePx = borderWidthDp * density
-                val rPx = cornerRadiusDp * density
+                val topAlpha = if (glass.isDark) 0.72f else 0.96f
+                val midAlpha = if (glass.isDark) 0.14f else 0.24f
+                val bottomAlpha = if (glass.isDark) 0.52f else 0.72f
                 drawRoundRect(
-                    brush = Brush.linearGradient(
+                    brush = Brush.verticalGradient(
                         colors = listOf(
-                            glass.topHighlight,
-                            glass.prismCyan.copy(alpha = if (glass.isDark) 0.72f else 0.56f),
-                            primary.copy(alpha = 0.55f),
-                            glass.prismViolet.copy(alpha = if (glass.isDark) 0.66f else 0.48f),
-                            glass.prismAmber.copy(alpha = if (glass.isDark) 0.42f else 0.30f),
+                            Color.White.copy(alpha = topAlpha),
+                            Color(0xFFE0EEFF).copy(alpha = midAlpha),
+                            Color.White.copy(alpha = bottomAlpha),
                         ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
                     ),
                     cornerRadius = CornerRadius(rPx, rPx),
                     style = Stroke(width = strokePx),

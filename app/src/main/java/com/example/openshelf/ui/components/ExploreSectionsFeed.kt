@@ -65,6 +65,8 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.ExploreFeedSectionId
+import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -72,6 +74,7 @@ import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import java.util.Locale
 
 @Stable
 class ExploreDirectoryFoldState {
@@ -114,11 +117,27 @@ fun LazyListScope.exploreDirectoryItems(
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
     val bnDigits = state.useBnDigits
+    val feedPrefs = state.prefs.feedPrefs
 
+    fun List<Book>.applyPersonalFeedFilters(): List<Book> {
+        val langFiltered = when (feedPrefs.feedLangFilter) {
+            FeedLangFilter.ALL -> this
+            FeedLangFilter.BN -> filter { it.language.trim().equals("bn", ignoreCase = true) }
+            FeedLangFilter.EN -> filter { it.language.trim().equals("en", ignoreCase = true) }
+        }.ifEmpty { this }
+        if (feedPrefs.preferredCategories.isEmpty()) return langFiltered
+        val catLow = feedPrefs.preferredCategories.map { it.trim().lowercase(Locale.US) }.toSet()
+        return langFiltered.filter { it.category.trim().lowercase(Locale.US) in catLow }.ifEmpty { langFiltered }
+    }
+
+    feedPrefs.visibleExploreSections.forEach { sectionId ->
+        when (sectionId) {
+            ExploreFeedSectionId.NEWLY_ADDED -> {
     // 1. Folded: Newly Added Books (`নতুন যুক্ত হওয়া বই`)
-    if (state.newestBooks.isNotEmpty()) {
+    val filteredNewest = state.newestBooks.applyPersonalFeedFilters()
+    if (filteredNewest.isNotEmpty()) {
         item(key = "newly_added_folded") {
-            val newestList = state.newestBooks.take(8)
+            val newestList = filteredNewest.take(8)
             FoldedSectionPanel(
                 title = if (isBn) "নতুন যুক্ত হওয়া বই" else "Newly Added",
                 countText = Formatters.number(newestList.size, bnDigits),
@@ -188,7 +207,9 @@ fun LazyListScope.exploreDirectoryItems(
             }
         }
     }
+            }
 
+            ExploreFeedSectionId.REQUESTS -> {
     // 2. Folded: Community Book Requests (`বইয়ের চাহিদা`)
     item(key = "requests_showcase_panel") {
         val topReqs = state.bookRequests.take(3)
@@ -326,11 +347,18 @@ fun LazyListScope.exploreDirectoryItems(
             }
         }
     }
+            }
 
+            ExploreFeedSectionId.TOPICS -> {
     // 3. Folded: Explore Topics Directory (`বিষয়ভিত্তিক তালিকা`)
     if (state.categories.isNotEmpty()) {
         item(key = "topics_directory") {
-            val cats = state.categories.take(24)
+            val cats = if (feedPrefs.preferredCategories.isNotEmpty()) {
+                val prefLow = feedPrefs.preferredCategories.map { it.trim().lowercase(Locale.US) }.toSet()
+                state.categories.sortedByDescending { it.name.trim().lowercase(Locale.US) in prefLow }.take(24)
+            } else {
+                state.categories.take(24)
+            }
             FoldedSectionPanel(
                 title = if (isBn) "বিষয়ভিত্তিক তালিকা" else "Explore Topics",
                 countText = Formatters.number(state.categories.size, bnDigits),
@@ -403,7 +431,9 @@ fun LazyListScope.exploreDirectoryItems(
             }
         }
     }
+            }
 
+            ExploreFeedSectionId.BOOKLISTS -> {
     // 4. Folded: Curated Booklists & Somogro (`নির্বাচিত বুকলিস্ট ও সমগ্র`)
     if (state.publicCollections.isNotEmpty()) {
         item(key = "collections_rail") {
@@ -443,7 +473,9 @@ fun LazyListScope.exploreDirectoryItems(
             }
         }
     }
+            }
 
+            ExploreFeedSectionId.AUTHORS -> {
     // 5. Folded: Featured Authors (`জনপ্রিয় লেখকবৃন্দ`)
     if (state.authors.isNotEmpty()) {
         item(key = "authors_rail") {
@@ -492,9 +524,11 @@ fun LazyListScope.exploreDirectoryItems(
             }
         }
     }
+            }
 
+            ExploreFeedSectionId.BOOKSHELF_FEED -> {
     // 6. Vertical 2-Column Bookshelf Feed (5 rows x 2 columns = 10 books per auto-paginated chunk)
-    val shelfFeedBooks = state.homeFeedBooks.ifEmpty { state.newestBooks.take(10) }
+    val shelfFeedBooks = (state.homeFeedBooks.ifEmpty { state.newestBooks.take(10) }).applyPersonalFeedFilters()
     if (shelfFeedBooks.isNotEmpty()) {
         item(key = "home_shelf_feed_header") {
             val glass = LocalBoooqdGlass.current
@@ -698,6 +732,9 @@ fun LazyListScope.exploreDirectoryItems(
             }
         }
     }
+            }
+        }
+    }
 }
 
 /**
@@ -822,7 +859,6 @@ fun FoldedSectionPanel(
                     BoooqdGlassSurface(
                         shape = CircleShape,
                         tone = BoooqdGlassTone.ORB,
-                        prismAnimated = false,
                         modifier = Modifier.size(34.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {

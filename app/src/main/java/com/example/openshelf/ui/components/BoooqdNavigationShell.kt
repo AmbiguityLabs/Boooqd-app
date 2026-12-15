@@ -2,18 +2,25 @@
 
 package com.example.openshelf.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -23,10 +30,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,18 +65,32 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +100,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -94,8 +119,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -109,11 +136,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
+import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppLangSetting
+import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
+import com.example.openshelf.model.BrandPalette
+import com.example.openshelf.model.FeedPreferences
+import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.MenuShortcutId
+import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -123,6 +159,8 @@ import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
+import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -140,8 +178,7 @@ class BoooqdScrollCollapseState {
     var collapsedTitle by mutableStateOf("")
 
     fun reportScroll(tab: OpenShelfTab, title: String, fraction: Float) {
-        if (activeTab == tab || collapseFraction == 0f) {
-            activeTab = tab
+        if (activeTab == tab) {
             collapsedTitle = title
             collapseFraction = fraction.coerceIn(0f, 1f)
         }
@@ -336,6 +373,7 @@ fun CollapsingLiquidHeader(
     isSearchOpen: Boolean,
     searchQuery: String,
     onOpenDrawer: () -> Unit,
+    onOpenMoreMenu: () -> Unit = {},
     onBrandClick: () -> Unit,
     onSetSearchOpen: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -344,7 +382,7 @@ fun CollapsingLiquidHeader(
     val isBn = lang == AppLang.BN
     val fraction = collapseFraction.coerceIn(0f, 1f)
     val orbSize by animateDpAsState(
-        targetValue = if (fraction > 0.5f) 36.dp else 44.dp,
+        targetValue = if (fraction > 0.5f) 38.dp else 44.dp,
         animationSpec = BoooqdMotion.moveTween(200),
         label = "header_orb_size",
     )
@@ -376,7 +414,6 @@ fun CollapsingLiquidHeader(
                 shape = CircleShape,
                 tone = BoooqdGlassTone.ORB,
                 shadowElevation = 4.dp,
-                prismStrength = 1.25f,
                 modifier = Modifier
                     .boooqdPressScale(menuInteraction)
                     .size(orbSize)
@@ -396,7 +433,7 @@ fun CollapsingLiquidHeader(
             Spacer(Modifier.width(8.dp))
 
             if (isSearchOpen && !isWide) {
-                // Compact Top Search Bar (replaces brand title cleanly inside top header)
+                // Compact Top Search Bar ("Finding out books?")
                 TopGlassSearchPill(
                     query = searchQuery,
                     isBn = isBn,
@@ -406,6 +443,13 @@ fun CollapsingLiquidHeader(
                     modifier = Modifier
                         .weight(1f)
                         .height(46.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                HeaderThreeDotsOrb(
+                    isBn = isBn,
+                    orbSize = orbSize,
+                    iconSize = if (fraction > 0.5f) 18.dp else 20.dp,
+                    onClick = onOpenMoreMenu,
                 )
             } else {
                 Row(
@@ -421,7 +465,6 @@ fun CollapsingLiquidHeader(
                         shape = CircleShape,
                         tone = BoooqdGlassTone.ORB,
                         shadowElevation = 4.dp,
-                        prismStrength = 1.2f,
                         modifier = Modifier.size(orbSize),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -452,8 +495,15 @@ fun CollapsingLiquidHeader(
                         onSubmit = { onSearchSubmit(searchQuery.trim()) },
                         onClose = { onSetSearchOpen(false) },
                         modifier = Modifier
-                            .width(390.dp)
+                            .width(360.dp)
                             .height(46.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    HeaderThreeDotsOrb(
+                        isBn = isBn,
+                        orbSize = orbSize,
+                        iconSize = if (fraction > 0.5f) 18.dp else 20.dp,
+                        onClick = onOpenMoreMenu,
                     )
                 } else {
                     val searchInteraction = remember { MutableInteractionSource() }
@@ -462,7 +512,6 @@ fun CollapsingLiquidHeader(
                         shape = CircleShape,
                         tone = BoooqdGlassTone.ORB,
                         shadowElevation = 4.dp,
-                        prismStrength = 1.25f,
                         modifier = Modifier
                             .boooqdPressScale(searchInteraction)
                             .size(orbSize)
@@ -478,8 +527,45 @@ fun CollapsingLiquidHeader(
                             )
                         }
                     }
+                    Spacer(Modifier.width(8.dp))
+                    HeaderThreeDotsOrb(
+                        isBn = isBn,
+                        orbSize = orbSize,
+                        iconSize = if (fraction > 0.5f) 18.dp else 20.dp,
+                        onClick = onOpenMoreMenu,
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HeaderThreeDotsOrb(
+    isBn: Boolean,
+    orbSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+) {
+    val moreInteraction = remember { MutableInteractionSource() }
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = CircleShape,
+        tone = BoooqdGlassTone.ORB,
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .boooqdPressScale(moreInteraction)
+            .size(orbSize)
+            .minimumInteractiveComponentSize()
+            .testTag("header_more_button"),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = if (isBn) "দ্রুত সেটিংস ও শর্টকাট" else "Quick settings & shortcuts",
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(iconSize),
+            )
         }
     }
 }
@@ -497,7 +583,6 @@ private fun TopGlassSearchPill(
         shape = CircleShape,
         tone = BoooqdGlassTone.SHEET,
         shadowElevation = 10.dp,
-        prismStrength = 1.25f,
         modifier = modifier,
     ) {
         Row(
@@ -509,7 +594,7 @@ private fun TopGlassSearchPill(
             DissolvingSearchInput(
                 query = query,
                 onQueryChange = onQueryChange,
-                placeholder = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
+                placeholder = if (isBn) "বই খুঁজছেন?" else "Finding out books?",
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -524,32 +609,29 @@ private fun TopGlassSearchPill(
                 testTagName = "spotlight_search_input",
                 modifier = Modifier.weight(1f),
             )
-            if (query.trim().isNotEmpty()) {
-                Surface(
-                    onClick = onSubmit,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("spotlight_submit_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = if (isBn) "খুঁজুন" else "Search",
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+            Surface(
+                onClick = onSubmit,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .size(34.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("spotlight_submit_button"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = if (isBn) "ডেটাবেসে বই খুঁজুন" else "Query books in database",
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
-                Spacer(Modifier.width(4.dp))
             }
+            Spacer(Modifier.width(4.dp))
             BoooqdGlassSurface(
                 onClick = onClose,
                 shape = CircleShape,
                 tone = BoooqdGlassTone.ORB,
-                prismStrength = 1.1f,
                 modifier = Modifier
                     .size(34.dp)
                     .minimumInteractiveComponentSize()
@@ -581,7 +663,7 @@ fun TopSearchResultsOverlay(
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
-        visible = visible && query.trim().isNotEmpty(),
+        visible = visible && (query.trim().isNotEmpty() || results.isNotEmpty() || isSearching),
         enter = BoooqdMotion.dropdownEnter(TransformOrigin(if (isWide) 0.9f else 0.5f, 0f)),
         exit = BoooqdMotion.dropdownExit(TransformOrigin(if (isWide) 0.9f else 0.5f, 0f)),
         modifier = modifier,
@@ -670,8 +752,13 @@ fun ThumbSearchResultsCard(
                         }
                     }
                     results.isEmpty() -> {
+                        val trimmedQ = query.trim()
                         Text(
-                            text = if (isBn) "\"$query\"-এর জন্য কোনো বই পাওয়া যায়নি" else "No matching books found for \"$query\"",
+                            text = if (trimmedQ.isEmpty()) {
+                                if (isBn) "ডেটাবেস থেকে বই দেখতে Search চাপুন" else "Tap Search to list books from the database"
+                            } else {
+                                if (isBn) "\"$trimmedQ\"-এর জন্য কোনো বই পাওয়া যায়নি" else "No matching books found for \"$trimmedQ\""
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp),
@@ -775,7 +862,47 @@ fun ThumbSearchResultsCard(
 }
 
 /**
- * Tab Idea #9: Slide-over Side Menu — Liquid-glass navigation drawer sliding smoothly from the left edge.
+ * Helper to resolve icon & click behavior for any user-configured MenuShortcutId.
+ */
+private fun iconForShortcut(id: MenuShortcutId): ImageVector = when (id) {
+    MenuShortcutId.HOME -> Icons.Rounded.Home
+    MenuShortcutId.BROWSE -> Icons.Rounded.Explore
+    MenuShortcutId.UPLOAD -> Icons.Rounded.CloudUpload
+    MenuShortcutId.LIBRARY -> Icons.Rounded.Bookmarks
+    MenuShortcutId.SEARCH -> Icons.Rounded.Search
+    MenuShortcutId.EXPLORE_ALL -> Icons.Rounded.Explore
+    MenuShortcutId.BOOKLISTS -> Icons.Rounded.CollectionsBookmark
+    MenuShortcutId.REQUESTS -> Icons.Rounded.LocalFireDepartment
+    MenuShortcutId.AUTHORS -> Icons.Rounded.Group
+    MenuShortcutId.PROFILE -> Icons.Rounded.Person
+    MenuShortcutId.SETTINGS -> Icons.Rounded.Settings
+    MenuShortcutId.MOOD -> Icons.Rounded.Mood
+    MenuShortcutId.NOTIFICATIONS -> Icons.Rounded.Notifications
+    MenuShortcutId.CONTINUE_READING -> Icons.Rounded.PlayArrow
+    MenuShortcutId.TOGGLE_THEME -> Icons.Rounded.DarkMode
+}
+
+private fun isShortcutSelected(
+    id: MenuShortcutId,
+    activeTab: OpenShelfTab,
+    activeHubSection: Int,
+): Boolean = when (id) {
+    MenuShortcutId.HOME -> activeTab == OpenShelfTab.HOME
+    MenuShortcutId.BROWSE -> activeTab == OpenShelfTab.BROWSE
+    MenuShortcutId.UPLOAD -> activeTab == OpenShelfTab.UPLOAD
+    MenuShortcutId.LIBRARY -> activeTab == OpenShelfTab.LIBRARY
+    MenuShortcutId.EXPLORE_ALL -> activeTab == OpenShelfTab.HUB && activeHubSection == 3
+    MenuShortcutId.BOOKLISTS -> activeTab == OpenShelfTab.HUB && activeHubSection == 1
+    MenuShortcutId.REQUESTS -> activeTab == OpenShelfTab.HUB && activeHubSection == 0
+    MenuShortcutId.AUTHORS -> activeTab == OpenShelfTab.HUB && activeHubSection == 2
+    MenuShortcutId.PROFILE -> activeTab == OpenShelfTab.PROFILE
+    MenuShortcutId.SETTINGS -> activeTab == OpenShelfTab.SETTINGS
+    else -> false
+}
+
+/**
+ * Tab Idea #9: Slide-over Side Menu — Liquid-glass navigation drawer sliding smoothly from the left edge,
+ * dynamically rendering the user's Settings-configured shortcuts.
  */
 @Composable
 fun BoooqdSlideOverDrawer(
@@ -786,6 +913,8 @@ fun BoooqdSlideOverDrawer(
     userProfile: UserProfile?,
     unreadNotificationCount: Int,
     isAdminOrMod: Boolean,
+    feedPrefs: FeedPreferences = FeedPreferences(),
+    hasContinueReading: Boolean = false,
     onDismiss: () -> Unit,
     onSelectTab: (OpenShelfTab) -> Unit,
     onSelectHubSection: (Int) -> Unit,
@@ -793,21 +922,49 @@ fun BoooqdSlideOverDrawer(
     onOpenMood: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenAuth: () -> Unit,
+    onQuickContinueReading: () -> Unit = {},
+    onToggleDarkLight: () -> Unit = {},
+    onCustomizeMenu: () -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
     val uriHandler = LocalUriHandler.current
 
+    val shortcutsToShow = remember(feedPrefs.visibleMenuShortcuts, hasContinueReading) {
+        feedPrefs.visibleMenuShortcuts.filter { it != MenuShortcutId.CONTINUE_READING || hasContinueReading }
+    }
+
+    fun triggerShortcut(id: MenuShortcutId) {
+        onDismiss()
+        when (id) {
+            MenuShortcutId.HOME -> onSelectTab(OpenShelfTab.HOME)
+            MenuShortcutId.BROWSE -> onSelectTab(OpenShelfTab.BROWSE)
+            MenuShortcutId.UPLOAD -> onSelectTab(OpenShelfTab.UPLOAD)
+            MenuShortcutId.LIBRARY -> onSelectTab(OpenShelfTab.LIBRARY)
+            MenuShortcutId.SEARCH -> onOpenThumbSearch()
+            MenuShortcutId.EXPLORE_ALL -> onSelectHubSection(3)
+            MenuShortcutId.BOOKLISTS -> onSelectHubSection(1)
+            MenuShortcutId.REQUESTS -> onSelectHubSection(0)
+            MenuShortcutId.AUTHORS -> onSelectHubSection(2)
+            MenuShortcutId.PROFILE -> onSelectTab(OpenShelfTab.PROFILE)
+            MenuShortcutId.SETTINGS -> onSelectTab(OpenShelfTab.SETTINGS)
+            MenuShortcutId.MOOD -> onOpenMood()
+            MenuShortcutId.NOTIFICATIONS -> onOpenNotifications()
+            MenuShortcutId.CONTINUE_READING -> onQuickContinueReading()
+            MenuShortcutId.TOGGLE_THEME -> onToggleDarkLight()
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().zIndex(70f)) {
         AnimatedVisibility(
             visible = visible,
-            enter = fadeIn(BoooqdMotion.entranceTween(220)),
-            exit = fadeOut(BoooqdMotion.exitTween(220)),
+            enter = fadeIn(BoooqdMotion.silkyEnterTween(360)),
+            exit = fadeOut(BoooqdMotion.silkyExitTween(360)),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.45f else 0.25f))
+                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.24f else 0.14f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -820,20 +977,20 @@ fun BoooqdSlideOverDrawer(
             visible = visible,
             enter = slideInHorizontally(
                 initialOffsetX = { -it },
-                animationSpec = BoooqdMotion.entranceTween(240),
-            ) + fadeIn(BoooqdMotion.entranceTween(200)),
+                animationSpec = BoooqdMotion.silkyEnterTween(BoooqdMotion.DrawerEnterMs),
+            ) + fadeIn(BoooqdMotion.silkyEnterTween(360)),
             exit = slideOutHorizontally(
                 targetOffsetX = { -it },
-                animationSpec = BoooqdMotion.exitTween(240),
-            ) + fadeOut(BoooqdMotion.exitTween(200)),
+                animationSpec = BoooqdMotion.silkyExitTween(BoooqdMotion.DrawerEnterMs),
+            ) + fadeOut(BoooqdMotion.silkyExitTween(320)),
         ) {
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
                 tone = BoooqdGlassTone.SHEET,
-                shadowElevation = 20.dp,
+                shadowElevation = 24.dp,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .widthIn(min = 272.dp, max = 312.dp)
+                    .widthIn(min = 276.dp, max = 316.dp)
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures { _, dragAmount ->
                             if (dragAmount < -18f) onDismiss()
@@ -932,95 +1089,52 @@ fun BoooqdSlideOverDrawer(
                     }
 
                     Spacer(Modifier.height(2.dp))
-                    DrawerMenuSectionLabel(if (isBn) "নেভিগেশন" else "Browse & Navigate")
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Home,
-                        label = if (isBn) "হোম" else "Home",
-                        selected = activeTab == OpenShelfTab.HOME,
-                        onClick = { onDismiss(); onSelectTab(OpenShelfTab.HOME) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Explore,
-                        label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
-                        selected = activeTab == OpenShelfTab.BROWSE,
-                        onClick = { onDismiss(); onSelectTab(OpenShelfTab.BROWSE) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Search,
-                        label = if (isBn) "বই খুঁজুন" else "Search Books",
-                        selected = false,
-                        onClick = { onDismiss(); onOpenThumbSearch() },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Bookmarks,
-                        label = if (isBn) "আমার লাইব্রেরি" else "Library",
-                        selected = activeTab == OpenShelfTab.LIBRARY,
-                        onClick = { onDismiss(); onSelectTab(OpenShelfTab.LIBRARY) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.CloudUpload,
-                        label = if (isBn) "বই আপলোড করুন" else "Upload Book",
-                        selected = activeTab == OpenShelfTab.UPLOAD,
-                        onClick = { onDismiss(); onSelectTab(OpenShelfTab.UPLOAD) },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        DrawerMenuSectionLabel(if (isBn) "কনফিগার করা শর্টকাট" else "Menu Shortcuts")
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onCustomizeMenu()
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("drawer_customize_menu_button"),
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isBn) "সাজান" else "Edit",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
 
-                    HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                    DrawerMenuSectionLabel(if (isBn) "এক্সপ্লোর হাব" else "Explore Hub")
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Explore,
-                        label = if (isBn) "সব এক্সপ্লোর করুন" else "Explore All",
-                        selected = activeTab == OpenShelfTab.HUB && activeHubSection == 3,
-                        onClick = { onDismiss(); onSelectHubSection(3) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.CollectionsBookmark,
-                        label = if (isBn) "বুকলিস্ট" else "Booklists",
-                        selected = activeTab == OpenShelfTab.HUB && activeHubSection == 1,
-                        onClick = { onDismiss(); onSelectHubSection(1) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.LocalFireDepartment,
-                        label = if (isBn) "বইয়ের চাহিদা" else "Requests",
-                        selected = activeTab == OpenShelfTab.HUB && activeHubSection == 0,
-                        onClick = { onDismiss(); onSelectHubSection(0) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Group,
-                        label = if (isBn) "লেখক ও অবদানকারী" else "Authors",
-                        selected = activeTab == OpenShelfTab.HUB && activeHubSection == 2,
-                        onClick = { onDismiss(); onSelectHubSection(2) },
-                    )
-
-                    HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                    DrawerMenuSectionLabel(if (isBn) "অ্যাকাউন্ট ও সেটিংস" else "Account & Settings")
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Person,
-                        label = if (isBn) "প্রোফাইল" else "Profile",
-                        selected = activeTab == OpenShelfTab.PROFILE,
-                        onClick = { onDismiss(); onSelectTab(OpenShelfTab.PROFILE) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Settings,
-                        label = if (isBn) "সেটিংস ও থিম" else "Settings",
-                        selected = activeTab == OpenShelfTab.SETTINGS,
-                        onClick = { onDismiss(); onSelectTab(OpenShelfTab.SETTINGS) },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Mood,
-                        label = if (isBn) "মুড চেক-ইন" else "Mood Check-In",
-                        selected = false,
-                        onClick = { onDismiss(); onOpenMood() },
-                    )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.Notifications,
-                        label = if (unreadNotificationCount > 0) {
-                            "${if (isBn) "নোটিফিকেশন" else "Notifications"} ($unreadNotificationCount)"
+                    shortcutsToShow.forEach { shortcutId ->
+                        val baseLabel = shortcutId.localizedLabel(isBn)
+                        val displayLabel = if (shortcutId == MenuShortcutId.NOTIFICATIONS && unreadNotificationCount > 0) {
+                            "$baseLabel ($unreadNotificationCount)"
                         } else {
-                            if (isBn) "নোটিফিকেশন" else "Notifications"
-                        },
-                        selected = false,
-                        onClick = { onDismiss(); onOpenNotifications() },
-                    )
+                            baseLabel
+                        }
+                        val icon = if (shortcutId == MenuShortcutId.TOGGLE_THEME && glass.isDark) {
+                            Icons.Rounded.LightMode
+                        } else {
+                            iconForShortcut(shortcutId)
+                        }
+                        DrawerMenuItem(
+                            icon = icon,
+                            label = displayLabel,
+                            selected = isShortcutSelected(shortcutId, activeTab, activeHubSection),
+                            onClick = { triggerShortcut(shortcutId) },
+                            modifier = Modifier.testTag("drawer_shortcut_${shortcutId.name.lowercase()}"),
+                        )
+                    }
+
+                    HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
                     DrawerMenuItem(
                         icon = Icons.Rounded.Public,
                         label = if (isBn) "ওয়েবসাইট · boooqd.com" else "Web · boooqd.com",
@@ -1044,6 +1158,465 @@ fun BoooqdSlideOverDrawer(
     }
 }
 
+/**
+ * Full Settings Catalog Sheet triggered from the Top Three-Dots (`header_more_button`),
+ * featuring slow silky blur-backed descent and live sync with user-configured Settings shortcuts.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TopThreeDotsSettingsSheet(
+    visible: Boolean,
+    state: OpenShelfUiState,
+    onDismiss: () -> Unit,
+    onOpenFullSettings: () -> Unit,
+    onSelectTheme: (AppThemeSetting) -> Unit,
+    onSelectPalette: (BrandPalette) -> Unit,
+    onSelectLangSetting: (AppLangSetting) -> Unit,
+    onSelectReaderTheme: (ReaderTheme) -> Unit,
+    onToggleReaderInvertDark: (Boolean) -> Unit,
+    onToggleHomeAnnouncements: (Boolean) -> Unit,
+    onClearPdfCache: () -> Unit,
+    onCheckForUpdate: () -> Unit,
+    onSelectTab: (OpenShelfTab) -> Unit,
+    onSelectHubSection: (Int) -> Unit,
+    onOpenThumbSearch: () -> Unit,
+    onOpenMood: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onQuickContinueReading: () -> Unit,
+    onToggleDarkLight: () -> Unit,
+) {
+    val glass = LocalBoooqdGlass.current
+    val lang = state.prefs.lang
+    val isBn = lang == AppLang.BN
+    val bnDigits = state.useBnDigits
+    val hasContinue = state.readingProgress.isNotEmpty()
+    val shortcuts = remember(state.prefs.feedPrefs.visibleMenuShortcuts, hasContinue) {
+        state.prefs.feedPrefs.visibleMenuShortcuts.filter {
+            it != MenuShortcutId.CONTINUE_READING || hasContinue
+        }
+    }
+
+    fun runShortcut(id: MenuShortcutId) {
+        onDismiss()
+        when (id) {
+            MenuShortcutId.HOME -> onSelectTab(OpenShelfTab.HOME)
+            MenuShortcutId.BROWSE -> onSelectTab(OpenShelfTab.BROWSE)
+            MenuShortcutId.UPLOAD -> onSelectTab(OpenShelfTab.UPLOAD)
+            MenuShortcutId.LIBRARY -> onSelectTab(OpenShelfTab.LIBRARY)
+            MenuShortcutId.SEARCH -> onOpenThumbSearch()
+            MenuShortcutId.EXPLORE_ALL -> onSelectHubSection(3)
+            MenuShortcutId.BOOKLISTS -> onSelectHubSection(1)
+            MenuShortcutId.REQUESTS -> onSelectHubSection(0)
+            MenuShortcutId.AUTHORS -> onSelectHubSection(2)
+            MenuShortcutId.PROFILE -> onSelectTab(OpenShelfTab.PROFILE)
+            MenuShortcutId.SETTINGS -> onOpenFullSettings()
+            MenuShortcutId.MOOD -> onOpenMood()
+            MenuShortcutId.NOTIFICATIONS -> onOpenNotifications()
+            MenuShortcutId.CONTINUE_READING -> onQuickContinueReading()
+            MenuShortcutId.TOGGLE_THEME -> onToggleDarkLight()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().zIndex(75f)) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(BoooqdMotion.silkyEnterTween(360)),
+            exit = fadeOut(BoooqdMotion.silkyExitTween(360)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.24f else 0.14f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInVertically(
+                initialOffsetY = { -(it * 0.16f).toInt() },
+                animationSpec = BoooqdMotion.silkyEnterTween(BoooqdMotion.SheetEnterMs),
+            ) + scaleIn(
+                initialScale = 0.94f,
+                transformOrigin = TransformOrigin(0.94f, 0f),
+                animationSpec = BoooqdMotion.silkyEnterTween(BoooqdMotion.SheetEnterMs),
+            ) + fadeIn(BoooqdMotion.silkyEnterTween(360)),
+            exit = slideOutVertically(
+                targetOffsetY = { -(it * 0.12f).toInt() },
+                animationSpec = BoooqdMotion.silkyExitTween(BoooqdMotion.SheetEnterMs),
+            ) + scaleOut(
+                targetScale = 0.95f,
+                transformOrigin = TransformOrigin(0.94f, 0f),
+                animationSpec = BoooqdMotion.silkyExitTween(BoooqdMotion.SheetEnterMs),
+            ) + fadeOut(BoooqdMotion.silkyExitTween(320)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 10.dp, start = 14.dp, end = 14.dp, bottom = 24.dp),
+        ) {
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(28.dp),
+                tone = BoooqdGlassTone.SHEET,
+                shadowElevation = 24.dp,
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .testTag("top_three_dots_settings_sheet"),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = if (isBn) "কুইক সেটিংস ও মেনু" else "Settings & Shortcuts",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (isBn) "তাৎক্ষণিক কন্ট্রোল ও কাস্টম শর্টকাট" else "Instant controls & custom menu catalog",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("more_menu_close_button"),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                        }
+                    }
+
+                    // Theme + Palette Section
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        tone = BoooqdGlassTone.SUBTLE,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                                Text(
+                                    text = if (isBn) "থিম ও কালার" else "Appearance & Palette",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AppThemeSetting.entries.forEach { mode ->
+                                    val label = when (mode) {
+                                        AppThemeSetting.SYSTEM -> if (isBn) "সিস্টেম" else "System"
+                                        AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "White"
+                                        AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "Black"
+                                    }
+                                    FilterChip(
+                                        selected = state.prefs.themeSetting == mode,
+                                        onClick = { onSelectTheme(mode) },
+                                        border = null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = glass.orbBg,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        ),
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                val swatches = listOf(
+                                    BrandPalette.EVERGREEN to Color(0xFF0F5E54),
+                                    BrandPalette.COBALT to Color(0xFF0369A1),
+                                    BrandPalette.INDIGO to Color(0xFF364FC7),
+                                    BrandPalette.PLUM to Color(0xFF6D28D9),
+                                    BrandPalette.CRIMSON to Color(0xFF9F1239),
+                                    BrandPalette.AMBER to Color(0xFFB45309),
+                                    BrandPalette.ROSE to Color(0xFFBE185D),
+                                    BrandPalette.EMERALD to Color(0xFF15803D),
+                                )
+                                swatches.forEach { (pal, swatchColor) ->
+                                    val selected = state.prefs.palette == pal
+                                    Surface(
+                                        onClick = { onSelectPalette(pal) },
+                                        shape = CircleShape,
+                                        color = swatchColor,
+                                        border = if (selected) BorderStroke(2.5.dp, Color.White) else null,
+                                        modifier = Modifier.size(28.dp),
+                                    ) {}
+                                }
+                            }
+                        }
+                    }
+
+                    // Language + Reader Paper Quick Controls
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        tone = BoooqdGlassTone.SUBTLE,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                                Text(
+                                    text = if (isBn) "ভাষা ও রিডার পেপার" else "Language & Reader Paper",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    AppLangSetting.SYSTEM to (if (isBn) "সিস্টেম" else "System"),
+                                    AppLangSetting.EN to "English",
+                                    AppLangSetting.BN to "বাংলা",
+                                ).forEach { (setting, label) ->
+                                    FilterChip(
+                                        selected = state.prefs.langSetting == setting,
+                                        onClick = { onSelectLangSetting(setting) },
+                                        border = null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = glass.orbBg,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        ),
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                ReaderTheme.entries.forEach { theme ->
+                                    val label = when (theme) {
+                                        ReaderTheme.PAPER -> if (isBn) "কাগজ" else "Paper"
+                                        ReaderTheme.SEPIA -> if (isBn) "সেপিয়া" else "Sepia"
+                                        ReaderTheme.SLATE -> if (isBn) "স্লেট" else "Slate"
+                                        ReaderTheme.DARK -> if (isBn) "ডার্ক" else "Dark"
+                                    }
+                                    FilterChip(
+                                        selected = state.prefs.readerTheme == theme,
+                                        onClick = { onSelectReaderTheme(theme) },
+                                        border = null,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = glass.orbBg,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        ),
+                                        label = { Text(label) },
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (isBn) "ডার্ক মোডে PDF ইনভার্ট" else "Invert PDF in Dark mode",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AnimatedStretchSwitch(
+                                    checked = state.prefs.readerInvertDark,
+                                    onCheckedChange = onToggleReaderInvertDark,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = if (isBn) "হোমে ঘোষণা ব্যানার" else "Home Announcement Banner",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AnimatedStretchSwitch(
+                                    checked = state.prefs.feedPrefs.showHomeAnnouncements,
+                                    onCheckedChange = onToggleHomeAnnouncements,
+                                )
+                            }
+                        }
+                    }
+
+                    // User-configured Shortcuts
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isBn) "আপনার মেনু শর্টকাটসমূহ" else "YOUR CONFIGURED SHORTCUTS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            shortcuts.forEach { shortcutId ->
+                                val icon = if (shortcutId == MenuShortcutId.TOGGLE_THEME && glass.isDark) {
+                                    Icons.Rounded.LightMode
+                                } else {
+                                    iconForShortcut(shortcutId)
+                                }
+                                Surface(
+                                    onClick = { runShortcut(shortcutId) },
+                                    shape = CircleShape,
+                                    color = glass.orbBg,
+                                    modifier = Modifier.testTag("more_menu_shortcut_${shortcutId.name.lowercase()}"),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = shortcutId.localizedLabel(isBn),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Storage & Updates quick row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            onClick = { if (state.cachedPdfCount > 0) onClearPdfCache() },
+                            shape = RoundedCornerShape(14.dp),
+                            color = glass.orbBg,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (state.cachedPdfCount > 0) Icons.Rounded.DeleteSweep else Icons.Rounded.Storage,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                                Text(
+                                    text = if (state.cachedPdfCount > 0) {
+                                        if (isBn) "${Formatters.number(state.cachedPdfCount, bnDigits)} ক্যাশ মুছুন" else "Clear ${state.cachedPdfCount} PDFs"
+                                    } else {
+                                        if (isBn) "ক্যাশ খালি" else "Cache clean"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (AppUpdateChecker.isConfigured()) {
+                            Surface(
+                                onClick = onCheckForUpdate,
+                                shape = RoundedCornerShape(14.dp),
+                                color = glass.orbBg,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Text(
+                                        text = if (state.isCheckingUpdate) {
+                                            if (isBn) "যাচাই..." else "Checking..."
+                                        } else {
+                                            if (isBn) "আপডেট দেখুন" else "Updates"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            onDismiss()
+                            onOpenFullSettings()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("more_menu_open_settings_button"),
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (isBn) "সম্পূর্ণ সেটিংস ও ফিড স্টুডিও খুলুন" else "Open Full Settings & Feed Studio")
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun DrawerMenuSectionLabel(text: String) {
     Text(
@@ -1060,6 +1633,7 @@ private fun DrawerMenuItem(
     icon: ImageVector,
     label: String,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
@@ -1067,7 +1641,7 @@ private fun DrawerMenuItem(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
+        modifier = modifier
             .boooqdPressScale(interaction)
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -1129,6 +1703,7 @@ fun BoooqdUpgradedBottomBar(
     activeTab: OpenShelfTab,
     activeHubSection: Int,
     pagerSlotFraction: Float?,
+    collapseFraction: Float,
     avatarUrl: String?,
     lang: AppLang,
     hubMenuOpen: Boolean,
@@ -1153,12 +1728,58 @@ fun BoooqdUpgradedBottomBar(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubSlot by remember { mutableIntStateOf(0) }
     var scrubFloat by remember { mutableFloatStateOf(0f) }
+    var isPointerDown by remember { mutableStateOf(false) }
+    var pointerDownAtMs by remember { mutableStateOf(0L) }
+    var tapPopActive by remember { mutableStateOf(false) }
+    var tapPopToken by remember { mutableIntStateOf(0) }
+    var clickBurstActive by remember { mutableStateOf(false) }
+    var warpBurstToken by remember { mutableIntStateOf(0) }
     var longPressedTabIdx by remember { mutableStateOf<Int?>(null) }
+    var manualUnfoldedAtScroll by remember(activeTab) { mutableStateOf<Float?>(null) }
+
+    LaunchedEffect(tapPopToken) {
+        if (tapPopToken > 0) {
+            tapPopActive = true
+            delay(110L)
+            tapPopActive = false
+        }
+    }
+
+    LaunchedEffect(warpBurstToken) {
+        if (warpBurstToken > 0) {
+            clickBurstActive = true
+            delay(260L)
+            clickBurstActive = false
+        }
+    }
+
+    val cleanCollapse = collapseFraction.coerceIn(0f, 1f)
+    if (cleanCollapse < 0.16f && manualUnfoldedAtScroll != null) {
+        manualUnfoldedAtScroll = null
+    } else {
+        val anchor = manualUnfoldedAtScroll
+        if (anchor != null && cleanCollapse > anchor + 0.14f) {
+            manualUnfoldedAtScroll = null
+        }
+    }
+
+    val isFolded = cleanCollapse > 0.34f &&
+        manualUnfoldedAtScroll == null &&
+        !hubMenuOpen &&
+        !isScrubbing &&
+        !isPointerDown &&
+        !tapPopActive &&
+        longPressedTabIdx == null
 
     val visualSlot = if (isScrubbing) scrubSlot else activeMainIdx
+    val tabCount = mainTabs.size.coerceAtLeast(1)
+    val maxIdx = (tabCount - 1).coerceAtLeast(0)
+    val maxFloatIdx = maxIdx.toFloat()
+    val isLensPopped = isPointerDown || isScrubbing || tapPopActive
+    val isWarpActive = isLensPopped || clickBurstActive
 
     Column(
-        horizontalAlignment = Alignment.End,
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier,
     ) {
@@ -1169,7 +1790,7 @@ fun BoooqdUpgradedBottomBar(
         } else {
             emptyList()
         }
-        val anchorOriginX = if (shortcutIdx != null) ((shortcutIdx + 0.5f) / 4f).coerceIn(0.15f, 0.85f) else 0.5f
+        val anchorOriginX = if (shortcutIdx != null) ((shortcutIdx + 0.5f) / tabCount.toFloat()).coerceIn(0.12f, 0.88f) else 0.5f
 
         Box(modifier = Modifier.fillMaxWidth()) {
             MorphingGlassDropdown(
@@ -1259,103 +1880,154 @@ fun BoooqdUpgradedBottomBar(
             }
         }
 
-        // Bottom Row: [ 4-Tab Floating Prism Warp Pill Capsule ] + [ Detached Hub Orb (58.dp) ]
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        // Morph smoothly between full Prism Warp Capsule + Hub Orb and a compact 3-Dot Pill on scroll
+        AnimatedContent(
+            targetState = isFolded,
+            transitionSpec = {
+                (fadeIn(BoooqdMotion.entranceTween(200)) + scaleIn(
+                    initialScale = 0.86f,
+                    animationSpec = BoooqdMotion.spatialSpring(),
+                )) togetherWith (fadeOut(BoooqdMotion.exitTween(150)) + scaleOut(
+                    targetScale = 0.86f,
+                    animationSpec = tween(160),
+                )) using SizeTransform(clip = false)
+            },
+            label = "bottom_bar_fold_morph",
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier.weight(1f),
-            ) {
-                val density = LocalDensity.current
-                val capsuleMaxW = maxWidth
-
-                // Floating Hold / Slide Popup Pill positioned accurately over scrubbed tab slot
-                if (isScrubbing) {
-                    val scrubbedSpec = mainTabs[scrubSlot.coerceIn(0, 3)]
-                    val scrubLabel = if (lang == AppLang.BN) scrubbedSpec.labelBn else scrubbedSpec.labelEn
-                    val slotW = (capsuleMaxW - 8.dp) / 4f
+        ) { folded ->
+            if (folded) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val foldInteraction = remember { MutableInteractionSource() }
+                    val foldPressed by foldInteraction.collectIsPressedAsState()
+                    val foldPrismStrength by animateFloatAsState(
+                        targetValue = if (foldPressed) 1.0f else 0f,
+                        animationSpec = BoooqdMotion.effectsSpring(),
+                        label = "fold_dots_prism_strength",
+                    )
                     BoooqdGlassSurface(
+                        onClick = { manualUnfoldedAtScroll = cleanCollapse },
                         shape = CircleShape,
-                        tone = BoooqdGlassTone.SHEET,
-                        borderColor = glass.lensBorder,
-                        shadowElevation = 10.dp,
+                        tone = BoooqdGlassTone.BAR,
+                        borderWidth = 1.dp,
+                        prismStrength = foldPrismStrength,
+                        prismAnimated = foldPressed,
                         modifier = Modifier
-                            .offset(x = slotW * scrubFloat.coerceIn(0f, 3f), y = (-54).dp)
-                            .widthIn(min = 84.dp)
-                            .zIndex(20f),
+                            .boooqdPressScale(foldInteraction)
+                            .height(50.dp)
+                            .widthIn(min = 66.dp)
+                            .minimumInteractiveComponentSize()
+                            .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                            .testTag("bottom_nav_folded_dots"),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 18.dp),
                         ) {
                             Icon(
-                                imageVector = scrubbedSpec.selectedIcon,
-                                contentDescription = null,
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = if (lang == AppLang.BN) "নেভিগেশন খুলুন" else "Open navigation",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = scrubLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
+                                modifier = Modifier.size(26.dp),
                             )
                         }
                     }
                 }
-
-                // 4-Tab Floating Prism Warp Pill Capsule
-                BoooqdGlassSurface(
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.BAR,
-                    prismStrength = 1.32f,
-                    borderWidth = 1.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(60.dp)
-                        .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
-                        .pointerInput(mainTabs) {
-                            val totalW = size.width.toFloat().coerceAtLeast(1f)
-                            val padPx = with(density) { 4.dp.toPx() }
-                            val slotPx = ((totalW - padPx * 2f) / 4f).coerceAtLeast(1f)
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    longPressedTabIdx = null
-                                    val rel = ((offset.x - padPx) / slotPx).coerceIn(0f, 3.99f)
-                                    isScrubbing = true
-                                    scrubFloat = (rel - 0.5f).coerceIn(0f, 3f)
-                                    scrubSlot = rel.toInt().coerceIn(0, 3)
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    val rel = ((change.position.x - padPx) / slotPx).coerceIn(0f, 3.99f)
-                                    scrubFloat = (rel - 0.5f).coerceIn(0f, 3f)
-                                    scrubSlot = rel.toInt().coerceIn(0, 3)
-                                },
-                                onDragEnd = {
-                                    val targetTab = mainTabs[scrubSlot.coerceIn(0, 3)].tab
-                                    isScrubbing = false
-                                    onSelectMainTab(targetTab)
-                                },
-                                onDragCancel = {
-                                    isScrubbing = false
-                                },
-                            )
-                        },
+            } else {
+                // Bottom Row: [ 5-Tab Clean Liquid-Glass Capsule + Pop-Up Optical Loupe ] + [ Detached Hub Orb (62.dp) ]
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(4.dp),
+                            .weight(1f)
+                            .pointerInput(mainTabs) {
+                                val totalW = size.width.toFloat().coerceAtLeast(1f)
+                                val padPx = with(density) { 4.dp.toPx() }
+                                val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
+                                val maxRel = tabCount.toFloat() - 0.01f
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val pressedChange = event.changes.firstOrNull { it.pressed }
+                                        if (pressedChange != null) {
+                                            val rel = ((pressedChange.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                            if (!isPointerDown) {
+                                                pointerDownAtMs = System.currentTimeMillis()
+                                            }
+                                            isPointerDown = true
+                                            scrubSlot = rel.toInt().coerceIn(0, maxIdx)
+                                            scrubFloat = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                        } else if (isPointerDown) {
+                                            val heldMs = System.currentTimeMillis() - pointerDownAtMs
+                                            isPointerDown = false
+                                            if (heldMs < 130L && !isScrubbing) {
+                                                tapPopToken++
+                                            }
+                                            warpBurstToken++
+                                        }
+                                    }
+                                }
+                            }
+                            .pointerInput(mainTabs) {
+                                val totalW = size.width.toFloat().coerceAtLeast(1f)
+                                val padPx = with(density) { 4.dp.toPx() }
+                                val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
+                                val maxRel = tabCount.toFloat() - 0.01f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        longPressedTabIdx = null
+                                        val rel = ((offset.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                        isScrubbing = true
+                                        scrubFloat = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                        scrubSlot = rel.toInt().coerceIn(0, maxIdx)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        val rel = ((change.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                        scrubFloat = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                        scrubSlot = rel.toInt().coerceIn(0, maxIdx)
+                                    },
+                                    onDragEnd = {
+                                        val targetTab = mainTabs[scrubSlot.coerceIn(0, maxIdx)].tab
+                                        isScrubbing = false
+                                        warpBurstToken++
+                                        onSelectMainTab(targetTab)
+                                    },
+                                    onDragCancel = {
+                                        isScrubbing = false
+                                        warpBurstToken++
+                                    },
+                                )
+                            },
                     ) {
-                        val slotWidth = maxWidth / 4f
+                        val capsuleMaxW = maxWidth
+                        val slotWidth = (capsuleMaxW - 8.dp) / tabCount.toFloat()
+                        val showTabLabels = slotWidth >= 46.dp
+
+                        // Layer 1: Clean frosted dark/light capsule shell (matching reference neutral optical glass)
+                        BoooqdGlassSurface(
+                            shape = CircleShape,
+                            tone = BoooqdGlassTone.BAR,
+                            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.16f) else glass.border,
+                            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.28f) else glass.topHighlight,
+                            prismStrength = 0f,
+                            prismAnimated = false,
+                            borderWidth = 1.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp)
+                                .shadow(elevation = 12.dp, shape = CircleShape, clip = false),
+                        ) {}
+
+                        // Layer 2: Unclipped Optical Liquid Glass Bubble (quiet pill at rest; clear popped loupe when clicked/dragged)
                         val effectiveFloatSlot = when {
-                            isScrubbing -> scrubFloat
-                            pagerSlotFraction != null && activeMainIdx >= 0 -> pagerSlotFraction.coerceIn(0f, 3f)
+                            isPointerDown || isScrubbing -> scrubFloat
+                            pagerSlotFraction != null && activeMainIdx >= 0 -> pagerSlotFraction.coerceIn(0f, maxFloatIdx)
                             visualSlot >= 0 -> visualSlot.toFloat()
                             else -> -1f
                         }
@@ -1369,49 +2041,93 @@ fun BoooqdUpgradedBottomBar(
                                 label = "capsule_lens_offset",
                             )
                             val deltaSlots = abs(targetOffset.value - lensOffset.value) / slotWidth.value.coerceAtLeast(1f)
-                            val motionEnergy = if (isScrubbing) 1f else deltaSlots.coerceIn(0f, 1f)
+                            val motionEnergy = if (isLensPopped) 1f else deltaSlots.coerceIn(0f, 1f)
+                            val lensPop by animateFloatAsState(
+                                targetValue = if (isLensPopped) 1f else 0f,
+                                animationSpec = BoooqdMotion.spatialSpring(),
+                                label = "capsule_lens_pop",
+                            )
+                            val lensStrength by animateFloatAsState(
+                                targetValue = if (isLensPopped) 1.05f else 0f,
+                                animationSpec = BoooqdMotion.effectsSpring(),
+                                label = "capsule_lens_strength",
+                            )
                             val lensStretchX by animateFloatAsState(
-                                targetValue = 1f + (BoooqdMotion.KnobMovingStretchX - 1f) * motionEnergy,
-                                animationSpec = if (isScrubbing) tween(40) else BoooqdMotion.effectsSpring(),
+                                targetValue = 1f + (0.24f * lensPop) + (BoooqdMotion.KnobMovingStretchX - 1f) * motionEnergy * 0.35f,
+                                animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
                                 label = "capsule_lens_stretch_x",
                             )
-                            val lensSquishY by animateFloatAsState(
-                                targetValue = 1f - (1f - BoooqdMotion.KnobMovingSquishY) * motionEnergy,
-                                animationSpec = if (isScrubbing) tween(40) else BoooqdMotion.effectsSpring(),
-                                label = "capsule_lens_squish_y",
+                            val lensStretchY by animateFloatAsState(
+                                targetValue = 1f + (0.28f * lensPop) - (1f - BoooqdMotion.KnobMovingSquishY) * (1f - lensPop) * motionEnergy,
+                                animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
+                                label = "capsule_lens_stretch_y",
                             )
 
-                            Surface(
-                                shape = CircleShape,
-                                color = glass.lensBg,
+                            val restPillBg = if (glass.isDark) {
+                                Color.White.copy(alpha = 0.09f)
+                            } else {
+                                Color.Black.copy(alpha = 0.06f)
+                            }
+                            val poppedGlassBg = if (glass.isDark) {
+                                Color(0x660B0D12)
+                            } else {
+                                Color(0x78FFFFFF)
+                            }
+                            val lensFillColor = lerp(restPillBg, poppedGlassBg, lensPop.coerceIn(0f, 1f))
+
+                            Box(
                                 modifier = Modifier
-                                    .offset(x = lensOffset)
-                                    .width(slotWidth)
-                                    .fillMaxHeight()
-                                    .graphicsLayer {
-                                        scaleX = lensStretchX
-                                        scaleY = lensSquishY
-                                    }
-                                    .clip(CircleShape)
-                                    .boooqdPrismLensEffect(
-                                        cornerRadiusDp = 28f,
-                                        animated = true,
-                                        prismStrength = 1.25f + motionEnergy * 0.35f,
-                                        borderWidthDp = 1.15f,
-                                    ),
-                            ) {}
+                                    .fillMaxWidth()
+                                    .height(62.dp)
+                                    .padding(4.dp)
+                                    .zIndex(2f),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = lensFillColor,
+                                    shadowElevation = (14f * lensPop).dp,
+                                    modifier = Modifier
+                                        .offset(x = lensOffset)
+                                        .width(slotWidth)
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            scaleX = lensStretchX
+                                            scaleY = lensStretchY
+                                        }
+                                        .boooqdPrismLensEffect(
+                                            cornerRadiusDp = 34f,
+                                            animated = isWarpActive,
+                                            prismStrength = lensStrength,
+                                            borderWidthDp = 1.45f * lensPop,
+                                        ),
+                                ) {}
+                            }
                         }
 
-                        Row(modifier = Modifier.fillMaxSize()) {
+                        // Layer 3: Crisp Interactive Tab Icons + Compact Labels sitting over the lens
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp)
+                                .padding(4.dp)
+                                .zIndex(4f),
+                        ) {
                             mainTabs.forEachIndexed { idx, item ->
-                                val selected = if (isScrubbing) scrubSlot == idx else activeTab == item.tab
+                                val selected = if (isScrubbing || isPointerDown) scrubSlot == idx else activeTab == item.tab
                                 val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
-                                val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                val tint = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else if (glass.isDark) {
+                                    Color.White.copy(alpha = 0.88f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                                 val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
                                 val slotInteraction = remember { MutableInteractionSource() }
 
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
                                     modifier = Modifier
                                         .boooqdPressScale(slotInteraction)
                                         .weight(1f)
@@ -1422,6 +2138,9 @@ fun BoooqdUpgradedBottomBar(
                                             indication = null,
                                             onClick = {
                                                 longPressedTabIdx = null
+                                                scrubSlot = idx
+                                                scrubFloat = idx.toFloat().coerceIn(0f, maxFloatIdx)
+                                                warpBurstToken++
                                                 onSelectMainTab(item.tab)
                                             },
                                             onLongClick = {
@@ -1434,7 +2153,7 @@ fun BoooqdUpgradedBottomBar(
                                     if (isProfileWithAvatar) {
                                         Surface(
                                             shape = CircleShape,
-                                            modifier = Modifier.size(26.dp),
+                                            modifier = Modifier.size(if (showTabLabels) 22.dp else 26.dp),
                                         ) {
                                             SubcomposeAsyncImage(
                                                 model = avatarUrl,
@@ -1448,48 +2167,119 @@ fun BoooqdUpgradedBottomBar(
                                             icon = if (selected) item.selectedIcon else item.unselectedIcon,
                                             contentDescription = label,
                                             tint = tint,
-                                            size = 24.dp,
+                                            size = if (showTabLabels) 21.dp else 24.dp,
+                                        )
+                                    }
+                                    if (showTabLabels) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = label,
+                                            fontSize = 9.5.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = tint,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Clip,
                                         )
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // Detached Right Circular Prism Warp Liquid-Glass Hub Orb (icon-only)
-            val hubLabel = when {
-                activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
-                lang == AppLang.BN -> "আরও"
-                else -> "More"
-            }
-            val hubTint = if (isHubActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-            val hubInteraction = remember { MutableInteractionSource() }
-
-            BoooqdGlassSurface(
-                onClick = {
-                    longPressedTabIdx = null
-                    onToggleHubMenu()
-                },
-                shape = CircleShape,
-                tone = if (isHubActive) BoooqdGlassTone.SHEET else BoooqdGlassTone.ORB,
-                borderColor = if (isHubActive) glass.lensBorder else glass.border,
-                borderWidth = 1.05.dp,
-                prismStrength = 1.35f,
-                modifier = Modifier
-                    .boooqdPressScale(hubInteraction)
-                    .size(58.dp)
-                    .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                    .testTag("nav_tab_hub"),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    BoooqdIconSwap(
-                        icon = activeHubSpec?.icon ?: Icons.Rounded.GridView,
-                        contentDescription = hubLabel,
-                        tint = hubTint,
-                        size = 24.dp,
+                    // Detached Right Circular Liquid-Glass Hub Orb (clean frosted glass at rest; pops only on click/open)
+                    val hubLabel = when {
+                        activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
+                        lang == AppLang.BN -> "আরও"
+                        else -> "More"
+                    }
+                    val hubTint = if (isHubActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else if (glass.isDark) {
+                        Color.White.copy(alpha = 0.88f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val hubInteraction = remember { MutableInteractionSource() }
+                    val hubPressed by hubInteraction.collectIsPressedAsState()
+                    var hubBurstActive by remember { mutableStateOf(false) }
+                    var hubBurstToken by remember { mutableIntStateOf(0) }
+                    LaunchedEffect(hubBurstToken) {
+                        if (hubBurstToken > 0) {
+                            hubBurstActive = true
+                            delay(240L)
+                            hubBurstActive = false
+                        }
+                    }
+                    val hubWarpActive = hubPressed || hubMenuOpen || hubBurstActive
+                    val hubPopScale by animateFloatAsState(
+                        targetValue = when {
+                            hubPressed -> 1.12f
+                            hubMenuOpen -> 1.06f
+                            else -> 1f
+                        },
+                        animationSpec = BoooqdMotion.spatialSpring(),
+                        label = "hub_orb_pop",
                     )
+                    val hubPrismStrength by animateFloatAsState(
+                        targetValue = if (hubWarpActive) 1.0f else 0f,
+                        animationSpec = BoooqdMotion.effectsSpring(),
+                        label = "hub_prism_strength",
+                    )
+
+                    BoooqdGlassSurface(
+                        onClick = {
+                            longPressedTabIdx = null
+                            hubBurstToken++
+                            onToggleHubMenu()
+                        },
+                        shape = CircleShape,
+                        tone = if (isHubActive) BoooqdGlassTone.SHEET else BoooqdGlassTone.BAR,
+                        borderColor = if (isHubActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+                        } else if (glass.isDark) {
+                            Color.White.copy(alpha = 0.16f)
+                        } else {
+                            glass.border
+                        },
+                        topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.28f) else glass.topHighlight,
+                        borderWidth = if (hubWarpActive) 1.25.dp else 1.0.dp,
+                        prismStrength = hubPrismStrength,
+                        prismAnimated = hubWarpActive,
+                        modifier = Modifier
+                            .boooqdPressScale(hubInteraction)
+                            .graphicsLayer {
+                                scaleX = hubPopScale
+                                scaleY = hubPopScale
+                            }
+                            .size(62.dp)
+                            .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
+                            .testTag("nav_tab_hub"),
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            BoooqdIconSwap(
+                                icon = activeHubSpec?.icon ?: Icons.Rounded.GridView,
+                                contentDescription = hubLabel,
+                                tint = hubTint,
+                                size = 21.dp,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = hubLabel,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                fontWeight = if (isHubActive) FontWeight.SemiBold else FontWeight.Medium,
+                                color = hubTint,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                            )
+                        }
+                    }
                 }
             }
         }

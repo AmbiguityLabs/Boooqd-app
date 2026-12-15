@@ -25,6 +25,84 @@ enum class ColorTone { NEUTRAL, TINTED, VIVID }
 enum class ReaderTheme { PAPER, SEPIA, SLATE, DARK }
 enum class LegalDocKind { PRIVACY, DMCA, TERMS }
 
+enum class HeroFeedMode { MIXED, TRENDING, NEWEST }
+enum class FeedLangFilter { ALL, BN, EN }
+enum class HomeFeedSectionId { HERO_POSTER, TOP_TEN, CONTINUE_READING }
+enum class ExploreFeedSectionId { NEWLY_ADDED, REQUESTS, TOPICS, BOOKLISTS, AUTHORS, BOOKSHELF_FEED }
+enum class LibraryFeedId(val legacyIndex: Int) {
+    BOOKLISTS(0),
+    READING(1),
+    BOOKMARKS(2),
+    HISTORY(3),
+    UPLOADS(4),
+}
+
+enum class MenuShortcutId {
+    HOME,
+    BROWSE,
+    UPLOAD,
+    LIBRARY,
+    SEARCH,
+    EXPLORE_ALL,
+    BOOKLISTS,
+    REQUESTS,
+    AUTHORS,
+    PROFILE,
+    SETTINGS,
+    MOOD,
+    NOTIFICATIONS,
+    CONTINUE_READING,
+    TOGGLE_THEME,
+}
+
+data class FeedPreferences(
+    val heroMode: HeroFeedMode = HeroFeedMode.MIXED,
+    val showHomeAnnouncements: Boolean = true,
+    val homeOrder: List<HomeFeedSectionId> = HomeFeedSectionId.entries,
+    val homeHidden: Set<HomeFeedSectionId> = emptySet(),
+    val exploreOrder: List<ExploreFeedSectionId> = ExploreFeedSectionId.entries,
+    val exploreHidden: Set<ExploreFeedSectionId> = emptySet(),
+    val libraryOrder: List<LibraryFeedId> = LibraryFeedId.entries,
+    val libraryHidden: Set<LibraryFeedId> = emptySet(),
+    val menuOrder: List<MenuShortcutId> = MenuShortcutId.entries,
+    val menuHidden: Set<MenuShortcutId> = setOf(MenuShortcutId.CONTINUE_READING, MenuShortcutId.TOGGLE_THEME),
+    val feedLangFilter: FeedLangFilter = FeedLangFilter.ALL,
+    val defaultBrowseSort: BookSort = BookSort.POPULAR,
+    val preferredCategories: Set<String> = emptySet(),
+) {
+    val visibleHomeSections: List<HomeFeedSectionId>
+        get() = homeOrder.filterNot { it in homeHidden }.ifEmpty { listOf(homeOrder.firstOrNull() ?: HomeFeedSectionId.HERO_POSTER) }
+
+    val visibleExploreSections: List<ExploreFeedSectionId>
+        get() = exploreOrder.filterNot { it in exploreHidden }.ifEmpty { listOf(exploreOrder.firstOrNull() ?: ExploreFeedSectionId.BOOKSHELF_FEED) }
+
+    val visibleLibraryFeeds: List<LibraryFeedId>
+        get() = libraryOrder.filterNot { it in libraryHidden }.ifEmpty { listOf(libraryOrder.firstOrNull() ?: LibraryFeedId.BOOKLISTS) }
+
+    val defaultLibraryFeed: LibraryFeedId
+        get() = visibleLibraryFeeds.first()
+
+    val visibleMenuShortcuts: List<MenuShortcutId>
+        get() = menuOrder.filterNot { it in menuHidden }.ifEmpty { listOf(MenuShortcutId.SETTINGS) }
+
+    companion object {
+        fun <T : Enum<T>> normalizeOrder(raw: List<T>, all: List<T>): List<T> {
+            val seen = LinkedHashSet<T>()
+            raw.forEach { if (it in all) seen.add(it) }
+            all.forEach { seen.add(it) }
+            return seen.toList()
+        }
+
+        fun <T : Enum<T>> normalizeHidden(raw: Set<T>, order: List<T>): Set<T> {
+            val filtered = raw.filter { it in order }.toMutableSet()
+            if (filtered.size >= order.size && order.isNotEmpty()) {
+                filtered.remove(order.first())
+            }
+            return filtered
+        }
+    }
+}
+
 enum class PdfViewMode { CONTINUOUS, SINGLE, SPREAD }
 enum class PdfFitMode { FIT_WIDTH, FIT_PAGE }
 
