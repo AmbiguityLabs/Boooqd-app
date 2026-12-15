@@ -19,7 +19,7 @@ object OpenShelfConfig {
     const val DEFAULT_GOOGLE_WEB_CLIENT_ID =
         "693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com"
 
-    const val OAUTH_REDIRECT_SCHEME = "com.aistudio.pdfforge.qrmxvt"
+    const val OAUTH_REDIRECT_SCHEME = "com.boooqd.app"
     const val OAUTH_REDIRECT_HOST = "auth-callback"
     const val OAUTH_REDIRECT_URI = "$OAUTH_REDIRECT_SCHEME://$OAUTH_REDIRECT_HOST"
 

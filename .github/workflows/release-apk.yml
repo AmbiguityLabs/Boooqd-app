@@ -112,7 +112,7 @@ jobs:
 
           {
             echo "### Signing Identity Verified (${KEYSTORE_SOURCE})"
-            echo "- Package ID: \`com.aistudio.pdfforge.qrmxvt\`"
+            echo "- Package ID: \`com.boooqd.app\`"
             echo "- Key Alias: \`upload\`"
             echo "- SHA-1 (for Google Cloud Sign-In): \`${CERT_SHA1}\`"
             echo "- SHA-256: \`${CERT_SHA256}\`"
@@ -236,7 +236,7 @@ jobs:
           (cd "${STAGE_DIR}" && sha256sum "${{ steps.meta.outputs.apk_filename }}" > "${{ steps.meta.outputs.apk_filename }}.sha256")
 
           printf '%s\n' \
-            "In-place update-safe Android release for **boooqd** (\`com.aistudio.pdfforge.qrmxvt\`)." \
+            "In-place update-safe Android release for **boooqd** (\`com.boooqd.app\`)." \
             "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (\`versionCode ${{ steps.meta.outputs.version_code }}\`)" \
             "- **Signing SHA-1:** \`${{ steps.signing.outputs.cert_sha1 }}\`" \
             "" \

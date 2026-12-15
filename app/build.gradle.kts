@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.pdfforge.qrmxvt"
+    applicationId = "com.boooqd.app"
     minSdk = 24
     targetSdk = 36
     val resolvedVersionCode = (project.findProperty("VERSION_CODE") as? String)

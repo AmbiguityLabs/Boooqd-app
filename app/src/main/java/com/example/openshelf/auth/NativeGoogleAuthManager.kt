@@ -51,7 +51,7 @@ class GoogleSha1MismatchException(
 ) : Exception(message)
 
 /**
- * Process-scoped event bus for catching `com.aistudio.pdfforge.qrmxvt://auth-callback` redirects
+ * Process-scoped event bus for catching `com.boooqd.app://auth-callback` redirects
  * received by [com.example.MainActivity] in `onCreate` or `onNewIntent`.
  */
 object OAuthRedirectBus {

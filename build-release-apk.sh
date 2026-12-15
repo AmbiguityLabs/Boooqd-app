@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Zero-variable, update-safe release APK builder for boooqd
 # Uses your private upload keystore so every
-# APK preserves com.aistudio.pdfforge.qrmxvt signing identity and updates cleanly in-place.
+# APK preserves com.boooqd.app signing identity and updates cleanly in-place.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${ROOT_DIR}"
@@ -40,7 +40,7 @@ export KEYSTORE_PATH="${KEYSTORE_FILE}"
 export STORE_PASSWORD="${STORE_PASS}"
 export KEY_PASSWORD="${KEY_PASS}"
 
-echo "Building boooqd (com.aistudio.pdfforge.qrmxvt) v${VN} (versionCode=${VC})..."
+echo "Building boooqd (com.boooqd.app) v${VN} (versionCode=${VC})..."
 chmod +x "${ROOT_DIR}/gradlew"
 "${ROOT_DIR}/gradlew" :app:assembleRelease --no-daemon \
   -PVERSION_CODE="${VC}" \

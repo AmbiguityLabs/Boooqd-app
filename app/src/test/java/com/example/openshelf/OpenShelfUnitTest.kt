@@ -181,7 +181,7 @@ class OpenShelfUnitTest {
         val oauthUrl = NativeGoogleAuthManager.buildSupabaseGoogleOAuthUrl(challenge)
         assertTrue(oauthUrl.contains("provider=google"))
         assertTrue(oauthUrl.contains("code_challenge_method=s256"))
-        assertTrue(oauthUrl.contains("com.aistudio.pdfforge.qrmxvt"))
+        assertTrue(oauthUrl.contains("com.boooqd.app"))
 
         assertTrue(NativeGoogleAuthManager.validateEmailPassword("bad-email", "123456", isBn = false) != null)
         assertTrue(NativeGoogleAuthManager.validateEmailPassword("reader@boooqd.com", "123", isBn = true) != null)
