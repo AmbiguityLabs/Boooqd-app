@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,18 +29,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,8 +90,13 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppLangSetting
+import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.BOOOQD_MOOD_PRESETS
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BrandPalette
+import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -1361,4 +1374,262 @@ fun NotificationsDialog(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ThemeCustomizationDialog(
+    themeSetting: AppThemeSetting,
+    palette: BrandPalette,
+    colorTone: ColorTone,
+    langSetting: AppLangSetting,
+    lang: AppLang,
+    isDark: Boolean,
+    onSelectTheme: (AppThemeSetting) -> Unit,
+    onSelectPalette: (BrandPalette) -> Unit,
+    onSelectColorTone: (ColorTone) -> Unit,
+    onSelectLangSetting: (AppLangSetting) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isBn = lang == AppLang.BN
+    val paletteLabels = remember(isBn) {
+        mapOf(
+            BrandPalette.EVERGREEN to if (isBn) "এভারগ্রিন" else "Evergreen",
+            BrandPalette.COBALT to if (isBn) "কোবাল্ট" else "Cobalt",
+            BrandPalette.INDIGO to if (isBn) "ইন্ডিগো" else "Indigo",
+            BrandPalette.PLUM to if (isBn) "প্লাম" else "Plum",
+            BrandPalette.CRIMSON to if (isBn) "ক্রিমসন" else "Crimson",
+            BrandPalette.AMBER to if (isBn) "অ্যাম্বার" else "Amber",
+            BrandPalette.ROSE to if (isBn) "রোজ" else "Rose",
+            BrandPalette.EMERALD to if (isBn) "এমেরাল্ড" else "Emerald",
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(26.dp),
+            tone = BoooqdGlassTone.SHEET,
+            shadowElevation = 14.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = if (isBn) "থিম ও ভাষা কাস্টমাইজ করুন" else "Customize Theme",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (isBn) "রঙ, মোড ও ভাষা তাৎক্ষণিকভাবে বদলান" else "Personalize mode, palette, atmosphere & language",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
+                    }
+                }
+
+                // Mode: System / Light / Dark
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isBn) "ডিসপ্লে মোড" else "Display Mode",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AppThemeSetting.entries.forEach { mode ->
+                            val (label, icon) = when (mode) {
+                                AppThemeSetting.SYSTEM -> (if (isBn) "সিস্টেম" else "System") to Icons.Outlined.BrightnessAuto
+                                AppThemeSetting.LIGHT -> (if (isBn) "লাইট" else "OLED White") to Icons.Outlined.LightMode
+                                AppThemeSetting.DARK -> (if (isBn) "ডার্ক" else "OLED Black") to Icons.Outlined.DarkMode
+                            }
+                            FilterChip(
+                                selected = themeSetting == mode,
+                                onClick = { onSelectTheme(mode) },
+                                leadingIcon = {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+
+                // 8 Brand Color Palettes
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isBn) "ব্র্যান্ড কালার প্যালেট" else "Accent Palette",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val rows = BOOOQD_MOOD_PRESETS.chunked(4)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rows.forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
+                                rowPresets.forEach { preset ->
+                                    val selected = preset.palette == palette
+                                    val swatch = if (isDark) preset.darkSwatch else preset.lightSwatch
+                                    val name = paletteLabels[preset.palette] ?: preset.labelEn
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onSelectPalette(preset.palette) }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("theme_palette_${preset.palette.name.lowercase()}"),
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(CircleShape)
+                                                .border(
+                                                    width = if (selected) 2.5.dp else 1.dp,
+                                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                                                    shape = CircleShape,
+                                                )
+                                                .padding(4.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch),
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = if (isDark) Color(0xFF041916) else Color.White,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Surface Atmosphere
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isBn) "পটভূমির আভা" else "Surface Atmosphere",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ColorTone.entries.forEach { tone ->
+                            val label = when (tone) {
+                                ColorTone.NEUTRAL -> if (isBn) "পিওর OLED" else "Pure OLED"
+                                ColorTone.TINTED -> if (isBn) "হালকা আভা" else "Tinted"
+                                ColorTone.VIVID -> if (isBn) "উজ্জ্বল আভা" else "Vivid"
+                            }
+                            FilterChip(
+                                selected = colorTone == tone,
+                                onClick = { onSelectColorTone(tone) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("theme_tone_${tone.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Language quick switch (System / English primary / Bengali secondary)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isBn) "ভাষা (ইংরেজি ডিফল্ট, বাংলা দ্বিতীয়)" else "Language",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(
+                            selected = langSetting == AppLangSetting.SYSTEM,
+                            onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
+                            label = { Text(if (isBn) "সিস্টেম" else "System") },
+                            modifier = Modifier.testTag("theme_lang_system"),
+                        )
+                        FilterChip(
+                            selected = langSetting == AppLangSetting.EN,
+                            onClick = { onSelectLangSetting(AppLangSetting.EN) },
+                            label = { Text("English") },
+                            modifier = Modifier.testTag("theme_lang_en"),
+                        )
+                        FilterChip(
+                            selected = langSetting == AppLangSetting.BN,
+                            onClick = { onSelectLangSetting(AppLangSetting.BN) },
+                            label = { Text("বাংলা") },
+                            modifier = Modifier.testTag("theme_lang_bn"),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Button(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("theme_dialog_done_button"),
+                    ) {
+                        Text(if (isBn) "সম্পন্ন" else "Done")
+                    }
+                }
+            }
+        }
+    }
+}
+
 

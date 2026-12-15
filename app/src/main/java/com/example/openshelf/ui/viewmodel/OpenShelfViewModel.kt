@@ -19,8 +19,10 @@ import com.example.openshelf.data.OpenShelfApiException
 import com.example.openshelf.data.ShelfPrefs
 import com.example.openshelf.model.Announcement
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppNotification
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -52,12 +54,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, ADMIN }
@@ -145,6 +149,7 @@ data class OpenShelfUiState(
     val activeAnnouncement: Announcement? = null,
     val announcementDismissed: Boolean = false,
     val showMoodModal: Boolean = false,
+    val showThemeDialog: Boolean = false,
     val showNotificationsDialog: Boolean = false,
     val activeLegalDoc: LegalDocKind? = null,
     val publicProfile: UserProfile? = null,
@@ -181,6 +186,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingReadingEvent: Pair<String, Int>? = null
     private var lastReportedReadingEvent: Pair<String, Int>? = null
     private val sessionRefreshMutex = Mutex()
+    private val systemLanguageFlow = MutableStateFlow(Locale.getDefault().language)
     private val markUndoStack = ArrayDeque<List<PageMark>>()
     private val markRedoStack = ArrayDeque<List<PageMark>>()
 
@@ -335,7 +341,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         viewModelScope.launch {
-            store.prefsFlow.collect { prefs ->
+            combine(store.prefsFlow, systemLanguageFlow) { prefs, sysLang ->
+                prefs.copy(lang = resolveAppLang(prefs.langSetting, sysLang))
+            }.collect { prefs ->
                 _uiState.update { it.copy(prefs = prefs) }
                 val sess = prefs.session
                 if (sess != null && sess.userId != lastLoadedAccountUserId) {
@@ -1784,8 +1792,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setLangSetting(setting: AppLangSetting) {
+        viewModelScope.launch { store.setLangSetting(setting) }
+    }
+
     fun setLang(lang: AppLang) {
         viewModelScope.launch { store.setLang(lang) }
+    }
+
+    fun syncSystemLanguage(languageCode: String) {
+        val clean = languageCode.trim().ifBlank { "en" }
+        if (systemLanguageFlow.value != clean) {
+            systemLanguageFlow.value = clean
+        }
     }
 
     fun setTheme(theme: AppThemeSetting) {
@@ -2197,6 +2216,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setMoodModalOpen(open: Boolean) {
         _uiState.update { it.copy(showMoodModal = open) }
+    }
+
+    fun setThemeDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(showThemeDialog = open) }
     }
 
     fun setNotificationsOpen(open: Boolean) {

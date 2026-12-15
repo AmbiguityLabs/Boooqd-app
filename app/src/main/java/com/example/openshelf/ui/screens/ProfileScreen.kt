@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -83,6 +84,7 @@ import com.example.engine.rust.NativeRustPdfBridge
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -122,7 +124,7 @@ fun ProfileScreen(
     onOpenLibrary: () -> Unit,
     onOpenUpload: () -> Unit,
     onSelectCollection: (BookCollection) -> Unit,
-    onSelectLang: (AppLang) -> Unit,
+    onSelectLangSetting: (AppLangSetting) -> Unit,
     onSelectTheme: (AppThemeSetting) -> Unit,
     onSelectPalette: (BrandPalette) -> Unit,
     onSelectColorTone: (ColorTone) -> Unit,
@@ -848,15 +850,26 @@ fun ProfileScreen(
                                             .minimumInteractiveComponentSize()
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .clickable { onSelectPalette(pal) },
+                                            .clickable { onSelectPalette(pal) }
+                                            .testTag("settings_palette_${pal.name.lowercase()}"),
                                     ) {
                                         Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(4.dp)
                                                 .clip(CircleShape)
                                                 .background(swatchColor),
-                                        )
+                                        ) {
+                                            if (selected) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -899,32 +912,54 @@ fun ProfileScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = if (isBn) {
+                                    "ডিফল্ট হিসেবে ইংরেজি এবং সিস্টেম ভাষা অনুসরণ করে; বাংলা দ্বিতীয় ভাষা হিসেবে যুক্ত।"
+                                } else {
+                                    "Follows your system language (defaults to English, with Bengali as secondary)."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 FilterChip(
-                                    selected = lang == AppLang.BN,
-                                    onClick = { onSelectLang(AppLang.BN) },
-                                    label = { Text("বাংলা") },
+                                    selected = state.prefs.langSetting == AppLangSetting.SYSTEM,
+                                    onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
+                                    label = { Text(if (isBn) "সিস্টেম" else "System") },
+                                    modifier = Modifier.testTag("settings_lang_system"),
                                 )
                                 FilterChip(
-                                    selected = lang == AppLang.EN,
-                                    onClick = { onSelectLang(AppLang.EN) },
+                                    selected = state.prefs.langSetting == AppLangSetting.EN,
+                                    onClick = { onSelectLangSetting(AppLangSetting.EN) },
                                     label = { Text("English") },
+                                    modifier = Modifier.testTag("settings_lang_en"),
+                                )
+                                FilterChip(
+                                    selected = state.prefs.langSetting == AppLangSetting.BN,
+                                    onClick = { onSelectLangSetting(AppLangSetting.BN) },
+                                    label = { Text("বাংলা") },
+                                    modifier = Modifier.testTag("settings_lang_bn"),
                                 )
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (isBn) "বাংলা সংখ্যা ব্যবহার করুন (১২৩)" else "Use Bengali Numerals (১২৩)",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Switch(
-                                    checked = state.prefs.bengaliDigits,
-                                    onCheckedChange = onToggleBengaliDigits,
-                                )
+                            if (lang == AppLang.BN) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "বাংলা সংখ্যা ব্যবহার করুন (১২৩)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = state.prefs.bengaliDigits,
+                                        onCheckedChange = onToggleBengaliDigits,
+                                    )
+                                }
                             }
                         }
                     }

@@ -244,7 +244,7 @@ fun OpenShelfTheme(
     themeSetting: AppThemeSetting = AppThemeSetting.SYSTEM,
     palette: BrandPalette = BrandPalette.EVERGREEN,
     colorTone: ColorTone = ColorTone.NEUTRAL,
-    lang: AppLang = AppLang.BN,
+    lang: AppLang = AppLang.EN,
     content: @Composable () -> Unit,
 ) {
     val isDark = when (themeSetting) {

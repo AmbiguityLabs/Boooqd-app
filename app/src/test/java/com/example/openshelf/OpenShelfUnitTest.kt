@@ -654,4 +654,15 @@ class OpenShelfUnitTest {
             com.example.openshelf.core.PdfPageCacheEngine.RENDER_BITMAP_CONFIG,
         )
     }
+
+    @Test
+    fun resolveAppLang_defaultsToEnglishFollowsSystemBnAndRespectsExplicitChoice() {
+        assertEquals(AppLang.EN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.SYSTEM, "en"))
+        assertEquals(AppLang.EN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.SYSTEM, "fr"))
+        assertEquals(AppLang.EN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.SYSTEM, ""))
+        assertEquals(AppLang.BN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.SYSTEM, "bn"))
+        assertEquals(AppLang.BN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.SYSTEM, "BN"))
+        assertEquals(AppLang.EN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.EN, "bn"))
+        assertEquals(AppLang.BN, com.example.openshelf.model.resolveAppLang(com.example.openshelf.model.AppLangSetting.BN, "en"))
+    }
 }

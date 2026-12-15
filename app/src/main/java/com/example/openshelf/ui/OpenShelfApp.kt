@@ -1,5 +1,8 @@
 package com.example.openshelf.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
@@ -85,6 +89,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,8 +110,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -114,6 +121,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.SubcomposeAsyncImage
@@ -130,6 +138,7 @@ import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.CollectionSpineShelfGraphic
 import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
+import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
 import com.example.openshelf.ui.screens.BrowseScreen
@@ -152,7 +161,14 @@ import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
 import androidx.compose.material3.minimumInteractiveComponentSize
+import java.util.Locale
 import kotlin.math.roundToInt
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private data class CapsuleTabSpec(
     val tab: OpenShelfTab,
@@ -244,8 +260,17 @@ fun OpenShelfApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val view = LocalView.current
     val snackbarHostState = remember { SnackbarHostState() }
     var hubMenuOpen by remember { mutableStateOf(false) }
+
+    val systemLanguage = remember(configuration) {
+        configuration.locales.get(0)?.language ?: Locale.getDefault().language
+    }
+    LaunchedEffect(systemLanguage) {
+        viewModel.syncSystemLanguage(systemLanguage)
+    }
 
     val localPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -287,6 +312,7 @@ fun OpenShelfApp(
             !state.showSpotlightSearch &&
             !state.showAuthDialog &&
             !state.showMoodModal &&
+            !state.showThemeDialog &&
             !state.showNotificationsDialog,
     ) {
         viewModel.selectTab(OpenShelfTab.HOME)
@@ -312,6 +338,14 @@ fun OpenShelfApp(
         lang = state.prefs.lang,
     ) {
         val glass = LocalBoooqdGlass.current
+        SideEffect {
+            val window = context.findActivity()?.window
+            if (window != null && !view.isInEditMode) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !glass.isDark
+                controller.isAppearanceLightNavigationBars = !glass.isDark
+            }
+        }
         BoooqdAtmosphericBackdrop {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 600.dp
@@ -411,6 +445,7 @@ fun OpenShelfApp(
                                 searchResults = state.spotlightResults,
                                 isSearching = state.isSpotlightSearching,
                                 onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
+                                onOpenTheme = { viewModel.setThemeDialogOpen(true) },
                                 onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
                                 onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
                                 onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
@@ -449,6 +484,10 @@ fun OpenShelfApp(
                                 onBrandClick = {
                                     hubMenuOpen = false
                                     viewModel.selectTab(OpenShelfTab.HOME)
+                                },
+                                onOpenTheme = {
+                                    hubMenuOpen = false
+                                    viewModel.setThemeDialogOpen(true)
                                 },
                                 onSetSearchOpen = { open ->
                                     hubMenuOpen = false
@@ -704,6 +743,24 @@ fun OpenShelfApp(
                 )
             }
 
+            // Quick Theme & Language Customization modal
+            if (state.showThemeDialog) {
+                val glass = LocalBoooqdGlass.current
+                ThemeCustomizationDialog(
+                    themeSetting = state.prefs.themeSetting,
+                    palette = state.prefs.palette,
+                    colorTone = state.prefs.colorTone,
+                    langSetting = state.prefs.langSetting,
+                    lang = state.prefs.lang,
+                    isDark = glass.isDark,
+                    onSelectTheme = { viewModel.setTheme(it) },
+                    onSelectPalette = { viewModel.setPalette(it) },
+                    onSelectColorTone = { viewModel.setColorTone(it) },
+                    onSelectLangSetting = { viewModel.setLangSetting(it) },
+                    onDismiss = { viewModel.setThemeDialogOpen(false) },
+                )
+            }
+
             // Notifications modal
             if (state.showNotificationsDialog) {
                 NotificationsDialog(
@@ -755,6 +812,7 @@ private fun BoooqdLiquidHeader(
     searchResults: List<Book>,
     isSearching: Boolean,
     onBrandClick: () -> Unit,
+    onOpenTheme: () -> Unit,
     onSetSearchOpen: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
@@ -920,23 +978,47 @@ private fun BoooqdLiquidHeader(
                     }
                 }
             } else {
-                BoooqdGlassSurface(
-                    onClick = { onSetSearchOpen(true) },
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.ORB,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("header_search_button"),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = stringResource(R.string.action_search),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    BoooqdGlassSurface(
+                        onClick = onOpenTheme,
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("header_theme_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Palette,
+                                contentDescription = if (isBn) "থিম কাস্টমাইজ করুন" else "Customize theme",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    BoooqdGlassSurface(
+                        onClick = { onSetSearchOpen(true) },
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("header_search_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = stringResource(R.string.action_search),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1554,7 +1636,7 @@ private fun ActiveTabContent(
                 onOpenLibrary = { viewModel.selectTab(OpenShelfTab.LIBRARY) },
                 onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
                 onSelectCollection = { viewModel.openCollection(it) },
-                onSelectLang = { viewModel.setLang(it) },
+                onSelectLangSetting = { viewModel.setLangSetting(it) },
                 onSelectTheme = { viewModel.setTheme(it) },
                 onSelectPalette = { viewModel.setPalette(it) },
                 onSelectColorTone = { viewModel.setColorTone(it) },

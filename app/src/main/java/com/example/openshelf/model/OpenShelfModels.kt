@@ -4,6 +4,21 @@ import androidx.compose.ui.graphics.Color
 import java.util.Locale
 
 enum class AppLang { BN, EN }
+enum class AppLangSetting { SYSTEM, EN, BN }
+
+fun resolveAppLang(
+    setting: AppLangSetting,
+    systemLanguageCode: String = Locale.getDefault().language,
+): AppLang = when (setting) {
+    AppLangSetting.EN -> AppLang.EN
+    AppLangSetting.BN -> AppLang.BN
+    AppLangSetting.SYSTEM -> if (systemLanguageCode.trim().equals("bn", ignoreCase = true)) {
+        AppLang.BN
+    } else {
+        AppLang.EN
+    }
+}
+
 enum class AppThemeSetting { SYSTEM, LIGHT, DARK }
 enum class BrandPalette { EVERGREEN, COBALT, INDIGO, PLUM, CRIMSON, AMBER, ROSE, EMERALD }
 enum class ColorTone { NEUTRAL, TINTED, VIVID }

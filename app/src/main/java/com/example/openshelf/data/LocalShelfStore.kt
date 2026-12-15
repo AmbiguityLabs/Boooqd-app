@@ -9,7 +9,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookReaderAnnotations
@@ -45,7 +47,8 @@ import java.io.FileOutputStream
 private val Context.openShelfDataStore by preferencesDataStore(name = "openshelf_prefs_v1")
 
 data class ShelfPrefs(
-    val lang: AppLang = AppLang.BN,
+    val langSetting: AppLangSetting = AppLangSetting.SYSTEM,
+    val lang: AppLang = resolveAppLang(langSetting),
     val themeSetting: AppThemeSetting = AppThemeSetting.SYSTEM,
     val palette: BrandPalette = BrandPalette.EVERGREEN,
     val colorTone: ColorTone = ColorTone.NEUTRAL,
@@ -112,8 +115,12 @@ class LocalShelfStore(private val context: Context) {
             ?.split(',')
             ?.mapNotNull { it.trim().toLongOrNull() }
             .orEmpty()
+        val langSetting = runCatching {
+            AppLangSetting.valueOf(p[Keys.LANG] ?: AppLangSetting.SYSTEM.name)
+        }.getOrDefault(AppLangSetting.SYSTEM)
         ShelfPrefs(
-            lang = runCatching { AppLang.valueOf(p[Keys.LANG] ?: AppLang.BN.name) }.getOrDefault(AppLang.BN),
+            langSetting = langSetting,
+            lang = resolveAppLang(langSetting),
             themeSetting = runCatching {
                 AppThemeSetting.valueOf(p[Keys.THEME] ?: AppThemeSetting.SYSTEM.name)
             }.getOrDefault(AppThemeSetting.SYSTEM),
@@ -155,8 +162,12 @@ class LocalShelfStore(private val context: Context) {
         )
     }
 
+    suspend fun setLangSetting(setting: AppLangSetting) {
+        context.openShelfDataStore.edit { it[Keys.LANG] = setting.name }
+    }
+
     suspend fun setLang(lang: AppLang) {
-        context.openShelfDataStore.edit { it[Keys.LANG] = lang.name }
+        setLangSetting(if (lang == AppLang.BN) AppLangSetting.BN else AppLangSetting.EN)
     }
 
     suspend fun setTheme(theme: AppThemeSetting) {
