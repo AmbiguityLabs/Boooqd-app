@@ -16,8 +16,17 @@ android {
     applicationId = "com.aistudio.pdfforge.qrmxvt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val resolvedVersionCode = (project.findProperty("VERSION_CODE") as? String)
+      ?.toIntOrNull()
+      ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+      ?: 1
+    val resolvedVersionName = (project.findProperty("VERSION_NAME") as? String)
+      ?.takeIf { it.isNotBlank() }
+      ?: System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+      ?: "1.0"
+
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

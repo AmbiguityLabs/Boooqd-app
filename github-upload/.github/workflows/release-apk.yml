@@ -102,31 +102,50 @@ jobs:
             } >> "${GITHUB_STEP_SUMMARY}"
           fi
 
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
-
-      - name: Build Release APK
-        run: ./gradlew :app:assembleRelease --no-daemon
-
-      - name: Prepare release metadata and APK assets
+      - name: Resolve app version and release metadata
         id: meta
         shell: bash
         run: |
+          APP_VERSION_CODE="${{ github.run_number }}"
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
             IS_PRERELEASE="false"
             RELEASE_NAME="boooqd ${TAG_NAME}"
+            APP_VERSION_NAME="${TAG_NAME#v}"
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             INPUT_TAG="${{ inputs.release_tag }}"
             TAG_NAME="${INPUT_TAG:-v1.0.${GITHUB_RUN_NUMBER}}"
             IS_PRERELEASE="${{ inputs.prerelease }}"
             RELEASE_NAME="boooqd ${TAG_NAME}"
+            APP_VERSION_NAME="${TAG_NAME#v}"
           else
             TAG_NAME="latest"
             IS_PRERELEASE="true"
-            RELEASE_NAME="boooqd Latest Release APK"
+            APP_VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+            RELEASE_NAME="boooqd v${APP_VERSION_NAME} (Latest)"
           fi
 
+          SAFE_TAG="${TAG_NAME//\//-}"
+          echo "version_code=${APP_VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+          echo "version_name=${APP_VERSION_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "safe_tag=${SAFE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "apk_filename=boooqd-${SAFE_TAG}-release.apk" >> "${GITHUB_OUTPUT}"
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build Release APK
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon \
+            -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
+            -PVERSION_NAME="${{ steps.meta.outputs.version_name }}"
+
+      - name: Stage APK release assets
+        shell: bash
+        run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           if [[ ! -f "${APK_SRC}" ]]; then
             echo "Expected release APK not found at ${APK_SRC}" >&2
@@ -135,15 +154,9 @@ jobs:
 
           STAGE_DIR="${{ runner.temp }}/release-assets"
           mkdir -p "${STAGE_DIR}"
-          SAFE_TAG="${TAG_NAME//\//-}"
           cp "${APK_SRC}" "${STAGE_DIR}/app-release.apk"
-          cp "${APK_SRC}" "${STAGE_DIR}/boooqd-${SAFE_TAG}-release.apk"
-          (cd "${STAGE_DIR}" && sha256sum "boooqd-${SAFE_TAG}-release.apk" > "boooqd-${SAFE_TAG}-release.apk.sha256")
-
-          echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
-          echo "apk_filename=boooqd-${SAFE_TAG}-release.apk" >> "${GITHUB_OUTPUT}"
+          cp "${APK_SRC}" "${STAGE_DIR}/${{ steps.meta.outputs.apk_filename }}"
+          (cd "${STAGE_DIR}" && sha256sum "${{ steps.meta.outputs.apk_filename }}" > "${{ steps.meta.outputs.apk_filename }}.sha256")
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
