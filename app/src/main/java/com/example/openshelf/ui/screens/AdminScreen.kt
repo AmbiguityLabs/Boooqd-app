@@ -1,0 +1,399 @@
+package com.example.openshelf.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookReport
+import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.UserProfile
+import com.example.openshelf.ui.components.BookCoverVisual
+
+@Composable
+fun AdminScreen(
+    userProfile: UserProfile?,
+    pendingBooks: List<Book>,
+    reports: List<BookReport>,
+    isLoading: Boolean,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onRefresh: () -> Unit,
+    onApproveBook: (String) -> Unit,
+    onRejectBook: (String, String) -> Unit,
+    onDeleteBook: (String) -> Unit,
+    onResolveReport: (String, String) -> Unit,
+    onOpenBookById: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isBn = lang == AppLang.BN
+    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Pending Books, 1 = Reports
+    var rejectTargetBook by remember { mutableStateOf<Book?>(null) }
+    var rejectReason by remember { mutableStateOf("") }
+    var deleteTargetBook by remember { mutableStateOf<Book?>(null) }
+
+    LaunchedEffect(userProfile?.isAdminOrMod) {
+        if (userProfile?.isAdminOrMod == true) {
+            onRefresh()
+        }
+    }
+
+    if (userProfile?.isAdminOrMod != true) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Text(
+                        text = if (isBn) "অ্যাডমিন অনুমোদন প্রয়োজন" else "Admin Access Required",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (isBn) {
+                            "এই মডারেশন প্যানেল শুধুমাত্র অ্যাডমিন ও মডারেটর অ্যাকাউন্টের জন্য সংরক্ষিত।"
+                        } else {
+                            "This moderation panel is restricted to verified admin and moderator accounts."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = if (isBn) "অ্যাডমিন মডারেশন" else "Admin Moderation",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "${userProfile.displayName} • ${userProfile.role.uppercase()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.testTag("admin_refresh_button")) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = if (isBn) "রিফ্রেশ" else "Refresh")
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = activeSubTab == 0,
+                    onClick = { activeSubTab = 0 },
+                    label = {
+                        Text(
+                            if (isBn) "অপেক্ষমান বই (${Formatters.number(pendingBooks.size, useBnDigits)})"
+                            else "Pending Books (${pendingBooks.size})"
+                        )
+                    },
+                    modifier = Modifier.testTag("admin_tab_pending"),
+                )
+                FilterChip(
+                    selected = activeSubTab == 1,
+                    onClick = { activeSubTab = 1 },
+                    label = {
+                        Text(
+                            if (isBn) "রিপোর্ট (${Formatters.number(reports.size, useBnDigits)})"
+                            else "Reports (${reports.size})"
+                        )
+                    },
+                    modifier = Modifier.testTag("admin_tab_reports"),
+                )
+            }
+        }
+
+        if (activeSubTab == 0) {
+            if (pendingBooks.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isBn) "কোনো অপেক্ষমান বই নেই।" else "Moderation queue is clear — no pending books.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp),
+                        )
+                    }
+                }
+            } else {
+                items(pendingBooks, key = { it.id }) { book ->
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                BookCoverVisual(book = book, modifier = Modifier.width(56.dp), cornerRadius = 6.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = book.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${book.author} • ${book.category}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = "${Formatters.langLabel(book.language, lang)} • ${Formatters.fileSize(book.sizeBytes, useBnDigits)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onApproveBook(book.id) },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isBn) "অনুমোদন" else "Approve")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        rejectTargetBook = book
+                                        rejectReason = ""
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isBn) "বাতিল" else "Reject")
+                                }
+                                IconButton(onClick = { deleteTargetBook = book }) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = if (isBn) "মুছুন" else "Delete",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            if (reports.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = if (isBn) "কোনো অমীমাংসিত রিপোর্ট নেই।" else "No open reports right now.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp),
+                        )
+                    }
+                }
+            } else {
+                items(reports, key = { it.id }) { report ->
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Rounded.Flag, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = report.reason,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                TextButton(onClick = { onOpenBookById(report.bookId) }) {
+                                    Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isBn) "বই দেখুন" else "Inspect")
+                                }
+                            }
+                            if (!report.details.isNullOrBlank()) {
+                                Text(
+                                    text = report.details,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onResolveReport(report.id, "resolved") },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(if (isBn) "সমাধান হয়েছে" else "Resolve")
+                                }
+                                OutlinedButton(
+                                    onClick = { onResolveReport(report.id, "dismissed") },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(if (isBn) "বাতিল করুন" else "Dismiss")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    rejectTargetBook?.let { book ->
+        AlertDialog(
+            onDismissRequest = { rejectTargetBook = null },
+            title = { Text(if (isBn) "বই বাতিলের কারণ" else "Reject Book") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(book.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it },
+                        label = { Text(if (isBn) "কারণ লিখুন" else "Reason") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRejectBook(book.id, rejectReason.ifBlank { "Does not meet guidelines" })
+                        rejectTargetBook = null
+                    },
+                ) {
+                    Text(if (isBn) "বাতিল নিশ্চিত করুন" else "Confirm Reject")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { rejectTargetBook = null }) {
+                    Text(if (isBn) "বন্ধ করুন" else "Cancel")
+                }
+            },
+        )
+    }
+
+    deleteTargetBook?.let { book ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetBook = null },
+            title = { Text(if (isBn) "বই স্থায়ীভাবে মুছবেন?" else "Delete Book Permanently?") },
+            text = { Text(book.title) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBook(book.id)
+                        deleteTargetBook = null
+                    },
+                ) {
+                    Text(if (isBn) "মুছে ফেলুন" else "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetBook = null }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+}

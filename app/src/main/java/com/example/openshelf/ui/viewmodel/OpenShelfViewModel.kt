@@ -1,0 +1,1445 @@
+package com.example.openshelf.ui.viewmodel
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.openshelf.auth.GoogleSignInCancelledException
+import com.example.openshelf.auth.NativeGoogleAuthManager
+import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.data.LocalShelfStore
+import com.example.openshelf.data.OpenShelfApiClient
+import com.example.openshelf.data.OpenShelfApiException
+import com.example.openshelf.data.ShelfPrefs
+import com.example.openshelf.model.Announcement
+import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AppNotification
+import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.AuthorSummary
+import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookReport
+import com.example.openshelf.model.BookRequest
+import com.example.openshelf.model.BookReview
+import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BrandPalette
+import com.example.openshelf.model.Category
+import com.example.openshelf.model.ColorTone
+import com.example.openshelf.model.LegalDocKind
+import com.example.openshelf.model.MoodPreset
+import com.example.openshelf.model.PageNote
+import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.model.ReadingProgress
+import com.example.openshelf.model.UserProfile
+import com.example.openshelf.model.UserQuota
+import com.example.openshelf.model.UserSession
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import java.io.File
+import java.util.UUID
+
+enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, ADMIN }
+
+data class ActiveReaderSession(
+    val book: Book,
+    val localPdfFile: File,
+    val initialPage: Int = 0,
+)
+
+data class OpenShelfUiState(
+    val prefs: ShelfPrefs = ShelfPrefs(),
+    val activeTab: OpenShelfTab = OpenShelfTab.HOME,
+    val activeHubSection: Int = 0, // 0 = Demand, 1 = Collections, 2 = Authors
+    val isLoadingHome: Boolean = true,
+    val homeError: String? = null,
+    val trendingBooks: List<Book> = emptyList(),
+    val newestBooks: List<Book> = emptyList(),
+    val allCachedBooks: List<Book> = emptyList(),
+    val categories: List<Category> = emptyList(),
+    val publicCollections: List<BookCollection> = emptyList(),
+    val localCollections: List<BookCollection> = emptyList(),
+    val authors: List<AuthorSummary> = emptyList(),
+    val bookRequests: List<BookRequest> = emptyList(),
+    val votedRequestIds: Set<String> = emptySet(),
+    // Browse filters & results
+    val browseQuery: String = "",
+    val browseCategory: String? = null,
+    val browseLanguage: String? = null,
+    val browseAuthor: String? = null,
+    val browseSort: BookSort = BookSort.POPULAR,
+    val browseResults: List<Book> = emptyList(),
+    val isLoadingBrowse: Boolean = false,
+    val hasMoreBrowse: Boolean = true,
+    // Spotlight instant search
+    val showSpotlightSearch: Boolean = false,
+    val spotlightQuery: String = "",
+    val spotlightResults: List<Book> = emptyList(),
+    val isSpotlightSearching: Boolean = false,
+    // Detail screen
+    val selectedBook: Book? = null,
+    val relatedBooks: List<Book> = emptyList(),
+    val bookReviews: List<BookReview> = emptyList(),
+    val isLoadingDetail: Boolean = false,
+    // Personal shelf
+    val bookmarks: List<Book> = emptyList(),
+    val likedBookIds: Set<String> = emptySet(),
+    val readingProgress: List<ReadingProgress> = emptyList(),
+    val history: List<Book> = emptyList(),
+    val pageNotes: List<PageNote> = emptyList(),
+    // Reader & PDF download
+    val activeReader: ActiveReaderSession? = null,
+    val isPreparingPdf: Boolean = false,
+    val pdfDownloadProgress: Float = 0f,
+    // Collection detail modal
+    val selectedCollection: BookCollection? = null,
+    val selectedCollectionBooks: List<Book> = emptyList(),
+    val isLoadingCollectionBooks: Boolean = false,
+    // Offline PDF cache & export
+    val cachedPdfIds: Set<String> = emptySet(),
+    val cachedPdfCount: Int = 0,
+    val cachedPdfBytes: Long = 0L,
+    val pendingExportBook: Book? = null,
+    // Auth modal & feedback
+    val showAuthDialog: Boolean = false,
+    val authLoading: Boolean = false,
+    val authError: String? = null,
+    val snackbarMessage: String? = null,
+    // Account, quotas, uploads, notifications, announcements, modals & admin
+    val userProfile: UserProfile? = null,
+    val userQuota: UserQuota? = null,
+    val myUploads: List<Book> = emptyList(),
+    val notifications: List<AppNotification> = emptyList(),
+    val activeAnnouncement: Announcement? = null,
+    val announcementDismissed: Boolean = false,
+    val showMoodModal: Boolean = false,
+    val showNotificationsDialog: Boolean = false,
+    val activeLegalDoc: LegalDocKind? = null,
+    val publicProfile: UserProfile? = null,
+    val publicProfileBooks: List<Book> = emptyList(),
+    val isLoadingPublicProfile: Boolean = false,
+    val isUploadingBook: Boolean = false,
+    val uploadProgress: Float = 0f,
+    val adminPendingBooks: List<Book> = emptyList(),
+    val adminReports: List<BookReport> = emptyList(),
+    val isLoadingAdmin: Boolean = false,
+) {
+    val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
+    val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
+}
+
+class OpenShelfViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val api = OpenShelfApiClient(application.cacheDir)
+    private val store = LocalShelfStore(application)
+
+    private val _uiState = MutableStateFlow(OpenShelfUiState())
+    val uiState: StateFlow<OpenShelfUiState> = _uiState.asStateFlow()
+
+    private var spotlightJob: Job? = null
+    private var browseJob: Job? = null
+    private var lastLoadedAccountUserId: String? = null
+
+    init {
+        viewModelScope.launch {
+            store.prefsFlow.collect { prefs ->
+                _uiState.update { it.copy(prefs = prefs) }
+                val sess = prefs.session
+                if (sess != null && sess.userId != lastLoadedAccountUserId) {
+                    lastLoadedAccountUserId = sess.userId
+                    loadAccountData(sess)
+                } else if (sess == null && lastLoadedAccountUserId != null) {
+                    lastLoadedAccountUserId = null
+                    _uiState.update {
+                        it.copy(
+                            userProfile = null,
+                            userQuota = null,
+                            myUploads = emptyList(),
+                            notifications = emptyList(),
+                            adminPendingBooks = emptyList(),
+                            adminReports = emptyList(),
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            runCatching {
+                supervisorScope {
+                    // 1. Instant Stale-While-Revalidate disk snapshot hydration (< 15ms cold start)
+                    val snapshotDef = async { runCatching { store.loadHomeSnapshot() }.getOrNull() }
+                    val bookmarksDef = async { runCatching { store.loadBookmarks() }.getOrDefault(emptyList()) }
+                    val historyDef = async { runCatching { store.loadHistory() }.getOrDefault(emptyList()) }
+                    val likesDef = async { runCatching { store.loadLikedIds() }.getOrDefault(emptySet()) }
+                    val votedDef = async { runCatching { store.loadVotedRequestIds() }.getOrDefault(emptySet()) }
+                    val progressDef = async { runCatching { store.loadReadingProgress() }.getOrDefault(emptyList()) }
+                    val notesDef = async { runCatching { store.loadPageNotes() }.getOrDefault(emptyList()) }
+                    val localColsDef = async { runCatching { store.loadLocalCollections() }.getOrDefault(emptyList()) }
+
+                    val snapshot = snapshotDef.await()
+                    val bookmarks = bookmarksDef.await()
+                    val history = historyDef.await()
+                    val likes = likesDef.await()
+                    val voted = votedDef.await()
+                    val progress = progressDef.await()
+                    val notes = notesDef.await()
+                    val localCols = localColsDef.await()
+
+                    if (snapshot != null) {
+                        val mergedMap = LinkedHashMap<String, Book>()
+                        (snapshot.trending + snapshot.newest + bookmarks).forEach { mergedMap[it.id] = it }
+                        val mergedList = mergedMap.values.toList()
+                        BoooqdNativeCore.rebuildSearchIndex(mergedList)
+                        val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
+                        _uiState.update { state ->
+                            state.copy(
+                                isLoadingHome = false,
+                                trendingBooks = snapshot.trending,
+                                newestBooks = snapshot.newest,
+                                allCachedBooks = mergedList,
+                                categories = snapshot.categories,
+                                publicCollections = snapshot.collections,
+                                authors = authors,
+                                bookRequests = snapshot.requests,
+                                browseResults = if (state.browseResults.isEmpty()) snapshot.trending else state.browseResults,
+                                bookmarks = bookmarks,
+                                history = history,
+                                likedBookIds = likes,
+                                votedRequestIds = voted,
+                                readingProgress = progress,
+                                pageNotes = notes,
+                                localCollections = localCols,
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                bookmarks = bookmarks,
+                                history = history,
+                                likedBookIds = likes,
+                                votedRequestIds = voted,
+                                readingProgress = progress,
+                                pageNotes = notes,
+                                localCollections = localCols,
+                            )
+                        }
+                    }
+                }
+            }
+            refreshCacheStats()
+            refreshHome()
+        }
+    }
+
+    fun refreshCacheStats() {
+        viewModelScope.launch {
+            val (count, bytes) = store.getPdfCacheStats()
+            val cachedIds = store.pdfCacheDir.listFiles()
+                ?.mapNotNull { file ->
+                    val name = file.name
+                    if (name.startsWith("book_") && name.endsWith(".pdf") && file.length() > 1024L) {
+                        name.removePrefix("book_").removeSuffix(".pdf")
+                    } else null
+                }
+                ?.toSet()
+                .orEmpty()
+            _uiState.update {
+                it.copy(
+                    cachedPdfIds = cachedIds,
+                    cachedPdfCount = count,
+                    cachedPdfBytes = bytes,
+                )
+            }
+        }
+    }
+
+    fun clearPdfCache() {
+        viewModelScope.launch {
+            store.clearPdfCache()
+            refreshCacheStats()
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (isBn) "অফলাইন পিডিএফ ক্যাশ পরিষ্কার হয়েছে" else "Offline PDF cache cleared",
+                )
+            }
+        }
+    }
+
+    fun refreshHome() {
+        viewModelScope.launch {
+            val hasCachedContent = _uiState.value.trendingBooks.isNotEmpty()
+            _uiState.update { it.copy(isLoadingHome = !hasCachedContent, homeError = null) }
+            try {
+                supervisorScope {
+                    val trendingDef = async { api.fetchBooks(sort = BookSort.POPULAR, limit = 16) }
+                    val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = 16) }.getOrDefault(emptyList()) }
+                    val catsDef = async { runCatching { api.fetchCategories() }.getOrDefault(emptyList()) }
+                    val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrDefault(emptyList()) }
+                    val announcementDef = async { runCatching { api.fetchActiveAnnouncement() }.getOrNull() }
+
+                    val trending = trendingDef.await()
+                    val newest = newestDef.await()
+                    val cats = catsDef.await()
+                    val reqs = reqsDef.await()
+                    val announcement = announcementDef.await()
+
+                    val mergedMap = LinkedHashMap<String, Book>()
+                    (trending + newest + _uiState.value.bookmarks).forEach { mergedMap[it.id] = it }
+                    val mergedList = mergedMap.values.toList()
+
+                    // Rebuild ultra-fast Rust/Native inverted trigram search index
+                    BoooqdNativeCore.rebuildSearchIndex(mergedList)
+
+                    val cols = runCatching { api.fetchPublicCollections(mergedMap) }.getOrDefault(emptyList())
+                    val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
+
+                    runCatching {
+                        store.saveHomeSnapshot(
+                            LocalShelfStore.HomeCatalogSnapshot(
+                                trending = trending,
+                                newest = newest,
+                                categories = cats,
+                                collections = cols,
+                                requests = reqs,
+                            )
+                        )
+                    }
+
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoadingHome = false,
+                            homeError = null,
+                            trendingBooks = trending,
+                            newestBooks = newest,
+                            allCachedBooks = mergedList,
+                            categories = cats,
+                            publicCollections = cols,
+                            authors = authors,
+                            bookRequests = reqs,
+                            activeAnnouncement = announcement,
+                            browseResults = if (state.browseResults.isEmpty()) trending else state.browseResults,
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingHome = false,
+                        homeError = if (it.trendingBooks.isEmpty()) (e.message ?: "Failed to load library catalog") else null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectTab(tab: OpenShelfTab) {
+        _uiState.update { it.copy(activeTab = tab, selectedBook = null, selectedCollection = null) }
+        if (tab == OpenShelfTab.BROWSE && _uiState.value.browseResults.isEmpty()) {
+            reloadBrowse()
+        }
+    }
+
+    fun selectHubSection(sectionIndex: Int) {
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.HUB,
+                activeHubSection = sectionIndex.coerceIn(0, 2),
+                selectedBook = null,
+                selectedCollection = null,
+            )
+        }
+    }
+
+    fun navigateToCategory(categoryName: String) {
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.BROWSE,
+                selectedBook = null,
+                selectedCollection = null,
+                browseCategory = categoryName,
+                browseAuthor = null,
+            )
+        }
+        reloadBrowse()
+    }
+
+    fun navigateToAuthor(authorName: String) {
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.BROWSE,
+                selectedBook = null,
+                selectedCollection = null,
+                browseAuthor = authorName,
+                browseCategory = null,
+            )
+        }
+        reloadBrowse()
+    }
+
+    fun updateBrowseFilters(
+        query: String = _uiState.value.browseQuery,
+        category: String? = _uiState.value.browseCategory,
+        language: String? = _uiState.value.browseLanguage,
+        author: String? = _uiState.value.browseAuthor,
+        sort: BookSort = _uiState.value.browseSort,
+    ) {
+        _uiState.update {
+            it.copy(
+                browseQuery = query,
+                browseCategory = category,
+                browseLanguage = language,
+                browseAuthor = author,
+                browseSort = sort,
+            )
+        }
+        reloadBrowse()
+    }
+
+    fun reloadBrowse(loadMore: Boolean = false) {
+        browseJob?.cancel()
+        browseJob = viewModelScope.launch {
+            val s = _uiState.value
+            val offset = if (loadMore) s.browseResults.size else 0
+            _uiState.update { it.copy(isLoadingBrowse = true) }
+            try {
+                val fetched = api.fetchBooks(
+                    query = s.browseQuery,
+                    category = s.browseCategory,
+                    language = s.browseLanguage,
+                    author = s.browseAuthor,
+                    sort = s.browseSort,
+                    limit = 24,
+                    offset = offset,
+                )
+                _uiState.update { state ->
+                    val combined = if (loadMore) (state.browseResults + fetched).distinctBy { it.id } else fetched
+                    state.copy(
+                        browseResults = combined,
+                        isLoadingBrowse = false,
+                        hasMoreBrowse = fetched.size >= 24,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingBrowse = false,
+                        snackbarMessage = e.message ?: "Search failed",
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Spotlight Search ---
+
+    fun setSpotlightOpen(open: Boolean) {
+        _uiState.update {
+            it.copy(
+                showSpotlightSearch = open,
+                spotlightQuery = if (!open) "" else it.spotlightQuery,
+                spotlightResults = if (!open) emptyList() else it.spotlightResults,
+            )
+        }
+    }
+
+    fun onSpotlightQueryChanged(query: String) {
+        _uiState.update { it.copy(spotlightQuery = query) }
+        spotlightJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _uiState.update { it.copy(spotlightResults = emptyList(), isSpotlightSearching = false) }
+            return
+        }
+
+        // Instant sub-millisecond local hits via Rust/Native trigram index (0ms perceived lag)
+        val localMap = (_uiState.value.allCachedBooks + _uiState.value.browseResults + _uiState.value.bookmarks)
+            .associateBy { it.id }
+        val instantHits = BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 10)
+        _uiState.update { it.copy(spotlightResults = instantHits, isSpotlightSearching = instantHits.isEmpty()) }
+
+        // Background live Supabase sync to merge remote books not yet cached locally
+        spotlightJob = viewModelScope.launch {
+            delay(180)
+            val remote = runCatching {
+                api.fetchBooks(query = trimmed, sort = BookSort.POPULAR, limit = 12)
+            }.getOrDefault(emptyList())
+            val merged = (instantHits + remote).distinctBy { it.id }.take(12)
+            _uiState.update { it.copy(spotlightResults = merged, isSpotlightSearching = false) }
+        }
+    }
+
+    // --- Book Detail & Interactions ---
+
+    fun openBookDetail(book: Book) {
+        _uiState.update {
+            it.copy(
+                selectedBook = book,
+                showSpotlightSearch = false,
+                selectedCollection = null,
+                isLoadingDetail = true,
+                relatedBooks = emptyList(),
+                bookReviews = emptyList(),
+            )
+        }
+        recordHistory(book)
+        viewModelScope.launch {
+            val related = runCatching { api.fetchRelatedBooks(book) }.getOrDefault(emptyList())
+            val reviews = runCatching { api.fetchReviews(book.id) }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    relatedBooks = related,
+                    bookReviews = reviews,
+                    isLoadingDetail = false,
+                )
+            }
+        }
+    }
+
+    fun closeBookDetail() {
+        _uiState.update { it.copy(selectedBook = null) }
+    }
+
+    fun openCollection(collection: BookCollection) {
+        val state = _uiState.value
+        val pool = (state.allCachedBooks + state.bookmarks + state.history + state.browseResults)
+            .associateBy { it.id }
+        val localMatches = collection.bookIds.mapNotNull { pool[it] }
+        val missingIds = collection.bookIds.filterNot { pool.containsKey(it) }
+
+        _uiState.update {
+            it.copy(
+                selectedCollection = collection,
+                selectedCollectionBooks = localMatches,
+                isLoadingCollectionBooks = missingIds.isNotEmpty(),
+            )
+        }
+
+        if (missingIds.isNotEmpty()) {
+            viewModelScope.launch {
+                val fetched = runCatching { api.fetchBooksByIds(collection.bookIds) }
+                    .getOrDefault(localMatches)
+                _uiState.update { cur ->
+                    if (cur.selectedCollection?.id == collection.id) {
+                        val mergedCatalog = (cur.allCachedBooks + fetched).distinctBy { it.id }
+                        cur.copy(
+                            allCachedBooks = mergedCatalog,
+                            selectedCollectionBooks = fetched,
+                            isLoadingCollectionBooks = false,
+                        )
+                    } else cur
+                }
+            }
+        }
+    }
+
+    fun closeCollection() {
+        _uiState.update {
+            it.copy(
+                selectedCollection = null,
+                selectedCollectionBooks = emptyList(),
+                isLoadingCollectionBooks = false,
+            )
+        }
+    }
+
+    fun openFulfilledBook(bookId: String) {
+        val pool = (_uiState.value.allCachedBooks + _uiState.value.bookmarks + _uiState.value.browseResults)
+            .associateBy { it.id }
+        val cached = pool[bookId]
+        if (cached != null) {
+            openBookDetail(cached)
+            return
+        }
+        viewModelScope.launch {
+            val fetched = runCatching { api.fetchBookById(bookId) }.getOrNull()
+            if (fetched != null) {
+                openBookDetail(fetched)
+            } else {
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = if (isBn) "বইটি লোড করা যায়নি" else "Could not load book",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleBookmark(book: Book) {
+        viewModelScope.launch {
+            val current = _uiState.value.bookmarks
+            val exists = current.any { it.id == book.id }
+            val updated = if (exists) current.filterNot { it.id == book.id } else listOf(book) + current
+            store.saveBookmarks(updated)
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    bookmarks = updated,
+                    snackbarMessage = if (exists) {
+                        if (isBn) "বুকমার্ক থেকে সরানো হয়েছে" else "Removed from bookmarks"
+                    } else {
+                        if (isBn) "বুকমার্কে সংরক্ষিত হয়েছে" else "Saved to bookmarks"
+                    },
+                )
+            }
+            _uiState.value.prefs.session?.let { sess ->
+                if (!book.id.startsWith("local_")) {
+                    api.syncBookmarkToCloud(sess.userId, book.id, !exists, sess.accessToken)
+                }
+            }
+        }
+    }
+
+    fun toggleLike(book: Book) {
+        viewModelScope.launch {
+            val current = _uiState.value.likedBookIds
+            val willLike = !current.contains(book.id)
+            val updated = if (willLike) current + book.id else current - book.id
+            store.saveLikedIds(updated)
+            _uiState.update { it.copy(likedBookIds = updated) }
+            _uiState.value.prefs.session?.let { sess ->
+                if (!book.id.startsWith("local_")) {
+                    api.syncLikeToCloud(sess.userId, book.id, willLike, sess.accessToken)
+                }
+            }
+        }
+    }
+
+    fun createLocalCollection(name: String, description: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val col = BookCollection(
+                id = "local_${UUID.randomUUID()}",
+                name = clean,
+                description = description.trim().ifBlank { null },
+                kind = "personal",
+                isPublic = false,
+                isLocal = true,
+                bookIds = emptyList(),
+            )
+            val updated = listOf(col) + _uiState.value.localCollections
+            store.saveLocalCollections(updated)
+            _uiState.update { it.copy(localCollections = updated) }
+        }
+    }
+
+    fun addBookToLocalCollection(collectionId: String, book: Book) {
+        viewModelScope.launch {
+            val updated = _uiState.value.localCollections.map { col ->
+                if (col.id == collectionId && !col.bookIds.contains(book.id)) {
+                    val newIds = col.bookIds + book.id
+                    col.copy(
+                        bookIds = newIds,
+                        bookCount = newIds.size,
+                        previewCovers = (col.previewCovers + book.coverUrl).take(4),
+                    )
+                } else col
+            }
+            store.saveLocalCollections(updated)
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    localCollections = updated,
+                    snackbarMessage = if (isBn) "কালেকশনে যোগ করা হয়েছে" else "Added to collection",
+                )
+            }
+        }
+    }
+
+    fun removeBookFromLocalCollection(collectionId: String, bookId: String) {
+        viewModelScope.launch {
+            val updated = _uiState.value.localCollections.map { col ->
+                if (col.id == collectionId) {
+                    val newIds = col.bookIds.filterNot { it == bookId }
+                    col.copy(bookIds = newIds, bookCount = newIds.size)
+                } else col
+            }
+            store.saveLocalCollections(updated)
+            _uiState.update { state ->
+                val activeCol = state.selectedCollection
+                state.copy(
+                    localCollections = updated,
+                    selectedCollection = if (activeCol?.id == collectionId) {
+                        updated.firstOrNull { it.id == collectionId }
+                    } else activeCol,
+                    selectedCollectionBooks = if (activeCol?.id == collectionId) {
+                        state.selectedCollectionBooks.filterNot { it.id == bookId }
+                    } else state.selectedCollectionBooks,
+                )
+            }
+        }
+    }
+
+    fun deleteLocalCollection(collectionId: String) {
+        viewModelScope.launch {
+            val updated = _uiState.value.localCollections.filterNot { it.id == collectionId }
+            store.saveLocalCollections(updated)
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update { state ->
+                state.copy(
+                    localCollections = updated,
+                    selectedCollection = if (state.selectedCollection?.id == collectionId) null else state.selectedCollection,
+                    selectedCollectionBooks = if (state.selectedCollection?.id == collectionId) emptyList() else state.selectedCollectionBooks,
+                    snackbarMessage = if (isBn) "বুকলিস্ট মুছে ফেলা হয়েছে" else "Booklist deleted",
+                )
+            }
+        }
+    }
+
+    // --- Native PDF Reader Opening & Progress ---
+
+    fun openBookInReader(book: Book) {
+        viewModelScope.launch {
+            val savedPage = _uiState.value.readingProgress.firstOrNull { it.bookId == book.id }?.lastPage ?: 0
+
+            // 1. Already local file or cached PDF?
+            val localPath = book.localFilePath
+            if (!localPath.isNullOrBlank()) {
+                val f = File(localPath)
+                if (f.exists() && f.length() > 100) {
+                    _uiState.update {
+                        it.copy(activeReader = ActiveReaderSession(book, f, savedPage))
+                    }
+                    return@launch
+                }
+            }
+            val cachedFile = File(store.pdfCacheDir, "book_${book.id}.pdf")
+            if (cachedFile.exists() && cachedFile.length() > 1024) {
+                _uiState.update {
+                    it.copy(activeReader = ActiveReaderSession(book, cachedFile, savedPage))
+                }
+                return@launch
+            }
+
+            // 2. Download via authenticated PDFGate ticket OR direct public file_url
+            _uiState.update { it.copy(isPreparingPdf = true, pdfDownloadProgress = 0.05f) }
+            try {
+                val session = _uiState.value.prefs.session
+                val downloadUrl = when {
+                    session != null -> runCatching {
+                        api.requestPdfTicketUrl(book.id, "read", session.accessToken)
+                    }.getOrElse { err ->
+                        if (book.fileUrl.startsWith("http")) book.fileUrl else throw err
+                    }
+                    book.fileUrl.startsWith("http") -> book.fileUrl
+                    else -> {
+                        val isBn = _uiState.value.prefs.lang == AppLang.BN
+                        throw OpenShelfApiException(
+                            401,
+                            if (isBn) "এই বইটি পড়তে প্রথমে প্রোফাইল থেকে সাইন ইন করুন"
+                            else "Please sign in to read this book from PDFGate",
+                        )
+                    }
+                }
+                api.downloadPdfToFile(downloadUrl, cachedFile) { prog ->
+                    _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                }
+                refreshCacheStats()
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        pdfDownloadProgress = 0f,
+                        activeReader = ActiveReaderSession(book, cachedFile, savedPage),
+                    )
+                }
+            } catch (e: OpenShelfApiException) {
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        pdfDownloadProgress = 0f,
+                        showAuthDialog = e.statusCode == 401,
+                        snackbarMessage = e.message,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        pdfDownloadProgress = 0f,
+                        snackbarMessage = e.message ?: "Could not open PDF",
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadBookForOfflineOrExport(book: Book, onReadyToExport: (Book) -> Unit) {
+        viewModelScope.launch {
+            val localFile = book.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100 }
+                ?: store.getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 1024 }
+
+            if (localFile != null) {
+                _uiState.update { it.copy(pendingExportBook = book) }
+                onReadyToExport(book)
+                return@launch
+            }
+
+            _uiState.update { it.copy(isPreparingPdf = true, pdfDownloadProgress = 0.05f) }
+            try {
+                val session = _uiState.value.prefs.session
+                val downloadUrl = when {
+                    session != null -> runCatching {
+                        api.requestPdfTicketUrl(book.id, "download", session.accessToken)
+                    }.getOrElse { err ->
+                        if (book.fileUrl.startsWith("http")) book.fileUrl else throw err
+                    }
+                    book.fileUrl.startsWith("http") -> book.fileUrl
+                    else -> {
+                        val isBn = _uiState.value.prefs.lang == AppLang.BN
+                        throw OpenShelfApiException(
+                            401,
+                            if (isBn) "পিডিএফ ডাউনলোড করতে প্রথমে সাইন ইন করুন"
+                            else "Please sign in to download this PDF",
+                        )
+                    }
+                }
+                val targetFile = store.getCachedPdfFile(book.id)
+                api.downloadPdfToFile(downloadUrl, targetFile) { prog ->
+                    _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                }
+                refreshCacheStats()
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        pdfDownloadProgress = 0f,
+                        pendingExportBook = book,
+                        snackbarMessage = if (isBn) "অফলাইনে সংরক্ষিত হয়েছে — এখন ফোনে সেভ করুন" else "Saved offline — choose folder to export",
+                    )
+                }
+                onReadyToExport(book)
+            } catch (e: OpenShelfApiException) {
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        pdfDownloadProgress = 0f,
+                        showAuthDialog = e.statusCode == 401,
+                        snackbarMessage = e.message,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        pdfDownloadProgress = 0f,
+                        snackbarMessage = e.message ?: "Download failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportPendingBookToUri(targetUri: Uri?) {
+        val book = _uiState.value.pendingExportBook
+        _uiState.update { it.copy(pendingExportBook = null) }
+        if (book == null || targetUri == null) return
+        viewModelScope.launch {
+            val source = book.localFilePath?.let { File(it) }?.takeIf { it.exists() }
+                ?: store.getCachedPdfFile(book.id).takeIf { it.exists() }
+            if (source == null) return@launch
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            runCatching {
+                store.exportFileToUri(source, targetUri)
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = if (isBn) "পিডিএফ ফোনে সেভ হয়েছে" else "PDF exported to device",
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(snackbarMessage = err.message ?: "Could not save PDF")
+                }
+            }
+        }
+    }
+
+    fun openLocalPdfFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPreparingPdf = true) }
+            try {
+                val (file, name) = store.importLocalPdfUri(uri)
+                val cleanTitle = name.removeSuffix(".pdf").removeSuffix(".PDF")
+                val localBook = Book(
+                    id = "local_${file.name.hashCode()}",
+                    title = cleanTitle,
+                    author = if (_uiState.value.prefs.lang == AppLang.BN) "লোকাল পিডিএফ" else "Local PDF",
+                    category = "Local",
+                    sizeBytes = file.length(),
+                    localFilePath = file.absolutePath,
+                )
+                recordHistory(localBook)
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        activeReader = ActiveReaderSession(localBook, file, 0),
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isPreparingPdf = false, snackbarMessage = e.message ?: "Could not open local PDF")
+                }
+            }
+        }
+    }
+
+    fun closeReader() {
+        _uiState.update { it.copy(activeReader = null) }
+    }
+
+    fun saveReadingPage(book: Book, pageIndex: Int, totalPages: Int) {
+        viewModelScope.launch {
+            val entry = ReadingProgress(
+                bookId = book.id,
+                bookTitle = book.title,
+                bookAuthor = book.author,
+                coverUrl = book.coverUrl,
+                lastPage = pageIndex,
+                totalPages = totalPages.coerceAtLeast(1),
+                updatedAtMillis = System.currentTimeMillis(),
+                localFilePath = book.localFilePath,
+            )
+            val updated = listOf(entry) + _uiState.value.readingProgress.filterNot { it.bookId == book.id }
+            store.saveReadingProgress(updated)
+            _uiState.update { it.copy(readingProgress = updated) }
+
+            val token = _uiState.value.prefs.session?.accessToken
+            if (token != null && !book.id.startsWith("local_")) {
+                api.reportReadingProgress(book.id, pageIndex + 1, token)
+            }
+        }
+    }
+
+    fun addPageNote(bookId: String, pageIndex: Int, text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val note = PageNote(
+                id = UUID.randomUUID().toString(),
+                bookId = bookId,
+                pageIndex = pageIndex,
+                note = clean,
+                createdAtMillis = System.currentTimeMillis(),
+            )
+            val updated = listOf(note) + _uiState.value.pageNotes
+            store.savePageNotes(updated)
+            _uiState.update { it.copy(pageNotes = updated) }
+        }
+    }
+
+    fun deletePageNote(noteId: String) {
+        viewModelScope.launch {
+            val updated = _uiState.value.pageNotes.filterNot { it.id == noteId }
+            store.savePageNotes(updated)
+            _uiState.update { it.copy(pageNotes = updated) }
+        }
+    }
+
+    // --- Reviews & Demand Requests ---
+
+    fun postReview(bookId: String, rating: Int, body: String) {
+        val session = _uiState.value.prefs.session
+        if (session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                api.submitReview(bookId, session, rating, body)
+                val fresh = api.fetchReviews(bookId)
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        bookReviews = fresh,
+                        snackbarMessage = if (isBn) "রিভিউ প্রকাশিত হয়েছে" else "Review published",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Failed to post review") }
+            }
+        }
+    }
+
+    fun toggleRequestVote(req: BookRequest) {
+        viewModelScope.launch {
+            val voted = _uiState.value.votedRequestIds.contains(req.id)
+            val nextVoted = if (voted) _uiState.value.votedRequestIds - req.id else _uiState.value.votedRequestIds + req.id
+            val delta = if (voted) -1 else 1
+            store.saveVotedRequestIds(nextVoted)
+            _uiState.update { state ->
+                state.copy(
+                    votedRequestIds = nextVoted,
+                    bookRequests = state.bookRequests.map {
+                        if (it.id == req.id) it.copy(voteCount = (it.voteCount + delta).coerceAtLeast(0)) else it
+                    },
+                )
+            }
+            _uiState.value.prefs.session?.let { session ->
+                runCatching { api.toggleRequestVote(req.id, session, !voted) }
+            }
+        }
+    }
+
+    fun createBookRequest(title: String, author: String, categoryId: Int?, note: String?) {
+        val session = _uiState.value.prefs.session
+        if (session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                api.submitBookRequest(session, title, author, categoryId, note)
+                val fresh = api.fetchBookRequests(40)
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        bookRequests = fresh,
+                        snackbarMessage = if (isBn) "বইয়ের অনুরোধ জমা হয়েছে" else "Book request submitted",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Failed to submit request") }
+            }
+        }
+    }
+
+    // --- Native-Only Google Sign-In & Preferences ---
+
+    fun setAuthDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(showAuthDialog = open, authError = null) }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val googlePayload = NativeGoogleAuthManager.signInWithGoogle(activityContext)
+                val session = api.signInWithGoogleIdToken(
+                    idToken = googlePayload.idToken,
+                    rawNonce = googlePayload.rawNonce,
+                    fallbackEmail = googlePayload.email,
+                    fallbackName = googlePayload.displayName,
+                )
+                store.saveSession(session)
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        showAuthDialog = false,
+                        snackbarMessage = if (it.prefs.lang == AppLang.BN) {
+                            "স্বাগতম, ${session.displayName}!"
+                        } else {
+                            "Welcome, ${session.displayName}!"
+                        },
+                    )
+                }
+            } catch (_: GoogleSignInCancelledException) {
+                _uiState.update { it.copy(authLoading = false, authError = null) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authError = e.message ?: "Google sign-in failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            store.saveSession(null)
+            NativeGoogleAuthManager.clearGoogleCredentialState(getApplication())
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (it.prefs.lang == AppLang.BN) "সাইন আউট সম্পন্ন" else "Signed out",
+                )
+            }
+        }
+    }
+
+    fun setLang(lang: AppLang) {
+        viewModelScope.launch { store.setLang(lang) }
+    }
+
+    fun setTheme(theme: AppThemeSetting) {
+        viewModelScope.launch { store.setTheme(theme) }
+    }
+
+    fun setPalette(palette: BrandPalette) {
+        viewModelScope.launch { store.setPalette(palette) }
+    }
+
+    fun setColorTone(tone: ColorTone) {
+        viewModelScope.launch { store.setColorTone(tone) }
+    }
+
+    fun setBengaliDigits(enabled: Boolean) {
+        viewModelScope.launch { store.setBengaliDigits(enabled) }
+    }
+
+    fun setReaderTheme(theme: ReaderTheme) {
+        viewModelScope.launch { store.setReaderTheme(theme) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            store.saveHistory(emptyList())
+            _uiState.update { it.copy(history = emptyList()) }
+        }
+    }
+
+    fun clearSnackbar() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    // --- Account Data, Profile Editing, Quotas, Uploads, Reports, Public Profile, Legal, Mood & Admin ---
+
+    fun loadAccountData(session: UserSession? = _uiState.value.prefs.session) {
+        if (session == null) return
+        viewModelScope.launch {
+            runCatching {
+                supervisorScope {
+                    val profileDef = async { runCatching { api.fetchUserProfile(session.userId, session.accessToken) }.getOrNull() }
+                    val quotaDef = async { runCatching { api.fetchMyQuota(session.accessToken) }.getOrNull() }
+                    val uploadsDef = async { runCatching { api.fetchMyUploads(session.userId, session.accessToken) }.getOrDefault(emptyList()) }
+                    val notifsDef = async { runCatching { api.fetchUserNotifications(session.userId, session.accessToken) }.getOrDefault(emptyList()) }
+
+                    val profile = profileDef.await()
+                    val quota = quotaDef.await()
+                    val uploads = uploadsDef.await()
+                    val notifs = notifsDef.await()
+
+                    _uiState.update {
+                        it.copy(
+                            userProfile = profile,
+                            userQuota = quota,
+                            myUploads = uploads,
+                            notifications = notifs,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun updateProfile(displayName: String, username: String?, bio: String?) {
+        val session = _uiState.value.prefs.session ?: return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.updateUserProfile(session.userId, displayName, username, bio, session.accessToken)
+                loadAccountData(session)
+                _uiState.update {
+                    it.copy(snackbarMessage = if (isBn) "প্রোফাইল আপডেট হয়েছে" else "Profile updated")
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Could not update profile") }
+            }
+        }
+    }
+
+    fun uploadBook(
+        pdfFile: File,
+        coverFile: File?,
+        title: String,
+        author: String,
+        category: String,
+        categoryId: Int?,
+        language: String,
+        description: String,
+        publishedYear: Int?,
+        editionLabel: String?,
+        isPrivate: Boolean,
+        onSuccess: () -> Unit,
+    ) {
+        val session = _uiState.value.prefs.session
+        if (session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update { it.copy(isUploadingBook = true, uploadProgress = 0.05f) }
+            try {
+                api.uploadBookToLibrary(
+                    pdfFile = pdfFile,
+                    coverFile = coverFile,
+                    title = title,
+                    author = author,
+                    category = category,
+                    categoryId = categoryId,
+                    language = language,
+                    description = description,
+                    publishedYear = publishedYear,
+                    editionLabel = editionLabel,
+                    isPrivate = isPrivate,
+                    accessToken = session.accessToken,
+                ) { prog ->
+                    _uiState.update { it.copy(uploadProgress = prog) }
+                }
+                _uiState.update {
+                    it.copy(
+                        isUploadingBook = false,
+                        uploadProgress = 0f,
+                        snackbarMessage = if (isBn) "বইটি সফলভাবে জমা হয়েছে!" else "Book submitted successfully!",
+                    )
+                }
+                onSuccess()
+                loadAccountData(session)
+                refreshHome()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isUploadingBook = false,
+                        uploadProgress = 0f,
+                        snackbarMessage = e.message ?: if (isBn) "আপলোড ব্যর্থ হয়েছে" else "Upload failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleBookVisibility(bookId: String, isPrivate: Boolean) {
+        val session = _uiState.value.prefs.session ?: return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.setBookVisibility(bookId, isPrivate, session.accessToken)
+                _uiState.update { state ->
+                    state.copy(
+                        myUploads = state.myUploads.map { if (it.id == bookId) it.copy(isPrivate = isPrivate) else it },
+                        snackbarMessage = if (isPrivate) {
+                            if (isBn) "বইটি প্রাইভেট করা হয়েছে" else "Book set to Private"
+                        } else {
+                            if (isBn) "বইটি পাবলিক করা হয়েছে" else "Book set to Public"
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Visibility update failed") }
+            }
+        }
+    }
+
+    fun deleteOwnBook(bookId: String) {
+        val session = _uiState.value.prefs.session ?: return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.deleteOwnBook(bookId, session.accessToken)
+                _uiState.update { state ->
+                    state.copy(
+                        myUploads = state.myUploads.filterNot { it.id == bookId },
+                        snackbarMessage = if (isBn) "বইটি মুছে ফেলা হয়েছে" else "Book permanently deleted",
+                    )
+                }
+                refreshHome()
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Delete failed") }
+            }
+        }
+    }
+
+    fun submitBookReport(bookId: String, reason: String, details: String) {
+        val session = _uiState.value.prefs.session
+        if (session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.submitBookReport(bookId, reason, details, session)
+                _uiState.update {
+                    it.copy(snackbarMessage = if (isBn) "রিপোর্ট জমা হয়েছে। ধন্যবাদ!" else "Report submitted. Thank you!")
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Report failed") }
+            }
+        }
+    }
+
+    fun openPublicProfile(idOrUsername: String) {
+        _uiState.update {
+            it.copy(
+                publicProfile = null,
+                publicProfileBooks = emptyList(),
+                isLoadingPublicProfile = true,
+            )
+        }
+        viewModelScope.launch {
+            val profile = api.fetchPublicProfile(idOrUsername)
+            val books = if (profile != null) {
+                runCatching { api.fetchPublicUploaderBooks(profile.id) }.getOrDefault(emptyList())
+            } else emptyList()
+            _uiState.update {
+                it.copy(
+                    publicProfile = profile,
+                    publicProfileBooks = books,
+                    isLoadingPublicProfile = false,
+                )
+            }
+        }
+    }
+
+    fun closePublicProfile() {
+        _uiState.update {
+            it.copy(publicProfile = null, publicProfileBooks = emptyList(), isLoadingPublicProfile = false)
+        }
+    }
+
+    fun loadAdminQueue() {
+        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.userProfile?.isAdminOrMod != true) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAdmin = true) }
+            runCatching {
+                supervisorScope {
+                    val pendingDef = async { runCatching { api.fetchPendingBooks(session.accessToken) }.getOrDefault(emptyList()) }
+                    val reportsDef = async { runCatching { api.fetchAdminReports(session.accessToken) }.getOrDefault(emptyList()) }
+                    _uiState.update {
+                        it.copy(
+                            adminPendingBooks = pendingDef.await(),
+                            adminReports = reportsDef.await(),
+                            isLoadingAdmin = false,
+                        )
+                    }
+                }
+            }.onFailure {
+                _uiState.update { it.copy(isLoadingAdmin = false) }
+            }
+        }
+    }
+
+    fun adminApproveBook(bookId: String) {
+        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.userProfile?.isAdminOrMod != true) return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.adminApproveBook(bookId, session.accessToken)
+                _uiState.update {
+                    it.copy(
+                        adminPendingBooks = it.adminPendingBooks.filterNot { b -> b.id == bookId },
+                        snackbarMessage = if (isBn) "বইটি অনুমোদিত হয়েছে" else "Book approved",
+                    )
+                }
+                refreshHome()
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Approve failed") }
+            }
+        }
+    }
+
+    fun adminRejectBook(bookId: String, reason: String) {
+        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.userProfile?.isAdminOrMod != true) return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.adminRejectBook(bookId, reason, session.accessToken)
+                _uiState.update {
+                    it.copy(
+                        adminPendingBooks = it.adminPendingBooks.filterNot { b -> b.id == bookId },
+                        snackbarMessage = if (isBn) "বইটি বাতিল করা হয়েছে" else "Book rejected",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Reject failed") }
+            }
+        }
+    }
+
+    fun adminDeleteBook(bookId: String) {
+        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.userProfile?.isAdminOrMod != true) return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.adminDeleteBook(bookId, session.accessToken)
+                _uiState.update {
+                    it.copy(
+                        adminPendingBooks = it.adminPendingBooks.filterNot { b -> b.id == bookId },
+                        snackbarMessage = if (isBn) "বইটি স্থায়ীভাবে মুছে ফেলা হয়েছে" else "Book deleted",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Delete failed") }
+            }
+        }
+    }
+
+    fun adminResolveReport(reportId: String, status: String) {
+        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.userProfile?.isAdminOrMod != true) return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                api.adminResolveReport(reportId, status, session.accessToken)
+                _uiState.update {
+                    it.copy(
+                        adminReports = it.adminReports.filterNot { r -> r.id == reportId },
+                        snackbarMessage = if (isBn) "রিপোর্ট আপডেট হয়েছে" else "Report updated",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(snackbarMessage = e.message ?: "Report update failed") }
+            }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val session = _uiState.value.prefs.session ?: return
+        viewModelScope.launch {
+            api.markAllNotificationsRead(session.userId, session.accessToken)
+            _uiState.update { state ->
+                state.copy(notifications = state.notifications.map { it.copy(isRead = true) })
+            }
+        }
+    }
+
+    fun applyMoodPreset(preset: MoodPreset) {
+        viewModelScope.launch {
+            store.setPalette(preset.palette)
+            store.setColorTone(preset.recommendedTone)
+            _uiState.update { it.copy(showMoodModal = false) }
+        }
+    }
+
+    fun dismissAnnouncement() {
+        _uiState.update { it.copy(announcementDismissed = true) }
+    }
+
+    fun setMoodModalOpen(open: Boolean) {
+        _uiState.update { it.copy(showMoodModal = open) }
+    }
+
+    fun setNotificationsOpen(open: Boolean) {
+        _uiState.update { it.copy(showNotificationsDialog = open) }
+    }
+
+    fun openLegalDoc(doc: LegalDocKind) {
+        _uiState.update { it.copy(activeLegalDoc = doc) }
+    }
+
+    fun closeLegalDoc() {
+        _uiState.update { it.copy(activeLegalDoc = null) }
+    }
+
+    private fun recordHistory(book: Book) {
+        viewModelScope.launch {
+            val updated = listOf(book) + _uiState.value.history.filterNot { it.id == book.id }
+            store.saveHistory(updated)
+            _uiState.update { it.copy(history = updated) }
+        }
+    }
+}

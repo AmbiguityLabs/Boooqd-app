@@ -1,0 +1,6 @@
+{
+  "name": "boooqd",
+  "description": "boooqd (BookvoidBd) — Bangla & International Open PDF Library ported natively to Android with live Supabase & PDFGate.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

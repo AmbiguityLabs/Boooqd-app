@@ -1,0 +1,245 @@
+package com.example.openshelf.model
+
+import androidx.compose.ui.graphics.Color
+import java.util.Locale
+
+enum class AppLang { BN, EN }
+enum class AppThemeSetting { SYSTEM, LIGHT, DARK }
+enum class BrandPalette { EVERGREEN, COBALT, INDIGO, PLUM, CRIMSON, AMBER, ROSE, EMERALD }
+enum class ColorTone { NEUTRAL, TINTED, VIVID }
+enum class ReaderTheme { PAPER, SEPIA, DARK }
+enum class LegalDocKind { PRIVACY, DMCA, TERMS }
+
+data class MoodPreset(
+    val id: String,
+    val palette: BrandPalette,
+    val recommendedTone: ColorTone,
+    val lightSwatch: Color,
+    val darkSwatch: Color,
+    val labelEn: String,
+    val labelBn: String,
+)
+
+// Exact 8 Mood Presets from BookvoidBd `src/context/ThemeContext.tsx`
+val BOOOQD_MOOD_PRESETS: List<MoodPreset> = listOf(
+    MoodPreset("calm", BrandPalette.EVERGREEN, ColorTone.TINTED, Color(0xFF0F5E54), Color(0xFF3CB3A3), "Calm", "শান্ত"),
+    MoodPreset("focused", BrandPalette.COBALT, ColorTone.TINTED, Color(0xFF0369A1), Color(0xFF38BDF8), "Focused", "মনোযোগী"),
+    MoodPreset("curious", BrandPalette.INDIGO, ColorTone.TINTED, Color(0xFF364FC7), Color(0xFF748FFC), "Curious", "কৌতূহলী"),
+    MoodPreset("inspired", BrandPalette.PLUM, ColorTone.TINTED, Color(0xFF6D28D9), Color(0xFFA78BFA), "Inspired", "সৃজনশীল"),
+    MoodPreset("warm", BrandPalette.AMBER, ColorTone.TINTED, Color(0xFFB45309), Color(0xFFF59E0B), "Warm & Cozy", "উষ্ণ ও আনন্দিত"),
+    MoodPreset("energetic", BrandPalette.CRIMSON, ColorTone.VIVID, Color(0xFF9F1239), Color(0xFFFB7185), "Energetic", "উজ্জীবিত"),
+    MoodPreset("nostalgic", BrandPalette.ROSE, ColorTone.TINTED, Color(0xFFBE185D), Color(0xFFF472B6), "Nostalgic", "স্মৃতিকাতর"),
+    MoodPreset("grounded", BrandPalette.EMERALD, ColorTone.TINTED, Color(0xFF15803D), Color(0xFF4ADE80), "Grounded", "স্থির ও সতেজ"),
+)
+
+enum class BookSort(val apiOrder: String) {
+    POPULAR("download_count.desc,view_count.desc"),
+    NEWEST("created_at.desc"),
+    TOP_RATED("rating_avg.desc,rating_count.desc"),
+    MOST_VIEWED("view_count.desc"),
+}
+
+data class Book(
+    val id: String,
+    val title: String,
+    val author: String,
+    val category: String,
+    val description: String? = null,
+    val language: String = "bn",
+    val pages: Int? = null,
+    val sizeBytes: Long = 0L,
+    val fileUrl: String = "",
+    val coverUrl: String? = null,
+    val isFeatured: Boolean = false,
+    val viewCount: Int = 0,
+    val downloadCount: Int = 0,
+    val likeCount: Int = 0,
+    val bookmarkCount: Int = 0,
+    val ratingCount: Int = 0,
+    val ratingAvg: Double = 0.0,
+    val publishedYear: Int? = null,
+    val editionLabel: String? = null,
+    val authorAvatarUrl: String? = null,
+    val createdAt: String = "",
+    val uploaderId: String? = null,
+    val status: String = "approved",
+    val isPrivate: Boolean = false,
+    val rejectionReason: String? = null,
+    val localFilePath: String? = null,
+)
+
+data class Category(
+    val id: Int,
+    val name: String,
+    val slug: String,
+    val description: String? = null,
+    val sortOrder: Int = 0,
+)
+
+data class BookCollection(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val kind: String = "somogro",
+    val authorFocus: String? = null,
+    val accentTone: String = "evergreen",
+    val coverUrl: String? = null,
+    val isPublic: Boolean = true,
+    val isLocal: Boolean = false,
+    val bookIds: List<String> = emptyList(),
+    val previewCovers: List<String?> = emptyList(),
+    val bookCount: Int = 0,
+)
+
+data class AuthorSummary(
+    val name: String,
+    val avatarUrl: String?,
+    val bookCount: Int,
+    val totalDownloads: Int,
+    val totalViews: Int,
+    val avgRating: Double,
+    val categories: List<String>,
+    val previewCovers: List<String?>,
+)
+
+data class BookRequest(
+    val id: String,
+    val title: String,
+    val author: String,
+    val categoryId: Int? = null,
+    val note: String? = null,
+    val status: String = "open",
+    val fulfilledBookId: String? = null,
+    val voteCount: Int = 0,
+    val createdAt: String = "",
+)
+
+data class BookReview(
+    val id: String,
+    val bookId: String,
+    val authorName: String,
+    val rating: Int,
+    val body: String,
+    val createdAt: String = "",
+)
+
+data class ReadingProgress(
+    val bookId: String,
+    val bookTitle: String,
+    val bookAuthor: String,
+    val coverUrl: String?,
+    val lastPage: Int,
+    val totalPages: Int,
+    val updatedAtMillis: Long,
+    val localFilePath: String? = null,
+) {
+    val fraction: Float
+        get() = if (totalPages > 0) ((lastPage + 1).toFloat() / totalPages.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+data class PageNote(
+    val id: String,
+    val bookId: String,
+    val pageIndex: Int,
+    val note: String,
+    val createdAtMillis: Long,
+)
+
+data class UserSession(
+    val accessToken: String,
+    val userId: String,
+    val email: String,
+    val displayName: String,
+    val refreshToken: String = "",
+)
+
+data class UserProfile(
+    val id: String,
+    val displayName: String,
+    val username: String? = null,
+    val bio: String? = null,
+    val avatarUrl: String? = null,
+    val role: String = "reader",
+    val createdAt: String = "",
+) {
+    val isAdminOrMod: Boolean
+        get() = role.equals("admin", ignoreCase = true) || role.equals("moderator", ignoreCase = true)
+}
+
+data class QuotaBucket(
+    val used: Int = 0,
+    val limit: Int = 0,
+)
+
+data class UserQuota(
+    val downloads: QuotaBucket = QuotaBucket(),
+    val views: QuotaBucket = QuotaBucket(),
+    val uploads: QuotaBucket = QuotaBucket(),
+    val unlimited: Boolean = false,
+)
+
+data class Announcement(
+    val id: String,
+    val title: String,
+    val message: String,
+    val kind: String = "info",
+)
+
+data class AppNotification(
+    val id: String,
+    val title: String,
+    val body: String,
+    val isRead: Boolean = false,
+    val createdAt: String = "",
+)
+
+data class BookReport(
+    val id: String,
+    val bookId: String,
+    val reason: String,
+    val details: String? = null,
+    val status: String = "open",
+    val createdAt: String = "",
+)
+
+object Formatters {
+    private val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')
+
+    fun digits(value: String, useBengali: Boolean): String {
+        if (!useBengali) return value
+        val sb = StringBuilder(value.length)
+        for (c in value) {
+            if (c in '0'..'9') sb.append(bnDigits[c - '0']) else sb.append(c)
+        }
+        return sb.toString()
+    }
+
+    fun number(n: Int, useBengali: Boolean): String {
+        val raw = when {
+            n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+            n >= 1_000 -> String.format(Locale.US, "%.1fK", n / 1_000.0)
+            else -> n.toString()
+        }
+        return digits(raw, useBengali)
+    }
+
+    fun fileSize(bytes: Long, useBengali: Boolean): String {
+        if (bytes <= 0L) return ""
+        val raw = when {
+            bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+            bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+            bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+            else -> "$bytes B"
+        }
+        return digits(raw, useBengali)
+    }
+
+    fun langLabel(code: String, uiLang: AppLang): String = when (code.trim().lowercase(Locale.US)) {
+        "bn" -> if (uiLang == AppLang.BN) "বাংলা" else "Bengali"
+        "en" -> if (uiLang == AppLang.BN) "ইংরেজি" else "English"
+        "ar" -> if (uiLang == AppLang.BN) "আরবি" else "Arabic"
+        "hi" -> if (uiLang == AppLang.BN) "হিন্দি" else "Hindi"
+        "ur" -> if (uiLang == AppLang.BN) "উর্দু" else "Urdu"
+        else -> code.uppercase(Locale.US)
+    }
+}

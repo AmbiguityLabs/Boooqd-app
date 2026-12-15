@@ -1,0 +1,740 @@
+package com.example.openshelf.ui.screens
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.core.PdfProbeReport
+import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.Category
+import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.UserQuota
+import com.example.openshelf.model.UserSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+
+private data class StagedPdfInfo(
+    val file: File,
+    val displayName: String,
+    val probe: PdfProbeReport,
+    val autoCoverFile: File?,
+    val autoCoverBitmap: Bitmap?,
+)
+
+@Composable
+fun UploadScreen(
+    session: UserSession?,
+    categories: List<Category>,
+    quota: UserQuota?,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    isUploading: Boolean,
+    uploadProgress: Float,
+    onOpenAuth: () -> Unit,
+    onUploadBook: (
+        pdfFile: File,
+        coverFile: File?,
+        title: String,
+        author: String,
+        category: String,
+        categoryId: Int?,
+        language: String,
+        description: String,
+        publishedYear: Int?,
+        editionLabel: String?,
+        isPrivate: Boolean,
+        onSuccess: () -> Unit,
+    ) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isBn = lang == AppLang.BN
+
+    var stagedPdf by remember { mutableStateOf<StagedPdfInfo?>(null) }
+    var isAnalyzingPdf by remember { mutableStateOf(false) }
+    var pdfError by remember { mutableStateOf<String?>(null) }
+    var customCoverFile by remember { mutableStateOf<File?>(null) }
+    var customCoverUri by remember { mutableStateOf<Uri?>(null) }
+
+    var title by remember { mutableStateOf("") }
+    var author by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<Category?>(null) }
+    var language by remember { mutableStateOf("bn") }
+    var description by remember { mutableStateOf("") }
+    var publishedYearText by remember { mutableStateOf("") }
+    var editionLabel by remember { mutableStateOf("") }
+    var isPrivate by remember { mutableStateOf(false) }
+    var rightsConfirmed by remember { mutableStateOf(false) }
+
+    // Zero-permission SAF PDF picker
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isAnalyzingPdf = true
+        pdfError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
+                    val displayName = queryDisplayName(context, uri) ?: "book_${System.currentTimeMillis()}.pdf"
+                    val target = File(stagingDir, "staged_${System.currentTimeMillis()}.pdf")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(target).use { out ->
+                            val buf = ByteArray(65536)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                            }
+                        }
+                    } ?: error("Cannot read selected PDF")
+
+                    val probe = BoooqdNativeCore.probeAndHashPdfFile(target)
+                    if (!probe.isValidHeader) {
+                        target.delete()
+                        error(if (isBn) "বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)" else "Invalid PDF file header")
+                    }
+                    if (probe.isEncrypted) {
+                        target.delete()
+                        error(if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না" else "Password-protected PDFs cannot be uploaded")
+                    }
+
+                    // Extract first page cover image automatically
+                    var coverFile: File? = null
+                    var coverBitmap: Bitmap? = null
+                    runCatching {
+                        ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                            PdfRenderer(pfd).use { renderer ->
+                                if (renderer.pageCount > 0) {
+                                    renderer.openPage(0).use { page ->
+                                        val w = 480
+                                        val h = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * w)
+                                            .toInt().coerceIn(320, 800)
+                                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                        Canvas(bmp).drawColor(AndroidColor.WHITE)
+                                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        val outCover = File(stagingDir, "auto_cover_${System.currentTimeMillis()}.jpg")
+                                        FileOutputStream(outCover).use { fos ->
+                                            bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                                        }
+                                        coverFile = outCover
+                                        coverBitmap = bmp
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    StagedPdfInfo(
+                        file = target,
+                        displayName = displayName,
+                        probe = probe,
+                        autoCoverFile = coverFile,
+                        autoCoverBitmap = coverBitmap,
+                    )
+                }
+            }
+            isAnalyzingPdf = false
+            result.onSuccess { info ->
+                stagedPdf = info
+                if (title.isBlank()) {
+                    title = info.displayName.removeSuffix(".pdf").removeSuffix(".PDF").replace('_', ' ')
+                }
+            }.onFailure { err ->
+                pdfError = err.message ?: if (isBn) "PDF যাচাই করা যায়নি" else "Could not inspect PDF"
+            }
+        }
+    }
+
+    // Zero-permission Android Photo Picker for custom cover
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        customCoverUri = uri
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
+                val out = File(stagingDir, "custom_cover_${System.currentTimeMillis()}.jpg")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(out).use { fos -> input.copyTo(fos) }
+                }
+                customCoverFile = out
+            }
+        }
+    }
+
+    if (session == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(64.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.CloudUpload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isBn) "বই আপলোড করুন" else "Contribute a Book",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (isBn) {
+                            "কমিউনিটি লাইব্রেরিতে বই শেয়ার করতে বা আপনার প্রাইভেট শেলফে পিডিএফ রাখতে Google দিয়ে সাইন ইন করুন।"
+                        } else {
+                            "Sign in with your Google account to share open books with the community or keep PDFs in your private shelf."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        onClick = onOpenAuth,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("upload_signin_button"),
+                    ) {
+                        Text(if (isBn) "Google দিয়ে সাইন ইন করুন" else "Sign in with Google")
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val chosenCategory = selectedCategory ?: categories.firstOrNull()
+    val canSubmit = !isUploading &&
+        stagedPdf != null &&
+        title.trim().length >= 2 &&
+        author.trim().length >= 2 &&
+        chosenCategory != null &&
+        rightsConfirmed
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (isBn) "বই আপলোড" else "Upload Book",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = if (isBn) {
+                        "এক-পাস নেটিভ PDF যাচাইকরণ ও অটো কভার এক্সট্র্যাকশনসহ দ্রুত আপলোড করুন।"
+                    } else {
+                        "Single-pass native PDF probe, automatic first-page cover extraction, and direct PDFGate upload."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (quota != null && !quota.unlimited && quota.uploads.limit > 0) {
+                    Text(
+                        text = if (isBn) {
+                            "আজকের আপলোড কোটা: ${Formatters.digits("${quota.uploads.used}/${quota.uploads.limit}", useBnDigits)}"
+                        } else {
+                            "Today's upload quota: ${quota.uploads.used}/${quota.uploads.limit}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        // PDF Drop / Picker Card
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (stagedPdf != null) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                ),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (stagedPdf != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(enabled = !isUploading && !isAnalyzingPdf) {
+                        pdfPicker.launch(arrayOf("application/pdf"))
+                    }
+                    .testTag("upload_pick_pdf_card"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isAnalyzingPdf) {
+                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(
+                                    imageVector = if (stagedPdf != null) Icons.Rounded.CheckCircle else Icons.Rounded.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stagedPdf?.displayName
+                                ?: if (isBn) "PDF ফাইল নির্বাচন করুন" else "Select PDF Document",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stagedPdf?.let { info ->
+                                val sizeStr = Formatters.fileSize(info.probe.fileSizeBytes, useBnDigits)
+                                val ver = "PDF ${info.probe.versionMajor}.${info.probe.versionMinor}"
+                                val pages = if (info.probe.estimatedPages > 0) {
+                                    " • ~${Formatters.digits(info.probe.estimatedPages.toString(), useBnDigits)}p"
+                                } else ""
+                                "$sizeStr • $ver$pages • SHA-256 OK"
+                            } ?: if (isBn) "সর্বোচ্চ ১৫০ এমবি • পাসওয়ার্ড ছাড়া PDF" else "Up to 150 MB • Unencrypted PDF",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (!pdfError.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = pdfError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+
+        // Cover preview & Zero-permission Photo Picker override
+        if (stagedPdf != null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                customCoverUri != null -> {
+                                    SubcomposeAsyncImage(
+                                        model = customCoverUri,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                stagedPdf?.autoCoverBitmap != null -> {
+                                    Image(
+                                        bitmap = stagedPdf!!.autoCoverBitmap!!.asImageBitmap(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        Icons.Rounded.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (customCoverUri != null) {
+                                    if (isBn) "কাস্টম কভার নির্বাচিত" else "Custom cover selected"
+                                } else {
+                                    if (isBn) "প্রথম পৃষ্ঠা থেকে অটো কভার" else "Auto cover from page 1"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    coverPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isUploading,
+                                modifier = Modifier.testTag("upload_pick_cover_button"),
+                            ) {
+                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isBn) "কভার পরিবর্তন করুন" else "Choose Custom Cover")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Metadata fields
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(if (isBn) "বইয়ের নাম *" else "Book Title *") },
+                    singleLine = true,
+                    enabled = !isUploading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_title_input"),
+                )
+                OutlinedTextField(
+                    value = author,
+                    onValueChange = { author = it },
+                    label = { Text(if (isBn) "লেখকের নাম *" else "Author Name *") },
+                    singleLine = true,
+                    enabled = !isUploading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_author_input"),
+                )
+
+                Text(
+                    text = if (isBn) "ক্যাটাগরি *" else "Category *",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(categories, key = { it.id }) { cat ->
+                        FilterChip(
+                            selected = chosenCategory?.id == cat.id,
+                            onClick = { selectedCategory = cat },
+                            enabled = !isUploading,
+                            label = { Text(cat.name) },
+                        )
+                    }
+                }
+
+                Text(
+                    text = if (isBn) "ভাষা" else "Language",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                val langs = listOf("bn", "en", "ar", "hi", "ur")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(langs) { code ->
+                        FilterChip(
+                            selected = language == code,
+                            onClick = { language = code },
+                            enabled = !isUploading,
+                            label = { Text(Formatters.langLabel(code, lang)) },
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = publishedYearText,
+                        onValueChange = { publishedYearText = it.filter(Char::isDigit).take(4) },
+                        label = { Text(if (isBn) "প্রকাশকাল" else "Year") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        enabled = !isUploading,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = editionLabel,
+                        onValueChange = { editionLabel = it },
+                        label = { Text(if (isBn) "সংস্করণ (ঐচ্ছিক)" else "Edition") },
+                        singleLine = true,
+                        enabled = !isUploading,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                }
+
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text(if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description") },
+                    minLines = 3,
+                    maxLines = 5,
+                    enabled = !isUploading,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        // Privacy + Rights Confirmation
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text(
+                                    text = if (isBn) "প্রাইভেট আপলোড" else "Keep Private",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (isBn) "শুধুমাত্র আপনার নিজের লাইব্রেরিতে দেখা যাবে" else "Visible only to you in your personal shelf",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = isPrivate,
+                            onCheckedChange = { isPrivate = it },
+                            enabled = !isUploading,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !isUploading) { rightsConfirmed = !rightsConfirmed }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = rightsConfirmed,
+                            onCheckedChange = { rightsConfirmed = it },
+                            enabled = !isUploading,
+                            modifier = Modifier.testTag("upload_rights_checkbox"),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Rounded.VerifiedUser,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isBn) {
+                                "আমি নিশ্চিত করছি যে এই বইটি পাবলিক ডোমেইন, ওপেন-লাইসেন্সড অথবা শেয়ার করার অনুমতি আমার রয়েছে।"
+                            } else {
+                                "I confirm this work is public domain, openly licensed, or I hold permission to share it."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Progress + Submit CTA
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isUploading) {
+                    LinearProgressIndicator(
+                        progress = { uploadProgress.coerceIn(0.05f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                    )
+                    Text(
+                        text = if (isBn) {
+                            "আপলোড হচ্ছে... ${Formatters.digits("${(uploadProgress * 100).toInt()}%", useBnDigits)}"
+                        } else {
+                            "Uploading... ${(uploadProgress * 100).toInt()}%"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        val info = stagedPdf ?: return@Button
+                        val cat = chosenCategory ?: return@Button
+                        val coverToUse = customCoverFile ?: info.autoCoverFile
+                        val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
+                        onUploadBook(
+                            info.file,
+                            coverToUse,
+                            title.trim(),
+                            author.trim(),
+                            cat.name,
+                            cat.id,
+                            language,
+                            description.trim(),
+                            year,
+                            editionLabel.trim().ifBlank { null },
+                            isPrivate,
+                        ) {
+                            stagedPdf = null
+                            customCoverFile = null
+                            customCoverUri = null
+                            title = ""
+                            author = ""
+                            description = ""
+                            publishedYearText = ""
+                            editionLabel = ""
+                            rightsConfirmed = false
+                        }
+                    },
+                    enabled = canSubmit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("upload_submit_button"),
+                ) {
+                    Icon(Icons.Rounded.CloudUpload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUploading) {
+                            if (isBn) "আপলোড হচ্ছে..." else "Uploading..."
+                        } else {
+                            if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
+}

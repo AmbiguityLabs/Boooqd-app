@@ -1,0 +1,19 @@
+[package]
+name = "boooqd_core"
+version = "1.0.0"
+edition = "2021"
+description = "High-performance low-level Rust core engine for boooqd Android (search index, PDF binary probe, catalog ranking, JNI bridge)"
+
+[lib]
+name = "boooqd_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

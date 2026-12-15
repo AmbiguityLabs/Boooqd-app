@@ -1,0 +1,1195 @@
+package com.example.openshelf.data
+
+import com.example.openshelf.model.Announcement
+import com.example.openshelf.model.AppNotification
+import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookReport
+import com.example.openshelf.model.BookRequest
+import com.example.openshelf.model.BookReview
+import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.Category
+import com.example.openshelf.model.QuotaBucket
+import com.example.openshelf.model.UserProfile
+import com.example.openshelf.model.UserQuota
+import com.example.openshelf.model.UserSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Cache
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.security.MessageDigest
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.TimeUnit
+
+class OpenShelfApiException(val statusCode: Int, message: String) : Exception(message)
+
+/**
+ * Live Supabase PostgREST + Native Google ID Token Auth + PDFGate Worker (api.boooqd.com) API client.
+ * Tuned with HTTP/2 connection pooling, 20MB disk response cache, and 128KB buffered streaming I/O.
+ */
+class OpenShelfApiClient(cacheDir: File? = null) {
+
+    private val client: OkHttpClient = OkHttpClient.Builder().apply {
+        connectTimeout(12, TimeUnit.SECONDS)
+        readTimeout(25, TimeUnit.SECONDS)
+        writeTimeout(25, TimeUnit.SECONDS)
+        followRedirects(true)
+        retryOnConnectionFailure(true)
+        connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        )
+        if (cacheDir != null) {
+            val httpCacheDir = File(cacheDir, "boooqd_http_cache").apply { mkdirs() }
+            cache(Cache(httpCacheDir, 20L * 1024L * 1024L))
+        }
+    }.build()
+
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private val bookSelectColumns = "*"
+
+    // --- Catalog Queries ---
+
+    suspend fun fetchBooks(
+        query: String = "",
+        category: String? = null,
+        language: String? = null,
+        author: String? = null,
+        sort: BookSort = BookSort.POPULAR,
+        limit: Int = 24,
+        offset: Int = 0,
+    ): List<Book> = withContext(Dispatchers.IO) {
+        val urlBuilder = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("status", "eq.approved")
+            .addQueryParameter("order", sort.apiOrder)
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("offset", offset.toString())
+
+        if (!category.isNullOrBlank()) {
+            urlBuilder.addQueryParameter("category", "eq.$category")
+        }
+        if (!language.isNullOrBlank()) {
+            urlBuilder.addQueryParameter("language", "eq.$language")
+        }
+        if (!author.isNullOrBlank()) {
+            urlBuilder.addQueryParameter("author", "eq.$author")
+        }
+        val q = query.trim().replace(",", " ").replace("(", "").replace(")", "")
+        if (q.isNotEmpty()) {
+            urlBuilder.addQueryParameter("or", "(title.ilike.*$q*,author.ilike.*$q*,category.ilike.*$q*)")
+        }
+
+        val arr = executeSupabaseGetArray(urlBuilder.build().toString())
+        parseBookList(arr).filterNot { it.isPrivate }
+    }
+
+    suspend fun fetchBookById(bookId: String): Book? = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("id", "eq.$bookId")
+            .addQueryParameter("limit", "1")
+            .build().toString()
+        val arr = executeSupabaseGetArray(url)
+        if (arr.length() > 0) parseBook(arr.getJSONObject(0)) else null
+    }
+
+    suspend fun fetchBooksByIds(bookIds: List<String>): List<Book> = withContext(Dispatchers.IO) {
+        val cleanIds = bookIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(60)
+        if (cleanIds.isEmpty()) return@withContext emptyList()
+        val inClause = cleanIds.joinToString(",")
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("id", "in.($inClause)")
+            .addQueryParameter("limit", cleanIds.size.toString())
+            .build().toString()
+        val fetched = parseBookList(executeSupabaseGetArray(url)).associateBy { it.id }
+        cleanIds.mapNotNull { fetched[it] }
+    }
+
+    suspend fun fetchRelatedBooks(book: Book, limit: Int = 6): List<Book> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("status", "eq.approved")
+            .addQueryParameter("category", "eq.${book.category}")
+            .addQueryParameter("id", "neq.${book.id}")
+            .addQueryParameter("order", "download_count.desc")
+            .addQueryParameter("limit", limit.toString())
+            .build().toString()
+        parseBookList(executeSupabaseGetArray(url))
+    }
+
+    suspend fun fetchCategories(): List<Category> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/categories".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id,name,slug,description,sort_order")
+            .addQueryParameter("is_active", "eq.true")
+            .addQueryParameter("order", "sort_order.asc,name.asc")
+            .addQueryParameter("limit", "60")
+            .build().toString()
+        val arr = executeSupabaseGetArray(url)
+        val out = ArrayList<Category>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(
+                Category(
+                    id = o.optInt("id"),
+                    name = o.optString("name"),
+                    slug = o.optString("slug"),
+                    description = o.optNullableString("description"),
+                    sortOrder = o.optInt("sort_order", 0),
+                )
+            )
+        }
+        out
+    }
+
+    suspend fun fetchPublicCollections(allBooksById: Map<String, Book>): List<BookCollection> =
+        withContext(Dispatchers.IO) {
+            val colUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "id,name,description,kind,author_focus,accent_tone,cover_url,is_public")
+                .addQueryParameter("is_public", "eq.true")
+                .addQueryParameter("order", "updated_at.desc")
+                .addQueryParameter("limit", "30")
+                .build().toString()
+            val colArr = executeSupabaseGetArray(colUrl)
+
+            val joinUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "collection_id,book_id,position")
+                .addQueryParameter("order", "position.asc")
+                .addQueryParameter("limit", "300")
+                .build().toString()
+            val joinArr = runCatching { executeSupabaseGetArray(joinUrl) }.getOrElse { JSONArray() }
+
+            val colToBooks = HashMap<String, MutableList<String>>()
+            for (i in 0 until joinArr.length()) {
+                val j = joinArr.getJSONObject(i)
+                val cid = j.optString("collection_id")
+                val bid = j.optString("book_id")
+                if (cid.isNotEmpty() && bid.isNotEmpty()) {
+                    colToBooks.getOrPut(cid) { mutableListOf() }.add(bid)
+                }
+            }
+
+            val missingPreviewIds = colToBooks.values
+                .flatMap { it.take(3) }
+                .distinct()
+                .filterNot { allBooksById.containsKey(it) }
+                .take(45)
+            val extraBooksById = if (missingPreviewIds.isNotEmpty()) {
+                runCatching { fetchBooksByIds(missingPreviewIds).associateBy { it.id } }
+                    .getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+            val combinedBooks = allBooksById + extraBooksById
+
+            val out = ArrayList<BookCollection>(colArr.length())
+            for (i in 0 until colArr.length()) {
+                val o = colArr.getJSONObject(i)
+                val id = o.optString("id")
+                val ids = colToBooks[id].orEmpty()
+                val covers = ids.take(4).mapNotNull { bid -> combinedBooks[bid]?.coverUrl }
+                out.add(
+                    BookCollection(
+                        id = id,
+                        name = o.optString("name"),
+                        description = o.optNullableString("description"),
+                        kind = o.optString("kind", "somogro"),
+                        authorFocus = o.optNullableString("author_focus"),
+                        accentTone = o.optString("accent_tone", "evergreen"),
+                        coverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("cover_url")),
+                        isPublic = o.optBoolean("is_public", true),
+                        bookIds = ids,
+                        previewCovers = covers,
+                        bookCount = ids.size,
+                    )
+                )
+            }
+            out
+        }
+
+    suspend fun fetchBookRequests(limit: Int = 40): List<BookRequest> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_requests".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id,title,author,category_id,note,status,fulfilled_book_id,vote_count,created_at")
+            .addQueryParameter("order", "vote_count.desc,created_at.desc")
+            .addQueryParameter("limit", limit.toString())
+            .build().toString()
+        val arr = executeSupabaseGetArray(url)
+        val out = ArrayList<BookRequest>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(
+                BookRequest(
+                    id = o.optString("id"),
+                    title = o.optString("title"),
+                    author = o.optString("author"),
+                    categoryId = if (o.isNull("category_id")) null else o.optInt("category_id"),
+                    note = o.optNullableString("note"),
+                    status = o.optString("status", "open"),
+                    fulfilledBookId = o.optNullableString("fulfilled_book_id"),
+                    voteCount = o.optInt("vote_count", 0),
+                    createdAt = o.optString("created_at"),
+                )
+            )
+        }
+        out
+    }
+
+    suspend fun fetchReviews(bookId: String): List<BookReview> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_reviews".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id,book_id,author_name,rating,body,created_at")
+            .addQueryParameter("book_id", "eq.$bookId")
+            .addQueryParameter("order", "created_at.desc")
+            .addQueryParameter("limit", "30")
+            .build().toString()
+        val arr = executeSupabaseGetArray(url)
+        val out = ArrayList<BookReview>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out.add(
+                BookReview(
+                    id = o.optString("id"),
+                    bookId = o.optString("book_id"),
+                    authorName = o.optString("author_name", "Reader"),
+                    rating = o.optInt("rating", 5).coerceIn(1, 5),
+                    body = o.optString("body"),
+                    createdAt = o.optString("created_at"),
+                )
+            )
+        }
+        out
+    }
+
+    // --- Authenticated Write Operations (Supabase PostgREST) ---
+
+    suspend fun submitReview(
+        bookId: String,
+        session: UserSession,
+        rating: Int,
+        body: String,
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("book_id", bookId)
+            put("user_id", session.userId)
+            put("author_name", session.displayName)
+            put("rating", rating.coerceIn(1, 5))
+            put("body", body.trim())
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_reviews")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Prefer", "return=minimal")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not post review"))
+            }
+        }
+    }
+
+    suspend fun submitBookRequest(
+        session: UserSession,
+        title: String,
+        author: String,
+        categoryId: Int?,
+        note: String?,
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("requester_id", session.userId)
+            put("title", title.trim())
+            put("author", author.trim())
+            if (categoryId != null) put("category_id", categoryId)
+            if (!note.isNullOrBlank()) put("note", note.trim())
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_requests")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Prefer", "return=minimal")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not submit request"))
+            }
+        }
+    }
+
+    suspend fun toggleRequestVote(
+        requestId: String,
+        session: UserSession,
+        upvote: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        if (upvote) {
+            val payload = JSONObject().apply {
+                put("request_id", requestId)
+                put("user_id", session.userId)
+            }
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/request_votes")
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .header("Prefer", "return=minimal")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful && resp.code != 409) {
+                    throw OpenShelfApiException(resp.code, "Vote failed")
+                }
+            }
+        } else {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/request_votes".toHttpUrl().newBuilder()
+                .addQueryParameter("request_id", "eq.$requestId")
+                .addQueryParameter("user_id", "eq.${session.userId}")
+                .build().toString()
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer ${session.accessToken}")
+                .delete()
+                .build()
+            client.newCall(req).execute().close()
+        }
+    }
+
+    // --- Supabase Native Google ID Token Auth (Android Credential Manager) ---
+
+    suspend fun signInWithGoogleIdToken(
+        idToken: String,
+        rawNonce: String,
+        fallbackEmail: String = "",
+        fallbackName: String = "",
+    ): UserSession = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("provider", "google")
+            put("id_token", idToken)
+            put("nonce", rawNonce)
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/token?grant_type=id_token")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Google sign-in failed"))
+            }
+            parseAuthSession(JSONObject(body), fallbackEmail, fallbackName)
+        }
+    }
+
+    suspend fun refreshAuthSession(refreshToken: String): UserSession? = withContext(Dispatchers.IO) {
+        if (refreshToken.isBlank()) return@withContext null
+        val payload = JSONObject().apply {
+            put("refresh_token", refreshToken)
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        runCatching {
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) return@use null
+                parseAuthSession(JSONObject(body), "", "")
+            }
+        }.getOrNull()
+    }
+
+    // --- PDFGate Worker (api.boooqd.com) Tickets & PDF Streaming ---
+
+    suspend fun requestPdfTicketUrl(
+        bookId: String,
+        scope: String,
+        accessToken: String,
+    ): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("book_id", bookId)
+            put("scope", scope)
+            put("turnstile", "")
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/download/ticket")
+            .header("Authorization", "Bearer $accessToken")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not obtain PDF ticket"))
+            }
+            val json = JSONObject(body)
+            val url = json.optString("url")
+            if (url.isBlank()) throw OpenShelfApiException(500, "Missing PDF stream URL")
+            url
+        }
+    }
+
+    suspend fun reportReadingProgress(bookId: String, lastPage: Int, accessToken: String) =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("book_id", bookId)
+                    put("action", "read")
+                    put("last_page", lastPage.coerceAtLeast(1))
+                }
+                val req = Request.Builder()
+                    .url("${OpenShelfConfig.WORKER_BASE_URL}/book/event")
+                    .header("Authorization", "Bearer $accessToken")
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().close()
+            }
+        }
+
+    suspend fun downloadPdfToFile(
+        url: String,
+        targetFile: File,
+        onProgress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url).get().build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, "PDF download failed (HTTP ${resp.code})")
+            }
+            val body = resp.body ?: throw OpenShelfApiException(500, "Empty PDF response")
+            val total = body.contentLength()
+            targetFile.parentFile?.mkdirs()
+            val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+            body.byteStream().use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buf = ByteArray(131072)
+                    var readTotal = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        readTotal += n
+                        if (total > 0L) {
+                            onProgress((readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }
+            if (targetFile.exists()) targetFile.delete()
+            tempFile.renameTo(targetFile)
+            onProgress(1f)
+            targetFile
+        }
+    }
+
+    // --- Helpers ---
+
+    private fun executeSupabaseGetArray(url: String): JSONArray {
+        val req = Request.Builder()
+            .url(url)
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${OpenShelfConfig.SUPABASE_ANON_KEY}")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Network error (${resp.code})"))
+            }
+            return JSONArray(body)
+        }
+    }
+
+    private fun parseBookList(arr: JSONArray): List<Book> {
+        val out = ArrayList<Book>(arr.length())
+        for (i in 0 until arr.length()) {
+            out.add(parseBook(arr.getJSONObject(i)))
+        }
+        return out
+    }
+
+    private fun parseBook(o: JSONObject): Book {
+        return Book(
+            id = o.optString("id"),
+            title = o.optString("title"),
+            author = o.optString("author", "Unknown"),
+            category = o.optString("category", ""),
+            description = o.optNullableString("description"),
+            language = o.optString("language", "bn"),
+            pages = if (o.isNull("pages")) null else o.optInt("pages").takeIf { it > 0 },
+            sizeBytes = o.optLong("size_bytes", 0L),
+            fileUrl = o.optString("file_url"),
+            coverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("cover_url")),
+            isFeatured = o.optBoolean("is_featured", false),
+            viewCount = o.optInt("view_count", 0),
+            downloadCount = o.optInt("download_count", 0),
+            likeCount = o.optInt("like_count", 0),
+            bookmarkCount = o.optInt("bookmark_count", 0),
+            ratingCount = o.optInt("rating_count", 0),
+            ratingAvg = o.optDouble("rating_avg", 0.0),
+            publishedYear = if (o.isNull("published_year")) null else o.optInt("published_year"),
+            editionLabel = o.optNullableString("edition_label"),
+            authorAvatarUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("author_avatar_url")),
+            createdAt = o.optString("created_at"),
+            uploaderId = o.optNullableString("uploader_id"),
+            status = o.optString("status", "approved"),
+            isPrivate = o.optBoolean("is_private", false),
+            rejectionReason = o.optNullableString("rejection_reason"),
+        )
+    }
+
+    // --- Announcements, Profiles, Quotas, Notifications, Cloud Sync, Reports ---
+
+    suspend fun fetchActiveAnnouncement(): Announcement? = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/announcements".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "*")
+                .addQueryParameter("is_active", "eq.true")
+                .addQueryParameter("order", "created_at.desc")
+                .addQueryParameter("limit", "1")
+                .build().toString()
+            val arr = executeSupabaseGetArray(url)
+            if (arr.length() == 0) return@runCatching null
+            val o = arr.getJSONObject(0)
+            Announcement(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                message = o.optString("message").ifBlank { o.optString("body") },
+                kind = o.optString("kind", "info"),
+            )
+        }.getOrNull()
+    }
+
+    suspend fun fetchUserProfile(userId: String, accessToken: String): UserProfile? = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "*")
+                .addQueryParameter("id", "eq.$userId")
+                .addQueryParameter("limit", "1")
+                .build().toString()
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                if (arr.length() == 0) null else parseProfile(arr.getJSONObject(0))
+            }
+        }.getOrNull()
+    }
+
+    suspend fun updateUserProfile(
+        userId: String,
+        displayName: String,
+        username: String?,
+        bio: String?,
+        accessToken: String,
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("display_name", displayName.trim())
+            if (!username.isNullOrBlank()) put("username", username.trim().lowercase())
+            put("bio", bio?.trim().orEmpty())
+        }
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
+            .addQueryParameter("id", "eq.$userId")
+            .build().toString()
+        val req = Request.Builder()
+            .url(url)
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer $accessToken")
+            .header("Prefer", "return=minimal")
+            .patch(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not update profile"))
+            }
+        }
+    }
+
+    suspend fun fetchPublicProfile(idOrUsername: String): UserProfile? = withContext(Dispatchers.IO) {
+        val clean = idOrUsername.trim().removePrefix("@")
+        if (clean.isEmpty()) return@withContext null
+        runCatching {
+            val isUuid = Regex("^[0-9a-fA-F-]{36}$").matches(clean)
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "*")
+                .addQueryParameter(if (isUuid) "id" else "username", "eq.$clean")
+                .addQueryParameter("limit", "1")
+                .build().toString()
+            val arr = executeSupabaseGetArray(url)
+            if (arr.length() == 0) null else parseProfile(arr.getJSONObject(0))
+        }.getOrNull()
+    }
+
+    suspend fun fetchPublicUploaderBooks(uploaderId: String): List<Book> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("uploader_id", "eq.$uploaderId")
+            .addQueryParameter("status", "eq.approved")
+            .addQueryParameter("order", "created_at.desc")
+            .addQueryParameter("limit", "40")
+            .build().toString()
+        parseBookList(executeSupabaseGetArray(url)).filterNot { it.isPrivate }
+    }
+
+    suspend fun fetchMyUploads(userId: String, accessToken: String): List<Book> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("uploader_id", "eq.$userId")
+            .addQueryParameter("order", "created_at.desc")
+            .addQueryParameter("limit", "50")
+            .build().toString()
+        val req = Request.Builder()
+            .url(url)
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            parseBookList(JSONArray(resp.body?.string().orEmpty()))
+        }
+    }
+
+    suspend fun fetchMyQuota(accessToken: String): UserQuota? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/me/quota")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val j = JSONObject(resp.body?.string().orEmpty())
+                fun bucket(key: String): QuotaBucket {
+                    val o = j.optJSONObject(key)
+                    return QuotaBucket(used = o?.optInt("used", 0) ?: 0, limit = o?.optInt("limit", 0) ?: 0)
+                }
+                UserQuota(
+                    downloads = bucket("downloads"),
+                    views = bucket("views"),
+                    uploads = bucket("uploads"),
+                    unlimited = j.optBoolean("unlimited", false),
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun fetchUserNotifications(userId: String, accessToken: String): List<AppNotification> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/notifications".toHttpUrl().newBuilder()
+                    .addQueryParameter("select", "*")
+                    .addQueryParameter("user_id", "eq.$userId")
+                    .addQueryParameter("order", "created_at.desc")
+                    .addQueryParameter("limit", "30")
+                    .build().toString()
+                val req = Request.Builder()
+                    .url(url)
+                    .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                    .header("Authorization", "Bearer $accessToken")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val arr = JSONArray(resp.body?.string().orEmpty())
+                    (0 until arr.length()).map { i ->
+                        val o = arr.getJSONObject(i)
+                        AppNotification(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            body = o.optString("body"),
+                            isRead = o.optBoolean("is_read", false),
+                            createdAt = o.optString("created_at"),
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    suspend fun markAllNotificationsRead(userId: String, accessToken: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/notifications".toHttpUrl().newBuilder()
+                .addQueryParameter("user_id", "eq.$userId")
+                .addQueryParameter("is_read", "eq.false")
+                .build().toString()
+            val payload = JSONObject().put("is_read", true)
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .header("Prefer", "return=minimal")
+                .patch(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().close()
+        }
+    }
+
+    suspend fun syncBookmarkToCloud(userId: String, bookId: String, on: Boolean, accessToken: String) =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (on) {
+                    val payload = JSONObject().put("user_id", userId).put("book_id", bookId)
+                    val req = Request.Builder()
+                        .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/bookmarks")
+                        .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                        .header("Authorization", "Bearer $accessToken")
+                        .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                        .post(payload.toString().toRequestBody(jsonMediaType))
+                        .build()
+                    client.newCall(req).execute().close()
+                } else {
+                    val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/bookmarks".toHttpUrl().newBuilder()
+                        .addQueryParameter("user_id", "eq.$userId")
+                        .addQueryParameter("book_id", "eq.$bookId")
+                        .build().toString()
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                        .header("Authorization", "Bearer $accessToken")
+                        .delete()
+                        .build()
+                    client.newCall(req).execute().close()
+                }
+            }
+        }
+
+    suspend fun syncLikeToCloud(userId: String, bookId: String, on: Boolean, accessToken: String) =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (on) {
+                    val payload = JSONObject().put("user_id", userId).put("book_id", bookId)
+                    val req = Request.Builder()
+                        .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_likes")
+                        .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                        .header("Authorization", "Bearer $accessToken")
+                        .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                        .post(payload.toString().toRequestBody(jsonMediaType))
+                        .build()
+                    client.newCall(req).execute().close()
+                } else {
+                    val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_likes".toHttpUrl().newBuilder()
+                        .addQueryParameter("user_id", "eq.$userId")
+                        .addQueryParameter("book_id", "eq.$bookId")
+                        .build().toString()
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                        .header("Authorization", "Bearer $accessToken")
+                        .delete()
+                        .build()
+                    client.newCall(req).execute().close()
+                }
+            }
+        }
+
+    suspend fun submitBookReport(
+        bookId: String,
+        reason: String,
+        details: String,
+        session: UserSession,
+    ) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("book_id", bookId)
+            put("reporter_id", session.userId)
+            put("reason", reason.trim())
+            if (details.isNotBlank()) put("details", details.trim())
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/reports")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Prefer", "return=minimal")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not submit report"))
+            }
+        }
+    }
+
+    // --- Book Upload Workflow (`/upload/init` -> Direct/Proxy PUT -> `/upload/complete` -> `/cover/upload`) ---
+
+    suspend fun uploadBookToLibrary(
+        pdfFile: File,
+        coverFile: File?,
+        title: String,
+        author: String,
+        category: String,
+        categoryId: Int?,
+        language: String,
+        description: String,
+        publishedYear: Int?,
+        editionLabel: String?,
+        isPrivate: Boolean,
+        accessToken: String,
+        onProgress: (Float) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        onProgress(0.08f)
+        val probe = com.example.openshelf.core.BoooqdNativeCore.probeAndHashPdfFile(pdfFile)
+        if (!probe.isValidHeader) {
+            throw OpenShelfApiException(400, "Invalid PDF file header")
+        }
+        if (probe.isEncrypted) {
+            throw OpenShelfApiException(400, "Password-protected PDFs cannot be uploaded")
+        }
+        val sha256 = probe.sha256Hex.ifBlank { computeFileSha256Hex(pdfFile) }
+        val headHex = probe.headHex.ifBlank { readFileHeadHex(pdfFile, 16) }
+        onProgress(0.18f)
+
+        val initPayload = JSONObject().apply {
+            put("name", pdfFile.name)
+            put("size", pdfFile.length())
+            put("sha256", sha256)
+            put("head", headHex)
+            put("rights_confirmed", true)
+            put("title", title.trim())
+            put("author", author.trim())
+            put("category", category.trim())
+            if (categoryId != null) put("category_id", categoryId)
+            put("language", language)
+            if (description.isNotBlank()) put("description", description.trim())
+            if (publishedYear != null) put("published_year", publishedYear)
+            if (!editionLabel.isNullOrBlank()) put("edition_label", editionLabel.trim())
+            put("is_private", isPrivate)
+            put("turnstile", "")
+        }
+
+        val initReq = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/upload/init")
+            .header("Authorization", "Bearer $accessToken")
+            .post(initPayload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        val initJson = client.newCall(initReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Upload init failed (${resp.code})"))
+            }
+            JSONObject(body)
+        }
+
+        val uploadToken = initJson.optString("token")
+        val plan = initJson.optJSONObject("plan")
+        val mode = plan?.optString("mode").orEmpty()
+        val etags = mutableListOf<String>()
+        onProgress(0.32f)
+
+        if (mode != "dedup" && plan != null) {
+            val directUrl = plan.optString("url")
+            val proxySig = plan.optString("psig")
+            val proxyExp = plan.optLong("pexp", 0L)
+            val canProxy = plan.optBoolean("canProxy", false)
+
+            if (directUrl.isNotBlank()) {
+                val putBody = pdfFile.asRequestBody("application/pdf".toMediaType())
+                val directReq = Request.Builder().url(directUrl).put(putBody).build()
+                val directOk = runCatching {
+                    client.newCall(directReq).execute().use { r ->
+                        r.header("ETag")?.let { etags.add(it.trim('"')) }
+                        r.isSuccessful
+                    }
+                }.getOrDefault(false)
+
+                if (!directOk && canProxy && proxySig.isNotBlank()) {
+                    val encUrl = URLEncoder.encode(directUrl, "UTF-8")
+                    val encSig = URLEncoder.encode(proxySig, "UTF-8")
+                    val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$proxyExp"
+                    val proxyReq = Request.Builder()
+                        .url(proxyUrl)
+                        .header("Authorization", "Bearer $accessToken")
+                        .put(pdfFile.asRequestBody("application/pdf".toMediaType()))
+                        .build()
+                    client.newCall(proxyReq).execute().use { r ->
+                        if (!r.isSuccessful) {
+                            throw OpenShelfApiException(r.code, "PDF binary transfer failed (${r.code})")
+                        }
+                        r.header("ETag")?.let { etags.add(it.trim('"')) }
+                    }
+                } else if (!directOk) {
+                    throw OpenShelfApiException(500, "Could not transfer PDF to storage")
+                }
+            }
+        }
+        onProgress(0.78f)
+
+        val completePayload = JSONObject().apply {
+            put("token", uploadToken)
+            put("etags", JSONArray(etags))
+        }
+        val completeReq = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/upload/complete")
+            .header("Authorization", "Bearer $accessToken")
+            .post(completePayload.toString().toRequestBody(jsonMediaType))
+            .build()
+
+        val bookId = client.newCall(completeReq).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Upload completion failed"))
+            }
+            val j = JSONObject(body)
+            j.optString("book_id").ifBlank { j.optJSONObject("book")?.optString("id").orEmpty() }
+        }
+        onProgress(0.90f)
+
+        if (coverFile != null && coverFile.exists() && bookId.isNotBlank()) {
+            runCatching { uploadBookCoverImage(bookId, coverFile, accessToken) }
+        }
+        onProgress(1f)
+        bookId
+    }
+
+    suspend fun uploadBookCoverImage(bookId: String, imageFile: File, accessToken: String): String? =
+        withContext(Dispatchers.IO) {
+            val mime = if (imageFile.name.endsWith(".png", true)) "image/png" else "image/jpeg"
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("book_id", bookId)
+                .addFormDataPart("file", imageFile.name, imageFile.asRequestBody(mime.toMediaType()))
+                .build()
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/cover/upload")
+                .header("Authorization", "Bearer $accessToken")
+                .post(body)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                JSONObject(resp.body?.string().orEmpty()).optNullableString("cover_url")
+            }
+        }
+
+    // --- Owner Book Controls & Admin Moderation ---
+
+    suspend fun setBookVisibility(bookId: String, isPrivate: Boolean, accessToken: String) =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().put("book_id", bookId).put("is_private", isPrivate)
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/book/visibility")
+                .header("Authorization", "Bearer $accessToken")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not update visibility"))
+                }
+            }
+        }
+
+    suspend fun deleteOwnBook(bookId: String, accessToken: String) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("book_id", bookId)
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/book/delete")
+            .header("Authorization", "Bearer $accessToken")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not delete book"))
+            }
+        }
+    }
+
+    suspend fun fetchPendingBooks(accessToken: String): List<Book> = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", bookSelectColumns)
+            .addQueryParameter("status", "eq.pending")
+            .addQueryParameter("order", "created_at.desc")
+            .addQueryParameter("limit", "40")
+            .build().toString()
+        val req = Request.Builder()
+            .url(url)
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            parseBookList(JSONArray(resp.body?.string().orEmpty()))
+        }
+    }
+
+    suspend fun adminApproveBook(bookId: String, accessToken: String) = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/admin/approve")
+            .header("Authorization", "Bearer $accessToken")
+            .post(JSONObject().put("book_id", bookId).toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Approve failed"))
+            }
+        }
+    }
+
+    suspend fun adminRejectBook(bookId: String, reason: String, accessToken: String) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("book_id", bookId).put("reason", reason.trim())
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/admin/reject")
+            .header("Authorization", "Bearer $accessToken")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Reject failed"))
+            }
+        }
+    }
+
+    suspend fun adminDeleteBook(bookId: String, accessToken: String) = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/admin/delete")
+            .header("Authorization", "Bearer $accessToken")
+            .post(JSONObject().put("book_id", bookId).toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Delete failed"))
+            }
+        }
+    }
+
+    suspend fun fetchAdminReports(accessToken: String): List<BookReport> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/reports".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "*")
+                .addQueryParameter("status", "eq.open")
+                .addQueryParameter("order", "created_at.desc")
+                .addQueryParameter("limit", "40")
+                .build().toString()
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    BookReport(
+                        id = o.optString("id"),
+                        bookId = o.optString("book_id"),
+                        reason = o.optString("reason"),
+                        details = o.optNullableString("details"),
+                        status = o.optString("status", "open"),
+                        createdAt = o.optString("created_at"),
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun adminResolveReport(reportId: String, status: String, accessToken: String) =
+        withContext(Dispatchers.IO) {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/reports".toHttpUrl().newBuilder()
+                .addQueryParameter("id", "eq.$reportId")
+                .build().toString()
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .header("Prefer", "return=minimal")
+                .patch(JSONObject().put("status", status).toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not resolve report"))
+                }
+            }
+        }
+
+    private fun parseProfile(o: JSONObject): UserProfile = UserProfile(
+        id = o.optString("id"),
+        displayName = o.optString("display_name").ifBlank { o.optString("username", "Reader") },
+        username = o.optNullableString("username"),
+        bio = o.optNullableString("bio"),
+        avatarUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("avatar_url")),
+        role = o.optString("role", "reader"),
+        createdAt = o.optString("created_at"),
+    )
+
+    private fun computeFileSha256Hex(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(65536)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun readFileHeadHex(file: File, maxBytes: Int): String {
+        val buf = ByteArray(maxBytes)
+        val n = file.inputStream().use { it.read(buf) }.coerceAtLeast(0)
+        return (0 until n).joinToString("") { "%02x".format(buf[it]) }
+    }
+
+    private fun parseAuthSession(
+        json: JSONObject,
+        fallbackEmail: String,
+        fallbackName: String = "",
+    ): UserSession {
+        val token = json.getString("access_token")
+        val refreshToken = json.optString("refresh_token")
+        val userObj = json.optJSONObject("user")
+        val uid = userObj?.optString("id").orEmpty()
+        val email = userObj?.optString("email").orEmpty().ifBlank { fallbackEmail }
+        val meta = userObj?.optJSONObject("user_metadata")
+        val displayName = meta?.optString("full_name")
+            ?.ifBlank { meta.optString("name") }
+            ?.ifBlank { meta.optString("display_name") }
+            ?.ifBlank { fallbackName }
+            ?.ifBlank { email.substringBefore("@") }
+            ?: fallbackName.ifBlank { email.substringBefore("@") }
+        return UserSession(
+            accessToken = token,
+            userId = uid,
+            email = email,
+            displayName = displayName,
+            refreshToken = refreshToken,
+        )
+    }
+
+    private fun parseErrorBody(body: String?, fallback: String): String {
+        if (body.isNullOrBlank()) return fallback
+        return runCatching {
+            val j = JSONObject(body)
+            j.optString("detail")
+                .ifBlank { j.optString("error_description") }
+                .ifBlank { j.optString("msg") }
+                .ifBlank { j.optString("message") }
+                .ifBlank { fallback }
+        }.getOrDefault(fallback)
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? {
+        if (isNull(key)) return null
+        return optString(key).takeIf { it.isNotBlank() }
+    }
+}
