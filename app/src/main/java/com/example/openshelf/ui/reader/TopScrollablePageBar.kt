@@ -18,9 +18,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -131,7 +131,7 @@ fun TopScrollablePageBar(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.GridView,
+                            Icons.Outlined.GridView,
                             contentDescription = if (isBn) "সূচী ও পাতা" else "Contents & Pages",
                             tint = primaryColor,
                             modifier = Modifier.size(15.dp),
@@ -239,7 +239,7 @@ fun TopScrollablePageBar(
                         .testTag("reader_bookmark_page_button"),
                 ) {
                     Icon(
-                        imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = if (isBn) "পাতা বুকমার্ক" else "Bookmark page",
                         tint = if (isBookmarked) Color(0xFF10B981) else subColor,
                         modifier = Modifier.size(20.dp),

@@ -76,6 +76,11 @@ data class OpenShelfUiState(
     val homeError: String? = null,
     val trendingBooks: List<Book> = emptyList(),
     val newestBooks: List<Book> = emptyList(),
+    val homeFeedBooks: List<Book> = emptyList(),
+    val homeFeedOffset: Int = 0,
+    val isLoadingHomeFeed: Boolean = false,
+    val hasMoreHomeFeed: Boolean = true,
+    val homeFeedError: String? = null,
     val allCachedBooks: List<Book> = emptyList(),
     val categories: List<Category> = emptyList(),
     val publicCollections: List<BookCollection> = emptyList(),
@@ -165,6 +170,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var spotlightJob: Job? = null
     private var browseJob: Job? = null
+    private var homeFeedJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
     private var saveMarksJob: Job? = null
     private var readingEventJob: Job? = null
@@ -389,6 +395,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 isLoadingHome = false,
                                 trendingBooks = snapshot.trending,
                                 newestBooks = snapshot.newest,
+                                homeFeedBooks = snapshot.newest.take(HOME_FEED_PAGE_SIZE),
+                                homeFeedOffset = snapshot.newest.take(HOME_FEED_PAGE_SIZE).size,
+                                hasMoreHomeFeed = snapshot.newest.isNotEmpty(),
                                 allCachedBooks = mergedList,
                                 categories = snapshot.categories,
                                 publicCollections = snapshot.collections,
@@ -465,8 +474,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isLoadingHome = !hasCachedContent, homeError = null) }
             try {
                 supervisorScope {
-                    val trendingDef = async { api.fetchBooks(sort = BookSort.POPULAR, limit = 16) }
-                    val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = 16) }.getOrDefault(emptyList()) }
+                    val trendingDef = async { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }
+                    val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrDefault(emptyList()) }
                     val catsDef = async { runCatching { api.fetchCategories() }.getOrDefault(emptyList()) }
                     val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrDefault(emptyList()) }
                     val announcementDef = async { runCatching { api.fetchActiveAnnouncement() }.getOrNull() }
@@ -499,12 +508,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
 
+                    val initialFeedChunk = newest.take(HOME_FEED_PAGE_SIZE)
+                    homeFeedJob?.cancel()
                     _uiState.update { state ->
                         state.copy(
                             isLoadingHome = false,
                             homeError = null,
                             trendingBooks = trending,
                             newestBooks = newest,
+                            homeFeedBooks = initialFeedChunk,
+                            homeFeedOffset = HOME_FEED_PAGE_SIZE,
+                            isLoadingHomeFeed = false,
+                            hasMoreHomeFeed = initialFeedChunk.size >= 8,
+                            homeFeedError = null,
                             allCachedBooks = mergedList,
                             categories = cats,
                             publicCollections = cols,
@@ -524,6 +540,47 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+    }
+
+    fun loadMoreHomeFeed() {
+        val s = _uiState.value
+        if (s.isLoadingHome || s.isLoadingHomeFeed || !s.hasMoreHomeFeed) return
+        homeFeedJob?.cancel()
+        homeFeedJob = viewModelScope.launch {
+            val offset = s.homeFeedOffset.coerceAtLeast(s.homeFeedBooks.size)
+            _uiState.update { it.copy(isLoadingHomeFeed = true, homeFeedError = null) }
+            try {
+                val nextChunk = api.fetchBooks(
+                    sort = BookSort.NEWEST,
+                    limit = HOME_FEED_PAGE_SIZE,
+                    offset = offset,
+                )
+                _uiState.update { cur ->
+                    val combinedFeed = (cur.homeFeedBooks + nextChunk).distinctBy { it.id }
+                    val combinedCache = (cur.allCachedBooks + nextChunk).distinctBy { it.id }
+                    cur.copy(
+                        homeFeedBooks = combinedFeed,
+                        allCachedBooks = combinedCache,
+                        homeFeedOffset = offset + HOME_FEED_PAGE_SIZE,
+                        isLoadingHomeFeed = false,
+                        hasMoreHomeFeed = nextChunk.size >= 8,
+                        homeFeedError = null,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingHomeFeed = false,
+                        homeFeedError = e.message ?: "Failed to load more books",
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryHomeFeed() {
+        _uiState.update { it.copy(homeFeedError = null) }
+        loadMoreHomeFeed()
     }
 
     fun selectTab(tab: OpenShelfTab) {
@@ -2089,5 +2146,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             store.saveHistory(updated)
             _uiState.update { it.copy(history = updated) }
         }
+    }
+
+    companion object {
+        private const val HOME_FEED_PAGE_SIZE = 10
     }
 }

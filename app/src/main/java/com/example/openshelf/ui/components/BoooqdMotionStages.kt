@@ -2,17 +2,9 @@ package com.example.openshelf.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,11 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,26 +23,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.WorkspacePremium
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,18 +56,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -86,142 +67,54 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import com.example.ui.theme.MonoFontFamily
 
 /**
- * 1. Signature Animated 3D Book-Opening Loader (`BookOpeningLoader.tsx`).
- * Features open hardcover cradle, spine, fluttering translucent paper pages,
- * and a crimson-gold swinging bookmark ribbon.
+ * 1. Standard Android Material You Circular Loading Indicator with tonal book badge.
  */
 @Composable
 fun BookOpeningLoader(
     modifier: Modifier = Modifier,
     sizeDp: Dp = 68.dp,
 ) {
-    val inf = rememberInfiniteTransition(label = "book_open_loader")
-    val pagePhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "page_flip",
-    )
-    val ribbonSway by inf.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "ribbon_sway",
-    )
-
-    val brand = MaterialTheme.colorScheme.primary
-    val paper = MaterialTheme.colorScheme.surface
-    val inkLine = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
-
-    Canvas(modifier = modifier.size(sizeDp)) {
-        val w = size.width
-        val h = size.height
-        val cx = w / 2f
-        val topY = h * 0.22f
-        val botY = h * 0.80f
-        val pageH = botY - topY
-
-        // Soft floating desk shadow
-        drawOval(
-            color = Color.Black.copy(alpha = 0.14f),
-            topLeft = Offset(w * 0.12f, h * 0.83f),
-            size = Size(w * 0.76f, h * 0.08f),
-        )
-
-        // Hardcover left & right wings
-        drawRoundRect(
-            color = brand,
-            topLeft = Offset(w * 0.08f, topY - 3f),
-            size = Size(w * 0.42f, pageH + 6f),
-            cornerRadius = CornerRadius(6f, 6f),
-        )
-        drawRoundRect(
-            color = brand,
-            topLeft = Offset(cx, topY - 3f),
-            size = Size(w * 0.42f, pageH + 6f),
-            cornerRadius = CornerRadius(6f, 6f),
-        )
-
-        // Static cream paper base pages
-        drawRoundRect(
-            color = paper,
-            topLeft = Offset(w * 0.12f, topY),
-            size = Size(w * 0.37f, pageH),
-            cornerRadius = CornerRadius(3f, 3f),
-        )
-        drawRoundRect(
-            color = paper,
-            topLeft = Offset(cx + 1f, topY),
-            size = Size(w * 0.37f, pageH),
-            cornerRadius = CornerRadius(3f, 3f),
-        )
-
-        // Turning page sweeping right -> left in perspective
-        val angle = pagePhase * PI.toFloat()
-        val pageEdgeX = cx + cos(angle) * (w * 0.36f)
-        val archLift = sin(angle) * (h * 0.14f)
-        val flipPath = Path().apply {
-            moveTo(cx, topY)
-            lineTo(pageEdgeX, topY - archLift)
-            lineTo(pageEdgeX, botY - archLift)
-            lineTo(cx, botY)
-            close()
-        }
-        drawPath(flipPath, color = paper.copy(alpha = 0.94f))
-        drawPath(flipPath, color = inkLine, style = Stroke(width = 1.4f))
-
-        // Printed ink lines on left & right pages
-        for (i in 1..4) {
-            val ly = topY + pageH * (i / 5.5f)
-            drawLine(inkLine, Offset(w * 0.16f, ly), Offset(w * 0.43f, ly), strokeWidth = 1.6f)
-            drawLine(inkLine, Offset(cx + w * 0.05f, ly), Offset(w * 0.84f, ly), strokeWidth = 1.6f)
-        }
-
-        // Center spine crease
-        drawLine(
-            color = brand.copy(alpha = 0.45f),
-            start = Offset(cx, topY - 3f),
-            end = Offset(cx, botY + 3f),
-            strokeWidth = 3f,
-        )
-
-        // Swinging crimson bookmark ribbon
-        rotate(degrees = ribbonSway, pivot = Offset(cx + 2f, botY)) {
-            val ribbon = Path().apply {
-                moveTo(cx + 1f, botY - 4f)
-                lineTo(cx + 8f, botY - 4f)
-                lineTo(cx + 8f, h * 0.94f)
-                lineTo(cx + 4.5f, h * 0.89f)
-                lineTo(cx + 1f, h * 0.94f)
-                close()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(sizeDp),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            modifier = Modifier.size(sizeDp * 0.72f),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.AutoStories,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(sizeDp * 0.34f),
+                )
             }
-            drawPath(ribbon, color = Color(0xFFB42318))
         }
+        CircularProgressIndicator(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+            strokeWidth = 3.5.dp,
+            strokeCap = StrokeCap.Round,
+        )
     }
 }
 
 /**
- * 2. Live Book Read Opening Stage (`BookReadOpeningStage.tsx`).
- * Appears smoothly when preparing/streaming a PDF for online/offline reading.
+ * 2. Material You Live Book Read Opening Stage.
  */
 @Composable
 fun BookReadOpeningStageOverlay(
@@ -232,8 +125,12 @@ fun BookReadOpeningStageOverlay(
     onDismiss: (() -> Unit)? = null,
 ) {
     val isBn = lang == AppLang.BN
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0.06f, 1f),
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "read_open_progress",
+    )
     val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
-    val brand = MaterialTheme.colorScheme.primary
 
     Dialog(
         onDismissRequest = { onDismiss?.invoke() },
@@ -243,9 +140,10 @@ fun BookReadOpeningStageOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp),
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 6.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shadowElevation = 16.dp,
         ) {
             Column(
@@ -257,26 +155,30 @@ fun BookReadOpeningStageOverlay(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(120.dp),
+                    modifier = Modifier.size(96.dp),
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val stroke = 4.dp.toPx()
-                        drawArc(
-                            color = brand.copy(alpha = 0.14f),
-                            startAngle = 0f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = stroke),
-                        )
-                        drawArc(
-                            color = brand,
-                            startAngle = -90f,
-                            sweepAngle = (progress.coerceIn(0.08f, 1f)) * 360f,
-                            useCenter = false,
-                            style = Stroke(width = stroke, cap = StrokeCap.Round),
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(64.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoStories,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
                     }
-                    BookOpeningLoader(sizeDp = 76.dp)
+                    CircularProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        strokeWidth = 4.dp,
+                        strokeCap = StrokeCap.Round,
+                    )
                 }
 
                 Surface(
@@ -287,7 +189,7 @@ fun BookReadOpeningStageOverlay(
                         text = if (isBn) "বইটি খোলা হচ্ছে..." else "Opening Manuscript...",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     )
                 }
@@ -309,17 +211,19 @@ fun BookReadOpeningStageOverlay(
                 )
 
                 LinearProgressIndicator(
-                    progress = { progress.coerceIn(0.05f, 1f) },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(CircleShape),
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    strokeCap = StrokeCap.Round,
                 )
 
                 Text(
                     text = "${Formatters.digits("$pct%", useBnDigits)}" +
                         if (book.sizeBytes > 0L) " • ${Formatters.fileSize(book.sizeBytes, useBnDigits)}" else "",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
@@ -334,8 +238,7 @@ fun BookReadOpeningStageOverlay(
 }
 
 /**
- * 3. Signature Inline Download Card (`BookDownloadSignature.tsx`).
- * Displays a fountain pen nib gliding over archival ink paper + progress seal.
+ * 3. Material You Inline Download Progress Card.
  */
 @Composable
 fun BookDownloadSignatureCard(
@@ -347,20 +250,13 @@ fun BookDownloadSignatureCard(
     modifier: Modifier = Modifier,
 ) {
     val isBn = lang == AppLang.BN
-    val inf = rememberInfiniteTransition(label = "pen_sign")
-    val penSweep by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pen_x",
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0.04f, 1f),
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "download_progress",
     )
     val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
     val isComplete = progress >= 0.99f
-    val brand = MaterialTheme.colorScheme.primary
-    val accent = MaterialTheme.colorScheme.secondary
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -376,55 +272,42 @@ fun BookDownloadSignatureCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Inkwell + calligraphic nib Canvas
-                Canvas(modifier = Modifier.size(46.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    // Inkwell bottle
-                    drawRoundRect(
-                        color = brand.copy(alpha = 0.22f),
-                        topLeft = Offset(w * 0.08f, h * 0.56f),
-                        size = Size(w * 0.28f, h * 0.34f),
-                        cornerRadius = CornerRadius(4f, 4f),
-                    )
-                    // Signature wave path
-                    val wave = Path().apply {
-                        val startX = w * 0.40f
-                        val baseY = h * 0.78f
-                        moveTo(startX, baseY)
-                        val endX = startX + (w * 0.54f) * (if (isComplete) 1f else penSweep)
-                        var x = startX
-                        while (x <= endX) {
-                            val dy = sin(((x - startX) / 8f).toDouble()).toFloat() * 3.5f
-                            lineTo(x, baseY + dy)
-                            x += 4f
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isComplete) Icons.Filled.CheckCircle else Icons.Outlined.Download,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
-                    drawPath(wave, color = brand, style = Stroke(width = 2.2f, cap = StrokeCap.Round))
-
-                    // Animated dip pen nib
                     if (!isComplete) {
-                        val nibX = w * 0.42f + (w * 0.50f) * penSweep
-                        val nibY = h * 0.75f + sin((penSweep * 10f).toDouble()).toFloat() * 2.5f
-                        drawLine(
-                            color = accent,
-                            start = Offset(nibX, nibY),
-                            end = Offset(nibX + w * 0.22f, nibY - h * 0.45f),
-                            strokeWidth = 3f,
-                            cap = StrokeCap.Round,
+                        CircularProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            strokeWidth = 3.dp,
+                            strokeCap = StrokeCap.Round,
                         )
-                        drawCircle(color = brand, radius = 2.5f, center = Offset(nibX, nibY))
-                    } else {
-                        drawCircle(color = brand, radius = 10f, center = Offset(w * 0.74f, h * 0.42f))
                     }
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isComplete) {
-                            if (isBn) "অফলাইন সংরক্ষণ সম্পন্ন" else "Signed & Saved Offline"
+                            if (isBn) "অফলাইন সংরক্ষণ সম্পন্ন" else "Saved Offline"
                         } else {
-                            if (isBn) "ডিজিটাল কপি প্রস্তুত হচ্ছে..." else "Signing & Downloading PDF..."
+                            if (isBn) "ডিজিটাল কপি ডাউনলোড হচ্ছে..." else "Downloading PDF..."
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
@@ -441,18 +324,20 @@ fun BookDownloadSignatureCard(
 
                 Text(
                     text = Formatters.digits("$pct%", useBnDigits),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
 
             LinearProgressIndicator(
-                progress = { progress.coerceIn(0.04f, 1f) },
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)
                     .clip(CircleShape),
+                trackColor = MaterialTheme.colorScheme.surface,
+                strokeCap = StrokeCap.Round,
             )
 
             if (totalBytes > 0L) {
@@ -471,8 +356,7 @@ fun BookDownloadSignatureCard(
 }
 
 /**
- * 4. Signature Upload Manuscript Desk (`BookUploadManuscript.tsx`).
- * Displays calligraphy nib & archival parchment feedback while hashing/uploading.
+ * 4. Material You Upload Progress Card.
  */
 @Composable
 fun BookUploadManuscriptCard(
@@ -486,22 +370,17 @@ fun BookUploadManuscriptCard(
     modifier: Modifier = Modifier,
 ) {
     val isBn = lang == AppLang.BN
-    val inf = rememberInfiniteTransition(label = "manuscript_quill")
-    val quillBob by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "quill_bob",
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0.05f, 1f),
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "upload_progress",
     )
     val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
-    val brand = MaterialTheme.colorScheme.primary
 
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
         shadowElevation = 6.dp,
         modifier = modifier.fillMaxWidth(),
@@ -516,40 +395,37 @@ fun BookUploadManuscriptCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Canvas(modifier = Modifier.size(52.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    // Archival parchment card
-                    drawRoundRect(
-                        color = brand.copy(alpha = 0.12f),
-                        topLeft = Offset(w * 0.08f, h * 0.12f),
-                        size = Size(w * 0.62f, h * 0.78f),
-                        cornerRadius = CornerRadius(6f, 6f),
-                    )
-                    for (r in 1..4) {
-                        val y = h * (0.24f + r * 0.13f)
-                        drawLine(
-                            color = brand.copy(alpha = 0.4f),
-                            start = Offset(w * 0.16f, y),
-                            end = Offset(w * 0.60f, y),
-                            strokeWidth = 2f,
-                        )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudUpload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    // Animated calligraphy quill
-                    val qx = w * 0.56f + quillBob * 4f
-                    val qy = h * 0.68f - quillBob * 3f
-                    drawLine(
-                        color = brand,
-                        start = Offset(qx, qy),
-                        end = Offset(w * 0.90f, h * 0.16f),
-                        strokeWidth = 3.5f,
-                        cap = StrokeCap.Round,
+                    CircularProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        strokeWidth = 3.dp,
+                        strokeCap = StrokeCap.Round,
                     )
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isBn) "পাণ্ডুলিপি আর্কাইভে জমা হচ্ছে..." else "Inscribing Manuscript to Archive...",
+                        text = if (isBn) "পাণ্ডুলিপি আর্কাইভে জমা হচ্ছে..." else "Uploading Manuscript to Archive...",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -574,11 +450,13 @@ fun BookUploadManuscriptCard(
             }
 
             LinearProgressIndicator(
-                progress = { progress.coerceIn(0.05f, 1f) },
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(CircleShape),
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                strokeCap = StrokeCap.Round,
             )
 
             Row(
@@ -595,7 +473,7 @@ fun BookUploadManuscriptCard(
                 )
                 Text(
                     text = Formatters.digits("$pct%", useBnDigits),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -621,7 +499,7 @@ data class CreatorBadgeSpec(
     val description: String,
     val tone: CreatorBadgeTone,
     val unlocked: Boolean,
-    val icon: ImageVector = Icons.Rounded.WorkspacePremium,
+    val icon: ImageVector = Icons.Filled.WorkspacePremium,
 )
 
 data class CreatorTabSpec(
@@ -652,63 +530,31 @@ fun HexBadgeMedallion(
         CreatorBadgeTone.TEAL -> Color(0xFF5EEAD4)
         CreatorBadgeTone.SLATE -> Color(0xFFA1A1AA)
     }
-    val hexFill = MaterialTheme.colorScheme.surfaceVariant
-    val alphaMod = if (badge.unlocked) 1f else 0.42f
+    val alphaMod = if (badge.unlocked) 1f else 0.45f
 
-    Box(
-        contentAlignment = Alignment.Center,
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = activeToneColor.copy(alpha = if (badge.unlocked) 0.16f else 0.08f),
+        border = BorderStroke(
+            width = 1.25.dp,
+            color = activeToneColor.copy(alpha = if (badge.unlocked) 0.55f else 0.25f),
+        ),
+        tonalElevation = if (badge.unlocked) 2.dp else 0.dp,
         modifier = modifier
-            .size(width = sizeDp, height = sizeDp * 1.09f)
+            .size(sizeDp)
             .alpha(alphaMod)
             .then(
                 if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
             ),
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            fun hexPath(insetRatio: Float): Path {
-                val padX = w * insetRatio
-                val padY = h * insetRatio
-                val l = padX
-                val r = w - padX
-                val t = padY
-                val b = h - padY
-                val midX = w / 2f
-                val upperY = t + (b - t) * 0.25f
-                val lowerY = t + (b - t) * 0.75f
-                return Path().apply {
-                    moveTo(midX, t)
-                    lineTo(r, upperY)
-                    lineTo(r, lowerY)
-                    lineTo(midX, b)
-                    lineTo(l, lowerY)
-                    lineTo(l, upperY)
-                    close()
-                }
-            }
-            val outer = hexPath(0.05f)
-            val inner = hexPath(0.14f)
-            drawPath(outer, color = hexFill)
-            drawPath(
-                outer,
-                brush = Brush.linearGradient(
-                    listOf(activeToneColor, activeToneColor.copy(alpha = 0.35f)),
-                ),
-                style = Stroke(width = 2.4.dp.toPx(), join = StrokeJoin.Round),
-            )
-            drawPath(
-                inner,
-                color = activeToneColor.copy(alpha = 0.35f),
-                style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = badge.icon,
+                contentDescription = badge.title,
+                tint = activeToneColor,
+                modifier = Modifier.size(sizeDp * 0.46f),
             )
         }
-        Icon(
-            imageVector = badge.icon,
-            contentDescription = badge.title,
-            tint = activeToneColor,
-            modifier = Modifier.size(sizeDp * 0.38f),
-        )
     }
 }
 
@@ -828,7 +674,7 @@ fun CreatorHeroCard(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .animateContentSize(),
+                .animateContentSize(animationSpec = BoooqdMotion.spatialSpring()),
         ) {
             if (compact) {
                 Row(
@@ -854,7 +700,7 @@ fun CreatorHeroCard(
                             )
                             if (verified) {
                                 Icon(
-                                    Icons.Rounded.Verified,
+                                    Icons.Filled.Verified,
                                     contentDescription = "Verified",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp),
@@ -878,7 +724,7 @@ fun CreatorHeroCard(
                             modifier = Modifier.size(38.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Share", modifier = Modifier.size(17.dp))
+                                Icon(Icons.Outlined.Share, contentDescription = "Share", modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -949,7 +795,7 @@ fun CreatorHeroCard(
                                         modifier = Modifier.size(36.dp),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Share, contentDescription = "Share", modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Outlined.Share, contentDescription = "Share", modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
@@ -963,7 +809,7 @@ fun CreatorHeroCard(
                                             modifier = Modifier.size(36.dp),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
-                                                Icon(Icons.Rounded.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Outlined.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
                                             }
                                         }
                                         DropdownMenu(
@@ -1014,7 +860,7 @@ fun CreatorHeroCard(
                                         .size(26.dp),
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.CameraAlt, contentDescription = "Edit photo", modifier = Modifier.size(13.dp))
+                                        Icon(Icons.Outlined.CameraAlt, contentDescription = "Edit photo", modifier = Modifier.size(13.dp))
                                     }
                                 }
                             }
@@ -1042,7 +888,7 @@ fun CreatorHeroCard(
                                 )
                                 if (verified) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Verified,
+                                        imageVector = Icons.Filled.Verified,
                                         contentDescription = "Verified",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(19.dp),
@@ -1250,7 +1096,7 @@ fun CreatorHeroCard(
                             }
                         }
 
-                        // Hexagonal Achievement Badges Shelf
+                        // Material You Achievement Badges Shelf
                         if (badges.isNotEmpty()) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1278,7 +1124,7 @@ fun CreatorHeroCard(
                                             style = MaterialTheme.typography.labelMedium,
                                         )
                                         Icon(
-                                            imageVector = if (badgesExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                            imageVector = if (badgesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -1334,7 +1180,11 @@ fun CreatorHeroCard(
                                     }
                                 }
 
-                                AnimatedVisibility(visible = !badgesExpanded && inspectedBadge != null) {
+                                AnimatedVisibility(
+                                    visible = !badgesExpanded && inspectedBadge != null,
+                                    enter = BoooqdMotion.expandPanelEnter(),
+                                    exit = BoooqdMotion.collapsePanelExit(),
+                                ) {
                                     inspectedBadge?.let { b ->
                                         Surface(
                                             shape = RoundedCornerShape(12.dp),
@@ -1351,7 +1201,7 @@ fun CreatorHeroCard(
                                                     Text(b.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                                 Icon(
-                                                    Icons.Rounded.Close,
+                                                    Icons.Outlined.Close,
                                                     contentDescription = "Close",
                                                     modifier = Modifier
                                                         .size(18.dp)

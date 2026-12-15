@@ -410,8 +410,10 @@ fun NotebookCanvasSheet(
             if (paperStyle == NotebookPaperStyle.CORNELL) {
                 Text(
                     text = if (isBn) "মূল সূত্র / প্রশ্ন" else "CUES",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                     color = surfaceColors.secondaryText.copy(alpha = 0.72f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -419,8 +421,10 @@ fun NotebookCanvasSheet(
                 )
                 Text(
                     text = if (isBn) "সারাংশ" else "SUMMARY",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                     color = surfaceColors.secondaryText.copy(alpha = 0.72f),
                     modifier = Modifier
                         .align(Alignment.BottomStart)

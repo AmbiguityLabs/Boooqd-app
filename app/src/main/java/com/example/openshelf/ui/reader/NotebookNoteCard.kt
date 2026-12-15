@@ -17,17 +17,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DragIndicator
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FormatBold
-import androidx.compose.material.icons.rounded.FormatItalic
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DragIndicator
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatBold
+import androidx.compose.material.icons.outlined.FormatItalic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -150,14 +150,14 @@ fun NotebookNoteCard(
                         .padding(end = 6.dp),
                 ) {
                     Icon(
-                        Icons.Rounded.DragIndicator,
+                        Icons.Outlined.DragIndicator,
                         contentDescription = if (isBn) "নোট সরান" else "Drag note",
                         tint = textColor.copy(alpha = 0.55f),
                         modifier = Modifier.size(18.dp),
                     )
                     if (mark.keyCard) {
                         Icon(
-                            Icons.Rounded.Star,
+                            Icons.Filled.Star,
                             contentDescription = "Key Note",
                             tint = Color(0xFFF59E0B),
                             modifier = Modifier.size(15.dp),
@@ -171,7 +171,7 @@ fun NotebookNoteCard(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.VolumeUp,
+                            Icons.AutoMirrored.Outlined.VolumeUp,
                             contentDescription = if (isBn) "শুনুন" else "Read aloud",
                             tint = textColor.copy(alpha = 0.7f),
                             modifier = Modifier.size(16.dp),
@@ -182,7 +182,7 @@ fun NotebookNoteCard(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.ContentCopy,
+                            Icons.Outlined.ContentCopy,
                             contentDescription = if (isBn) "কপি" else "Copy",
                             tint = textColor.copy(alpha = 0.7f),
                             modifier = Modifier.size(15.dp),
@@ -200,7 +200,7 @@ fun NotebookNoteCard(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            if (isEditing) Icons.Rounded.Check else Icons.Rounded.Edit,
+                            if (isEditing) Icons.Filled.Check else Icons.Outlined.Edit,
                             contentDescription = if (isEditing) "Save" else "Edit",
                             tint = if (isEditing) MaterialTheme.colorScheme.primary else textColor.copy(alpha = 0.75f),
                             modifier = Modifier.size(16.dp),
@@ -211,7 +211,7 @@ fun NotebookNoteCard(
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.DeleteOutline,
+                            Icons.Outlined.DeleteOutline,
                             contentDescription = if (isBn) "মুছুন" else "Delete",
                             tint = Color(0xFFEF4444),
                             modifier = Modifier.size(16.dp),
@@ -247,7 +247,7 @@ fun NotebookNoteCard(
                         color = if (mark.bold) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                     ) {
                         Icon(
-                            Icons.Rounded.FormatBold,
+                            Icons.Outlined.FormatBold,
                             contentDescription = "Bold",
                             modifier = Modifier
                                 .padding(4.dp)
@@ -260,7 +260,7 @@ fun NotebookNoteCard(
                         color = if (mark.italic) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                     ) {
                         Icon(
-                            Icons.Rounded.FormatItalic,
+                            Icons.Outlined.FormatItalic,
                             contentDescription = "Italic",
                             modifier = Modifier
                                 .padding(4.dp)
@@ -273,7 +273,7 @@ fun NotebookNoteCard(
                         color = if (mark.keyCard) Color(0xFFFEF3C7) else Color.Transparent,
                     ) {
                         Icon(
-                            Icons.Rounded.Star,
+                            Icons.Filled.Star,
                             contentDescription = "Key Note",
                             tint = Color(0xFFD97706),
                             modifier = Modifier
@@ -305,8 +305,10 @@ fun NotebookNoteCard(
                     if (parsedLines.isEmpty()) {
                         Text(
                             text = if (isBn) "লিখতে ট্যাপ করুন..." else "Tap to type...",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = (mark.fontSizeSp * fontScale).sp,
+                            ),
                             color = textColor.copy(alpha = 0.5f),
-                            fontSize = (mark.fontSizeSp * fontScale).sp,
                         )
                     } else {
                         parsedLines.forEach { line ->
@@ -327,7 +329,7 @@ fun NotebookNoteCard(
                                             .padding(vertical = 2.dp),
                                     ) {
                                         Icon(
-                                            imageVector = if (line.checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                            imageVector = if (line.checked) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                                             contentDescription = null,
                                             tint = if (line.checked) MaterialTheme.colorScheme.primary else textColor.copy(alpha = 0.65f),
                                             modifier = Modifier.size(18.dp),
@@ -335,9 +337,11 @@ fun NotebookNoteCard(
                                         Text(
                                             text = line.label,
                                             color = if (line.checked) textColor.copy(alpha = 0.55f) else textColor,
-                                            fontSize = (mark.fontSizeSp * fontScale).sp,
-                                            fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
-                                            fontStyle = if (mark.italic) FontStyle.Italic else FontStyle.Normal,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = (mark.fontSizeSp * fontScale).sp,
+                                                fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
+                                                fontStyle = if (mark.italic) FontStyle.Italic else FontStyle.Normal,
+                                            ),
                                         )
                                     }
                                 }
@@ -346,9 +350,11 @@ fun NotebookNoteCard(
                                         Text(
                                             text = line.text,
                                             color = textColor,
-                                            fontSize = (mark.fontSizeSp * fontScale).sp,
-                                            fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
-                                            fontStyle = if (mark.italic) FontStyle.Italic else FontStyle.Normal,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = (mark.fontSizeSp * fontScale).sp,
+                                                fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
+                                                fontStyle = if (mark.italic) FontStyle.Italic else FontStyle.Normal,
+                                            ),
                                         )
                                     } else {
                                         Spacer(Modifier.size(4.dp))

@@ -34,7 +34,11 @@ where
     F: Fn(CompressionProgress) + Send + Sync,
 {
     let start = Instant::now();
-    let threads = config.max_threads.clamp(1, 4);
+    let threads = if config.mode == CompressionMode::MrcVisuallyLossless {
+        config.max_threads.clamp(1, 2)
+    } else {
+        config.max_threads.clamp(1, 4)
+    };
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build()
@@ -577,13 +581,15 @@ fn optimize_color_image(
     let cs = get_name_value(&img.header_text, "ColorSpace").unwrap_or_default();
     let bpc = usize::try_from(get_int_value(&img.header_text, "BitsPerComponent").unwrap_or(8)).ok()?;
 
-    // Sub-Track C2: 3-Layer MRC Visually Lossless
+    // Sub-Track C2: 3-Layer MRC Visually Lossless (Layers 4, 5 & 6)
     if config.mode == CompressionMode::MrcVisuallyLossless
         && width >= 200
         && height >= 200
         && !img.header_text.contains("/SMask")
         && !img.header_text.contains("/Mask")
         && !img.header_text.contains("/ImageMask true")
+        && !img.header_text.contains("/Decode ")
+        && !img.header_text.contains("/Decode[")
     {
         if let Some(rgb_img) = decode_color_image_to_rgb(img, enc, width, height, &cs, bpc) {
             if let Some(mrc) = mrc_segmenter::segment_rgb_image(

@@ -37,14 +37,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +94,7 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.BookUploadManuscriptCard
+import com.example.openshelf.ui.theme.BoooqdMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -237,6 +240,10 @@ fun UploadScreen(
             isAnalyzingPdf = false
             result.onSuccess { info ->
                 stagedPdf = info
+                val t = info.rustTriage
+                if (t != null && (t.colorScanPages > 0 || t.hybridPages > 0) && t.vectorPages == 0) {
+                    optimizationMode = RustCompressionMode.MRC_VISUALLY_LOSSLESS
+                }
                 if (title.isBlank()) {
                     title = info.displayName.removeSuffix(".pdf").removeSuffix(".PDF").replace('_', ' ')
                 }
@@ -286,7 +293,7 @@ fun UploadScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                Icons.Rounded.CloudUpload,
+                                Icons.Outlined.CloudUpload,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(30.dp),
@@ -368,9 +375,13 @@ fun UploadScreen(
             }
         }
 
-        // Animated Manuscript Calligraphy Card while uploading (`BookUploadManuscript.tsx`)
+        // Animated Material You Progress Card while uploading (`BookUploadManuscript.tsx`)
         item {
-            AnimatedVisibility(visible = isUploading) {
+            AnimatedVisibility(
+                visible = isUploading,
+                enter = BoooqdMotion.expandPanelEnter(),
+                exit = BoooqdMotion.collapsePanelExit(),
+            ) {
                 val info = stagedPdf
                 BookUploadManuscriptCard(
                     title = title,
@@ -419,10 +430,14 @@ fun UploadScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (isAnalyzingPdf) {
-                                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp,
+                                    strokeCap = StrokeCap.Round,
+                                )
                             } else {
                                 Icon(
-                                    imageVector = if (stagedPdf != null) Icons.Rounded.CheckCircle else Icons.Rounded.PictureAsPdf,
+                                    imageVector = if (stagedPdf != null) Icons.Filled.CheckCircle else Icons.Outlined.PictureAsPdf,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(26.dp),
@@ -483,7 +498,7 @@ fun UploadScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isBn) "Rust PDF বিশ্লেষণ ও লসলেস অপটিমাইজেশন" else "Rust PDF Triage & Lossless Optimization",
@@ -527,9 +542,18 @@ fun UploadScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            FilterChip(
+                                selected = optimizationMode == RustCompressionMode.MRC_VISUALLY_LOSSLESS,
+                                onClick = { optimizationMode = RustCompressionMode.MRC_VISUALLY_LOSSLESS },
+                                enabled = !isOptimizingPdf && !isUploading,
+                                label = { Text(if (isBn) "ভিজ্যুয়াল লসলেস (MRC)" else "Visually Lossless (MRC)") },
+                            )
                             FilterChip(
                                 selected = optimizationMode == RustCompressionMode.ZERO_LOSS_STRICT,
                                 onClick = { optimizationMode = RustCompressionMode.ZERO_LOSS_STRICT },
@@ -548,6 +572,7 @@ fun UploadScreen(
                             val prog = optimizeProgress
                             LinearProgressIndicator(
                                 progress = { (prog?.progressFraction ?: 0.1f).coerceIn(0.05f, 1f) },
+                                strokeCap = StrokeCap.Round,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(5.dp)
@@ -571,16 +596,18 @@ fun UploadScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    val modeLabelBn = if (res.mode == RustCompressionMode.MRC_VISUALLY_LOSSLESS) "ভিজ্যুয়াল লসলেস (MRC)" else "যাচাইকৃত লসলেস"
+                                    val modeLabelEn = if (res.mode == RustCompressionMode.MRC_VISUALLY_LOSSLESS) "Visually Lossless MRC" else "Verified Lossless"
                                     Text(
                                         text = if (saved > 0L) {
                                             if (isBn) {
-                                                "সম্পন্ন (${Formatters.digits("${res.elapsedMs}ms", useBnDigits)}) • সাশ্রয় ${Formatters.fileSize(saved, useBnDigits)}"
+                                                "$modeLabelBn (${Formatters.digits("${res.elapsedMs}ms", useBnDigits)}) • সাশ্রয় ${Formatters.fileSize(saved, useBnDigits)}"
                                             } else {
-                                                "Verified Lossless (${res.elapsedMs}ms) • Saved ${Formatters.fileSize(saved, useBnDigits)}"
+                                                "$modeLabelEn (${res.elapsedMs}ms) • Saved ${Formatters.fileSize(saved, useBnDigits)}"
                                             }
                                         } else {
-                                            if (isBn) "যাচাই সম্পন্ন — ফাইলটি আগে থেকেই অপটিমাল" else "Verified Lossless — File is already optimal"
+                                            if (isBn) "যাচাই সম্পন্ন — ফাইলটি আগে থেকেই অপটিমাল" else "$modeLabelEn — File is already optimal"
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -621,9 +648,16 @@ fun UploadScreen(
                                     .height(44.dp)
                                     .testTag("upload_optimize_pdf_button"),
                             ) {
-                                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (isBn) "লসলেস PDF অপটিমাইজ করুন" else "Run Lossless PDF Optimization")
+                                Text(
+                                    when {
+                                        optimizationMode == RustCompressionMode.MRC_VISUALLY_LOSSLESS && isBn -> "স্ক্যানড PDF অপটিমাইজ করুন (MRC)"
+                                        optimizationMode == RustCompressionMode.MRC_VISUALLY_LOSSLESS -> "Optimize Scanned PDF (MRC)"
+                                        isBn -> "লসলেস PDF অপটিমাইজ করুন"
+                                        else -> "Run Lossless PDF Optimization"
+                                    },
+                                )
                             }
                         }
                     }
@@ -671,7 +705,7 @@ fun UploadScreen(
                                 }
                                 else -> {
                                     Icon(
-                                        Icons.Rounded.Image,
+                                        Icons.Outlined.Image,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -697,7 +731,7 @@ fun UploadScreen(
                                 enabled = !isUploading,
                                 modifier = Modifier.testTag("upload_pick_cover_button"),
                             ) {
-                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (isBn) "কভার পরিবর্তন করুন" else "Choose Custom Cover")
                             }
@@ -814,7 +848,11 @@ fun UploadScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                imageVector = if (isPrivate) Icons.Filled.Lock else Icons.Outlined.LockOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                             Column {
                                 Text(
                                     text = if (isBn) "প্রাইভেট আপলোড" else "Keep Private",
@@ -851,7 +889,7 @@ fun UploadScreen(
                         )
                         Spacer(Modifier.width(4.dp))
                         Icon(
-                            Icons.Rounded.VerifiedUser,
+                            Icons.Filled.VerifiedUser,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),
@@ -914,7 +952,7 @@ fun UploadScreen(
                     .height(52.dp)
                     .testTag("upload_submit_button"),
             ) {
-                Icon(Icons.Rounded.CloudUpload, contentDescription = null)
+                Icon(Icons.Outlined.CloudUpload, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (isUploading) {

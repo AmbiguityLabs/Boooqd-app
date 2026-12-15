@@ -1,6 +1,7 @@
 package com.example.openshelf.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,20 +26,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Verified
-import androidx.compose.material.icons.rounded.Whatshot
-import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Whatshot
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,6 +90,7 @@ import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.HexBadgeMedallion
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import java.util.Locale
@@ -93,7 +99,8 @@ private data class HubTabSpec(
     val index: Int,
     val titleEn: String,
     val titleBn: String,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
     val count: Int,
 )
 
@@ -141,9 +148,9 @@ fun ExploreHubScreen(
     }
 
     val tabs = listOf(
-        HubTabSpec(0, "Requests", "চাহিদা", Icons.Rounded.Whatshot, state.bookRequests.size),
-        HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, state.publicCollections.size),
-        HubTabSpec(2, "Authors", "লেখক", Icons.Rounded.Group, state.authors.size),
+        HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot, state.bookRequests.size),
+        HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, state.publicCollections.size),
+        HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group, state.authors.size),
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -177,7 +184,7 @@ fun ExploreHubScreen(
                             horizontalArrangement = Arrangement.Center,
                         ) {
                             Icon(
-                                imageVector = tab.icon,
+                                imageVector = if (active) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = null,
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
@@ -197,7 +204,13 @@ fun ExploreHubScreen(
             }
         }
 
-        when (tabIdx) {
+        AnimatedContent(
+            targetState = tabIdx,
+            transitionSpec = { BoooqdMotion.fadeThrough() },
+            label = "hub_tab_content",
+            modifier = Modifier.weight(1f),
+        ) { currentTab ->
+            when (currentTab) {
             0 -> {
                 val filteredRequests = remember(state.bookRequests, demandTab, demandQuery, demandSortNewest) {
                     val q = demandQuery.trim().lowercase(Locale.US)
@@ -243,7 +256,7 @@ fun ExploreHubScreen(
                                         .height(48.dp)
                                         .testTag("demand_new_request_button"),
                                 ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (isBn) "অনুরোধ" else "Request")
                                 }
@@ -254,11 +267,11 @@ fun ExploreHubScreen(
                                 onValueChange = { demandQuery = it },
                                 singleLine = true,
                                 placeholder = { Text(if (isBn) "অনুরোধ খুঁজুন..." else "Filter requested books...") },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                                 trailingIcon = {
                                     if (demandQuery.isNotEmpty()) {
                                         IconButton(onClick = { demandQuery = "" }) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                                            Icon(Icons.Outlined.Close, contentDescription = "Clear")
                                         }
                                     }
                                 },
@@ -387,11 +400,11 @@ fun ExploreHubScreen(
                             onValueChange = { authorQuery = it },
                             singleLine = true,
                             placeholder = { Text(if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors...") },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (authorQuery.isNotEmpty()) {
                                     IconButton(onClick = { authorQuery = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                                        Icon(Icons.Outlined.Close, contentDescription = "Clear")
                                     }
                                 }
                             },
@@ -409,6 +422,7 @@ fun ExploreHubScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -468,7 +482,7 @@ fun ExploreHubScreen(
                             )
                             if (author.bookCount >= 3) {
                                 Icon(
-                                    Icons.Rounded.Verified,
+                                    Icons.Filled.Verified,
                                     contentDescription = "Featured",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp),
@@ -512,7 +526,7 @@ fun ExploreHubScreen(
                                     Text(bk.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(bk.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 }
-                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -529,7 +543,7 @@ fun ExploreHubScreen(
                         .fillMaxWidth()
                         .height(48.dp),
                 ) {
-                    Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (isBn) "ক্যাটালগে সব বই দেখুন" else "Browse All Books by Author")
                 }
@@ -682,7 +696,7 @@ private fun DemandRequestCard(
                 if (request.status == "fulfilled") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
+                            imageVector = Icons.Filled.CheckCircle,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp),
@@ -716,7 +730,11 @@ private fun DemandRequestCard(
                     modifier = Modifier.padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Upvote", modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = if (voted) Icons.Filled.ArrowUpward else Icons.Outlined.ArrowUpward,
+                        contentDescription = "Upvote",
+                        modifier = Modifier.size(18.dp),
+                    )
                     Text(
                         text = Formatters.number(request.voteCount, bnDigits),
                         style = MaterialTheme.typography.labelMedium,
@@ -746,7 +764,7 @@ private fun AuthorDirectoryShowcaseCard(
                 description = "",
                 tone = CreatorBadgeTone.INDIGO,
                 unlocked = author.bookCount >= 1,
-                icon = Icons.Rounded.AutoStories,
+                icon = Icons.Filled.AutoStories,
             ),
             CreatorBadgeSpec(
                 id = "reader_fav",
@@ -754,7 +772,7 @@ private fun AuthorDirectoryShowcaseCard(
                 description = "",
                 tone = CreatorBadgeTone.AMBER,
                 unlocked = author.totalDownloads >= 500 || author.avgRating >= 4.3,
-                icon = Icons.Rounded.Star,
+                icon = Icons.Filled.Star,
             ),
             CreatorBadgeSpec(
                 id = "prolific",
@@ -762,7 +780,7 @@ private fun AuthorDirectoryShowcaseCard(
                 description = "",
                 tone = CreatorBadgeTone.EMERALD,
                 unlocked = author.bookCount >= 3,
-                icon = Icons.Rounded.WorkspacePremium,
+                icon = Icons.Filled.WorkspacePremium,
             ),
         )
     }
@@ -874,7 +892,7 @@ private fun AuthorDirectoryShowcaseCard(
                     )
                     if (author.bookCount >= 3) {
                         Icon(
-                            Icons.Rounded.Verified,
+                            Icons.Filled.Verified,
                             contentDescription = "Verified",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp),

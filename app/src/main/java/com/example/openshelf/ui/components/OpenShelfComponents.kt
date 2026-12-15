@@ -26,17 +26,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -347,7 +347,7 @@ fun BookCardItem(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = stringResource(R.string.action_bookmark),
                             tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
@@ -384,7 +384,7 @@ fun BookCardItem(
                 ) {
                     if (hasRating) {
                         Icon(
-                            imageVector = Icons.Rounded.Star,
+                            imageVector = Icons.Filled.Star,
                             contentDescription = null,
                             tint = Color(0xFFF59E0B),
                             modifier = Modifier.size(12.dp),
@@ -667,7 +667,7 @@ fun SpotlightSearchDialog(
                         },
                         leadingIcon = {
                             Icon(
-                                Icons.Rounded.Search,
+                                Icons.Outlined.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -675,7 +675,7 @@ fun SpotlightSearchDialog(
                         trailingIcon = {
                             if (query.isNotEmpty()) {
                                 IconButton(onClick = { onQueryChange("") }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                                 }
                             }
                         },
@@ -686,7 +686,7 @@ fun SpotlightSearchDialog(
                     )
                     Spacer(Modifier.width(6.dp))
                     IconButton(onClick = onDismiss, modifier = Modifier.testTag("spotlight_close_button")) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -698,7 +698,10 @@ fun SpotlightSearchDialog(
                                 .height(120.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeCap = StrokeCap.Round,
+                            )
                         }
                     }
                     query.trim().length < 2 -> {
@@ -753,7 +756,7 @@ fun SpotlightSearchDialog(
                                         )
                                     }
                                     Icon(
-                                        imageVector = Icons.Rounded.AutoStories,
+                                        imageVector = Icons.Outlined.AutoStories,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
@@ -815,7 +818,7 @@ fun AuthModalDialog(
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                     }
                 }
 
@@ -885,7 +888,7 @@ fun AuthModalDialog(
                         onValueChange = { displayName = it },
                         singleLine = true,
                         label = { Text(if (lang == AppLang.BN) "আপনার নাম" else "Full name") },
-                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -899,7 +902,7 @@ fun AuthModalDialog(
                     onValueChange = { email = it },
                     singleLine = true,
                     label = { Text(if (lang == AppLang.BN) "ইমেইল" else "Email address") },
-                    leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next,
@@ -915,11 +918,11 @@ fun AuthModalDialog(
                     onValueChange = { password = it },
                     singleLine = true,
                     label = { Text(if (lang == AppLang.BN) "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" else "Password (min 6 chars)") },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
-                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = if (passwordVisible) "Hide password" else "Show password",
                             )
                         }
@@ -955,6 +958,7 @@ fun AuthModalDialog(
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
+                            strokeCap = StrokeCap.Round,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {
@@ -1215,7 +1219,7 @@ fun MoodCheckInModal(
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                     }
                 }
 
@@ -1307,7 +1311,7 @@ fun NotificationsDialog(
                             }
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                            Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                         }
                     }
                 }

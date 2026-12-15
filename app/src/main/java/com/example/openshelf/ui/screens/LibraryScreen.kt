@@ -1,5 +1,6 @@
 package com.example.openshelf.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,16 +22,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -39,7 +45,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +72,7 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.CollectionCardItem
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import java.util.Locale
@@ -73,7 +80,8 @@ import java.util.Locale
 private data class LibraryTabSpec(
     val titleEn: String,
     val titleBn: String,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
     val count: Int,
 )
 
@@ -103,11 +111,11 @@ fun LibraryScreen(
     }
 
     val tabs = listOf(
-        LibraryTabSpec("Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, allCols.size),
-        LibraryTabSpec("Bookmarks", "বুকমার্ক", Icons.Rounded.Bookmark, state.bookmarks.size),
-        LibraryTabSpec("Reading", "চলমান পড়া", Icons.Rounded.MenuBook, state.readingProgress.size),
-        LibraryTabSpec("My Uploads", "আমার আপলোড", Icons.Rounded.CloudUpload, state.myUploads.size),
-        LibraryTabSpec("History", "ইতিহাস", Icons.Rounded.History, state.history.size),
+        LibraryTabSpec("Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, allCols.size),
+        LibraryTabSpec("Bookmarks", "বুকমার্ক", Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder, state.bookmarks.size),
+        LibraryTabSpec("Reading", "চলমান পড়া", Icons.Filled.MenuBook, Icons.Outlined.MenuBook, state.readingProgress.size),
+        LibraryTabSpec("My Uploads", "আমার আপলোড", Icons.Filled.CloudUpload, Icons.Outlined.CloudUpload, state.myUploads.size),
+        LibraryTabSpec("History", "ইতিহাস", Icons.Filled.History, Icons.Outlined.History, state.history.size),
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -140,7 +148,7 @@ fun LibraryScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        Icons.Rounded.FolderOpen,
+                        Icons.Outlined.FolderOpen,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp),
@@ -167,7 +175,7 @@ fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text(
                         text = if (isBn) "নতুন" else "New List",
                         style = MaterialTheme.typography.labelLarge,
@@ -208,7 +216,7 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = spec.icon,
+                                imageVector = if (active) spec.selectedIcon else spec.unselectedIcon,
                                 contentDescription = null,
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
@@ -235,7 +243,13 @@ fun LibraryScreen(
 
         Spacer(Modifier.height(6.dp))
 
-        when (selectedTab) {
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = { BoooqdMotion.fadeThrough() },
+            label = "library_tab_content",
+            modifier = Modifier.weight(1f),
+        ) { currentTab ->
+            when (currentTab) {
             0 -> {
                 // Booklists Tab with Scope + Kind Filter Pills
                 val filteredCols = remember(allCols, colScope, colKind) {
@@ -288,7 +302,7 @@ fun LibraryScreen(
 
                     if (filteredCols.isEmpty()) {
                         EmptyShelfPlaceholder(
-                            icon = Icons.Rounded.CollectionsBookmark,
+                            icon = Icons.Outlined.CollectionsBookmark,
                             message = if (isBn) "এই ফিল্টারে কোনো বুকলিস্ট নেই।" else "No booklists match these filters.",
                         )
                     } else {
@@ -312,7 +326,7 @@ fun LibraryScreen(
             1 -> {
                 if (state.bookmarks.isEmpty()) {
                     EmptyShelfPlaceholder(
-                        icon = Icons.Rounded.Bookmark,
+                        icon = Icons.Outlined.BookmarkBorder,
                         message = if (isBn) "কোনো বই এখনো বুকমার্ক করা হয়নি।" else "No bookmarked books yet.",
                     )
                 } else {
@@ -329,7 +343,7 @@ fun LibraryScreen(
             2 -> {
                 if (state.readingProgress.isEmpty()) {
                     EmptyShelfPlaceholder(
-                        icon = Icons.Rounded.MenuBook,
+                        icon = Icons.Outlined.MenuBook,
                         message = if (isBn) "এখনো কোনো বই পড়া শুরু করেননি।" else "Start reading a book to track your progress here.",
                     )
                 } else {
@@ -380,6 +394,7 @@ fun LibraryScreen(
                                         Spacer(Modifier.height(8.dp))
                                         LinearProgressIndicator(
                                             progress = { prog.fraction },
+                                            strokeCap = StrokeCap.Round,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(6.dp)
@@ -416,7 +431,7 @@ fun LibraryScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.CloudUpload,
+                                Icons.Outlined.CloudUpload,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                 modifier = Modifier.size(48.dp),
@@ -433,7 +448,7 @@ fun LibraryScreen(
                                     .height(48.dp)
                                     .testTag("library_empty_upload_cta"),
                             ) {
-                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (isBn) "বই আপলোড করুন" else "Upload a Book")
                             }
@@ -457,7 +472,7 @@ fun LibraryScreen(
             else -> {
                 if (state.history.isEmpty()) {
                     EmptyShelfPlaceholder(
-                        icon = Icons.Rounded.History,
+                        icon = Icons.Outlined.History,
                         message = if (isBn) "সাম্প্রতিক কোনো পড়ার ইতিহাস নেই।" else "No reading history yet.",
                     )
                 } else {
@@ -471,7 +486,7 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.End,
                             ) {
                                 TextButton(onClick = onClearHistory) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (isBn) "ইতিহাস মুছুন" else "Clear history")
                                 }
@@ -483,6 +498,7 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -615,7 +631,7 @@ private fun UploadLibraryRow(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Icon(
-                            imageVector = if (book.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Public,
+                            imageVector = if (book.isPrivate) Icons.Filled.Lock else Icons.Outlined.Public,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp),

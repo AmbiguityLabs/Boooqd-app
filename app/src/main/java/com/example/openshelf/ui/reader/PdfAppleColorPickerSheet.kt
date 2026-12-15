@@ -23,9 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -51,11 +51,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
+import com.example.ui.theme.MonoFontFamily
 import kotlin.math.roundToInt
 
 /**
@@ -124,7 +124,7 @@ fun PdfAppleColorPickerSheet(
                         Text(
                             text = NotebookGeometry.argbToHex(selectedColorArgb),
                             style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = MonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -134,7 +134,7 @@ fun PdfAppleColorPickerSheet(
                     modifier = Modifier.testTag("color_picker_close_button"),
                 ) {
                     Icon(
-                        Icons.Rounded.Close,
+                        Icons.Outlined.Close,
                         contentDescription = if (isBn) "বন্ধ করুন" else "Close",
                     )
                 }
@@ -187,7 +187,7 @@ fun PdfAppleColorPickerSheet(
                                 if (isSelected) {
                                     val lum = Color(argb).let { it.red * 0.3f + it.green * 0.59f + it.blue * 0.11f }
                                     Icon(
-                                        Icons.Rounded.Check,
+                                        Icons.Filled.Check,
                                         contentDescription = null,
                                         tint = if (lum > 0.6f) Color.Black else Color.White,
                                         modifier = Modifier.size(18.dp),
@@ -320,7 +320,7 @@ fun PdfAppleColorPickerSheet(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                Icons.Rounded.Add,
+                                Icons.Outlined.Add,
                                 contentDescription = if (isBn) "কালার যোগ বা সরান" else "Save or remove color",
                             )
                         }
@@ -434,7 +434,8 @@ private fun RgbChannelSlider(
         Spacer(Modifier.width(8.dp))
         Text(
             text = value.toString(),
-            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = MonoFontFamily,
             modifier = Modifier.width(34.dp),
         )
     }

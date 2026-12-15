@@ -25,12 +25,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.RotateRight
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -78,6 +79,7 @@ import com.example.openshelf.model.PdfOutlineEntry
 import com.example.openshelf.model.PdfSearchHit
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.theme.BoooqdMotion
 
 /**
  * Production PDF Directory Sheet:
@@ -129,7 +131,7 @@ fun ReaderDirectorySheet(
                     fontWeight = FontWeight.Bold,
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                    Icon(Icons.Outlined.Close, contentDescription = "Close")
                 }
             }
 
@@ -148,7 +150,13 @@ fun ReaderDirectorySheet(
                 }
             }
 
-            when (activeTab) {
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = { BoooqdMotion.fadeThrough() },
+                label = "directory_tab_content",
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) { tab ->
+                when (tab) {
                 0 -> {
                     if (outlines.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -232,10 +240,10 @@ fun ReaderDirectorySheet(
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (isBm) {
-                                                Icon(Icons.Rounded.Bookmark, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Filled.Bookmark, null, tint = Color(0xFF10B981), modifier = Modifier.size(18.dp))
                                             }
                                             if (pageMarks.isNotEmpty()) {
-                                                Icon(Icons.Rounded.Edit, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                                                Icon(Icons.Outlined.Edit, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
                                             }
                                             Text(
                                                 text = if (isBn) "পাতা ${Formatters.digits("${pageIdx + 1}", useBnDigits)}" else "Page ${pageIdx + 1}",
@@ -313,6 +321,7 @@ fun ReaderDirectorySheet(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -357,14 +366,14 @@ fun ReaderSearchDialog(
                         enabled = query.isNotBlank() && !isSearching,
                         modifier = Modifier.height(52.dp).testTag("reader_search_submit"),
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search")
+                        Icon(Icons.Outlined.Search, contentDescription = "Search")
                     }
                 }
 
                 when {
                     isSearching -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(strokeCap = StrokeCap.Round)
                         }
                     }
                     hits.isEmpty() -> {
@@ -564,7 +573,7 @@ fun ReaderViewSettingsSheet(
                     onClick = onRotateCw,
                     modifier = Modifier.height(40.dp).testTag("rotate_page_button"),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.RotateRight, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Outlined.RotateRight, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("${rotationDeg}°")
                 }

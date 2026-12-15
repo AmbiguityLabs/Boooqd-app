@@ -20,12 +20,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -93,7 +93,7 @@ fun NotebookStudioCustomizerSheet(
                     fontWeight = FontWeight.Bold,
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close")
+                    Icon(Icons.Outlined.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close")
                 }
             }
 
@@ -272,7 +272,7 @@ fun NotebookNoteComposerDialog(
                     modifier = Modifier.testTag("note_voice_dictation_button"),
                 ) {
                     Icon(
-                        Icons.Rounded.Mic,
+                        Icons.Outlined.Mic,
                         contentDescription = if (isBn) "ভয়েস টাইপিং" else "Voice dictation",
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -305,7 +305,7 @@ fun NotebookNoteComposerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Outlined.AutoAwesome, null, modifier = Modifier.size(14.dp))
                                 Text(
                                     text = if (isBn) tpl.labelBn else tpl.labelEn,
                                     style = MaterialTheme.typography.labelMedium,
@@ -426,7 +426,7 @@ fun NotebookExportDialog(
                     onClick = { onExportPagePng(); onDismiss() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Image, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text(
                         if (isBn) "পাতা ${pageIndex + 1} এর 2x PNG শেয়ার করুন" else "Share Sheet ${pageIndex + 1} as HiDPI PNG",
@@ -436,7 +436,7 @@ fun NotebookExportDialog(
                     onClick = { onShareMarkdownGuide(); onDismiss() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Share, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text(if (isBn) "সম্পূর্ণ স্টাডি গাইড (.md) শেয়ার" else "Share Full Study Guide (Markdown)")
                 }
@@ -444,7 +444,7 @@ fun NotebookExportDialog(
                     onClick = { onCopyMarkdownGuide(); onDismiss() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))
                     Text(if (isBn) "সব নোট কপি করুন" else "Copy All Notes to Clipboard")
                 }

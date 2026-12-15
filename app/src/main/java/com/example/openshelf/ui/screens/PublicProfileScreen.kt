@@ -13,14 +13,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -95,7 +96,7 @@ fun PublicProfileScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("public_profile_back")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                     }
                 },
                 actions = {
@@ -104,7 +105,7 @@ fun PublicProfileScreen(
                             onClick = shareProfileAction,
                             modifier = Modifier.testTag("public_profile_share"),
                         ) {
-                            Icon(Icons.Rounded.Share, contentDescription = if (isBn) "শেয়ার করুন" else "Share profile")
+                            Icon(Icons.Outlined.Share, contentDescription = if (isBn) "শেয়ার করুন" else "Share profile")
                         }
                     }
                 },
@@ -120,7 +121,7 @@ fun PublicProfileScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(strokeCap = StrokeCap.Round)
             }
             return@Scaffold
         }
@@ -157,7 +158,7 @@ fun PublicProfileScreen(
                     description = if (isBn) "পাবলিক বই শেয়ার করেছেন" else "Shared books with the community",
                     tone = CreatorBadgeTone.EMERALD,
                     unlocked = books.isNotEmpty(),
-                    icon = Icons.Rounded.CloudUpload,
+                    icon = Icons.Filled.CloudUpload,
                 ),
                 CreatorBadgeSpec(
                     id = "pub_impact",
@@ -165,7 +166,7 @@ fun PublicProfileScreen(
                     description = if (isBn) "১০০+ ডাউনলোড অর্জন" else "Reached 100+ reader downloads",
                     tone = CreatorBadgeTone.AMBER,
                     unlocked = totalDownloads >= 100,
-                    icon = Icons.Rounded.AutoStories,
+                    icon = Icons.Filled.AutoStories,
                 ),
                 CreatorBadgeSpec(
                     id = "pub_star",
@@ -173,7 +174,7 @@ fun PublicProfileScreen(
                     description = if (isBn) "গড় রেটিং ৪.০+" else "Maintained 4.0+ average rating",
                     tone = CreatorBadgeTone.INDIGO,
                     unlocked = avgRating >= 4.0,
-                    icon = Icons.Rounded.Star,
+                    icon = Icons.Filled.Star,
                 ),
                 CreatorBadgeSpec(
                     id = "pub_curator",
@@ -181,7 +182,7 @@ fun PublicProfileScreen(
                     description = if (isBn) "৫+ বই প্রকাশ করেছেন" else "Published 5+ editions",
                     tone = CreatorBadgeTone.TEAL,
                     unlocked = books.size >= 5,
-                    icon = Icons.Rounded.WorkspacePremium,
+                    icon = Icons.Filled.WorkspacePremium,
                 ),
                 CreatorBadgeSpec(
                     id = "pub_mod",
@@ -189,7 +190,7 @@ fun PublicProfileScreen(
                     description = if (isBn) "ভেরিফাইড কমিউনিটি টিম" else "Verified community moderator",
                     tone = CreatorBadgeTone.CRIMSON,
                     unlocked = profile.isAdminOrMod,
-                    icon = Icons.Rounded.Shield,
+                    icon = Icons.Filled.Shield,
                 ),
             )
         }
@@ -230,7 +231,7 @@ fun PublicProfileScreen(
 
             item(key = "shared_header") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Outlined.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
                         text = if (isBn) "শেয়ার করা বইসমূহ" else "Shared Books",
                         style = MaterialTheme.typography.titleMedium,

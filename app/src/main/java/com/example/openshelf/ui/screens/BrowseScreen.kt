@@ -1,6 +1,7 @@
 package com.example.openshelf.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,17 +31,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +70,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -82,6 +86,7 @@ import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import java.util.Locale
@@ -153,7 +158,7 @@ fun BrowseScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.MenuBook,
+                                if (booksActive) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
                                 contentDescription = null,
                                 tint = if (booksActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
@@ -181,7 +186,7 @@ fun BrowseScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Group,
+                                if (authorsActive) Icons.Filled.Group else Icons.Outlined.Group,
                                 contentDescription = null,
                                 tint = if (authorsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(15.dp),
@@ -218,7 +223,7 @@ fun BrowseScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Tune,
+                                Icons.Outlined.Tune,
                                 contentDescription = if (isBn) "ফিল্টার" else "Filters",
                                 tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp),
@@ -259,9 +264,9 @@ fun BrowseScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = if (layoutMode == BrowseLayoutMode.GRID) {
-                                    Icons.AutoMirrored.Rounded.FormatListBulleted
+                                    Icons.AutoMirrored.Outlined.FormatListBulleted
                                 } else {
-                                    Icons.Rounded.GridView
+                                    Icons.Outlined.GridView
                                 },
                                 contentDescription = if (layoutMode == BrowseLayoutMode.GRID) "List view" else "Grid view",
                                 modifier = Modifier.size(18.dp),
@@ -286,11 +291,11 @@ fun BrowseScreen(
                     },
                 )
             },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
             trailingIcon = {
                 if (state.browseQuery.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
                     }
                 }
             },
@@ -301,63 +306,82 @@ fun BrowseScreen(
                 .testTag("browse_search_input"),
         )
 
-        if (entityMode == BrowseEntityMode.BOOKS) {
-            Spacer(Modifier.height(8.dp))
-            // Quick Sort + Active Filters Strip
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (!state.browseAuthor.isNullOrBlank()) {
-                    item(key = "author_active") {
-                        FilterChip(
-                            selected = true,
-                            onClick = onClearAuthor,
-                            label = { Text("${state.browseAuthor} ✕") },
-                        )
+        AnimatedContent(
+            targetState = entityMode,
+            transitionSpec = { BoooqdMotion.fadeThrough() },
+            label = "browse_entity_mode",
+            modifier = Modifier.weight(1f),
+        ) { currentEntityMode ->
+            if (currentEntityMode == BrowseEntityMode.BOOKS) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Spacer(Modifier.height(8.dp))
+                    // Quick Sort + Active Filters Strip
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (!state.browseAuthor.isNullOrBlank()) {
+                            item(key = "author_active") {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = onClearAuthor,
+                                    label = { Text(state.browseAuthor) },
+                                    trailingIcon = {
+                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                )
+                            }
+                        }
+                        if (state.browseCategory != null) {
+                            item(key = "cat_active") {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { onCategorySelect(null) },
+                                    label = { Text(state.browseCategory) },
+                                    trailingIcon = {
+                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                )
+                            }
+                        }
+                        if (state.browseLanguage != null) {
+                            item(key = "lang_active") {
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { onLanguageSelect(null) },
+                                    label = { Text(Formatters.langLabel(state.browseLanguage, lang)) },
+                                    trailingIcon = {
+                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                )
+                            }
+                        }
+                        items(BookSort.entries, key = { it.name }) { sort ->
+                            val label = when (sort) {
+                                BookSort.POPULAR -> if (isBn) "জনপ্রিয়" else "Popular"
+                                BookSort.NEWEST -> if (isBn) "নতুন" else "Newest"
+                                BookSort.TOP_RATED -> if (isBn) "সেরা রেটিং" else "Top Rated"
+                                BookSort.MOST_VIEWED -> if (isBn) "সর্বাধিক পঠিত" else "Most Viewed"
+                            }
+                            FilterChip(
+                                selected = state.browseSort == sort,
+                                onClick = { onSortSelect(sort) },
+                                label = { Text(label) },
+                            )
+                        }
                     }
-                }
-                if (state.browseCategory != null) {
-                    item(key = "cat_active") {
-                        FilterChip(
-                            selected = true,
-                            onClick = { onCategorySelect(null) },
-                            label = { Text("${state.browseCategory} ✕") },
-                        )
-                    }
-                }
-                if (state.browseLanguage != null) {
-                    item(key = "lang_active") {
-                        FilterChip(
-                            selected = true,
-                            onClick = { onLanguageSelect(null) },
-                            label = { Text("${Formatters.langLabel(state.browseLanguage, lang)} ✕") },
-                        )
-                    }
-                }
-                items(BookSort.entries, key = { it.name }) { sort ->
-                    val label = when (sort) {
-                        BookSort.POPULAR -> if (isBn) "জনপ্রিয়" else "Popular"
-                        BookSort.NEWEST -> if (isBn) "নতুন" else "Newest"
-                        BookSort.TOP_RATED -> if (isBn) "সেরা রেটিং" else "Top Rated"
-                        BookSort.MOST_VIEWED -> if (isBn) "সর্বাধিক পঠিত" else "Most Viewed"
-                    }
-                    FilterChip(
-                        selected = state.browseSort == sort,
-                        onClick = { onSortSelect(sort) },
-                        label = { Text(label) },
-                    )
-                }
-            }
 
-            Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(6.dp))
 
-            when {
-                state.isLoadingBrowse && state.browseResults.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
-                }
+                    when {
+                        state.isLoadingBrowse && state.browseResults.isEmpty() -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeCap = StrokeCap.Round,
+                                )
+                            }
+                        }
                 state.browseResults.isEmpty() -> {
                     Box(
                         modifier = Modifier
@@ -440,40 +464,44 @@ fun BrowseScreen(
                                 )
                             }
                         }
+                        }
                     }
                 }
             }
-        } else {
-            // Authors Directory Mode inside Browse (`BrowseScreen.tsx` mode switcher)
-            val filteredAuthors = remember(state.authors, state.browseQuery) {
-                val q = state.browseQuery.trim().lowercase(Locale.US)
-                if (q.isEmpty()) state.authors else state.authors.filter { it.name.lowercase(Locale.US).contains(q) }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (filteredAuthors.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = if (isBn) "কোনো লেখক পাওয়া যায়নি।" else "No authors found.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(filteredAuthors, key = { "bauth_${it.name}" }) { author ->
-                        BrowseAuthorShowcaseRow(
-                            author = author,
-                            isBn = isBn,
-                            useBnDigits = bnDigits,
-                            onClick = {
-                                entityMode = BrowseEntityMode.BOOKS
-                                onSelectAuthor(author.name)
-                            },
-                        )
+                // Authors Directory Mode inside Browse (`BrowseScreen.tsx` mode switcher)
+                val filteredAuthors = remember(state.authors, state.browseQuery) {
+                    val q = state.browseQuery.trim().lowercase(Locale.US)
+                    if (q.isEmpty()) state.authors else state.authors.filter { it.name.lowercase(Locale.US).contains(q) }
+                }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Spacer(Modifier.height(8.dp))
+                    if (filteredAuthors.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = if (isBn) "কোনো লেখক পাওয়া যায়নি।" else "No authors found.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(filteredAuthors, key = { "bauth_${it.name}" }) { author ->
+                                BrowseAuthorShowcaseRow(
+                                    author = author,
+                                    isBn = isBn,
+                                    useBnDigits = bnDigits,
+                                    onClick = {
+                                        entityMode = BrowseEntityMode.BOOKS
+                                        onSelectAuthor(author.name)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -604,7 +632,11 @@ private fun BrowseLoadMoreRow(
                 .testTag("browse_load_more"),
         ) {
             if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    strokeCap = StrokeCap.Round,
+                )
             } else {
                 Text(if (isBn) "আরও বই লোড করুন" else "Load More Books")
             }
@@ -670,7 +702,7 @@ private fun BrowseListBookRow(
                 ) {
                     if (book.ratingAvg > 0.0) {
                         Icon(
-                            Icons.Rounded.Star,
+                            Icons.Filled.Star,
                             contentDescription = null,
                             tint = Color(0xFFF59E0B),
                             modifier = Modifier.size(13.dp),
@@ -702,7 +734,7 @@ private fun BrowseListBookRow(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Rounded.AutoStories,
+                            Icons.Outlined.AutoStories,
                             contentDescription = "Quick Read",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
@@ -714,7 +746,7 @@ private fun BrowseListBookRow(
                     modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
-                        imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                         contentDescription = stringResource(R.string.action_bookmark),
                         tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
@@ -821,7 +853,7 @@ private fun BrowseAuthorShowcaseRow(
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Star,
+                                Icons.Filled.Star,
                                 contentDescription = null,
                                 tint = Color(0xFFF59E0B),
                                 modifier = Modifier.size(13.dp),

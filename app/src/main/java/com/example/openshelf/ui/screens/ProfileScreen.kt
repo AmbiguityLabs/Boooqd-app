@@ -23,29 +23,32 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Gavel
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.LibraryBooks
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Mood
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Mood
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -140,17 +144,17 @@ fun ProfileScreen(
     val channelTabs = remember(isBn, state.myUploads.size, state.localCollections.size, session) {
         if (session == null) {
             listOf(
-                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Rounded.Person),
-                CreatorTabSpec("settings", if (isBn) "সেটিংস" else "Settings", Icons.Rounded.Tune),
-                CreatorTabSpec("about", if (isBn) "তথ্য" else "About", Icons.Rounded.Info),
+                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Outlined.Person),
+                CreatorTabSpec("settings", if (isBn) "সেটিংস" else "Settings", Icons.Outlined.Tune),
+                CreatorTabSpec("about", if (isBn) "তথ্য" else "About", Icons.Outlined.Info),
             )
         } else {
             listOf(
-                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Rounded.Person),
-                CreatorTabSpec("books", if (isBn) "বই" else "Books", Icons.Rounded.MenuBook, state.myUploads.size),
-                CreatorTabSpec("playlists", if (isBn) "বুকলিস্ট" else "Playlists", Icons.Rounded.CollectionsBookmark, state.localCollections.size),
-                CreatorTabSpec("about", if (isBn) "তথ্য" else "About", Icons.Rounded.Info),
-                CreatorTabSpec("settings", if (isBn) "সেটিংস" else "Settings", Icons.Rounded.Tune),
+                CreatorTabSpec("overview", if (isBn) "সংক্ষিপ্ত" else "Overview", Icons.Outlined.Person),
+                CreatorTabSpec("books", if (isBn) "বই" else "Books", Icons.Outlined.MenuBook, state.myUploads.size),
+                CreatorTabSpec("playlists", if (isBn) "বুকলিস্ট" else "Playlists", Icons.Outlined.CollectionsBookmark, state.localCollections.size),
+                CreatorTabSpec("about", if (isBn) "তথ্য" else "About", Icons.Outlined.Info),
+                CreatorTabSpec("settings", if (isBn) "সেটিংস" else "Settings", Icons.Outlined.Tune),
             )
         }
     }
@@ -171,7 +175,7 @@ fun ProfileScreen(
                 description = if (isBn) "১+ বই বুকমার্ক করেছেন" else "Saved 1+ bookmarked edition",
                 tone = CreatorBadgeTone.INDIGO,
                 unlocked = state.bookmarks.isNotEmpty(),
-                icon = Icons.Rounded.Bookmark,
+                icon = Icons.Filled.Bookmark,
             ),
             CreatorBadgeSpec(
                 id = "active_reader",
@@ -179,7 +183,7 @@ fun ProfileScreen(
                 description = if (isBn) "পড়ার অগ্রগতি শুরু করেছেন" else "Tracked reading progress on boooqd",
                 tone = CreatorBadgeTone.TEAL,
                 unlocked = state.readingProgress.isNotEmpty(),
-                icon = Icons.Rounded.AutoStories,
+                icon = Icons.Filled.AutoStories,
             ),
             CreatorBadgeSpec(
                 id = "contributor",
@@ -187,7 +191,7 @@ fun ProfileScreen(
                 description = if (isBn) "কমিউনিটি লাইব্রেরিতে বই জমা দিয়েছেন" else "Contributed 1+ book to the archive",
                 tone = CreatorBadgeTone.AMBER,
                 unlocked = state.myUploads.isNotEmpty(),
-                icon = Icons.Rounded.CloudUpload,
+                icon = Icons.Filled.CloudUpload,
             ),
             CreatorBadgeSpec(
                 id = "offline_archivist",
@@ -195,7 +199,7 @@ fun ProfileScreen(
                 description = if (isBn) "অফলাইন পিডিএফ ক্যাশ সংরক্ষিত" else "Cached PDFs ready for offline reading",
                 tone = CreatorBadgeTone.EMERALD,
                 unlocked = state.cachedPdfCount > 0,
-                icon = Icons.Rounded.OfflinePin,
+                icon = Icons.Filled.OfflinePin,
             ),
             CreatorBadgeSpec(
                 id = "curator_lists",
@@ -203,7 +207,7 @@ fun ProfileScreen(
                 description = if (isBn) "নিজস্ব বুকলিস্ট তৈরি করেছেন" else "Created custom personal booklists",
                 tone = CreatorBadgeTone.CRIMSON,
                 unlocked = state.localCollections.isNotEmpty(),
-                icon = Icons.Rounded.WorkspacePremium,
+                icon = Icons.Filled.WorkspacePremium,
             ),
             CreatorBadgeSpec(
                 id = "guardian",
@@ -211,7 +215,7 @@ fun ProfileScreen(
                 description = if (isBn) "কমিউনিটি মডারেশন ভূমিকা" else "Verified moderator / admin role",
                 tone = CreatorBadgeTone.INDIGO,
                 unlocked = profile?.isAdminOrMod == true,
-                icon = Icons.Rounded.Shield,
+                icon = Icons.Filled.Shield,
             ),
         )
     }
@@ -295,7 +299,7 @@ fun ProfileScreen(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.Rounded.Person,
+                                            Icons.Filled.Person,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(30.dp),
@@ -327,7 +331,7 @@ fun ProfileScreen(
                                     .height(48.dp)
                                     .testTag("profile_signin_button"),
                             ) {
-                                Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Outlined.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (isBn) "Google দিয়ে সাইন ইন করুন" else "Continue with Google")
                             }
@@ -388,20 +392,20 @@ fun ProfileScreen(
                         ),
                     ),
                     primaryActionLabel = if (isBn) "প্রোফাইল এডিট" else "Edit Profile",
-                    primaryActionIcon = Icons.Rounded.Edit,
+                    primaryActionIcon = Icons.Outlined.Edit,
                     onPrimaryAction = { showEditProfileDialog = true },
-                    sideActionIcon = Icons.Rounded.Notifications,
+                    sideActionIcon = if (unreadCount > 0) Icons.Filled.Notifications else Icons.Outlined.Notifications,
                     sideActionBadgeCount = unreadCount,
                     onSideAction = onOpenNotifications,
                     secondaryLeftLabel = if (isBn) "বই আপলোড" else "Upload Book",
-                    secondaryLeftIcon = Icons.Rounded.CloudUpload,
+                    secondaryLeftIcon = Icons.Outlined.CloudUpload,
                     onSecondaryLeftAction = onOpenUpload,
                     secondaryRightLabel = if (isAdminOrMod) {
                         if (isBn) "অ্যাডমিন প্যানেল" else "Admin Panel"
                     } else {
                         if (isBn) "আমার লাইব্রেরি" else "My Library"
                     },
-                    secondaryRightIcon = if (isAdminOrMod) Icons.Rounded.AdminPanelSettings else Icons.Rounded.LibraryBooks,
+                    secondaryRightIcon = if (isAdminOrMod) Icons.Outlined.AdminPanelSettings else Icons.Outlined.LibraryBooks,
                     onSecondaryRightAction = if (isAdminOrMod) onOpenAdmin else onOpenLibrary,
                     badges = earnedBadges,
                     badgesTitle = if (isBn) "অর্জন ও ব্যাজ" else "Badges & Milestones",
@@ -485,7 +489,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(42.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Mood, contentDescription = null, modifier = Modifier.size(22.dp))
+                                    Icon(Icons.Outlined.Mood, contentDescription = null, modifier = Modifier.size(22.dp))
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -568,7 +572,7 @@ fun ProfileScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(Icons.Rounded.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+                                Icon(Icons.Outlined.CloudUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
                                 Text(
                                     text = if (isBn) "এখনো কোনো বই আপলোড করেননি" else "No uploaded books yet",
                                     style = MaterialTheme.typography.titleMedium,
@@ -625,7 +629,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(
-                                        imageVector = if (book.isPrivate) Icons.Rounded.Lock else Icons.Rounded.Public,
+                                        imageVector = if (book.isPrivate) Icons.Filled.Lock else Icons.Outlined.Public,
                                         contentDescription = if (isBn) "প্রাইভেসি পরিবর্তন" else "Toggle privacy",
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
@@ -635,7 +639,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        imageVector = Icons.Outlined.DeleteOutline,
                                         contentDescription = if (isBn) "মুছুন" else "Delete upload",
                                         tint = MaterialTheme.colorScheme.error,
                                     )
@@ -736,7 +740,7 @@ fun ProfileScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Rounded.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Gavel, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                 Text(
                                     text = if (isBn) "নীতিমালা ও আইনি তথ্য" else "Legal & Policies",
                                     style = MaterialTheme.typography.titleMedium,
@@ -795,7 +799,7 @@ fun ProfileScreen(
                                     onClick = onOpenMoodModal,
                                     modifier = Modifier.testTag("profile_mood_checkin_button"),
                                 ) {
-                                    Icon(Icons.Rounded.Mood, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.Mood, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (isBn) "মুড চেক-ইন" else "Mood Check-In", style = MaterialTheme.typography.labelMedium)
                                 }
@@ -967,7 +971,7 @@ fun ProfileScreen(
                                 enabled = state.cachedPdfCount > 0,
                                 modifier = Modifier.testTag("profile_clear_cache_button"),
                             ) {
-                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (isBn) "পরিষ্কার" else "Clear")
                             }
@@ -985,7 +989,7 @@ fun ProfileScreen(
                                 .height(48.dp)
                                 .testTag("profile_signout_button"),
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(if (isBn) "সাইন আউট" else "Sign Out")
                         }
@@ -1091,6 +1095,7 @@ private fun QuotaProgressRow(label: String, bucket: QuotaBucket, bnDigits: Boole
         }
         LinearProgressIndicator(
             progress = { frac },
+            strokeCap = StrokeCap.Round,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(5.dp)

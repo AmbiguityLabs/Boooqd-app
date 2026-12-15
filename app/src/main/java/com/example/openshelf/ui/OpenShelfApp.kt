@@ -3,11 +3,10 @@ package com.example.openshelf.ui
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -44,29 +43,31 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.CollectionsBookmark
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryBooks
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -98,6 +99,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -140,6 +142,7 @@ import com.example.openshelf.ui.screens.PdfReaderScreen
 import com.example.openshelf.ui.screens.ProfileScreen
 import com.example.openshelf.ui.screens.PublicProfileScreen
 import com.example.openshelf.ui.screens.UploadScreen
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.OpenShelfTheme
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
@@ -164,7 +167,7 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabSpec> = list
         tab = OpenShelfTab.HOME,
         labelEn = "Home",
         labelBn = "হোম",
-        selectedIcon = Icons.Rounded.Home,
+        selectedIcon = Icons.Filled.Home,
         unselectedIcon = Icons.Outlined.Home,
         tag = "nav_tab_home",
     ),
@@ -173,7 +176,7 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabSpec> = list
             tab = OpenShelfTab.UPLOAD,
             labelEn = "Upload",
             labelBn = "আপলোড",
-            selectedIcon = Icons.Rounded.CloudUpload,
+            selectedIcon = Icons.Filled.CloudUpload,
             unselectedIcon = Icons.Outlined.CloudUpload,
             tag = "nav_tab_upload",
         )
@@ -182,7 +185,7 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabSpec> = list
             tab = OpenShelfTab.BROWSE,
             labelEn = "Browse",
             labelBn = "খুঁজুন",
-            selectedIcon = Icons.Rounded.Explore,
+            selectedIcon = Icons.Filled.Explore,
             unselectedIcon = Icons.Outlined.Explore,
             tag = "nav_tab_browse",
         )
@@ -191,7 +194,7 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabSpec> = list
         tab = OpenShelfTab.LIBRARY,
         labelEn = "Library",
         labelBn = "লাইব্রেরি",
-        selectedIcon = Icons.Rounded.LibraryBooks,
+        selectedIcon = Icons.Filled.LibraryBooks,
         unselectedIcon = Icons.Outlined.LibraryBooks,
         tag = "nav_tab_library",
     ),
@@ -199,7 +202,7 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabSpec> = list
         tab = OpenShelfTab.PROFILE,
         labelEn = "Profile",
         labelBn = "প্রোফাইল",
-        selectedIcon = Icons.Rounded.Person,
+        selectedIcon = Icons.Filled.Person,
         unselectedIcon = Icons.Outlined.Person,
         tag = "nav_tab_profile",
     ),
@@ -220,14 +223,14 @@ private data class HubMenuSpec(
 
 // Exact dynamic Hub popover destinations matching `BottomNav.tsx`
 private fun hubPopoverItemsFor(isSignedIn: Boolean, isAdminOrMod: Boolean): List<HubMenuSpec> = buildList {
-    add(HubMenuSpec(HubAction.Section(1), "Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, "hub_menu_collections"))
-    add(HubMenuSpec(HubAction.Section(0), "Requests", "চাহিদা", Icons.Rounded.Whatshot, "hub_menu_demand"))
-    add(HubMenuSpec(HubAction.Section(2), "Authors", "লেখক", Icons.Rounded.Group, "hub_menu_authors"))
+    add(HubMenuSpec(HubAction.Section(1), "Booklists", "বুকলিস্ট", Icons.Outlined.CollectionsBookmark, "hub_menu_collections"))
+    add(HubMenuSpec(HubAction.Section(0), "Requests", "চাহিদা", Icons.Outlined.Whatshot, "hub_menu_demand"))
+    add(HubMenuSpec(HubAction.Section(2), "Authors", "লেখক", Icons.Outlined.Group, "hub_menu_authors"))
     if (isSignedIn) {
-        add(HubMenuSpec(HubAction.Tab(OpenShelfTab.BROWSE), "Browse", "খুঁজুন", Icons.Rounded.Explore, "hub_menu_browse"))
+        add(HubMenuSpec(HubAction.Tab(OpenShelfTab.BROWSE), "Browse", "খুঁজুন", Icons.Outlined.Explore, "hub_menu_browse"))
     }
     if (isSignedIn && isAdminOrMod) {
-        add(HubMenuSpec(HubAction.Tab(OpenShelfTab.ADMIN), "Admin", "অ্যাডমিন", Icons.Rounded.AdminPanelSettings, "hub_menu_admin"))
+        add(HubMenuSpec(HubAction.Tab(OpenShelfTab.ADMIN), "Admin", "অ্যাডমিন", Icons.Outlined.AdminPanelSettings, "hub_menu_admin"))
     }
 }
 
@@ -352,7 +355,12 @@ fun OpenShelfApp(
                                 NavigationRailItem(
                                     selected = state.activeTab == OpenShelfTab.BROWSE,
                                     onClick = { viewModel.selectTab(OpenShelfTab.BROWSE) },
-                                    icon = { Icon(Icons.Rounded.Explore, contentDescription = null) },
+                                    icon = {
+                                        Icon(
+                                            if (state.activeTab == OpenShelfTab.BROWSE) Icons.Filled.Explore else Icons.Outlined.Explore,
+                                            contentDescription = null,
+                                        )
+                                    },
                                     label = { Text(if (state.prefs.lang == AppLang.BN) "খুঁজুন" else "Browse", maxLines = 1) },
                                 )
                             }
@@ -361,7 +369,7 @@ fun OpenShelfApp(
                                 onClick = { viewModel.selectHubSection(1) },
                                 icon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.GridView,
+                                        imageVector = if (state.activeTab == OpenShelfTab.HUB) Icons.Filled.GridView else Icons.Outlined.GridView,
                                         contentDescription = if (state.prefs.lang == AppLang.BN) "আরও" else "More",
                                     )
                                 },
@@ -374,7 +382,12 @@ fun OpenShelfApp(
                                 NavigationRailItem(
                                     selected = state.activeTab == OpenShelfTab.ADMIN,
                                     onClick = { viewModel.selectTab(OpenShelfTab.ADMIN) },
-                                    icon = { Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null) },
+                                    icon = {
+                                        Icon(
+                                            if (state.activeTab == OpenShelfTab.ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
+                                            contentDescription = null,
+                                        )
+                                    },
                                     label = { Text(if (state.prefs.lang == AppLang.BN) "অ্যাডমিন" else "Admin", maxLines = 1) },
                                 )
                             }
@@ -824,7 +837,7 @@ private fun BoooqdLiquidHeader(
                                     .padding(horizontal = 6.dp),
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Search,
+                                    imageVector = Icons.Outlined.Search,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
@@ -868,7 +881,7 @@ private fun BoooqdLiquidHeader(
                                         modifier = Modifier.size(30.dp),
                                     ) {
                                         Icon(
-                                            Icons.Rounded.Close,
+                                            Icons.Outlined.Close,
                                             contentDescription = "Clear",
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -883,7 +896,7 @@ private fun BoooqdLiquidHeader(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                            Icons.AutoMirrored.Outlined.ArrowForward,
                                             contentDescription = if (isBn) "খুঁজুন" else "Search",
                                             modifier = Modifier.size(17.dp),
                                         )
@@ -901,7 +914,7 @@ private fun BoooqdLiquidHeader(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            Icons.Rounded.Close,
+                                            Icons.Outlined.Close,
                                             contentDescription = stringResource(R.string.cd_close),
                                             modifier = Modifier.size(16.dp),
                                         )
@@ -926,7 +939,7 @@ private fun BoooqdLiquidHeader(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Refresh,
+                                        imageVector = Icons.Outlined.Refresh,
                                         contentDescription = stringResource(R.string.action_refresh),
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp),
@@ -945,7 +958,7 @@ private fun BoooqdLiquidHeader(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Search,
+                                        imageVector = Icons.Outlined.Search,
                                         contentDescription = stringResource(R.string.action_search),
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(19.dp),
@@ -1017,7 +1030,11 @@ private fun HeaderLiveSearchDropdown(
                                 .padding(vertical = 22.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.dp,
+                                strokeCap = StrokeCap.Round,
+                            )
                         }
                     }
                     results.isEmpty() -> {
@@ -1073,7 +1090,7 @@ private fun HeaderLiveSearchDropdown(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Rounded.AutoStories,
+                                                imageVector = Icons.Outlined.AutoStories,
                                                 contentDescription = "Quick Read",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(16.dp),
@@ -1115,7 +1132,7 @@ private fun HeaderLiveSearchDropdown(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -1167,8 +1184,26 @@ private fun BoooqdLiquidBottomNav(
         // Popover Liquid-Glass Hub Menu anchored above the right circular orb
         AnimatedVisibility(
             visible = hubMenuOpen,
-            enter = fadeIn() + scaleIn(transformOrigin = TransformOrigin(1f, 1f), initialScale = 0.9f),
-            exit = fadeOut() + scaleOut(transformOrigin = TransformOrigin(1f, 1f), targetScale = 0.92f),
+            enter = fadeIn(
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 180,
+                    easing = BoooqdMotion.EmphasizedDecelerateEasing,
+                ),
+            ) + scaleIn(
+                transformOrigin = TransformOrigin(1f, 1f),
+                initialScale = 0.9f,
+                animationSpec = BoooqdMotion.spatialSpring(),
+            ),
+            exit = fadeOut(
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 130,
+                    easing = BoooqdMotion.EmphasizedAccelerateEasing,
+                ),
+            ) + scaleOut(
+                transformOrigin = TransformOrigin(1f, 1f),
+                targetScale = 0.92f,
+                animationSpec = BoooqdMotion.effectsSpring(),
+            ),
         ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -1318,14 +1353,12 @@ private fun BoooqdLiquidBottomNav(
                             val targetOffset = if (isScrubbing) slotWidth * scrubFloat else slotWidth * visualSlot
                             val lensOffset by animateDpAsState(
                                 targetValue = targetOffset,
-                                animationSpec = spring(
-                                    dampingRatio = 0.72f,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
+                                animationSpec = BoooqdMotion.spatialSpring(),
                                 label = "capsule_lens_offset",
                             )
                             val lensScale by animateFloatAsState(
                                 targetValue = if (isScrubbing) 1.09f else 1f,
+                                animationSpec = BoooqdMotion.effectsSpring(),
                                 label = "capsule_lens_scale",
                             )
                             // Gliding Liquid-Glass Active Lens
@@ -1425,7 +1458,7 @@ private fun BoooqdLiquidBottomNav(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 ) {
                     Icon(
-                        imageVector = activeHubSpec?.icon ?: Icons.Rounded.GridView,
+                        imageVector = activeHubSpec?.icon ?: if (isHubActive) Icons.Filled.GridView else Icons.Outlined.GridView,
                         contentDescription = hubLabel,
                         tint = hubTint,
                         modifier = Modifier.size(19.dp),
@@ -1452,114 +1485,122 @@ private fun ActiveTabContent(
     onResumeReading: (ReadingProgress) -> Unit,
     onOpenLocalPdf: () -> Unit,
 ) {
-    when (state.activeTab) {
-        OpenShelfTab.HOME -> HomeScreen(
-            state = state,
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onResumeReading = onResumeReading,
-            onSelectCategory = { viewModel.navigateToCategory(it) },
-            onSelectAuthor = { viewModel.navigateToAuthor(it) },
-            onSelectCollection = { viewModel.openCollection(it) },
-            onExploreAllBooks = { viewModel.selectTab(OpenShelfTab.BROWSE) },
-            onOpenDemandHub = { viewModel.selectHubSection(0) },
-            onOpenCollectionsHub = { viewModel.selectHubSection(1) },
-            onOpenAuthorsHub = { viewModel.selectHubSection(2) },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onDismissAnnouncement = { viewModel.dismissAnnouncement() },
-            onRetry = { viewModel.refreshHome() },
-        )
+    AnimatedContent(
+        targetState = state.activeTab,
+        transitionSpec = { BoooqdMotion.fadeThrough() },
+        label = "active_tab_content",
+    ) { targetTab ->
+        when (targetTab) {
+            OpenShelfTab.HOME -> HomeScreen(
+                state = state,
+                onSelectBook = { viewModel.openBookDetail(it) },
+                onToggleBookmark = { viewModel.toggleBookmark(it) },
+                onResumeReading = onResumeReading,
+                onSelectCategory = { viewModel.navigateToCategory(it) },
+                onSelectAuthor = { viewModel.navigateToAuthor(it) },
+                onSelectCollection = { viewModel.openCollection(it) },
+                onExploreAllBooks = { viewModel.selectTab(OpenShelfTab.BROWSE) },
+                onOpenDemandHub = { viewModel.selectHubSection(0) },
+                onOpenCollectionsHub = { viewModel.selectHubSection(1) },
+                onOpenAuthorsHub = { viewModel.selectHubSection(2) },
+                onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+                onDismissAnnouncement = { viewModel.dismissAnnouncement() },
+                onRetry = { viewModel.refreshHome() },
+                onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
+                onRetryHomeFeed = { viewModel.retryHomeFeed() },
+            )
 
-        OpenShelfTab.BROWSE -> BrowseScreen(
-            state = state,
-            onQueryChange = { q -> viewModel.updateBrowseFilters(query = q) },
-            onCategorySelect = { cat -> viewModel.updateBrowseFilters(category = cat) },
-            onLanguageSelect = { langCode -> viewModel.updateBrowseFilters(language = langCode) },
-            onClearAuthor = { viewModel.updateBrowseFilters(author = null) },
-            onSortSelect = { sort -> viewModel.updateBrowseFilters(sort = sort) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onQuickRead = { viewModel.openBookInReader(it) },
-            onSelectAuthor = { viewModel.navigateToAuthor(it) },
-            onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
-        )
+            OpenShelfTab.BROWSE -> BrowseScreen(
+                state = state,
+                onQueryChange = { q -> viewModel.updateBrowseFilters(query = q) },
+                onCategorySelect = { cat -> viewModel.updateBrowseFilters(category = cat) },
+                onLanguageSelect = { langCode -> viewModel.updateBrowseFilters(language = langCode) },
+                onClearAuthor = { viewModel.updateBrowseFilters(author = null) },
+                onSortSelect = { sort -> viewModel.updateBrowseFilters(sort = sort) },
+                onSelectBook = { viewModel.openBookDetail(it) },
+                onQuickRead = { viewModel.openBookInReader(it) },
+                onSelectAuthor = { viewModel.navigateToAuthor(it) },
+                onToggleBookmark = { viewModel.toggleBookmark(it) },
+                onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
+            )
 
-        OpenShelfTab.UPLOAD -> UploadScreen(
-            session = state.prefs.session,
-            categories = state.categories,
-            quota = state.userQuota,
-            lang = state.prefs.lang,
-            useBnDigits = state.useBnDigits,
-            isUploading = state.isUploadingBook,
-            uploadProgress = state.uploadProgress,
-            onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone ->
-                viewModel.uploadBook(pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone)
-            },
-        )
+            OpenShelfTab.UPLOAD -> UploadScreen(
+                session = state.prefs.session,
+                categories = state.categories,
+                quota = state.userQuota,
+                lang = state.prefs.lang,
+                useBnDigits = state.useBnDigits,
+                isUploading = state.isUploadingBook,
+                uploadProgress = state.uploadProgress,
+                onOpenAuth = { viewModel.setAuthDialogOpen(true) },
+                onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone ->
+                    viewModel.uploadBook(pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone)
+                },
+            )
 
-        OpenShelfTab.LIBRARY -> LibraryScreen(
-            state = state,
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onResumeReading = onResumeReading,
-            onSelectCollection = { viewModel.openCollection(it) },
-            onCreateCollection = { name, desc -> viewModel.createLocalCollection(name, desc) },
-            onOpenLocalPdf = onOpenLocalPdf,
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onClearHistory = { viewModel.clearHistory() },
-        )
+            OpenShelfTab.LIBRARY -> LibraryScreen(
+                state = state,
+                onSelectBook = { viewModel.openBookDetail(it) },
+                onResumeReading = onResumeReading,
+                onSelectCollection = { viewModel.openCollection(it) },
+                onCreateCollection = { name, desc -> viewModel.createLocalCollection(name, desc) },
+                onOpenLocalPdf = onOpenLocalPdf,
+                onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+                onClearHistory = { viewModel.clearHistory() },
+            )
 
-        OpenShelfTab.HUB -> ExploreHubScreen(
-            state = state,
-            onSelectSection = { idx -> viewModel.selectHubSection(idx) },
-            onToggleVote = { viewModel.toggleRequestVote(it) },
-            onCreateRequest = { title, author, catId, note ->
-                viewModel.createBookRequest(title, author, catId, note)
-            },
-            onOpenFulfilledBook = { bookId -> viewModel.openFulfilledBook(bookId) },
-            onSelectCollection = { viewModel.openCollection(it) },
-            onSelectAuthor = { viewModel.navigateToAuthor(it) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-        )
+            OpenShelfTab.HUB -> ExploreHubScreen(
+                state = state,
+                onSelectSection = { idx -> viewModel.selectHubSection(idx) },
+                onToggleVote = { viewModel.toggleRequestVote(it) },
+                onCreateRequest = { title, author, catId, note ->
+                    viewModel.createBookRequest(title, author, catId, note)
+                },
+                onOpenFulfilledBook = { bookId -> viewModel.openFulfilledBook(bookId) },
+                onSelectCollection = { viewModel.openCollection(it) },
+                onSelectAuthor = { viewModel.navigateToAuthor(it) },
+                onSelectBook = { viewModel.openBookDetail(it) },
+            )
 
-        OpenShelfTab.PROFILE -> ProfileScreen(
-            state = state,
-            onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onSignOut = { viewModel.signOut() },
-            onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
-            onOpenPublicProfile = { idOrUser -> viewModel.openPublicProfile(idOrUser) },
-            onOpenNotifications = { viewModel.setNotificationsOpen(true) },
-            onOpenMoodModal = { viewModel.setMoodModalOpen(true) },
-            onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
-            onOpenLegal = { doc -> viewModel.openLegalDoc(doc) },
-            onToggleBookVisibility = { bookId, isPriv -> viewModel.toggleBookVisibility(bookId, isPriv) },
-            onDeleteOwnBook = { bookId -> viewModel.deleteOwnBook(bookId) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onOpenLibrary = { viewModel.selectTab(OpenShelfTab.LIBRARY) },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onSelectCollection = { viewModel.openCollection(it) },
-            onSelectLang = { viewModel.setLang(it) },
-            onSelectTheme = { viewModel.setTheme(it) },
-            onSelectPalette = { viewModel.setPalette(it) },
-            onSelectColorTone = { viewModel.setColorTone(it) },
-            onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
-            onClearPdfCache = { viewModel.clearPdfCache() },
-        )
+            OpenShelfTab.PROFILE -> ProfileScreen(
+                state = state,
+                onOpenAuth = { viewModel.setAuthDialogOpen(true) },
+                onSignOut = { viewModel.signOut() },
+                onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
+                onOpenPublicProfile = { idOrUser -> viewModel.openPublicProfile(idOrUser) },
+                onOpenNotifications = { viewModel.setNotificationsOpen(true) },
+                onOpenMoodModal = { viewModel.setMoodModalOpen(true) },
+                onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
+                onOpenLegal = { doc -> viewModel.openLegalDoc(doc) },
+                onToggleBookVisibility = { bookId, isPriv -> viewModel.toggleBookVisibility(bookId, isPriv) },
+                onDeleteOwnBook = { bookId -> viewModel.deleteOwnBook(bookId) },
+                onSelectBook = { viewModel.openBookDetail(it) },
+                onOpenLibrary = { viewModel.selectTab(OpenShelfTab.LIBRARY) },
+                onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+                onSelectCollection = { viewModel.openCollection(it) },
+                onSelectLang = { viewModel.setLang(it) },
+                onSelectTheme = { viewModel.setTheme(it) },
+                onSelectPalette = { viewModel.setPalette(it) },
+                onSelectColorTone = { viewModel.setColorTone(it) },
+                onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
+                onClearPdfCache = { viewModel.clearPdfCache() },
+            )
 
-        OpenShelfTab.ADMIN -> AdminScreen(
-            userProfile = state.userProfile,
-            pendingBooks = state.adminPendingBooks,
-            reports = state.adminReports,
-            isLoading = state.isLoadingAdmin,
-            lang = state.prefs.lang,
-            useBnDigits = state.useBnDigits,
-            onRefresh = { viewModel.loadAdminQueue() },
-            onApproveBook = { viewModel.adminApproveBook(it) },
-            onRejectBook = { id, reason -> viewModel.adminRejectBook(id, reason) },
-            onDeleteBook = { viewModel.adminDeleteBook(it) },
-            onResolveReport = { id, status -> viewModel.adminResolveReport(id, status) },
-            onOpenBookById = { viewModel.openFulfilledBook(it) },
-        )
+            OpenShelfTab.ADMIN -> AdminScreen(
+                userProfile = state.userProfile,
+                pendingBooks = state.adminPendingBooks,
+                reports = state.adminReports,
+                isLoading = state.isLoadingAdmin,
+                lang = state.prefs.lang,
+                useBnDigits = state.useBnDigits,
+                onRefresh = { viewModel.loadAdminQueue() },
+                onApproveBook = { viewModel.adminApproveBook(it) },
+                onRejectBook = { id, reason -> viewModel.adminRejectBook(id, reason) },
+                onDeleteBook = { viewModel.adminDeleteBook(it) },
+                onResolveReport = { id, status -> viewModel.adminResolveReport(id, status) },
+                onOpenBookById = { viewModel.openFulfilledBook(it) },
+            )
+        }
     }
 }
 
@@ -1601,7 +1642,7 @@ private fun CollectionDetailOverlay(
                     modifier = Modifier.testTag("collection_detail_back"),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                         contentDescription = stringResource(R.string.cd_back),
                     )
                 }
@@ -1619,7 +1660,7 @@ private fun CollectionDetailOverlay(
                         modifier = Modifier.testTag("collection_delete_button"),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
+                            imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = if (isBn) "বুকলিস্ট মুছুন" else "Delete booklist",
                             tint = MaterialTheme.colorScheme.error,
                         )
@@ -1678,7 +1719,7 @@ private fun CollectionDetailOverlay(
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text(if (isBn) "প্রথম বই থেকে পড়া শুরু করুন" else "Start Reading Playlist")
                                     }
@@ -1697,7 +1738,10 @@ private fun CollectionDetailOverlay(
                                     .padding(vertical = 36.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    strokeCap = StrokeCap.Round,
+                                )
                             }
                         }
                     }
@@ -1789,7 +1833,7 @@ private fun CollectionDetailOverlay(
                                     if (collection.isLocal) {
                                         IconButton(onClick = { onRemoveBookFromLocal(book.id) }) {
                                             Icon(
-                                                imageVector = Icons.Rounded.RemoveCircleOutline,
+                                                imageVector = Icons.Outlined.RemoveCircleOutline,
                                                 contentDescription = if (isBn) "সরিয়ে ফেলুন" else "Remove book",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )

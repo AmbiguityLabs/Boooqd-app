@@ -2,26 +2,18 @@ package com.example.openshelf.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,22 +32,29 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.outlined.PlaylistPlay
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Whatshot
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -73,7 +73,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -81,7 +84,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.SubcomposeAsyncImage
 import com.example.openshelf.model.AppLang
@@ -94,6 +96,8 @@ import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookOpeningLoader
 import com.example.openshelf.ui.components.CollectionCardItem
+import com.example.openshelf.ui.components.TopTenShelfShowcase
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.delay
@@ -101,15 +105,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Native Jetpack Compose port of `BookvoidBd-main/src/components/screens/HomeScreen.tsx`.
- * Features:
- * - Auto-advancing 4s Centered 3D Poster Deck Hero with rank badges & animated dot progress
- * - Top 10 Frameless Poster Chart (Ranks 1–3 Grid + Ranks 4–10 Rail) synced with Hero
- * - Compact foldable Finish My Reading panel
- * - Newly Added Books 2-column grid + Community Requests panel
- * - 2-column hairline Explore Topics Directory
- * - Curated Booklists & Featured Authors
- * - Floating Scroll-to-Top liquid-glass orb
+ * Modernized native Jetpack Compose home feed aligned with `BookvoidBd-main`:
+ * - Same Centered 3D Poster Deck Hero + 4-second live waiting timer dots underneath
+ * - Redesigned Top 10 Stage: Rank 1 elevated center, Ranks 2 & 3 tilted outward on left/right,
+ *   and Ranks 4–10 leaning inside a 3D bookshelf with numbered level plaques 4..10
+ * - All secondary sections cleanly folded by default with liquid-glass headers & quick previews
  */
 @Composable
 fun HomeScreen(
@@ -127,6 +127,8 @@ fun HomeScreen(
     onOpenUpload: () -> Unit,
     onDismissAnnouncement: () -> Unit,
     onRetry: () -> Unit,
+    onLoadMoreHomeFeed: () -> Unit = {},
+    onRetryHomeFeed: () -> Unit = {},
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -135,10 +137,41 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var heroIndex by remember { mutableIntStateOf(0) }
+
+    // All auxiliary sections below Top 10 start cleanly folded
     var continueExpanded by remember { mutableStateOf(false) }
+    var newlyAddedExpanded by remember { mutableStateOf(false) }
+    var requestsExpanded by remember { mutableStateOf(false) }
+    var topicsExpanded by remember { mutableStateOf(false) }
+    var collectionsExpanded by remember { mutableStateOf(false) }
+    var authorsExpanded by remember { mutableStateOf(false) }
 
     val showScrollTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex >= 2 }
+    }
+
+    val shouldLoadMoreFeed by remember(
+        state.homeFeedBooks.size,
+        state.hasMoreHomeFeed,
+        state.isLoadingHomeFeed,
+        state.homeFeedError,
+    ) {
+        derivedStateOf {
+            if (!state.hasMoreHomeFeed || state.isLoadingHomeFeed || state.homeFeedError != null) {
+                false
+            } else {
+                val layoutInfo = listState.layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                totalItems > 0 && lastVisible >= (totalItems - 3).coerceAtLeast(0)
+            }
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreFeed) {
+        if (shouldLoadMoreFeed) {
+            onLoadMoreHomeFeed()
+        }
     }
 
     if (state.isLoadingHome && state.trendingBooks.isEmpty()) {
@@ -172,7 +205,7 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = onRetry, modifier = Modifier.testTag("home_retry_button")) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (isBn) "আবার চেষ্টা করুন" else "Try Again")
                 }
@@ -203,7 +236,7 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 6.dp, bottom = 108.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // 0. Live Site Announcement Banner
             val announcement = state.activeAnnouncement
@@ -223,7 +256,7 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                Icons.Rounded.Campaign,
+                                Icons.Outlined.Campaign,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
@@ -248,7 +281,7 @@ fun HomeScreen(
                             }
                             IconButton(onClick = onDismissAnnouncement, modifier = Modifier.size(32.dp)) {
                                 Icon(
-                                    Icons.Rounded.Close,
+                                    Icons.Outlined.Close,
                                     contentDescription = "Dismiss",
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(16.dp),
@@ -259,7 +292,7 @@ fun HomeScreen(
                 }
             }
 
-            // 1. Centered Poster Deck Hero (No heavy CTA block underneath — pure BookvoidBd editorial aesthetic)
+            // 1. Centered Poster Deck Hero + Waiting Period Dots Underneath (Kept Same)
             if (heroPosters.isNotEmpty()) {
                 item(key = "hero_poster_deck") {
                     CenteredPosterDeckHero(
@@ -275,363 +308,208 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Top 10 Frameless Poster Chart (`শীর্ষ ১০` / `Top 10`) synced with Hero
+            // 2. Redesigned Top 10 Podium (1 elevated center, 2 & 3 tilted flanking) + Angled Shelf (4..10)
             if (topTen.isNotEmpty()) {
                 item(key = "top_ten_chart") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = if (isBn) "শীর্ষ ১০" else "Top 10",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Text(
-                                    text = if (isBn) "জনপ্রিয় বই" else "Trending Now",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onExploreAllBooks)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Text(
-                                    text = if (isBn) "সব দেখুন" else "View All",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-
-                        // Ranks 1–3 Prominent 3-Column Poster Grid
-                        val podium = topTen.take(3)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            podium.forEachIndexed { idx, book ->
-                                val isHighlighted = book.id == activeHeroBookId
-                                val shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 10.dp, bottomEnd = 10.dp)
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable { onSelectBook(book) }
-                                        .testTag("top10_podium_${idx + 1}"),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .then(
-                                                if (isHighlighted) {
-                                                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
-                                                } else Modifier
-                                            ),
-                                    ) {
-                                        BookCoverVisual(
-                                            book = book,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            cornerRadius = 10.dp,
-                                            rankBadge = idx + 1,
-                                            useBnDigits = bnDigits,
-                                        )
-                                    }
-                                    Text(
-                                        text = book.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = book.author,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-
-                        // Ranks 4–10 Horizontal Frameless Poster Strip
-                        val shelf = topTen.drop(3)
-                        if (shelf.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                items(shelf.size, key = { "shelf_${shelf[it].id}" }) { sIdx ->
-                                    val book = shelf[sIdx]
-                                    val rankNum = sIdx + 4
-                                    val isHighlighted = book.id == activeHeroBookId
-                                    val shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 9.dp, bottomEnd = 9.dp)
-                                    Column(
-                                        modifier = Modifier
-                                            .width(104.dp)
-                                            .clickable { onSelectBook(book) },
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .then(
-                                                    if (isHighlighted) {
-                                                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape)
-                                                    } else Modifier
-                                                ),
-                                        ) {
-                                            BookCoverVisual(
-                                                book = book,
-                                                modifier = Modifier.fillMaxWidth(),
-                                                cornerRadius = 9.dp,
-                                                rankBadge = rankNum,
-                                                useBnDigits = bnDigits,
-                                            )
-                                        }
-                                        Text(
-                                            text = book.title,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = book.author,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    TopTenShelfShowcase(
+                        topTen = topTen,
+                        activeHeroBookId = activeHeroBookId,
+                        isBn = isBn,
+                        useBnDigits = bnDigits,
+                        onSelectBook = onSelectBook,
+                        onExploreAllBooks = onExploreAllBooks,
+                    )
                 }
             }
 
-            // 3. Finish My Reading (Compact Folded Panel matching `vector-panel`)
+            // 3. Folded: Finish My Reading (`অসমাপ্ত পড়া`)
             if (state.readingProgress.isNotEmpty()) {
                 item(key = "continue_reading") {
                     val first = state.readingProgress.first()
                     val firstPct = (first.fraction * 100f).toInt().coerceIn(4, 100)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .animateContentSize(),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
+                    FoldedSectionPanel(
+                        title = if (isBn) "অসমাপ্ত পড়া" else "Finish Reading",
+                        countText = Formatters.number(state.readingProgress.size, bnDigits),
+                        icon = Icons.Outlined.AutoStories,
+                        expanded = continueExpanded,
+                        onToggleExpand = { continueExpanded = !continueExpanded },
+                        testTag = "home_section_continue",
+                        collapsedPreview = {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onResumeReading(first) }
+                                    .padding(vertical = 2.dp),
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Text(
-                                        text = if (isBn) "অসমাপ্ত পড়া" else "Finish Reading",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = "(${Formatters.number(state.readingProgress.size, bnDigits)})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Surface(
-                                    onClick = { continueExpanded = !continueExpanded },
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.size(32.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        val rot by animateFloatAsState(
-                                            targetValue = if (continueExpanded) 180f else 0f,
-                                            label = "continue_chevron",
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ExpandMore,
-                                            contentDescription = "Expand",
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .rotate(rot),
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (!continueExpanded) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                BookCoverVisual(
+                                    book = Book(
+                                        id = first.bookId,
+                                        title = first.bookTitle,
+                                        author = first.bookAuthor,
+                                        category = "",
+                                        coverUrl = first.coverUrl,
+                                    ),
+                                    modifier = Modifier.width(26.dp),
+                                    cornerRadius = 3.dp,
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onResumeReading(first) },
-                                ) {
-                                    BookCoverVisual(
-                                        book = Book(
-                                            id = first.bookId,
-                                            title = first.bookTitle,
-                                            author = first.bookAuthor,
-                                            category = "",
-                                            coverUrl = first.coverUrl,
-                                        ),
-                                        modifier = Modifier.width(26.dp),
-                                        cornerRadius = 3.dp,
-                                    )
-                                    Text(
-                                        text = first.bookTitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Text(
-                                        text = "${Formatters.digits("${first.lastPage + 1}/${first.totalPages}", bnDigits)} (${Formatters.digits("$firstPct%", bnDigits)})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            } else {
-                                Spacer(Modifier.height(10.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    state.readingProgress.take(6).forEach { prog ->
-                                        ContinueReadingRowCard(
-                                            prog = prog,
-                                            lang = lang,
-                                            useBnDigits = bnDigits,
-                                            onClick = { onResumeReading(prog) },
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = first.bookTitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${Formatters.digits("${first.lastPage + 1}/${first.totalPages}", bnDigits)} (${Formatters.digits("$firstPct%", bnDigits)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        },
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            state.readingProgress.take(6).forEach { prog ->
+                                ContinueReadingRowCard(
+                                    prog = prog,
+                                    lang = lang,
+                                    useBnDigits = bnDigits,
+                                    onClick = { onResumeReading(prog) },
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // 4. Newly Added Books (2-column Grid)
+            // 4. Folded: Newly Added Books (`নতুন যুক্ত হওয়া বই`)
             if (state.newestBooks.isNotEmpty()) {
-                item(key = "newly_added_header") {
-                    HomeSectionHeader(
+                item(key = "newly_added_folded") {
+                    val newestList = state.newestBooks.take(8)
+                    FoldedSectionPanel(
                         title = if (isBn) "নতুন যুক্ত হওয়া বই" else "Newly Added",
+                        countText = Formatters.number(newestList.size, bnDigits),
+                        icon = Icons.Outlined.NewReleases,
+                        expanded = newlyAddedExpanded,
+                        onToggleExpand = { newlyAddedExpanded = !newlyAddedExpanded },
                         actionText = if (isBn) "সব" else "All",
                         onAction = onExploreAllBooks,
-                    )
-                }
-                val newestPairs = state.newestBooks.take(8).chunked(2)
-                items(newestPairs, key = { "newrow_${it.first().id}" }) { pair ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        testTag = "home_section_newly_added",
+                        foldedSummary = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
+                                    newestList.take(3).forEachIndexed { idx, b ->
+                                        Box(modifier = Modifier.zIndex((3 - idx).toFloat())) {
+                                            BookCoverVisual(
+                                                book = b,
+                                                modifier = Modifier.width(20.dp),
+                                                cornerRadius = 3.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = newestList.first().title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                        },
                     ) {
-                        BookCardItem(
-                            book = pair[0],
-                            isBookmarked = state.bookmarkedIds.contains(pair[0].id),
-                            useBnDigits = bnDigits,
-                            onClick = { onSelectBook(pair[0]) },
-                            onBookmarkClick = { onToggleBookmark(pair[0]) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (pair.size > 1) {
-                            BookCardItem(
-                                book = pair[1],
-                                isBookmarked = state.bookmarkedIds.contains(pair[1].id),
-                                useBnDigits = bnDigits,
-                                onClick = { onSelectBook(pair[1]) },
-                                onBookmarkClick = { onToggleBookmark(pair[1]) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        } else {
-                            Spacer(Modifier.weight(1f))
+                        val newestPairs = newestList.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            newestPairs.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    BookCardItem(
+                                        book = pair[0],
+                                        isBookmarked = state.bookmarkedIds.contains(pair[0].id),
+                                        useBnDigits = bnDigits,
+                                        onClick = { onSelectBook(pair[0]) },
+                                        onBookmarkClick = { onToggleBookmark(pair[0]) },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (pair.size > 1) {
+                                        BookCardItem(
+                                            book = pair[1],
+                                            isBookmarked = state.bookmarkedIds.contains(pair[1].id),
+                                            useBnDigits = bnDigits,
+                                            onClick = { onSelectBook(pair[1]) },
+                                            onBookmarkClick = { onToggleBookmark(pair[1]) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 5. Community Requests Showcase Panel (`vector-panel`)
+            // 5. Folded: Community Book Requests (`বইয়ের চাহিদা`)
             item(key = "requests_showcase_panel") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .testTag("home_demand_banner"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (isBn) "বইয়ের চাহিদা" else "Book Requests",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            IconButton(
-                                onClick = onOpenDemandHub,
-                                modifier = Modifier.size(32.dp),
+                val topReqs = state.bookRequests.take(3)
+                FoldedSectionPanel(
+                    title = if (isBn) "বইয়ের চাহিদা" else "Book Requests",
+                    countText = if (topReqs.isNotEmpty()) Formatters.number(topReqs.size, bnDigits) else null,
+                    icon = Icons.Outlined.Whatshot,
+                    expanded = requestsExpanded,
+                    onToggleExpand = { requestsExpanded = !requestsExpanded },
+                    actionText = if (isBn) "সব" else "All",
+                    onAction = onOpenDemandHub,
+                    testTag = "home_demand_banner",
+                    foldedSummary = {
+                        val leadReq = topReqs.firstOrNull()
+                        if (leadReq != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = "All Requests",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
+                                Text(
+                                    text = leadReq.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = "• ${Formatters.number(leadReq.voteCount, bnDigits)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
                                 )
                             }
+                        } else {
+                            Text(
+                                text = if (isBn) "নতুন বইয়ের অনুরোধ ও অবদান" else "Request or contribute books",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        val topReqs = state.bookRequests.take(3)
+                    },
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (topReqs.isEmpty()) {
                             Text(
                                 text = if (isBn) "কোনো বই খুঁজে পাচ্ছেন না? নতুন অনুরোধ করুন" else "Can't find a book? Submit a community request",
@@ -692,7 +570,7 @@ fun HomeScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
+                                    .height(44.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -709,7 +587,7 @@ fun HomeScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp),
+                                    .height(44.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -725,77 +603,74 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Explore Topics — 2-Column Organic Hairline Directory (`HomeScreen.tsx`)
+            // 6. Folded: Explore Topics Directory (`বিষয়ভিত্তিক তালিকা`)
             if (state.categories.isNotEmpty()) {
                 item(key = "topics_directory") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    val cats = state.categories.take(24)
+                    FoldedSectionPanel(
+                        title = if (isBn) "বিষয়ভিত্তিক তালিকা" else "Explore Topics",
+                        countText = Formatters.number(state.categories.size, bnDigits),
+                        icon = Icons.Outlined.Category,
+                        expanded = topicsExpanded,
+                        onToggleExpand = { topicsExpanded = !topicsExpanded },
+                        actionText = if (isBn) "সব" else "All",
+                        onAction = onExploreAllBooks,
+                        testTag = "home_section_topics",
+                        foldedSummary = {
+                            Text(
+                                text = cats.take(3).joinToString(" · ") { it.name },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = if (isBn) "বিষয়ভিত্তিক তালিকা" else "Explore Topics",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (isBn) "সব বিষয়" else "All Topics",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onExploreAllBooks)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        val rows = state.categories.take(24).chunked(2)
-                        rows.forEach { pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                pair.forEach { cat ->
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { onSelectCategory(cat.name) }
-                                            .testTag("topic_chip_${cat.id}"),
-                                    ) {
-                                        Row(
+                        val rows = cats.chunked(2)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            rows.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                ) {
+                                    pair.forEach { cat ->
+                                        Column(
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 9.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
+                                                .weight(1f)
+                                                .clickable { onSelectCategory(cat.name) }
+                                                .testTag("topic_chip_${cat.id}"),
                                         ) {
-                                            Text(
-                                                text = cat.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Text(
-                                                text = "→",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = cat.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                                             )
                                         }
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                     }
-                                }
-                                if (pair.size == 1) {
-                                    Spacer(Modifier.weight(1f))
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -803,27 +678,39 @@ fun HomeScreen(
                 }
             }
 
-            // 7. Curated Booklists & Somogro (`CollectionCardItem`)
+            // 7. Folded: Curated Booklists & Somogro (`নির্বাচিত বুকলিস্ট ও সমগ্র`)
             if (state.publicCollections.isNotEmpty()) {
                 item(key = "collections_rail") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HomeSectionHeader(
-                            title = if (isBn) "নির্বাচিত বুকলিস্ট ও সমগ্র" else "Curated Booklists",
-                            actionText = if (isBn) "সব" else "All",
-                            leadingIcon = Icons.Rounded.PlaylistPlay,
-                            onAction = onOpenCollectionsHub,
-                        )
+                    val colList = state.publicCollections.take(10)
+                    FoldedSectionPanel(
+                        title = if (isBn) "নির্বাচিত বুকলিস্ট ও সমগ্র" else "Curated Booklists",
+                        countText = Formatters.number(colList.size, bnDigits),
+                        icon = Icons.Outlined.PlaylistPlay,
+                        expanded = collectionsExpanded,
+                        onToggleExpand = { collectionsExpanded = !collectionsExpanded },
+                        actionText = if (isBn) "সব" else "All",
+                        onAction = onOpenCollectionsHub,
+                        testTag = "home_section_collections",
+                        foldedSummary = {
+                            Text(
+                                text = colList.take(2).joinToString(" · ") { it.name },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    ) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(state.publicCollections.take(10), key = { "col_${it.id}" }) { col ->
+                            items(colList, key = { "col_${it.id}" }) { col ->
                                 CollectionCardItem(
                                     collection = col,
                                     lang = lang,
                                     useBnDigits = bnDigits,
                                     onClick = { onSelectCollection(col) },
-                                    modifier = Modifier.width(248.dp),
+                                    modifier = Modifier.width(236.dp),
                                 )
                             }
                         }
@@ -831,25 +718,274 @@ fun HomeScreen(
                 }
             }
 
-            // 8. Featured Authors (`HomeScreen.tsx` centered portrait cards)
+            // 8. Folded: Featured Authors (`জনপ্রিয় লেখকবৃন্দ`)
             if (state.authors.isNotEmpty()) {
                 item(key = "authors_rail") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HomeSectionHeader(
-                            title = if (isBn) "জনপ্রিয় লেখকবৃন্দ" else "Featured Authors",
-                            actionText = if (isBn) "সব" else "All",
-                            onAction = onOpenAuthorsHub,
-                        )
+                    val authorList = state.authors.take(12)
+                    FoldedSectionPanel(
+                        title = if (isBn) "জনপ্রিয় লেখকবৃন্দ" else "Featured Authors",
+                        countText = Formatters.number(authorList.size, bnDigits),
+                        icon = Icons.Outlined.Group,
+                        expanded = authorsExpanded,
+                        onToggleExpand = { authorsExpanded = !authorsExpanded },
+                        actionText = if (isBn) "সব" else "All",
+                        onAction = onOpenAuthorsHub,
+                        testTag = "home_section_authors",
+                        foldedSummary = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                                    authorList.take(3).forEachIndexed { idx, a ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface),
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .zIndex((3 - idx).toFloat()),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = a.name.take(1).uppercase(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = authorList.take(2).joinToString(", ") { it.name },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                            }
+                        },
+                    ) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            items(state.authors.take(12), key = { "auth_${it.name}" }) { author ->
+                            items(authorList, key = { "auth_${it.name}" }) { author ->
                                 FeaturedAuthorVerticalCard(
                                     author = author,
                                     lang = lang,
                                     useBnDigits = bnDigits,
                                     onClick = { onSelectAuthor(author.name) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 9. Vertical 2-Column Bookshelf Feed (5 rows x 2 columns = 10 books per auto-paginated chunk)
+            val shelfFeedBooks = state.homeFeedBooks.ifEmpty { state.newestBooks.take(10) }
+            if (shelfFeedBooks.isNotEmpty()) {
+                item(key = "home_shelf_feed_header") {
+                    val glass = LocalBoooqdGlass.current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = if (isBn) "আরও বইয়ের শেল্ফ" else "Bookshelf Feed",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = glass.barBg,
+                                border = BorderStroke(1.dp, glass.border),
+                            ) {
+                                Text(
+                                    text = Formatters.number(shelfFeedBooks.size, bnDigits),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable(onClick = onExploreAllBooks)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("home_shelf_view_all"),
+                        ) {
+                            Text(
+                                text = if (isBn) "সব দেখুন" else "View All",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                }
+
+                val shelfPairs = shelfFeedBooks.chunked(2)
+                items(
+                    count = shelfPairs.size,
+                    key = { idx -> "home_shelf_row_${shelfPairs[idx].first().id}_$idx" },
+                ) { rowIdx ->
+                    val pair = shelfPairs[rowIdx]
+                    val glass = LocalBoooqdGlass.current
+                    val plankColor = lerp(
+                        MaterialTheme.colorScheme.surfaceVariant,
+                        MaterialTheme.colorScheme.primary,
+                        if (glass.isDark) 0.14f else 0.08f,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("home_shelf_row_$rowIdx"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BookCardItem(
+                                book = pair[0],
+                                isBookmarked = state.bookmarkedIds.contains(pair[0].id),
+                                useBnDigits = bnDigits,
+                                onClick = { onSelectBook(pair[0]) },
+                                onBookmarkClick = { onToggleBookmark(pair[0]) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (pair.size > 1) {
+                                BookCardItem(
+                                    book = pair[1],
+                                    isBookmarked = state.bookmarkedIds.contains(pair[1].id),
+                                    useBnDigits = bnDigits,
+                                    onClick = { onSelectBook(pair[1]) },
+                                    onBookmarkClick = { onToggleBookmark(pair[1]) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+
+                        // Subtle architectural shelf plank ledge beneath every 2-book row
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(plankColor),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = if (glass.isDark) 0.36f else 0.08f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+
+                // Auto-pagination Footer Status
+                item(key = "home_shelf_pagination_footer") {
+                    val glass = LocalBoooqdGlass.current
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when {
+                            state.isLoadingHomeFeed -> {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = glass.barBg,
+                                    border = BorderStroke(1.dp, glass.border),
+                                    modifier = Modifier.testTag("home_shelf_loading_more"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            strokeCap = StrokeCap.Round,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = if (isBn) "আরও বই লোড হচ্ছে..." else "Loading more books...",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+
+                            state.homeFeedError != null -> {
+                                Surface(
+                                    onClick = onRetryHomeFeed,
+                                    shape = CircleShape,
+                                    color = glass.barBg,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                    modifier = Modifier.testTag("home_shelf_retry_more"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = if (isBn) "আরও লোড করতে ট্যাপ করুন" else "Tap to load more",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            !state.hasMoreHomeFeed -> {
+                                Text(
+                                    text = if (isBn) "সব বই দেখানো হয়েছে" else "You've reached the end of the shelf",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                 )
                             }
                         }
@@ -862,8 +998,8 @@ fun HomeScreen(
         val glass = LocalBoooqdGlass.current
         AnimatedVisibility(
             visible = showScrollTop,
-            enter = fadeIn() + scaleIn(initialScale = 0.85f),
-            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            enter = BoooqdMotion.fabEnter(),
+            exit = BoooqdMotion.fabExit(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 16.dp, bottom = 92.dp),
@@ -876,16 +1012,178 @@ fun HomeScreen(
                 color = glass.orbBg,
                 border = BorderStroke(1.dp, glass.border),
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .shadow(elevation = 8.dp, shape = CircleShape, clip = false),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
+                        imageVector = Icons.Outlined.ArrowUpward,
                         contentDescription = if (isBn) "উপরে যান" else "Back to top",
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(19.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Reusable liquid-glass collapsible panel (`vector-panel` / `liquid-glass-card`) so every
+ * secondary section on the Home screen remains neatly folded until tapped.
+ */
+@Composable
+private fun FoldedSectionPanel(
+    title: String,
+    countText: String?,
+    icon: ImageVector,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    testTag: String,
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null,
+    foldedSummary: (@Composable () -> Unit)? = null,
+    collapsedPreview: (@Composable ColumnScope.() -> Unit)? = null,
+    expandedContent: @Composable ColumnScope.() -> Unit,
+) {
+    val glass = LocalBoooqdGlass.current
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "${testTag}_chevron",
+    )
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = glass.barBg,
+        border = BorderStroke(1.dp, glass.border),
+        shadowElevation = if (glass.isDark) 0.dp else 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .animateContentSize(animationSpec = BoooqdMotion.spatialSpring())
+            .testTag(testTag),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onToggleExpand)
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (!countText.isNullOrBlank()) {
+                                Text(
+                                    text = "($countText)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (!expanded && foldedSummary != null) {
+                            Spacer(Modifier.height(2.dp))
+                            foldedSummary()
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (expanded && actionText != null && onAction != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onAction)
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = actionText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(0.75.dp, glass.border),
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.ExpandMore,
+                                contentDescription = if (expanded) "Collapse" else "Expand",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(chevronRot),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!expanded && collapsedPreview != null) {
+                collapsedPreview()
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = BoooqdMotion.expandPanelEnter(),
+                exit = BoooqdMotion.collapsePanelExit(),
+            ) {
+                Column {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                    expandedContent()
                 }
             }
         }
@@ -911,23 +1209,20 @@ private fun CenteredPosterDeckHero(
     var dragAccum by remember { mutableFloatStateOf(0f) }
     var isDragging by remember { mutableStateOf(false) }
 
-    // 4-second auto-advance timer matching `HERO_AUTO_ADVANCE_MS = 4000`
+    // 4-second auto-advance waiting period timer matching `HERO_AUTO_ADVANCE_MS = 4000`
+    val dotProgress = remember { Animatable(0f) }
     LaunchedEffect(activeIndex, isDragging, posters.size) {
         if (!isDragging && posters.size > 1) {
-            delay(4000L)
+            dotProgress.snapTo(0f)
+            dotProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 4000, easing = LinearEasing),
+            )
             onChangeIndex(activeIndex + 1)
+        } else if (posters.size <= 1) {
+            dotProgress.snapTo(1f)
         }
     }
-
-    val progressTransition = rememberInfiniteTransition(label = "hero_dot_progress")
-    val dotProgress by progressTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4000, easing = LinearEasing),
-        ),
-        label = "dot_fill",
-    )
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -979,7 +1274,7 @@ private fun CenteredPosterDeckHero(
                             0f to bgColor.copy(alpha = 0.45f),
                             0.45f to Color.Transparent,
                             1f to bgColor,
-                        )
+                        ),
                     ),
             )
             Box(
@@ -991,7 +1286,7 @@ private fun CenteredPosterDeckHero(
                             0.25f to Color.Transparent,
                             0.75f to Color.Transparent,
                             1f to bgColor.copy(alpha = 0.85f),
-                        )
+                        ),
                     ),
             )
 
@@ -1018,22 +1313,17 @@ private fun CenteredPosterDeckHero(
                     }
                     val scale by animateFloatAsState(
                         targetValue = targetScale,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioLowBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
+                        animationSpec = BoooqdMotion.spatialSpring(),
                         label = "deck_scale_$idx",
                     )
                     val alpha by animateFloatAsState(
                         targetValue = targetAlpha,
+                        animationSpec = BoooqdMotion.effectsSpring(),
                         label = "deck_alpha_$idx",
                     )
                     val translateXPx by animateFloatAsState(
                         targetValue = rel * 138f,
-                        animationSpec = spring(
-                            dampingRatio = 0.82f,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
+                        animationSpec = BoooqdMotion.spatialSpring(),
                         label = "deck_tx_$idx",
                     )
 
@@ -1080,7 +1370,7 @@ private fun CenteredPosterDeckHero(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                             contentDescription = "Previous",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1101,7 +1391,7 @@ private fun CenteredPosterDeckHero(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             contentDescription = "Next",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
@@ -1109,7 +1399,7 @@ private fun CenteredPosterDeckHero(
                 }
             }
 
-            // Minimal Interactive Slide Dots with Live Auto-Advance Pill Progress
+            // Minimal Interactive Slide Dots with Live Auto-Advance Waiting Pill Progress
             if (posters.size > 1) {
                 Row(
                     modifier = Modifier
@@ -1136,7 +1426,7 @@ private fun CenteredPosterDeckHero(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxHeight()
-                                        .fillMaxWidth(if (isDragging) 0.5f else dotProgress)
+                                        .fillMaxWidth(dotProgress.value.coerceIn(0.05f, 1f))
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary),
                                 )
@@ -1277,63 +1567,6 @@ private fun FeaturedAuthorVerticalCard(
                     maxLines = 1,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun HomeSectionHeader(
-    title: String,
-    actionText: String,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    onAction: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (leadingIcon != null) {
-                Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(CircleShape)
-                .clickable(onClick = onAction)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            Text(
-                text = actionText,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(Modifier.width(3.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(15.dp),
-            )
         }
     }
 }

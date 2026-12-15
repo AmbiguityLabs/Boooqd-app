@@ -8,6 +8,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,35 +37,34 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Architecture
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.BorderColor
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FormatListBulleted
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Highlight
-import androidx.compose.material.icons.rounded.IosShare
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.NoteAdd
-import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Architecture
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.BorderColor
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
+import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.outlined.Highlight
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -112,6 +113,7 @@ import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PdfMarkupTool
 import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.theme.BoooqdMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -323,7 +325,7 @@ fun TeacherNotebookSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Rounded.DragHandle,
+                        Icons.Outlined.DragHandle,
                         contentDescription = if (isBn) "নোটবুক ছোট-বড় করুন" else "Resize notebook height",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     )
@@ -354,7 +356,7 @@ fun TeacherNotebookSheet(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         ) {
                             Icon(
-                                if (followPdf) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                                if (followPdf) Icons.Outlined.Link else Icons.Outlined.LinkOff,
                                 contentDescription = null,
                                 modifier = Modifier.size(15.dp),
                             )
@@ -376,7 +378,7 @@ fun TeacherNotebookSheet(
                         enabled = activeSheetPage > 0,
                         modifier = Modifier.size(40.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous sheet")
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous sheet")
                     }
                     IconButton(
                         onClick = {
@@ -388,35 +390,35 @@ fun TeacherNotebookSheet(
                         enabled = activeSheetPage < totalSheets - 1,
                         modifier = Modifier.size(40.dp),
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next sheet")
+                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next sheet")
                     }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = if (isBn) "আনডু" else "Undo")
+                        Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = if (isBn) "আনডু" else "Undo")
                     }
                     IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = if (isBn) "রিডু" else "Redo")
+                        Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = if (isBn) "রিডু" else "Redo")
                     }
                     IconButton(
                         onClick = { showCustomizer = true },
                         modifier = Modifier.size(40.dp).testTag("notebook_customizer_button"),
                     ) {
-                        Icon(Icons.Rounded.Tune, contentDescription = if (isBn) "পেপার সেটিংস" else "Paper settings")
+                        Icon(Icons.Outlined.Tune, contentDescription = if (isBn) "পেপার সেটিংস" else "Paper settings")
                     }
                     IconButton(
                         onClick = { showExportDialog = true },
                         modifier = Modifier.size(40.dp).testTag("notebook_export_button"),
                     ) {
-                        Icon(Icons.Rounded.IosShare, contentDescription = if (isBn) "এক্সপোর্ট" else "Export")
+                        Icon(Icons.Outlined.Share, contentDescription = if (isBn) "এক্সপোর্ট" else "Export")
                     }
                     IconButton(
                         onClick = { isFullPage = !isFullPage },
                         modifier = Modifier.size(40.dp).testTag("notebook_fullscreen_button"),
                     ) {
                         Icon(
-                            if (isFullPage) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                            if (isFullPage) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                             contentDescription = if (isBn) "ফুলস্ক্রিন" else "Toggle full page",
                         )
                     }
@@ -424,7 +426,7 @@ fun TeacherNotebookSheet(
                         onClick = onClose,
                         modifier = Modifier.size(40.dp).testTag("notebook_close_button"),
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close notebook")
+                        Icon(Icons.Outlined.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close notebook")
                     }
                 }
             }
@@ -457,7 +459,13 @@ fun TeacherNotebookSheet(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                when (activeTab) {
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = { BoooqdMotion.fadeThrough() },
+                    label = "notebook_tab_content",
+                    modifier = Modifier.fillMaxSize(),
+                ) { tab ->
+                when (tab) {
                     0 -> {
                         val isScrollTool = activeTool == PdfMarkupTool.SCROLL
                         LazyColumn(
@@ -508,7 +516,7 @@ fun TeacherNotebookSheet(
                                         .height(48.dp)
                                         .testTag("add_extra_sheet_button"),
                                 ) {
-                                    Icon(Icons.Rounded.Add, null)
+                                    Icon(Icons.Outlined.Add, null)
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (isBn) "অতিরিক্ত সাদা পাতা যোগ করুন" else "Add Fresh Blank Sheet")
                                 }
@@ -524,7 +532,11 @@ fun TeacherNotebookSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            if (activeShapeMenuOpen) {
+                            AnimatedVisibility(
+                                visible = activeShapeMenuOpen,
+                                enter = BoooqdMotion.expandPanelEnter(),
+                                exit = BoooqdMotion.collapsePanelExit(),
+                            ) {
                                 Surface(
                                     shape = RoundedCornerShape(99.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -567,34 +579,34 @@ fun TeacherNotebookSheet(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    DockToolChip(Icons.Rounded.PanTool, if (isBn) "স্ক্রল" else "Scroll", activeTool == PdfMarkupTool.SCROLL) {
+                                    DockToolChip(Icons.Outlined.PanTool, if (isBn) "স্ক্রল" else "Scroll", activeTool == PdfMarkupTool.SCROLL) {
                                         activeTool = PdfMarkupTool.SCROLL
                                     }
-                                    DockToolChip(Icons.Rounded.Edit, if (isBn) "কলম" else "Pen", activeTool == PdfMarkupTool.PEN) {
+                                    DockToolChip(Icons.Outlined.Edit, if (isBn) "কলম" else "Pen", activeTool == PdfMarkupTool.PEN) {
                                         activeTool = PdfMarkupTool.PEN
                                     }
-                                    DockToolChip(Icons.Rounded.Draw, if (isBn) "ফাউন্টেন" else "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
+                                    DockToolChip(Icons.Outlined.Draw, if (isBn) "ফাউন্টেন" else "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
                                         activeTool = PdfMarkupTool.FOUNTAIN
                                     }
-                                    DockToolChip(Icons.Rounded.Highlight, if (isBn) "মার্কার" else "Marker", activeTool == PdfMarkupTool.MARKER) {
+                                    DockToolChip(Icons.Outlined.Highlight, if (isBn) "মার্কার" else "Marker", activeTool == PdfMarkupTool.MARKER) {
                                         activeTool = PdfMarkupTool.MARKER
                                     }
-                                    DockToolChip(Icons.Rounded.AutoFixHigh, if (isBn) "ইরেজার" else "Eraser", activeTool == PdfMarkupTool.ERASER) {
+                                    DockToolChip(Icons.Outlined.AutoFixHigh, if (isBn) "ইরেজার" else "Eraser", activeTool == PdfMarkupTool.ERASER) {
                                         activeTool = PdfMarkupTool.ERASER
                                     }
                                     val isShapeActive = activeTool in listOf(
                                         PdfMarkupTool.ARROW, PdfMarkupTool.LINE, PdfMarkupTool.RECT, PdfMarkupTool.CIRCLE, PdfMarkupTool.TRIANGLE,
                                     )
-                                    DockToolChip(Icons.Rounded.Architecture, if (isBn) "শেপ" else "Shapes", isShapeActive || activeShapeMenuOpen) {
+                                    DockToolChip(Icons.Outlined.Architecture, if (isBn) "শেপ" else "Shapes", isShapeActive || activeShapeMenuOpen) {
                                         activeShapeMenuOpen = !activeShapeMenuOpen
                                     }
-                                    DockToolChip(Icons.Rounded.Gesture, if (isBn) "মুভ" else "Lasso", activeTool == PdfMarkupTool.LASSO) {
+                                    DockToolChip(Icons.Outlined.Gesture, if (isBn) "মুভ" else "Lasso", activeTool == PdfMarkupTool.LASSO) {
                                         activeTool = PdfMarkupTool.LASSO
                                     }
-                                    DockToolChip(Icons.Rounded.BorderColor, if (isBn) "লেজার" else "Laser", activeTool == PdfMarkupTool.LASER) {
+                                    DockToolChip(Icons.Outlined.BorderColor, if (isBn) "লেজার" else "Laser", activeTool == PdfMarkupTool.LASER) {
                                         activeTool = PdfMarkupTool.LASER
                                     }
-                                    DockToolChip(Icons.Rounded.NoteAdd, if (isBn) "নোট" else "Note", false) {
+                                    DockToolChip(Icons.Outlined.NoteAdd, if (isBn) "নোট" else "Note", false) {
                                         showComposer = true
                                     }
 
@@ -614,7 +626,7 @@ fun TeacherNotebookSheet(
                                         modifier = Modifier.size(36.dp),
                                     ) {
                                         Icon(
-                                            Icons.Rounded.DeleteSweep,
+                                            Icons.Outlined.DeleteSweep,
                                             contentDescription = if (isBn) "পাতা মুছুন" else "Clear sheet",
                                             tint = MaterialTheme.colorScheme.error,
                                         )
@@ -643,7 +655,7 @@ fun TeacherNotebookSheet(
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Button(onClick = { showComposer = true }) {
-                                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (isBn) "নতুন নোট" else "Add Note")
                                 }
@@ -679,7 +691,7 @@ fun TeacherNotebookSheet(
                                                 ) {
                                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                                         if (mark.keyCard) {
-                                                            Icon(Icons.Rounded.Star, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
+                                                            Icon(Icons.Filled.Star, null, tint = Color(0xFFF59E0B), modifier = Modifier.size(16.dp))
                                                         }
                                                         Text(
                                                             text = if (mark.kind == PageMarkKind.STICKY) "Sticky" else "Note",
@@ -689,7 +701,7 @@ fun TeacherNotebookSheet(
                                                     }
                                                     Row {
                                                         IconButton(onClick = { speak(mark.text.orEmpty()) }, modifier = Modifier.size(34.dp)) {
-                                                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Speak", modifier = Modifier.size(18.dp))
+                                                            Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = "Speak", modifier = Modifier.size(18.dp))
                                                         }
                                                         IconButton(
                                                             onClick = {
@@ -698,10 +710,10 @@ fun TeacherNotebookSheet(
                                                             },
                                                             modifier = Modifier.size(34.dp),
                                                         ) {
-                                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(17.dp))
+                                                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(17.dp))
                                                         }
                                                         IconButton(onClick = { onDeleteMark(mark.id) }, modifier = Modifier.size(34.dp)) {
-                                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                                         }
                                                     }
                                                 }
@@ -739,7 +751,7 @@ fun TeacherNotebookSheet(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                leadingIcon = { Icon(Icons.Outlined.Search, null) },
                                 placeholder = {
                                     Text(if (isBn) "নোটবুকের সব পাতায় খুঁজুন…" else "Search across all notebook sheets…")
                                 },
@@ -802,6 +814,7 @@ fun TeacherNotebookSheet(
                             }
                         }
                     }
+                }
                 }
             }
         }

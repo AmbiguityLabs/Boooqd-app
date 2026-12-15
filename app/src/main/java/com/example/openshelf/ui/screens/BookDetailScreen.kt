@@ -29,23 +29,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.OpenInBrowser
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -87,6 +88,7 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
+import com.example.openshelf.ui.theme.BoooqdMotion
 
 /**
  * Exact native port of `BookvoidBd-main/src/components/screens/BookDetailScreen.tsx`:
@@ -165,7 +167,7 @@ fun BookDetailScreen(
                             .testTag("detail_back_button"),
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.cd_back),
                             modifier = Modifier.size(20.dp),
                         )
@@ -181,7 +183,7 @@ fun BookDetailScreen(
                         modifier = Modifier.testTag("detail_report_button"),
                     ) {
                         Icon(
-                            Icons.Rounded.Flag,
+                            Icons.Outlined.Flag,
                             contentDescription = if (isBn) "রিপোর্ট করুন" else "Report book",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp),
@@ -248,7 +250,7 @@ fun BookDetailScreen(
                                 }
                                 if (book.isPrivate) {
                                     Icon(
-                                        Icons.Rounded.Lock,
+                                        Icons.Filled.Lock,
                                         contentDescription = "Private",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(14.dp),
@@ -320,7 +322,7 @@ fun BookDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Icon(
-                                            Icons.Rounded.Person,
+                                            Icons.Outlined.Person,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(13.dp),
@@ -399,12 +401,13 @@ fun BookDetailScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
+                                    strokeCap = StrokeCap.Round,
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(if (isBn) "প্রস্তুত..." else "Opening...", maxLines = 1)
                             } else {
-                                Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(7.dp))
                                 Text(
                                     text = if (isCachedOffline) {
@@ -428,7 +431,7 @@ fun BookDetailScreen(
                                 .testTag("detail_download_pdf_button"),
                         ) {
                             Icon(
-                                imageVector = if (isCachedOffline) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                imageVector = if (isCachedOffline) Icons.Filled.DownloadDone else Icons.Outlined.Download,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -445,8 +448,12 @@ fun BookDetailScreen(
                         }
                     }
 
-                    // Live Fountain Pen & Ink Signature Download Progress Stage
-                    AnimatedVisibility(visible = isPreparingPdf && pdfDownloadProgress > 0f) {
+                    // Live Material You Download Progress Stage
+                    AnimatedVisibility(
+                        visible = isPreparingPdf && pdfDownloadProgress > 0f,
+                        enter = BoooqdMotion.expandPanelEnter(),
+                        exit = BoooqdMotion.collapsePanelExit(),
+                    ) {
                         BookDownloadSignatureCard(
                             bookTitle = book.title,
                             progress = pdfDownloadProgress,
@@ -464,14 +471,14 @@ fun BookDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         DetailActionPill(
-                            icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                             label = if (isBn) "বুকমার্ক" else "Bookmark",
                             active = isBookmarked,
                             onClick = { onToggleBookmark(book) },
                             modifier = Modifier.testTag("detail_bookmark_button"),
                         )
                         DetailActionPill(
-                            icon = Icons.Rounded.PlaylistAdd,
+                            icon = Icons.Outlined.PlaylistAdd,
                             label = if (isBn) "তালিকায়" else "Add to List",
                             active = false,
                             onClick = { showAddToColDialog = true },
@@ -479,7 +486,7 @@ fun BookDetailScreen(
                         )
                         val likesLabel = Formatters.number(book.likeCount + if (isLiked) 1 else 0, useBnDigits)
                         DetailActionPill(
-                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            icon = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                             label = likesLabel,
                             active = isLiked,
                             activeColor = MaterialTheme.colorScheme.error,
@@ -487,7 +494,7 @@ fun BookDetailScreen(
                             modifier = Modifier.testTag("detail_like_button"),
                         )
                         DetailActionPill(
-                            icon = Icons.Rounded.Share,
+                            icon = Icons.Outlined.Share,
                             label = if (isBn) "শেয়ার" else "Share",
                             active = false,
                             onClick = {
@@ -502,7 +509,7 @@ fun BookDetailScreen(
                             modifier = Modifier.testTag("detail_share_button"),
                         )
                         DetailActionPill(
-                            icon = Icons.Rounded.OpenInBrowser,
+                            icon = Icons.Outlined.OpenInBrowser,
                             label = if (isBn) "ওয়েব" else "Web",
                             active = false,
                             onClick = {
@@ -524,7 +531,7 @@ fun BookDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 18.dp, vertical = 6.dp)
-                            .animateContentSize(),
+                            .animateContentSize(animationSpec = BoooqdMotion.spatialSpring()),
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -548,17 +555,22 @@ fun BookDetailScreen(
                                     )
                                     val chevronRot by animateFloatAsState(
                                         targetValue = if (descriptionExpanded) 180f else 0f,
+                                        animationSpec = BoooqdMotion.effectsSpring(),
                                         label = "desc_rot",
                                     )
                                     Icon(
-                                        Icons.Rounded.ExpandMore,
+                                        Icons.Outlined.ExpandMore,
                                         contentDescription = "Expand",
                                         modifier = Modifier
                                             .size(20.dp)
                                             .rotate(chevronRot),
                                     )
                                 }
-                                AnimatedVisibility(visible = descriptionExpanded) {
+                                AnimatedVisibility(
+                                    visible = descriptionExpanded,
+                                    enter = BoooqdMotion.expandPanelEnter(),
+                                    exit = BoooqdMotion.collapsePanelExit(),
+                                ) {
                                     Column {
                                         Spacer(Modifier.height(8.dp))
                                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -633,7 +645,7 @@ fun BookDetailScreen(
                         for (s in 1..5) {
                             IconButton(onClick = { reviewRating = s }) {
                                 Icon(
-                                    imageVector = if (s <= reviewRating) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                    imageVector = if (s <= reviewRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
                                     contentDescription = "$s stars",
                                     tint = MaterialTheme.colorScheme.secondary,
                                 )
@@ -677,9 +689,19 @@ fun BookDetailScreen(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(rev.authorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("★".repeat(rev.rating), color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                repeat(rev.rating.coerceIn(0, 5)) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Star,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(rev.body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

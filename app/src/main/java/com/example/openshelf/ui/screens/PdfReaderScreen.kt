@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -44,27 +45,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Architecture
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.BorderColor
-import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Gesture
-import androidx.compose.material.icons.rounded.Highlight
-import androidx.compose.material.icons.rounded.IosShare
-import androidx.compose.material.icons.rounded.NoteAdd
-import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Architecture
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.BorderColor
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.outlined.Highlight
+import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -92,6 +93,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -133,6 +135,7 @@ import com.example.openshelf.ui.reader.ReaderSearchDialog
 import com.example.openshelf.ui.reader.ReaderViewSettingsSheet
 import com.example.openshelf.ui.reader.TeacherNotebookSheet
 import com.example.openshelf.ui.reader.TopScrollablePageBar
+import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.viewmodel.ActiveReaderSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -525,7 +528,7 @@ fun PdfReaderScreen(
             }
             cacheEngine == null || pageCount <= 0 -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(strokeCap = StrokeCap.Round)
                 }
             }
             else -> {
@@ -669,8 +672,10 @@ fun PdfReaderScreen(
         // Top Bar + TopScrollablePageBar
         AnimatedVisibility(
             visible = showChrome || isMarkupOpen,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = slideInVertically(tween(240, easing = BoooqdMotion.EmphasizedDecelerateEasing)) { -it } +
+                fadeIn(tween(180, easing = BoooqdMotion.EmphasizedDecelerateEasing)),
+            exit = slideOutVertically(tween(180, easing = BoooqdMotion.EmphasizedAccelerateEasing)) { -it } +
+                fadeOut(tween(140, easing = BoooqdMotion.EmphasizedAccelerateEasing)),
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -687,7 +692,7 @@ fun PdfReaderScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = onClose, modifier = Modifier.testTag("reader_back_button")) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                             Text(
@@ -706,10 +711,10 @@ fun PdfReaderScreen(
                             )
                         }
                         IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.testTag("reader_search_button")) {
-                            Icon(Icons.Rounded.Search, contentDescription = if (isBn) "খুঁজুন" else "Search PDF")
+                            Icon(Icons.Outlined.Search, contentDescription = if (isBn) "খুঁজুন" else "Search PDF")
                         }
                         IconButton(onClick = { showViewSettings = true }, modifier = Modifier.testTag("reader_settings_button")) {
-                            Icon(Icons.Rounded.Tune, contentDescription = if (isBn) "ভিউ সেটিংস" else "View settings")
+                            Icon(Icons.Outlined.Tune, contentDescription = if (isBn) "ভিউ সেটিংস" else "View settings")
                         }
                         IconButton(
                             onClick = {
@@ -719,7 +724,7 @@ fun PdfReaderScreen(
                             modifier = Modifier.testTag("reader_markup_toggle"),
                         ) {
                             Icon(
-                                Icons.Rounded.Draw,
+                                Icons.Outlined.Draw,
                                 contentDescription = if (isBn) "মার্কআপ" else "Annotate",
                                 tint = if (isMarkupOpen) MaterialTheme.colorScheme.primary else barContent,
                             )
@@ -729,7 +734,7 @@ fun PdfReaderScreen(
                             modifier = Modifier.testTag("reader_notebook_toggle"),
                         ) {
                             Icon(
-                                Icons.Rounded.EditNote,
+                                Icons.Outlined.EditNote,
                                 contentDescription = if (isBn) "টিচার নোটবুক" else "Teacher Notebook",
                                 tint = if (isNotebookOpen) MaterialTheme.colorScheme.primary else barContent,
                             )
@@ -768,7 +773,7 @@ fun PdfReaderScreen(
                             },
                             modifier = Modifier.testTag("reader_export_button"),
                         ) {
-                            Icon(Icons.Rounded.IosShare, contentDescription = if (isBn) "শেয়ার" else "Share annotated page")
+                            Icon(Icons.Outlined.Share, contentDescription = if (isBn) "শেয়ার" else "Share annotated page")
                         }
                     }
                 }
@@ -792,8 +797,10 @@ fun PdfReaderScreen(
         if (!isNotebookOpen) {
             AnimatedVisibility(
                 visible = showChrome || isMarkupOpen,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
+                enter = slideInVertically(tween(240, easing = BoooqdMotion.EmphasizedDecelerateEasing)) { it } +
+                    fadeIn(tween(180, easing = BoooqdMotion.EmphasizedDecelerateEasing)),
+                exit = slideOutVertically(tween(180, easing = BoooqdMotion.EmphasizedAccelerateEasing)) { it } +
+                    fadeOut(tween(140, easing = BoooqdMotion.EmphasizedAccelerateEasing)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -804,7 +811,11 @@ fun PdfReaderScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (showShapeStrip) {
+                        AnimatedVisibility(
+                            visible = showShapeStrip,
+                            enter = BoooqdMotion.expandPanelEnter(),
+                            exit = BoooqdMotion.collapsePanelExit(),
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(99.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -846,45 +857,45 @@ fun PdfReaderScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 IconButton(onClick = onUndoMark, enabled = canUndo, modifier = Modifier.size(38.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                                    Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Undo")
                                 }
                                 IconButton(onClick = onRedoMark, enabled = canRedo, modifier = Modifier.size(38.dp)) {
-                                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
+                                    Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "Redo")
                                 }
-                                MarkupPill(Icons.Rounded.PanTool, "Scroll", activeTool == PdfMarkupTool.SCROLL) {
+                                MarkupPill(Icons.Outlined.PanTool, "Scroll", activeTool == PdfMarkupTool.SCROLL) {
                                     activeTool = PdfMarkupTool.SCROLL
                                 }
-                                MarkupPill(Icons.Rounded.Edit, "Pen", activeTool == PdfMarkupTool.PEN) {
+                                MarkupPill(Icons.Outlined.Edit, "Pen", activeTool == PdfMarkupTool.PEN) {
                                     activeTool = PdfMarkupTool.PEN
                                 }
-                                MarkupPill(Icons.Rounded.Draw, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
+                                MarkupPill(Icons.Outlined.Draw, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
                                     activeTool = PdfMarkupTool.FOUNTAIN
                                 }
-                                MarkupPill(Icons.Rounded.Highlight, "Marker", activeTool == PdfMarkupTool.MARKER) {
+                                MarkupPill(Icons.Outlined.Highlight, "Marker", activeTool == PdfMarkupTool.MARKER) {
                                     activeTool = PdfMarkupTool.MARKER
                                 }
-                                MarkupPill(Icons.Rounded.Brush, "Box", activeTool == PdfMarkupTool.HIGHLIGHT_BOX) {
+                                MarkupPill(Icons.Outlined.Brush, "Box", activeTool == PdfMarkupTool.HIGHLIGHT_BOX) {
                                     activeTool = PdfMarkupTool.HIGHLIGHT_BOX
                                 }
-                                MarkupPill(Icons.Rounded.AutoFixHigh, "Eraser", activeTool == PdfMarkupTool.ERASER) {
+                                MarkupPill(Icons.Outlined.AutoFixHigh, "Eraser", activeTool == PdfMarkupTool.ERASER) {
                                     activeTool = PdfMarkupTool.ERASER
                                 }
-                                MarkupPill(Icons.Rounded.Architecture, "Shapes", showShapeStrip) {
+                                MarkupPill(Icons.Outlined.Architecture, "Shapes", showShapeStrip) {
                                     showShapeStrip = !showShapeStrip
                                 }
-                                MarkupPill(Icons.Rounded.Gesture, "Lasso", activeTool == PdfMarkupTool.LASSO) {
+                                MarkupPill(Icons.Outlined.Gesture, "Lasso", activeTool == PdfMarkupTool.LASSO) {
                                     activeTool = PdfMarkupTool.LASSO
                                 }
-                                MarkupPill(Icons.Rounded.NoteAdd, "Note", activeTool == PdfMarkupTool.TEXT_BOX) {
+                                MarkupPill(Icons.Outlined.NoteAdd, "Note", activeTool == PdfMarkupTool.TEXT_BOX) {
                                     pendingTextComposerPage = currentPage
                                 }
-                                MarkupPill(Icons.Rounded.Draw, "Sign", activeTool == PdfMarkupTool.SIGNATURE) {
+                                MarkupPill(Icons.Outlined.Draw, "Sign", activeTool == PdfMarkupTool.SIGNATURE) {
                                     showSignaturePad = true
                                 }
-                                MarkupPill(Icons.Rounded.BorderColor, "Laser", activeTool == PdfMarkupTool.LASER) {
+                                MarkupPill(Icons.Outlined.BorderColor, "Laser", activeTool == PdfMarkupTool.LASER) {
                                     activeTool = PdfMarkupTool.LASER
                                 }
-                                MarkupPill(Icons.Rounded.Visibility, "Focus", activeTool == PdfMarkupTool.SPOTLIGHT) {
+                                MarkupPill(Icons.Outlined.Visibility, "Focus", activeTool == PdfMarkupTool.SPOTLIGHT) {
                                     activeTool = PdfMarkupTool.SPOTLIGHT
                                 }
                                 Box(
@@ -900,7 +911,7 @@ fun PdfReaderScreen(
                                     onClick = { showClearReaderConfirm = true },
                                     modifier = Modifier.size(38.dp),
                                 ) {
-                                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear", tint = MaterialTheme.colorScheme.error)
+                                    Icon(Icons.Outlined.DeleteSweep, contentDescription = "Clear", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -925,7 +936,7 @@ fun PdfReaderScreen(
                                 },
                                 modifier = Modifier.size(40.dp).testTag("reader_zoom_out_button"),
                             ) {
-                                Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out")
+                                Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
                             }
                             Text(
                                 text = "${(zoomScale * 100).toInt()}%",
@@ -939,7 +950,7 @@ fun PdfReaderScreen(
                                 onClick = { zoomScale = (zoomScale + 0.35f).coerceAtMost(4.5f) },
                                 modifier = Modifier.size(40.dp).testTag("reader_zoom_in_button"),
                             ) {
-                                Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in")
+                                Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in")
                             }
                         }
                     }
@@ -950,8 +961,10 @@ fun PdfReaderScreen(
         // Dockable & Resizable Teacher Notebook Sheet
         AnimatedVisibility(
             visible = isNotebookOpen,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = slideInVertically(tween(280, easing = BoooqdMotion.EmphasizedDecelerateEasing)) { it } +
+                fadeIn(tween(200, easing = BoooqdMotion.EmphasizedDecelerateEasing)),
+            exit = slideOutVertically(tween(200, easing = BoooqdMotion.EmphasizedAccelerateEasing)) { it } +
+                fadeOut(tween(140, easing = BoooqdMotion.EmphasizedAccelerateEasing)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             TeacherNotebookSheet(

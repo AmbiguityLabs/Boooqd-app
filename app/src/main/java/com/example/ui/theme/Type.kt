@@ -24,6 +24,14 @@ val BengaliDisplayFontFamily = FontFamily(
     Font(R.font.noto_serif_bengali, FontWeight.Bold),
 )
 
+// Clean Geometric Display: Space Grotesk (Latin) + Noto Serif Bengali
+val GeometricDisplayFontFamily = FontFamily(
+    Font(R.font.space_grotesk, FontWeight.Normal),
+    Font(R.font.space_grotesk, FontWeight.Medium),
+    Font(R.font.space_grotesk, FontWeight.SemiBold),
+    Font(R.font.space_grotesk, FontWeight.Bold),
+)
+
 // Clean UI Sans: Plus Jakarta Sans & Hind Siliguri
 val BodyFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
@@ -47,14 +55,35 @@ val MonoFontFamily = FontFamily(
 
 fun buildBoooqdTypography(isBengali: Boolean): Typography {
     val display = if (isBengali) BengaliDisplayFontFamily else DisplayFontFamily
+    val geometric = if (isBengali) BengaliBodyFontFamily else GeometricDisplayFontFamily
     val body = if (isBengali) BengaliBodyFontFamily else BodyFontFamily
     return Typography(
+        displayLarge = TextStyle(
+            fontFamily = display,
+            fontWeight = FontWeight.Bold,
+            fontSize = 57.sp,
+            lineHeight = 64.sp,
+            letterSpacing = (-0.25).sp,
+        ),
+        displayMedium = TextStyle(
+            fontFamily = display,
+            fontWeight = FontWeight.Bold,
+            fontSize = 45.sp,
+            lineHeight = 52.sp,
+        ),
         displaySmall = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.Bold,
             fontSize = 32.sp,
             lineHeight = 38.sp,
             letterSpacing = (-0.4).sp,
+        ),
+        headlineLarge = TextStyle(
+            fontFamily = geometric,
+            fontWeight = FontWeight.Bold,
+            fontSize = 28.sp,
+            lineHeight = 36.sp,
+            letterSpacing = (-0.25).sp,
         ),
         headlineMedium = TextStyle(
             fontFamily = display,
