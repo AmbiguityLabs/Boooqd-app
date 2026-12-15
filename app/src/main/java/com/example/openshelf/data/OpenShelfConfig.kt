@@ -12,6 +12,17 @@ object OpenShelfConfig {
     const val SUPABASE_ANON_KEY =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zdWV0b25kbWFvaXZpc21sZHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5MTgwODMsImV4cCI6MjEwODQ5NDA4M30.WfZtHf2N6mV7uGnXQIVWRbSjK4jEcgPN_z_TrNgMpWo"
 
+    /**
+     * Public Google OAuth 2.0 Web Client ID currently active on the live Supabase Auth server
+     * (`msuetondmaoivismldpy.supabase.co`). OAuth Client IDs are public identifiers (not secrets).
+     */
+    const val DEFAULT_GOOGLE_WEB_CLIENT_ID =
+        "693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com"
+
+    const val OAUTH_REDIRECT_SCHEME = "com.aistudio.pdfforge.qrmxvt"
+    const val OAUTH_REDIRECT_HOST = "auth-callback"
+    const val OAUTH_REDIRECT_URI = "$OAUTH_REDIRECT_SCHEME://$OAUTH_REDIRECT_HOST"
+
     private val COVER_UUID_REGEX = Regex("""^/cover/[0-9a-f-]{36}$""", RegexOption.IGNORE_CASE)
 
     /**

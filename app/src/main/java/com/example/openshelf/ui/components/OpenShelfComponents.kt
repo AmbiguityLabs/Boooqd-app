@@ -19,15 +19,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -36,6 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +71,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -548,7 +562,7 @@ fun CollectionCardItem(
 }
 
 @Composable
-private fun CollectionSpineShelfGraphic(collection: BookCollection) {
+fun CollectionSpineShelfGraphic(collection: BookCollection) {
     val glow = collectionAccentGlow(collection.accentTone)
     val covers = collection.previewCovers.filterNotNull().filter { it.isNotBlank() }
     val slotCount = maxOf(covers.size, collection.bookCount.coerceAtMost(10), 5).coerceIn(5, 10)
@@ -759,9 +773,20 @@ fun AuthModalDialog(
     lang: AppLang,
     isLoading: Boolean,
     errorMessage: String?,
+    diagnostic: com.example.openshelf.auth.AuthDiagnosticInfo? = null,
+    onContinueWithEmail: (email: String, password: String, isSignUp: Boolean, displayName: String) -> Unit = { _, _, _, _ -> },
     onContinueWithGoogle: () -> Unit,
+    onContinueWithBrowserOAuth: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var copiedSha1 by remember { mutableStateOf(false) }
+    var isSignUp by remember { mutableStateOf(false) }
+    var displayName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -770,8 +795,10 @@ fun AuthModalDialog(
             shadowElevation = 10.dp,
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -792,15 +819,50 @@ fun AuthModalDialog(
                     }
                 }
 
-                Text(
-                    text = if (lang == AppLang.BN) {
-                        "PDFGate রিডার, রিভিউ, বইয়ের অনুরোধ ও বুকমার্ক সিঙ্ক করতে আপনার নেটিভ Google অ্যাকাউন্ট দিয়ে দ্রুত সাইন ইন করুন।"
-                    } else {
-                        "Sign in securely with your native Google account to unlock PDFGate reading tickets, reviews, and community book requests."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // Mode Switcher: Sign In / Create Account
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val tabs = listOf(
+                            false to (if (lang == AppLang.BN) "সাইন ইন" else "Sign In"),
+                            true to (if (lang == AppLang.BN) "নতুন অ্যাকাউন্ট" else "Create Account"),
+                        )
+                        tabs.forEach { (tabSignUp, label) ->
+                            val selected = isSignUp == tabSignUp
+                            Surface(
+                                onClick = { isSignUp = tabSignUp },
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .testTag(if (tabSignUp) "auth_mode_signup" else "auth_mode_signin"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (!errorMessage.isNullOrBlank()) {
                     Surface(
@@ -817,6 +879,155 @@ fun AuthModalDialog(
                     }
                 }
 
+                if (isSignUp) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it },
+                        singleLine = true,
+                        label = { Text(if (lang == AppLang.BN) "আপনার নাম" else "Full name") },
+                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_name_input"),
+                    )
+                }
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    singleLine = true,
+                    label = { Text(if (lang == AppLang.BN) "ইমেইল" else "Email address") },
+                    leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next,
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_email_input"),
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    singleLine = true,
+                    label = { Text(if (lang == AppLang.BN) "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" else "Password (min 6 chars)") },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                            )
+                        }
+                    },
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (!isLoading) {
+                                onContinueWithEmail(email, password, isSignUp, displayName)
+                            }
+                        },
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_password_input"),
+                )
+
+                Button(
+                    onClick = { if (!isLoading) onContinueWithEmail(email, password, isSignUp, displayName) },
+                    enabled = !isLoading,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("auth_email_submit_button"),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Text(
+                            text = when {
+                                isSignUp && lang == AppLang.BN -> "ইমেইল দিয়ে অ্যাকাউন্ট খুলুন"
+                                isSignUp -> "Create Account with Email"
+                                lang == AppLang.BN -> "ইমেইল ও পাসওয়ার্ডে সাইন ইন"
+                                else -> "Sign in with Email"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                    Text(
+                        text = if (lang == AppLang.BN) "অথবা" else "OR",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                }
+
+                if (diagnostic != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Package: ${diagnostic.packageName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "SHA-1: ${diagnostic.sha1Fingerprint}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic.sha1Fingerprint))
+                                    copiedSha1 = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = when {
+                                        copiedSha1 && lang == AppLang.BN -> "SHA-1 কপি হয়েছে"
+                                        copiedSha1 -> "SHA-1 Copied"
+                                        lang == AppLang.BN -> "SHA-1 কপি করুন"
+                                        else -> "Copy APK SHA-1"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Surface(
                     onClick = { if (!isLoading) onContinueWithGoogle() },
                     enabled = !isLoading,
@@ -825,7 +1036,7 @@ fun AuthModalDialog(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(50.dp)
                         .testTag("auth_google_signin_button"),
                 ) {
                     Row(
@@ -835,30 +1046,41 @@ fun AuthModalDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            GoogleGMark(modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = if (lang == AppLang.BN) "Google দিয়ে চালিয়ে যান" else "Continue with Google",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
+                        GoogleGMark(modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = if (lang == AppLang.BN) "Google দিয়ে চালিয়ে যান" else "Continue with Google",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = { if (!isLoading) onContinueWithBrowserOAuth() },
+                    enabled = !isLoading,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("auth_browser_oauth_button"),
+                ) {
+                    Text(
+                        text = if (lang == AppLang.BN) {
+                            "ব্রাউজারে Google লগইন (OAuth)"
+                        } else {
+                            "Sign in via Browser (Google OAuth)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
 
                 Text(
                     text = if (lang == AppLang.BN) {
-                        "শুধুমাত্র Android Native Google Sign-In সাপোর্টেড • কোনো পাসওয়ার্ড সংরক্ষণ করা হয় না"
+                        "Supabase ইমেইল/পাসওয়ার্ড ও Google লগইন সাপোর্টেড"
                     } else {
-                        "Android Native Google Sign-In only • Powered by Jetpack Credential Manager"
+                        "Supports Supabase Email/Password & Google Sign-In"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +15,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -34,17 +37,23 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -53,7 +62,6 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryBooks
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
@@ -73,10 +81,13 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,17 +95,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -103,10 +124,11 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.AuthModalDialog
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
 import com.example.openshelf.ui.components.BoooqdBrandLogo
+import com.example.openshelf.ui.components.CollectionSpineShelfGraphic
 import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
-import com.example.openshelf.ui.components.SpotlightSearchDialog
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
 import com.example.openshelf.ui.screens.BrowseScreen
@@ -123,6 +145,7 @@ import com.example.openshelf.ui.theme.OpenShelfTheme
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
+import kotlin.math.roundToInt
 
 private data class CapsuleTabSpec(
     val tab: OpenShelfTab,
@@ -239,8 +262,10 @@ fun OpenShelfApp(
         }
     }
 
-    // Dismiss hub menu on back first, then navigate back to Home tab
-    BackHandler(enabled = hubMenuOpen) {
+    BackHandler(enabled = state.showSpotlightSearch) {
+        viewModel.setSpotlightOpen(false)
+    }
+    BackHandler(enabled = !state.showSpotlightSearch && hubMenuOpen) {
         hubMenuOpen = false
     }
     BackHandler(
@@ -288,7 +313,6 @@ fun OpenShelfApp(
                 val isWide = maxWidth >= 600.dp
                 val isSignedIn = state.prefs.session != null
                 val isAdminOrMod = state.userProfile?.isAdminOrMod == true
-                val unreadNotifications = state.notifications.count { !it.isRead }
                 val mainTabs = remember(isSignedIn) { capsuleMainTabsFor(isSignedIn) }
                 val hubItems = remember(isSignedIn, isAdminOrMod) { hubPopoverItemsFor(isSignedIn, isAdminOrMod) }
 
@@ -359,15 +383,20 @@ fun OpenShelfApp(
                         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                             BoooqdLiquidHeader(
                                 lang = state.prefs.lang,
-                                showNotifications = isSignedIn,
-                                unreadNotifications = unreadNotifications,
+                                isWide = true,
+                                isSearchOpen = state.showSpotlightSearch,
+                                searchQuery = state.spotlightQuery,
+                                searchResults = state.spotlightResults,
+                                isSearching = state.isSpotlightSearching,
                                 onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
-                                onOpenNotifications = { viewModel.setNotificationsOpen(true) },
-                                onOpenSearch = { viewModel.setSpotlightOpen(true) },
                                 onRefresh = { viewModel.refreshHome() },
-                                onToggleLang = {
-                                    val next = if (state.prefs.lang == AppLang.BN) AppLang.EN else AppLang.BN
-                                    viewModel.setLang(next)
+                                onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
+                                onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
+                                onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
+                                onSelectSearchBook = { book -> viewModel.openBookDetail(book) },
+                                onQuickReadBook = { book ->
+                                    viewModel.setSpotlightOpen(false)
+                                    viewModel.openBookInReader(book)
                                 },
                             )
                             Box(
@@ -391,24 +420,26 @@ fun OpenShelfApp(
                         Column(modifier = Modifier.fillMaxSize()) {
                             BoooqdLiquidHeader(
                                 lang = state.prefs.lang,
-                                showNotifications = isSignedIn,
-                                unreadNotifications = unreadNotifications,
+                                isWide = false,
+                                isSearchOpen = state.showSpotlightSearch,
+                                searchQuery = state.spotlightQuery,
+                                searchResults = state.spotlightResults,
+                                isSearching = state.isSpotlightSearching,
                                 onBrandClick = {
                                     hubMenuOpen = false
                                     viewModel.selectTab(OpenShelfTab.HOME)
                                 },
-                                onOpenNotifications = {
-                                    hubMenuOpen = false
-                                    viewModel.setNotificationsOpen(true)
-                                },
-                                onOpenSearch = {
-                                    hubMenuOpen = false
-                                    viewModel.setSpotlightOpen(true)
-                                },
                                 onRefresh = { viewModel.refreshHome() },
-                                onToggleLang = {
-                                    val next = if (state.prefs.lang == AppLang.BN) AppLang.EN else AppLang.BN
-                                    viewModel.setLang(next)
+                                onSetSearchOpen = { open ->
+                                    hubMenuOpen = false
+                                    viewModel.setSpotlightOpen(open)
+                                },
+                                onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
+                                onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
+                                onSelectSearchBook = { book -> viewModel.openBookDetail(book) },
+                                onQuickReadBook = { book ->
+                                    viewModel.setSpotlightOpen(false)
+                                    viewModel.openBookInReader(book)
                                 },
                             )
                             Box(
@@ -425,6 +456,41 @@ fun OpenShelfApp(
                             }
                         }
 
+                        // Dismiss search dropdown on outside tap
+                        if (state.showSpotlightSearch) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(15f)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { viewModel.setSpotlightOpen(false) },
+                                    ),
+                            )
+                        }
+
+                        // Floating Inline Search Preview Dropdown (`Header.tsx`)
+                        if (state.showSpotlightSearch && state.spotlightQuery.trim().isNotEmpty()) {
+                            HeaderLiveSearchDropdown(
+                                query = state.spotlightQuery,
+                                results = state.spotlightResults,
+                                isSearching = state.isSpotlightSearching,
+                                lang = state.prefs.lang,
+                                onSelectBook = { book -> viewModel.openBookDetail(book) },
+                                onQuickRead = { book ->
+                                    viewModel.setSpotlightOpen(false)
+                                    viewModel.openBookInReader(book)
+                                },
+                                onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .statusBarsPadding()
+                                    .padding(top = 64.dp, start = 12.dp, end = 12.dp)
+                                    .zIndex(30f),
+                            )
+                        }
+
                         // Tap-outside scrim when floating Hub popover is open
                         if (hubMenuOpen) {
                             Box(
@@ -438,12 +504,13 @@ fun OpenShelfApp(
                             )
                         }
 
-                        // Exact BookvoidBd Floating Liquid-Glass Capsule BottomNav + Detached Hub Orb
+                        // Exact BookvoidBd Floating Liquid-Glass Capsule BottomNav (with Scrubbing + Hold Popup) + Detached Hub Orb
                         BoooqdLiquidBottomNav(
                             mainTabs = mainTabs,
                             hubItems = hubItems,
                             activeTab = state.activeTab,
                             activeHubSection = state.activeHubSection,
+                            avatarUrl = state.userProfile?.avatarUrl,
                             lang = state.prefs.lang,
                             hubMenuOpen = hubMenuOpen,
                             onSelectMainTab = { tab ->
@@ -467,7 +534,7 @@ fun OpenShelfApp(
                 }
             }
 
-            // Full-screen Collection Detail overlay
+            // Full-screen Collection Detail overlay (YouTube-Playlist style showcase)
             state.selectedCollection?.let { collection ->
                 CollectionDetailOverlay(
                     collection = collection,
@@ -477,6 +544,7 @@ fun OpenShelfApp(
                     useBnDigits = state.useBnDigits,
                     onBack = { viewModel.closeCollection() },
                     onSelectBook = { book -> viewModel.openBookDetail(book) },
+                    onQuickRead = { book -> viewModel.openBookInReader(book) },
                     onExploreAuthor = { author -> viewModel.navigateToAuthor(author) },
                     onRemoveBookFromLocal = { bookId ->
                         viewModel.removeBookFromLocalCollection(collection.id, bookId)
@@ -528,6 +596,17 @@ fun OpenShelfApp(
                 )
             }
 
+            // Live Book Read Opening Stage (`BookReadOpeningStage.tsx`)
+            val prepBook = state.preparingBook
+            if (state.isPreparingPdf && !state.isPreparingForDownload && prepBook != null) {
+                BookReadOpeningStageOverlay(
+                    book = prepBook,
+                    progress = state.pdfDownloadProgress,
+                    lang = state.prefs.lang,
+                    useBnDigits = state.useBnDigits,
+                )
+            }
+
             // Full-screen Public Contributor Profile overlay
             if (state.publicProfile != null || state.isLoadingPublicProfile) {
                 PublicProfileScreen(
@@ -558,33 +637,38 @@ fun OpenShelfApp(
 
             // Full-screen Native PDF Reader overlay
             state.activeReader?.let { readerSession ->
-                val notesForBook = remember(state.pageNotes, readerSession.book.id) {
-                    state.pageNotes.filter { it.bookId == readerSession.book.id }
-                }
                 PdfReaderScreen(
                     session = readerSession,
                     readerTheme = state.prefs.readerTheme,
-                    notesForBook = notesForBook,
+                    viewMode = state.prefs.readerViewMode,
+                    fitMode = state.prefs.readerFitMode,
+                    invertDark = state.prefs.readerInvertDark,
+                    keepScreenOn = state.prefs.readerKeepScreenOn,
+                    notebookPrefs = state.prefs.notebookPrefs,
+                    annotations = state.activeBookAnnotations,
+                    canUndo = state.canUndoMark,
+                    canRedo = state.canRedoMark,
                     lang = state.prefs.lang,
                     useBnDigits = state.useBnDigits,
                     onChangeReaderTheme = { theme -> viewModel.setReaderTheme(theme) },
+                    onChangeViewMode = { mode -> viewModel.setReaderViewMode(mode) },
+                    onChangeFitMode = { fit -> viewModel.setReaderFitMode(fit) },
+                    onToggleInvertDark = { inv -> viewModel.setReaderInvertDark(inv) },
+                    onToggleKeepScreenOn = { keep -> viewModel.setReaderKeepScreenOn(keep) },
+                    onUpdateNotebookPrefs = { prefs -> viewModel.setNotebookPrefs(prefs) },
                     onPageChanged = { book, pageIdx, total -> viewModel.saveReadingPage(book, pageIdx, total) },
-                    onAddNote = { pageIdx, text -> viewModel.addPageNote(readerSession.book.id, pageIdx, text) },
-                    onDeleteNote = { noteId -> viewModel.deletePageNote(noteId) },
+                    onToggleBookmarkPage = { pageIdx -> viewModel.toggleBookPageBookmark(pageIdx) },
+                    onAddMark = { mark -> viewModel.addPageMark(mark) },
+                    onUpdateMark = { mark -> viewModel.updatePageMark(mark) },
+                    onEraseStep = { pageIdx, scopeName, prev, curr, radius ->
+                        viewModel.erasePageMarks(pageIdx, scopeName, prev, curr, radius)
+                    },
+                    onDeleteMark = { id -> viewModel.deletePageMark(id) },
+                    onClearScopeMarks = { pageIdx, scopeName -> viewModel.clearScopeMarks(pageIdx, scopeName) },
+                    onUndoMark = { viewModel.undoPageMark() },
+                    onRedoMark = { viewModel.redoPageMark() },
+                    onAddExtraNotebookPage = { viewModel.addNotebookExtraPage() },
                     onClose = { viewModel.closeReader() },
-                )
-            }
-
-            // Spotlight instant search modal
-            if (state.showSpotlightSearch) {
-                SpotlightSearchDialog(
-                    query = state.spotlightQuery,
-                    results = state.spotlightResults,
-                    isSearching = state.isSpotlightSearching,
-                    lang = state.prefs.lang,
-                    onQueryChange = { viewModel.onSpotlightQueryChanged(it) },
-                    onSelectBook = { book -> viewModel.openBookDetail(book) },
-                    onDismiss = { viewModel.setSpotlightOpen(false) },
                 )
             }
 
@@ -610,13 +694,18 @@ fun OpenShelfApp(
                 )
             }
 
-            // Native-Only Google Sign-In modal (Credential Manager -> Supabase ID Token)
+            // Supabase Email/Password + Native Google Sign-In + Browser PKCE OAuth
             if (state.showAuthDialog) {
                 AuthModalDialog(
                     lang = state.prefs.lang,
                     isLoading = state.authLoading,
                     errorMessage = state.authError,
+                    diagnostic = state.authDiagnostic,
+                    onContinueWithEmail = { email, password, isSignUp, name ->
+                        viewModel.signInWithEmail(email, password, isSignUp, name)
+                    },
                     onContinueWithGoogle = { viewModel.signInWithGoogle(context) },
+                    onContinueWithBrowserOAuth = { viewModel.signInWithBrowserOAuth(context) },
                     onDismiss = { viewModel.setAuthDialogOpen(false) },
                 )
             }
@@ -635,166 +724,255 @@ fun OpenShelfApp(
 
 /**
  * Exact native port of `src/components/layout/Header.tsx`:
- * Circular Liquid-Glass Brand Orb containing the exact `BoooqdBrandLogo` vector +
- * single-line display brand title + circular Liquid-Glass action orbs (Language, Refresh, Search).
+ * Circular Liquid-Glass Brand Orb containing `BoooqdBrandLogo` + single-line display brand title,
+ * and on the right: Refresh Orb + Search Orb expanding inline into an animated pill input bar.
  */
 @Composable
 private fun BoooqdLiquidHeader(
     lang: AppLang,
-    showNotifications: Boolean,
-    unreadNotifications: Int,
+    isWide: Boolean,
+    isSearchOpen: Boolean,
+    searchQuery: String,
+    searchResults: List<Book>,
+    isSearching: Boolean,
     onBrandClick: () -> Unit,
-    onOpenNotifications: () -> Unit,
-    onOpenSearch: () -> Unit,
     onRefresh: () -> Unit,
-    onToggleLang: () -> Unit,
+    onSetSearchOpen: (Boolean) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: (String) -> Unit,
+    onSelectSearchBook: (Book) -> Unit,
+    onQuickReadBook: (Book) -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
+    val focusRequester = remember { FocusRequester() }
+    val isBn = lang == AppLang.BN
+
+    LaunchedEffect(isSearchOpen) {
+        if (isSearchOpen) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                // Left Zone: Circular Liquid-Glass B Emblem Orb + Single-Line Display Brand
+            Box {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(CircleShape)
-                        .clickable(onClick = onBrandClick),
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    Surface(
-                        onClick = onBrandClick,
-                        shape = CircleShape,
-                        color = glass.orbBg,
-                        border = BorderStroke(1.dp, glass.border),
-                        shadowElevation = 3.dp,
-                        modifier = Modifier.size(42.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            BoooqdBrandLogo(
-                                modifier = Modifier.size(23.dp),
-                                contentDescriptionText = stringResource(R.string.cd_brand_logo),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // Right Zone: Circular Liquid-Glass Action Orbs
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        onClick = onToggleLang,
-                        shape = CircleShape,
-                        color = glass.orbBg,
-                        border = BorderStroke(1.dp, glass.border),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .height(40.dp)
-                            .testTag("header_lang_toggle"),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        ) {
-                            Text(
-                                text = if (lang == AppLang.BN) "EN" else "বাংলা",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    if (showNotifications) {
-                        Surface(
-                            onClick = onOpenNotifications,
-                            shape = CircleShape,
-                            color = glass.orbBg,
-                            border = BorderStroke(1.dp, glass.border),
-                            shadowElevation = 2.dp,
+                    // Left Zone: Persistent Circular B Emblem + Brand Title (hidden when mobile search expands)
+                    if (!isSearchOpen || isWide) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .size(40.dp)
-                                .testTag("header_notifications_button"),
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .clickable(onClick = onBrandClick),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Surface(
+                                onClick = onBrandClick,
+                                shape = CircleShape,
+                                color = glass.orbBg,
+                                border = BorderStroke(1.dp, glass.border),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.size(42.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    BoooqdBrandLogo(
+                                        modifier = Modifier.size(23.dp),
+                                        contentDescriptionText = stringResource(R.string.cd_brand_logo),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.3).sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Right Zone: Inline Expanding Liquid-Glass Search Capsule OR Refresh + Search Orbs
+                    if (isSearchOpen) {
+                        Surface(
+                            shape = CircleShape,
+                            color = glass.barBg,
+                            border = BorderStroke(1.dp, glass.border),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .then(if (isWide) Modifier.width(410.dp) else Modifier.fillMaxWidth())
+                                .height(44.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 6.dp),
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Notifications,
-                                    contentDescription = if (lang == AppLang.BN) "নোটিফিকেশন" else "Notifications",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp),
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(start = 8.dp, end = 8.dp)
+                                        .size(18.dp),
                                 )
-                                if (unreadNotifications > 0) {
-                                    Box(
+                                Box(
+                                    contentAlignment = Alignment.CenterStart,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = onSearchQueryChange,
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = { onSearchSubmit(searchQuery.trim()) },
+                                        ),
                                         modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(8.dp)
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.error),
+                                            .fillMaxWidth()
+                                            .focusRequester(focusRequester)
+                                            .testTag("spotlight_search_input"),
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onSearchQueryChange("") },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Clear",
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { onSearchSubmit(searchQuery.trim()) },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowForward,
+                                            contentDescription = if (isBn) "খুঁজুন" else "Search",
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Surface(
+                                    onClick = { onSetSearchOpen(false) },
+                                    shape = CircleShape,
+                                    color = glass.orbBg,
+                                    border = BorderStroke(0.5.dp, glass.border),
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("spotlight_close_button"),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.cd_close),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                onClick = onRefresh,
+                                shape = CircleShape,
+                                color = glass.orbBg,
+                                border = BorderStroke(1.dp, glass.border),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("header_refresh_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = stringResource(R.string.action_refresh),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { onSetSearchOpen(true) },
+                                shape = CircleShape,
+                                color = glass.orbBg,
+                                border = BorderStroke(1.dp, glass.border),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("header_search_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = stringResource(R.string.action_search),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(19.dp),
                                     )
                                 }
                             }
                         }
                     }
-                    Surface(
-                        onClick = onRefresh,
-                        shape = CircleShape,
-                        color = glass.orbBg,
-                        border = BorderStroke(1.dp, glass.border),
-                        shadowElevation = 2.dp,
+                }
+
+                // Wide-layout live dropdown anchor
+                if (isWide && isSearchOpen && searchQuery.trim().isNotEmpty()) {
+                    HeaderLiveSearchDropdown(
+                        query = searchQuery,
+                        results = searchResults,
+                        isSearching = isSearching,
+                        lang = lang,
+                        onSelectBook = onSelectSearchBook,
+                        onQuickRead = onQuickReadBook,
+                        onViewAll = { onSearchSubmit(searchQuery.trim()) },
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("header_refresh_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = stringResource(R.string.action_refresh),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = onOpenSearch,
-                        shape = CircleShape,
-                        color = glass.orbBg,
-                        border = BorderStroke(1.dp, glass.border),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("header_search_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = stringResource(R.string.action_search),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 60.dp, end = 16.dp)
+                            .width(420.dp)
+                            .zIndex(50f),
+                    )
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -802,10 +980,154 @@ private fun BoooqdLiquidHeader(
     }
 }
 
+@Composable
+private fun HeaderLiveSearchDropdown(
+    query: String,
+    results: List<Book>,
+    isSearching: Boolean,
+    lang: AppLang,
+    onSelectBook: (Book) -> Unit,
+    onQuickRead: (Book) -> Unit,
+    onViewAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val glass = LocalBoooqdGlass.current
+    val isBn = lang == AppLang.BN
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = glass.barBg,
+        border = BorderStroke(1.dp, glass.border),
+        shadowElevation = 14.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                when {
+                    isSearching && results.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    results.isEmpty() -> {
+                        Text(
+                            text = if (isBn) "\"$query\"-এর জন্য কোনো বই পাওয়া যায়নি" else "No matching books found for \"$query\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                    else -> {
+                        results.take(6).forEach { book ->
+                            Surface(
+                                onClick = { onSelectBook(book) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    BookCoverVisual(
+                                        book = book,
+                                        modifier = Modifier.width(34.dp),
+                                        cornerRadius = 4.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = book.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = listOf(book.author, book.category)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" · "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Surface(
+                                        onClick = { onQuickRead(book) },
+                                        shape = CircleShape,
+                                        color = glass.orbBg,
+                                        border = BorderStroke(0.75.dp, glass.border),
+                                        modifier = Modifier.size(34.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoStories,
+                                                contentDescription = "Quick Read",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (isSearching) {
+                        if (isBn) "খোঁজা হচ্ছে..." else "Searching..."
+                    } else {
+                        "${results.size} ${if (isBn) "টি বই" else "books"}"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = onViewAll,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (isBn) "সব ফলাফল দেখুন" else "View All",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
+                }
+            }
+        }
+    }
+}
+
 /**
  * Exact native port of `src/components/layout/BottomNav.tsx`:
- * Floating 4-Tab Liquid-Glass Capsule with spring-animated gliding lens +
- * detached right circular Liquid-Glass Hub Orb with popover menu (`Booklists`, `Requests`, `Authors`).
+ * - Floating 4-Tab Liquid-Glass Capsule supporting tap AND horizontal finger-slide scrubbing
+ *   with an elevated Hold/Scrub Pop-Up Pill (`liquid-glass-popup`) hovering above the scrubbed slot
+ * - Signed-in Google avatar in the Profile slot
+ * - Detached right circular Liquid-Glass Hub Orb showing BOTH Icon AND short label!
  */
 @Composable
 private fun BoooqdLiquidBottomNav(
@@ -813,6 +1135,7 @@ private fun BoooqdLiquidBottomNav(
     hubItems: List<HubMenuSpec>,
     activeTab: OpenShelfTab,
     activeHubSection: Int,
+    avatarUrl: String?,
     lang: AppLang,
     hubMenuOpen: Boolean,
     onSelectMainTab: (OpenShelfTab) -> Unit,
@@ -830,6 +1153,12 @@ private fun BoooqdLiquidBottomNav(
             is HubAction.Tab -> activeTab == a.tab
         }
     }
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubSlot by remember { mutableIntStateOf(0) }
+    var scrubFloat by remember { mutableFloatStateOf(0f) }
+
+    val visualSlot = if (isScrubbing) scrubSlot else activeMainIdx
 
     Column(
         horizontalAlignment = Alignment.End,
@@ -892,105 +1221,223 @@ private fun BoooqdLiquidBottomNav(
             }
         }
 
-        // Bottom Row: [ 4-Tab Liquid-Glass Capsule ]  +  [ Circular Hub Orb ]
+        // Bottom Row: [ 4-Tab Liquid-Glass Capsule ]  +  [ Circular Hub Orb with Icon + Label ]
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 4-Tab Liquid-Glass Capsule
-            Surface(
-                shape = CircleShape,
-                color = glass.barBg,
-                border = BorderStroke(1.dp, glass.border),
+            Box(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .widthIn(min = 276.dp, max = 332.dp)
-                    .height(58.dp)
-                    .shadow(elevation = 10.dp, shape = CircleShape, clip = false),
+                    .widthIn(min = 276.dp, max = 332.dp),
             ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(4.dp),
-                ) {
-                    val slotWidth = maxWidth / 4f
-                    if (activeMainIdx >= 0) {
-                        val lensOffset by animateDpAsState(
-                            targetValue = slotWidth * activeMainIdx,
-                            animationSpec = spring(
-                                dampingRatio = 0.72f,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                            label = "capsule_lens_offset",
-                        )
-                        // Gliding Liquid-Glass Active Lens
-                        Surface(
-                            shape = CircleShape,
-                            color = glass.lensBg,
-                            border = BorderStroke(1.dp, glass.lensBorder),
-                            modifier = Modifier
-                                .offset(x = lensOffset)
-                                .width(slotWidth)
-                                .fillMaxHeight(),
-                        ) {}
-                    }
+                val capsuleWidthDp = 312.dp
+                val density = LocalDensity.current
 
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        mainTabs.forEach { item ->
-                            val selected = activeTab == item.tab
-                            val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
-                            val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
+                // Floating Hold / Slide Popup Pill above the scrubbed tab (`liquid-glass-popup`)
+                if (isScrubbing) {
+                    val scrubbedSpec = mainTabs[scrubSlot.coerceIn(0, 3)]
+                    val scrubLabel = if (lang == AppLang.BN) scrubbedSpec.labelBn else scrubbedSpec.labelEn
+                    val slotW = (capsuleWidthDp - 8.dp) / 4f
+                    Surface(
+                        shape = CircleShape,
+                        color = glass.barBg,
+                        border = BorderStroke(1.dp, glass.lensBorder),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier
+                            .offset(x = slotW * scrubFloat.coerceIn(0f, 3f), y = (-50).dp)
+                            .widthIn(min = 84.dp)
+                            .zIndex(20f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = scrubbedSpec.selectedIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = scrubLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+
+                // 4-Tab Liquid-Glass Capsule
+                Surface(
+                    shape = CircleShape,
+                    color = glass.barBg,
+                    border = BorderStroke(1.dp, glass.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                        .pointerInput(mainTabs) {
+                            val totalW = size.width.toFloat().coerceAtLeast(1f)
+                            val padPx = with(density) { 4.dp.toPx() }
+                            val slotPx = ((totalW - padPx * 2f) / 4f).coerceAtLeast(1f)
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    val rel = ((offset.x - padPx) / slotPx).coerceIn(0f, 3.99f)
+                                    isScrubbing = true
+                                    scrubFloat = (rel - 0.5f).coerceIn(0f, 3f)
+                                    scrubSlot = rel.toInt().coerceIn(0, 3)
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    val rel = ((change.position.x - padPx) / slotPx).coerceIn(0f, 3.99f)
+                                    scrubFloat = (rel - 0.5f).coerceIn(0f, 3f)
+                                    scrubSlot = rel.toInt().coerceIn(0, 3)
+                                },
+                                onDragEnd = {
+                                    val targetTab = mainTabs[scrubSlot.coerceIn(0, 3)].tab
+                                    isScrubbing = false
+                                    onSelectMainTab(targetTab)
+                                },
+                                onDragCancel = {
+                                    isScrubbing = false
+                                },
+                            )
+                        },
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp),
+                    ) {
+                        val slotWidth = maxWidth / 4f
+                        if (visualSlot >= 0) {
+                            val targetOffset = if (isScrubbing) slotWidth * scrubFloat else slotWidth * visualSlot
+                            val lensOffset by animateDpAsState(
+                                targetValue = targetOffset,
+                                animationSpec = spring(
+                                    dampingRatio = 0.72f,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                                label = "capsule_lens_offset",
+                            )
+                            val lensScale by animateFloatAsState(
+                                targetValue = if (isScrubbing) 1.09f else 1f,
+                                label = "capsule_lens_scale",
+                            )
+                            // Gliding Liquid-Glass Active Lens
+                            Surface(
+                                shape = CircleShape,
+                                color = glass.lensBg,
+                                border = BorderStroke(1.dp, glass.lensBorder),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .offset(x = lensOffset)
+                                    .width(slotWidth)
                                     .fillMaxHeight()
-                                    .clip(CircleShape)
-                                    .clickable { onSelectMainTab(item.tab) }
-                                    .testTag(item.tag),
-                            ) {
-                                Icon(
-                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                    contentDescription = label,
-                                    tint = tint,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = tint,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                    .graphicsLayer {
+                                        scaleX = lensScale
+                                        scaleY = lensScale
+                                    },
+                            ) {}
+                        }
+
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            mainTabs.forEachIndexed { idx, item ->
+                                val selected = if (isScrubbing) scrubSlot == idx else activeTab == item.tab
+                                val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
+                                val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(CircleShape)
+                                        .clickable { onSelectMainTab(item.tab) }
+                                        .testTag(item.tag),
+                                ) {
+                                    if (isProfileWithAvatar) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                            modifier = Modifier.size(20.dp),
+                                        ) {
+                                            SubcomposeAsyncImage(
+                                                model = avatarUrl,
+                                                contentDescription = label,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                            contentDescription = label,
+                                            tint = tint,
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = tint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Detached Right Circular Liquid-Glass Hub Orb
+            // Detached Right Circular Liquid-Glass Hub Orb (`BottomNav.tsx`: Icon + short label)
+            val hubLabel = when {
+                activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
+                lang == AppLang.BN -> "আরও"
+                else -> "More"
+            }
+            val hubTint = if (isHubActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+
             Surface(
                 onClick = onToggleHubMenu,
                 shape = CircleShape,
-                color = if (isHubActive) MaterialTheme.colorScheme.primaryContainer else glass.orbBg,
+                color = if (isHubActive) glass.lensBg else glass.orbBg,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (isHubActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else glass.border,
+                    color = if (isHubActive) glass.lensBorder else glass.border,
                 ),
                 modifier = Modifier
                     .size(58.dp)
                     .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
                     .testTag("nav_tab_hub"),
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
                     Icon(
                         imageVector = activeHubSpec?.icon ?: Icons.Rounded.GridView,
-                        contentDescription = if (lang == AppLang.BN) "আরও" else "More",
-                        tint = if (isHubActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp),
+                        contentDescription = hubLabel,
+                        tint = hubTint,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = hubLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = if (isHubActive) FontWeight.SemiBold else FontWeight.Medium,
+                        color = hubTint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1016,6 +1463,9 @@ private fun ActiveTabContent(
             onSelectCollection = { viewModel.openCollection(it) },
             onExploreAllBooks = { viewModel.selectTab(OpenShelfTab.BROWSE) },
             onOpenDemandHub = { viewModel.selectHubSection(0) },
+            onOpenCollectionsHub = { viewModel.selectHubSection(1) },
+            onOpenAuthorsHub = { viewModel.selectHubSection(2) },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onDismissAnnouncement = { viewModel.dismissAnnouncement() },
             onRetry = { viewModel.refreshHome() },
         )
@@ -1028,6 +1478,8 @@ private fun ActiveTabContent(
             onClearAuthor = { viewModel.updateBrowseFilters(author = null) },
             onSortSelect = { sort -> viewModel.updateBrowseFilters(sort = sort) },
             onSelectBook = { viewModel.openBookDetail(it) },
+            onQuickRead = { viewModel.openBookInReader(it) },
+            onSelectAuthor = { viewModel.navigateToAuthor(it) },
             onToggleBookmark = { viewModel.toggleBookmark(it) },
             onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
         )
@@ -1053,6 +1505,7 @@ private fun ActiveTabContent(
             onSelectCollection = { viewModel.openCollection(it) },
             onCreateCollection = { name, desc -> viewModel.createLocalCollection(name, desc) },
             onOpenLocalPdf = onOpenLocalPdf,
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onClearHistory = { viewModel.clearHistory() },
         )
 
@@ -1066,6 +1519,7 @@ private fun ActiveTabContent(
             onOpenFulfilledBook = { bookId -> viewModel.openFulfilledBook(bookId) },
             onSelectCollection = { viewModel.openCollection(it) },
             onSelectAuthor = { viewModel.navigateToAuthor(it) },
+            onSelectBook = { viewModel.openBookDetail(it) },
         )
 
         OpenShelfTab.PROFILE -> ProfileScreen(
@@ -1081,6 +1535,9 @@ private fun ActiveTabContent(
             onToggleBookVisibility = { bookId, isPriv -> viewModel.toggleBookVisibility(bookId, isPriv) },
             onDeleteOwnBook = { bookId -> viewModel.deleteOwnBook(bookId) },
             onSelectBook = { viewModel.openBookDetail(it) },
+            onOpenLibrary = { viewModel.selectTab(OpenShelfTab.LIBRARY) },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+            onSelectCollection = { viewModel.openCollection(it) },
             onSelectLang = { viewModel.setLang(it) },
             onSelectTheme = { viewModel.setTheme(it) },
             onSelectPalette = { viewModel.setPalette(it) },
@@ -1115,11 +1572,13 @@ private fun CollectionDetailOverlay(
     useBnDigits: Boolean,
     onBack: () -> Unit,
     onSelectBook: (Book) -> Unit,
+    onQuickRead: (Book) -> Unit,
     onExploreAuthor: (String) -> Unit,
     onRemoveBookFromLocal: (String) -> Unit,
     onDeleteLocalCollection: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    val isBn = lang == AppLang.BN
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -1146,21 +1605,14 @@ private fun CollectionDetailOverlay(
                         contentDescription = stringResource(R.string.cd_back),
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = collection.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${Formatters.number(collection.bookCount, useBnDigits)}" +
-                            if (lang == AppLang.BN) "টি বই" else " books",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = collection.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 if (collection.isLocal) {
                     IconButton(
                         onClick = onDeleteLocalCollection,
@@ -1168,51 +1620,100 @@ private fun CollectionDetailOverlay(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = if (lang == AppLang.BN) "বুকলিস্ট মুছুন" else "Delete booklist",
+                            contentDescription = if (isBn) "বুকলিস্ট মুছুন" else "Delete booklist",
                             tint = MaterialTheme.colorScheme.error,
                         )
                     }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (isLoading && books.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (!collection.description.isNullOrBlank()) {
-                        item(key = "col_desc") {
-                            Text(
-                                text = collection.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                // Playlist-style Showcase Card Header (`CollectionsScreen.tsx`)
+                item(key = "col_showcase") {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(164.dp),
+                            ) {
+                                CollectionSpineShelfGraphic(collection)
+                            }
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = collection.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "${Formatters.number(collection.bookCount, useBnDigits)}" +
+                                        (if (isBn) "টি বই" else " books") +
+                                        if (!collection.authorFocus.isNullOrBlank()) " · ${collection.authorFocus}" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (!collection.description.isNullOrBlank()) {
+                                    Text(
+                                        text = collection.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (books.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Button(
+                                        onClick = { onQuickRead(books.first()) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(if (isBn) "প্রথম বই থেকে পড়া শুরু করুন" else "Start Reading Playlist")
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (books.isEmpty()) {
+                }
+
+                when {
+                    isLoading && books.isEmpty() -> {
+                        item(key = "col_loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    books.isEmpty() -> {
                         item(key = "col_empty") {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 36.dp),
+                                    .padding(vertical = 28.dp),
                             ) {
                                 Text(
                                     text = if (collection.isLocal) {
-                                        if (lang == AppLang.BN) "এই বুকলিস্টে এখনো কোনো বই যোগ করা হয়নি" else "No books added to this booklist yet"
+                                        if (isBn) "এই বুকলিস্টে এখনো কোনো বই যোগ করা হয়নি" else "No books added to this booklist yet"
                                     } else {
-                                        if (lang == AppLang.BN) "এই কালেকশনের বইগুলো ক্যাটালগে খুঁজুন" else "Explore books from this collection in the catalog"
+                                        if (isBn) "এই কালেকশনের বইগুলো ক্যাটালগে খুঁজুন" else "Explore books from this collection in the catalog"
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1224,18 +1725,15 @@ private fun CollectionDetailOverlay(
                                         modifier = Modifier.height(48.dp),
                                     ) {
                                         Text(
-                                            if (lang == AppLang.BN) {
-                                                "${collection.authorFocus}-এর বই দেখুন"
-                                            } else {
-                                                "Browse ${collection.authorFocus}"
-                                            },
+                                            if (isBn) "${collection.authorFocus}-এর বই দেখুন" else "Browse ${collection.authorFocus}",
                                         )
                                     }
                                 }
                             }
                         }
-                    } else {
-                        items(books, key = { it.id }) { book ->
+                    }
+                    else -> {
+                        itemsIndexed(books, key = { _, book -> book.id }) { index, book ->
                             Card(
                                 shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1249,10 +1747,17 @@ private fun CollectionDetailOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(10.dp),
                                 ) {
+                                    Text(
+                                        text = Formatters.digits((index + 1).toString().padStart(2, '0'), useBnDigits),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(26.dp),
+                                    )
                                     BookCoverVisual(
                                         book = book,
-                                        modifier = Modifier.width(56.dp),
-                                        cornerRadius = 8.dp,
+                                        modifier = Modifier.width(50.dp),
+                                        cornerRadius = 7.dp,
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -1271,7 +1776,7 @@ private fun CollectionDetailOverlay(
                                         )
                                         val sizeLabel = Formatters.fileSize(book.sizeBytes, useBnDigits)
                                         if (sizeLabel.isNotEmpty() || book.category.isNotBlank()) {
-                                            Spacer(Modifier.height(4.dp))
+                                            Spacer(Modifier.height(3.dp))
                                             Text(
                                                 text = listOf(book.category, sizeLabel)
                                                     .filter { it.isNotBlank() }
@@ -1285,7 +1790,7 @@ private fun CollectionDetailOverlay(
                                         IconButton(onClick = { onRemoveBookFromLocal(book.id) }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.RemoveCircleOutline,
-                                                contentDescription = if (lang == AppLang.BN) "সরিয়ে ফেলুন" else "Remove book",
+                                                contentDescription = if (isBn) "সরিয়ে ফেলুন" else "Remove book",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }

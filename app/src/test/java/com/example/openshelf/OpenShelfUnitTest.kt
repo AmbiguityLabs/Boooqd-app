@@ -151,6 +151,39 @@ class OpenShelfUnitTest {
         assertFalse(NativeGoogleAuthManager.isWebClientIdConfigured(""))
         assertFalse(NativeGoogleAuthManager.isWebClientIdConfigured("YOUR_GOOGLE_WEB_CLIENT_ID.apps.googleusercontent.com"))
         assertTrue(NativeGoogleAuthManager.isWebClientIdConfigured("1234567890-abcdef123456.apps.googleusercontent.com"))
+
+        // Priority: explicit override > remote backend > built-in public default
+        assertEquals(
+            OpenShelfConfig.DEFAULT_GOOGLE_WEB_CLIENT_ID,
+            NativeGoogleAuthManager.resolveWebClientId(overrideClientId = "", remoteClientId = null),
+        )
+        assertEquals(
+            "999-remote.apps.googleusercontent.com",
+            NativeGoogleAuthManager.resolveWebClientId(
+                overrideClientId = "YOUR_GOOGLE_WEB_CLIENT_ID.apps.googleusercontent.com",
+                remoteClientId = "999-remote.apps.googleusercontent.com",
+            ),
+        )
+        assertEquals(
+            "111-override.apps.googleusercontent.com",
+            NativeGoogleAuthManager.resolveWebClientId(
+                overrideClientId = "111-override.apps.googleusercontent.com",
+                remoteClientId = "999-remote.apps.googleusercontent.com",
+            ),
+        )
+
+        val verifier = NativeGoogleAuthManager.generatePkceVerifier()
+        assertEquals(64, verifier.length)
+        val challenge = NativeGoogleAuthManager.pkceCodeChallengeS256(verifier)
+        assertTrue(challenge.isNotBlank() && !challenge.contains("="))
+        val oauthUrl = NativeGoogleAuthManager.buildSupabaseGoogleOAuthUrl(challenge)
+        assertTrue(oauthUrl.contains("provider=google"))
+        assertTrue(oauthUrl.contains("code_challenge_method=s256"))
+        assertTrue(oauthUrl.contains("com.aistudio.pdfforge.qrmxvt"))
+
+        assertTrue(NativeGoogleAuthManager.validateEmailPassword("bad-email", "123456", isBn = false) != null)
+        assertTrue(NativeGoogleAuthManager.validateEmailPassword("reader@boooqd.com", "123", isBn = true) != null)
+        assertNull(NativeGoogleAuthManager.validateEmailPassword("reader@boooqd.com", "secret123", isBn = false))
     }
 
     @Test
@@ -231,5 +264,175 @@ class OpenShelfUnitTest {
         assertTrue(mod.isAdminOrMod)
         assertTrue(admin.isAdminOrMod)
         assertEquals(8, com.example.openshelf.model.BOOOQD_MOOD_PRESETS.size)
+    }
+
+    @Test
+    fun rustPdfBridge_analyzesPdfTracksAndDetectsDuplicateStreamsAndEncryption() {
+        val sample = (
+            "%PDF-1.7\n" +
+                "1 0 obj\n<< /Type /Catalog >>\nendobj\n" +
+                "2 0 obj\n<< /Type /Page >>\nendobj\n" +
+                "3 0 obj\n<< /Type /Page >>\nendobj\n" +
+                "4 0 obj\n<< /Subtype /Image /Filter /DCTDecode >>\nstream\nSAME_PAYLOAD_BYTES\nendstream\nendobj\n" +
+                "5 0 obj\n<< /Subtype /Image /Filter /DCTDecode >>\nstream\nSAME_PAYLOAD_BYTES\nendstream\nendobj\n" +
+                "%%EOF\n"
+            ).toByteArray(Charsets.ISO_8859_1)
+
+        val pdfFile = File.createTempFile("rust_triage_", ".pdf").apply {
+            writeBytes(sample)
+            deleteOnExit()
+        }
+
+        val triage = com.example.engine.rust.NativeRustPdfBridge.analyzePdf(pdfFile, "sample.pdf").getOrThrow()
+        assertEquals("1.7", triage.pdfVersion)
+        assertEquals(2, triage.pageCount)
+        assertEquals(5, triage.objectCount)
+        assertEquals(2, triage.jpegImages)
+        assertEquals(1, triage.duplicateStreamsFound)
+        assertFalse(triage.isEncrypted)
+
+        val encryptedFile = File.createTempFile("rust_enc_", ".pdf").apply {
+            writeBytes("%PDF-1.5\n1 0 obj\n<< /Encrypt 2 0 R >>\nendobj\n%%EOF\n".toByteArray())
+            deleteOnExit()
+        }
+        val encTriage = com.example.engine.rust.NativeRustPdfBridge.analyzePdf(encryptedFile, "enc.pdf").getOrThrow()
+        assertTrue(encTriage.isEncrypted)
+        assertTrue(com.example.engine.rust.NativeRustPdfBridge.engineVersionLabel().isNotBlank())
+    }
+
+    @Test
+    fun rustPdfBridge_compressesPdfAndEmitsStageCallbacks() {
+        val pdfFile = File.createTempFile("rust_comp_src_", ".pdf").apply {
+            writeBytes(
+                (
+                    "%PDF-1.6\n" +
+                        "1 0 obj\n<< /Type /Catalog >>\nendobj\n" +
+                        "2 0 obj\n<< /Type /Page >>\nendobj\n" +
+                        "<x:xmpmeta>                                </x:xmpmeta>\n" +
+                        "%%EOF\n"
+                    ).toByteArray(Charsets.ISO_8859_1),
+            )
+            deleteOnExit()
+        }
+        val outFile = File.createTempFile("rust_comp_out_", ".pdf").apply { deleteOnExit() }
+
+        val stages = mutableListOf<com.example.engine.rust.RustPipelineStage>()
+        val result = com.example.engine.rust.NativeRustPdfBridge.compressPdf(
+            inputFile = pdfFile,
+            displayName = "book.pdf",
+            outputFile = outFile,
+            config = com.example.engine.rust.RustCompressionConfig(
+                mode = com.example.engine.rust.RustCompressionMode.ZERO_LOSS_STRICT,
+            ),
+            onProgress = { prog -> stages.add(prog.stage) },
+        ).getOrThrow()
+
+        assertTrue(result.verifiedLossless)
+        assertEquals(1, result.pageCount)
+        assertTrue(outFile.exists() && outFile.length() > 0L)
+        assertTrue(stages.contains(com.example.engine.rust.RustPipelineStage.TRIAGE))
+        assertTrue(stages.contains(com.example.engine.rust.RustPipelineStage.COMPLETE))
+    }
+
+    @Test
+    fun notebookGeometry_simplifiesPointsAndDetectsSmartLineAndCircle() {
+        val linePoints = (0..12).map { i ->
+            com.example.openshelf.model.PageMarkPoint(0.1f + i * 0.06f, 0.25f + (if (i % 2 == 0) 0.0004f else -0.0004f))
+        }
+        val simplified = com.example.openshelf.core.NotebookGeometry.simplifyPoints(linePoints, tolerance = 0.002f)
+        assertTrue(simplified.size <= 3)
+
+        val snappedLine = com.example.openshelf.core.NotebookGeometry.detectSmartShape(linePoints)
+        assertEquals(com.example.openshelf.model.MarkShapeKind.LINE, snappedLine?.shapeKind)
+
+        val circlePoints = (0..36).map { idx ->
+            val th = (idx / 36.0) * (2.0 * Math.PI)
+            com.example.openshelf.model.PageMarkPoint(
+                (0.5 + 0.18 * kotlin.math.cos(th)).toFloat(),
+                (0.5 + 0.18 * kotlin.math.sin(th)).toFloat(),
+            )
+        }
+        val snappedCircle = com.example.openshelf.core.NotebookGeometry.detectSmartShape(circlePoints)
+        assertEquals(com.example.openshelf.model.MarkShapeKind.CIRCLE, snappedCircle?.shapeKind)
+    }
+
+    @Test
+    fun notebookGeometry_partialEraserSplitsInkStrokeIntoTwoCleanSegments() {
+        val horizontalStroke = com.example.openshelf.model.PageMark(
+            id = "stroke_1",
+            pageIndex = 0,
+            scope = "notebook",
+            kind = com.example.openshelf.model.PageMarkKind.INK,
+            strokeWidth = 0.004f,
+            points = (0..20).map { i ->
+                com.example.openshelf.model.PageMarkPoint(0.1f + i * 0.04f, 0.5f)
+            },
+        )
+        val otherPageStroke = horizontalStroke.copy(id = "stroke_other", pageIndex = 1)
+
+        val res = com.example.openshelf.core.NotebookGeometry.computeEraseStep(
+            marks = listOf(horizontalStroke, otherPageStroke),
+            pageIndex = 0,
+            scope = "notebook",
+            ePrev = com.example.openshelf.model.PageMarkPoint(0.50f, 0.45f),
+            eCurr = com.example.openshelf.model.PageMarkPoint(0.50f, 0.55f),
+            radius = 0.05f,
+        )
+
+        assertTrue(res.changed)
+        val page0Marks = res.marks.filter { it.pageIndex == 0 }
+        assertEquals(2, page0Marks.size)
+        assertTrue(page0Marks[0].points.last().x < 0.48f)
+        assertTrue(page0Marks[1].points.first().x > 0.52f)
+        assertEquals(1, res.marks.count { it.pageIndex == 1 })
+    }
+
+    @Test
+    fun notebookGeometry_parsesTogglesChecklistsAndBuildsMarkdownGuide() {
+        val raw = "Lesson Summary\n- [ ] Review Chapter 1\n- [x] Solve Problems"
+        val parsed = com.example.openshelf.core.NotebookGeometry.parseNoteLines(raw)
+        assertEquals(3, parsed.size)
+        val toggled = com.example.openshelf.core.NotebookGeometry.toggleChecklistLine(raw, 1)
+        assertTrue(toggled.contains("- [x] Review Chapter 1"))
+
+        val md = com.example.openshelf.core.NotebookGeometry.buildNotebookMarkdown(
+            bookTitle = "Physics 101",
+            bookAuthor = "Dr. Rahman",
+            marks = listOf(
+                com.example.openshelf.model.PageMark(
+                    id = "n1",
+                    pageIndex = 2,
+                    scope = "notebook",
+                    kind = com.example.openshelf.model.PageMarkKind.STICKY,
+                    text = "E = mc^2",
+                    keyCard = true,
+                ),
+            ),
+        )
+        assertTrue(md.contains("# Physics 101"))
+        assertTrue(md.contains("## Page 3"))
+        assertTrue(md.contains("**[KEY]** E = mc^2"))
+    }
+
+    @Test
+    fun pdfInspector_searchesUncompressedPdfTextStreams() {
+        val streamBody = "BT /F1 12 Tf 72 720 Td (Hello Quantum Mechanics World) Tj ET"
+        val pdfBytes = (
+            "%PDF-1.4\n" +
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
+                "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n" +
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n" +
+                "4 0 obj\n<< /Length ${streamBody.length} >>\nstream\n$streamBody\nendstream\nendobj\n" +
+                "%%EOF\n"
+            ).toByteArray(Charsets.ISO_8859_1)
+
+        val pdfFile = File.createTempFile("inspect_search_", ".pdf").apply {
+            writeBytes(pdfBytes)
+            deleteOnExit()
+        }
+        val hits = com.example.openshelf.core.PdfDocumentInspector.searchPdfStreams(pdfFile, "quantum", pageCount = 1)
+        assertEquals(1, hits.size)
+        assertEquals(0, hits.first().pageIndex)
+        assertEquals(1, hits.first().matchCount)
     }
 }

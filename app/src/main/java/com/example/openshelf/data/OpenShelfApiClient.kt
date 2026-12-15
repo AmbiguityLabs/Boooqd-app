@@ -370,7 +370,65 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         }
     }
 
-    // --- Supabase Native Google ID Token Auth (Android Credential Manager) ---
+    // --- Supabase Native Google ID Token & PKCE OAuth ---
+
+    /**
+     * Resolves the active public Google Web Client ID dynamically from the Worker `/app/config`,
+     * Supabase `site_settings`, or Supabase Google OAuth authorize redirect location.
+     */
+    suspend fun fetchPublicGoogleClientId(): String? = withContext(Dispatchers.IO) {
+        // 1. Cloudflare Worker /app/config (mirroring src/api/config.ts)
+        runCatching {
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/app/config")
+                .header("Origin", OpenShelfConfig.WEB_BASE_URL)
+                .header("Referer", "${OpenShelfConfig.WEB_BASE_URL}/")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val cid = JSONObject(resp.body?.string().orEmpty()).optString("google_client_id").trim()
+                    if (cid.endsWith(".apps.googleusercontent.com")) return@withContext cid
+                }
+            }
+        }
+
+        // 2. Supabase public site_settings row
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/site_settings".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "key,value")
+                .addQueryParameter("key", "eq.google_client_id")
+                .addQueryParameter("limit", "1")
+                .build().toString()
+            val arr = executeSupabaseGetArray(url)
+            if (arr.length() > 0) {
+                val cid = arr.getJSONObject(0).optString("value").trim()
+                if (cid.endsWith(".apps.googleusercontent.com")) return@withContext cid
+            }
+        }
+
+        // 3. Extract active client_id straight from Supabase GoTrue's Google OAuth Location redirect
+        runCatching {
+            val noRedirectClient = client.newBuilder()
+                .followRedirects(false)
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/authorize?provider=google")
+                .get()
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                val location = resp.header("Location")?.trim().orEmpty()
+                if (location.isNotEmpty()) {
+                    val cid = location.toHttpUrl().queryParameter("client_id")?.trim().orEmpty()
+                    if (cid.endsWith(".apps.googleusercontent.com")) return@withContext cid
+                }
+            }
+        }
+
+        null
+    }
 
     suspend fun signInWithGoogleIdToken(
         idToken: String,
@@ -394,6 +452,116 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 throw OpenShelfApiException(resp.code, parseErrorBody(body, "Google sign-in failed"))
             }
             parseAuthSession(JSONObject(body), fallbackEmail, fallbackName)
+        }
+    }
+
+    suspend fun signInWithEmailPassword(
+        email: String,
+        password: String,
+    ): UserSession = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim()
+        val payload = JSONObject().apply {
+            put("email", cleanEmail)
+            put("password", password)
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/token?grant_type=password")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Invalid email or password"))
+            }
+            parseAuthSession(JSONObject(body), cleanEmail, "")
+        }
+    }
+
+    suspend fun signUpWithEmailPassword(
+        email: String,
+        password: String,
+        displayName: String = "",
+    ): UserSession = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim()
+        val cleanName = displayName.trim()
+        val payload = JSONObject().apply {
+            put("email", cleanEmail)
+            put("password", password)
+            if (cleanName.isNotEmpty()) {
+                put(
+                    "data",
+                    JSONObject().apply {
+                        put("full_name", cleanName)
+                        put("display_name", cleanName)
+                    },
+                )
+            }
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/signup")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not create account"))
+            }
+            val json = JSONObject(body)
+            if (json.optString("access_token").isBlank()) {
+                throw OpenShelfApiException(
+                    202,
+                    "Account created! Please verify your email inbox, then sign in.",
+                )
+            }
+            parseAuthSession(json, cleanEmail, cleanName)
+        }
+    }
+
+    suspend fun exchangePkceAuthCode(
+        authCode: String,
+        codeVerifier: String,
+    ): UserSession = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("auth_code", authCode)
+            put("code_verifier", codeVerifier)
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/token?grant_type=pkce")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Google OAuth verification failed"))
+            }
+            parseAuthSession(JSONObject(body), "", "")
+        }
+    }
+
+    suspend fun fetchUserSessionFromTokens(
+        accessToken: String,
+        refreshToken: String,
+    ): UserSession = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/user")
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not fetch user profile"))
+            }
+            val synthetic = JSONObject().apply {
+                put("access_token", accessToken)
+                put("refresh_token", refreshToken)
+                put("user", JSONObject(body))
+            }
+            parseAuthSession(synthetic, "", "")
         }
     }
 

@@ -5,17 +5,31 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
+import com.example.openshelf.model.InkPenStyle
+import com.example.openshelf.model.MarkShapeKind
+import com.example.openshelf.model.NotebookFontScale
+import com.example.openshelf.model.NotebookPaperStyle
+import com.example.openshelf.model.NotebookPaperTint
+import com.example.openshelf.model.NotebookWorkspacePrefs
+import com.example.openshelf.model.PageMark
+import com.example.openshelf.model.PageMarkKind
+import com.example.openshelf.model.PageMarkPoint
+import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PageNote
+import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.model.UserSession
@@ -37,6 +51,11 @@ data class ShelfPrefs(
     val colorTone: ColorTone = ColorTone.NEUTRAL,
     val bengaliDigits: Boolean = true,
     val readerTheme: ReaderTheme = ReaderTheme.PAPER,
+    val readerViewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
+    val readerFitMode: PdfFitMode = PdfFitMode.FIT_WIDTH,
+    val readerInvertDark: Boolean = false,
+    val readerKeepScreenOn: Boolean = true,
+    val notebookPrefs: NotebookWorkspacePrefs = NotebookWorkspacePrefs(),
     val session: UserSession? = null,
 )
 
@@ -49,11 +68,24 @@ class LocalShelfStore(private val context: Context) {
         val COLOR_TONE = stringPreferencesKey("color_tone")
         val BN_DIGITS = booleanPreferencesKey("bn_digits")
         val READER_THEME = stringPreferencesKey("reader_theme")
+        val READER_VIEW_MODE = stringPreferencesKey("reader_view_mode")
+        val READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
+        val READER_INVERT_DARK = booleanPreferencesKey("reader_invert_dark")
+        val READER_KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
+        val NB_PAPER_STYLE = stringPreferencesKey("nb_paper_style")
+        val NB_PAPER_TINT = stringPreferencesKey("nb_paper_tint")
+        val NB_FONT_SCALE = stringPreferencesKey("nb_font_scale")
+        val NB_HIGH_CONTRAST = booleanPreferencesKey("nb_high_contrast")
+        val NB_STYLUS_ONLY = booleanPreferencesKey("nb_stylus_only")
+        val NB_SMART_SHAPES = booleanPreferencesKey("nb_smart_shapes")
+        val NB_SHEET_HEIGHT = floatPreferencesKey("nb_sheet_height")
+        val NB_CUSTOM_COLORS = stringPreferencesKey("nb_custom_colors")
         val AUTH_TOKEN = stringPreferencesKey("auth_token")
         val AUTH_REFRESH_TOKEN = stringPreferencesKey("auth_refresh_token")
         val AUTH_UID = stringPreferencesKey("auth_uid")
         val AUTH_EMAIL = stringPreferencesKey("auth_email")
         val AUTH_NAME = stringPreferencesKey("auth_name")
+        val AUTH_PKCE_VERIFIER = stringPreferencesKey("auth_pkce_verifier")
     }
 
     val pdfCacheDir: File
@@ -61,6 +93,9 @@ class LocalShelfStore(private val context: Context) {
 
     private val stateDir: File
         get() = File(context.filesDir, "openshelf_state").apply { mkdirs() }
+
+    private val marksDir: File
+        get() = File(stateDir, "reader_marks").apply { mkdirs() }
 
     val prefsFlow: Flow<ShelfPrefs> = context.openShelfDataStore.data.map { p ->
         val token = p[Keys.AUTH_TOKEN]
@@ -73,6 +108,10 @@ class LocalShelfStore(private val context: Context) {
                 refreshToken = p[Keys.AUTH_REFRESH_TOKEN].orEmpty(),
             )
         } else null
+        val customPalette = p[Keys.NB_CUSTOM_COLORS]
+            ?.split(',')
+            ?.mapNotNull { it.trim().toLongOrNull() }
+            .orEmpty()
         ShelfPrefs(
             lang = runCatching { AppLang.valueOf(p[Keys.LANG] ?: AppLang.BN.name) }.getOrDefault(AppLang.BN),
             themeSetting = runCatching {
@@ -88,6 +127,30 @@ class LocalShelfStore(private val context: Context) {
             readerTheme = runCatching {
                 ReaderTheme.valueOf(p[Keys.READER_THEME] ?: ReaderTheme.PAPER.name)
             }.getOrDefault(ReaderTheme.PAPER),
+            readerViewMode = runCatching {
+                PdfViewMode.valueOf(p[Keys.READER_VIEW_MODE] ?: PdfViewMode.CONTINUOUS.name)
+            }.getOrDefault(PdfViewMode.CONTINUOUS),
+            readerFitMode = runCatching {
+                PdfFitMode.valueOf(p[Keys.READER_FIT_MODE] ?: PdfFitMode.FIT_WIDTH.name)
+            }.getOrDefault(PdfFitMode.FIT_WIDTH),
+            readerInvertDark = p[Keys.READER_INVERT_DARK] ?: false,
+            readerKeepScreenOn = p[Keys.READER_KEEP_SCREEN_ON] ?: true,
+            notebookPrefs = NotebookWorkspacePrefs(
+                paperStyle = runCatching {
+                    NotebookPaperStyle.valueOf(p[Keys.NB_PAPER_STYLE] ?: NotebookPaperStyle.RULED.name)
+                }.getOrDefault(NotebookPaperStyle.RULED),
+                paperTint = runCatching {
+                    NotebookPaperTint.valueOf(p[Keys.NB_PAPER_TINT] ?: NotebookPaperTint.AUTO.name)
+                }.getOrDefault(NotebookPaperTint.AUTO),
+                fontScale = runCatching {
+                    NotebookFontScale.valueOf(p[Keys.NB_FONT_SCALE] ?: NotebookFontScale.M.name)
+                }.getOrDefault(NotebookFontScale.M),
+                highContrast = p[Keys.NB_HIGH_CONTRAST] ?: false,
+                stylusOnly = p[Keys.NB_STYLUS_ONLY] ?: false,
+                smartShapes = p[Keys.NB_SMART_SHAPES] ?: true,
+                sheetHeightFraction = (p[Keys.NB_SHEET_HEIGHT] ?: 0.56f).coerceIn(0.32f, 0.9f),
+                customPaletteArgb = customPalette,
+            ),
             session = session,
         )
     }
@@ -116,6 +179,35 @@ class LocalShelfStore(private val context: Context) {
         context.openShelfDataStore.edit { it[Keys.READER_THEME] = theme.name }
     }
 
+    suspend fun setReaderViewMode(mode: PdfViewMode) {
+        context.openShelfDataStore.edit { it[Keys.READER_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setReaderFitMode(fit: PdfFitMode) {
+        context.openShelfDataStore.edit { it[Keys.READER_FIT_MODE] = fit.name }
+    }
+
+    suspend fun setReaderInvertDark(invert: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.READER_INVERT_DARK] = invert }
+    }
+
+    suspend fun setReaderKeepScreenOn(keepOn: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.READER_KEEP_SCREEN_ON] = keepOn }
+    }
+
+    suspend fun setNotebookPrefs(prefs: NotebookWorkspacePrefs) {
+        context.openShelfDataStore.edit { p ->
+            p[Keys.NB_PAPER_STYLE] = prefs.paperStyle.name
+            p[Keys.NB_PAPER_TINT] = prefs.paperTint.name
+            p[Keys.NB_FONT_SCALE] = prefs.fontScale.name
+            p[Keys.NB_HIGH_CONTRAST] = prefs.highContrast
+            p[Keys.NB_STYLUS_ONLY] = prefs.stylusOnly
+            p[Keys.NB_SMART_SHAPES] = prefs.smartShapes
+            p[Keys.NB_SHEET_HEIGHT] = prefs.sheetHeightFraction.coerceIn(0.32f, 0.9f)
+            p[Keys.NB_CUSTOM_COLORS] = prefs.customPaletteArgb.take(12).joinToString(",")
+        }
+    }
+
     suspend fun saveSession(session: UserSession?) {
         context.openShelfDataStore.edit { p ->
             if (session == null) {
@@ -132,6 +224,25 @@ class LocalShelfStore(private val context: Context) {
                 p[Keys.AUTH_NAME] = session.displayName
             }
         }
+    }
+
+    suspend fun savePkceCodeVerifier(verifier: String?) {
+        context.openShelfDataStore.edit { p ->
+            if (verifier.isNullOrBlank()) {
+                p.remove(Keys.AUTH_PKCE_VERIFIER)
+            } else {
+                p[Keys.AUTH_PKCE_VERIFIER] = verifier
+            }
+        }
+    }
+
+    suspend fun consumePkceCodeVerifier(): String? {
+        var found: String? = null
+        context.openShelfDataStore.edit { p ->
+            found = p[Keys.AUTH_PKCE_VERIFIER]
+            p.remove(Keys.AUTH_PKCE_VERIFIER)
+        }
+        return found?.takeIf { it.isNotBlank() }
     }
 
     // --- Bookmarks, History, Progress, Likes, Notes, Custom Collections ---
@@ -244,6 +355,146 @@ class LocalShelfStore(private val context: Context) {
             )
         }
         File(stateDir, "page_notes.json").writeText(arr.toString())
+    }
+
+    suspend fun loadBookAnnotations(bookId: String): BookReaderAnnotations = withContext(Dispatchers.IO) {
+        val safeId = bookId.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        val file = File(marksDir, "marks_$safeId.json")
+        if (!file.exists()) return@withContext BookReaderAnnotations(bookId = bookId)
+        runCatching {
+            decodeBookAnnotations(bookId, file.readText())
+        }.getOrDefault(BookReaderAnnotations(bookId = bookId))
+    }
+
+    suspend fun saveBookAnnotations(annotations: BookReaderAnnotations) = withContext(Dispatchers.IO) {
+        val safeId = annotations.bookId.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        val dest = File(marksDir, "marks_$safeId.json")
+        val tmp = File(marksDir, "marks_$safeId.json.tmp")
+        tmp.writeText(encodeBookAnnotations(annotations))
+        if (dest.exists()) dest.delete()
+        tmp.renameTo(dest)
+    }
+
+    companion object {
+        fun encodeBookAnnotations(annotations: BookReaderAnnotations): String {
+            val marksArr = JSONArray()
+            for (m in annotations.marks) {
+                marksArr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("pageIndex", m.pageIndex)
+                        put("scope", m.scope)
+                        put("kind", m.kind.name)
+                        put("colorArgb", m.colorArgb)
+                        put("opacity", m.opacity.toDouble())
+                        put("strokeWidth", m.strokeWidth.toDouble())
+                        put("penStyle", m.penStyle.name)
+                        put(
+                            "points",
+                            JSONArray().apply {
+                                for (pt in m.points) {
+                                    put(JSONArray().apply { put(pt.x.toDouble()); put(pt.y.toDouble()) })
+                                }
+                            }
+                        )
+                        m.rect?.let { r ->
+                            put(
+                                "rect",
+                                JSONObject().apply {
+                                    put("x", r.x.toDouble())
+                                    put("y", r.y.toDouble())
+                                    put("width", r.width.toDouble())
+                                    put("height", r.height.toDouble())
+                                }
+                            )
+                        }
+                        m.shapeKind?.let { put("shapeKind", it.name) }
+                        put("filled", m.filled)
+                        m.text?.let { put("text", it) }
+                        put("bold", m.bold)
+                        put("italic", m.italic)
+                        put("keyCard", m.keyCard)
+                        put("isChecklist", m.isChecklist)
+                        put("fontSizeSp", m.fontSizeSp.toDouble())
+                        put("createdAtMillis", m.createdAtMillis)
+                    }
+                )
+            }
+            val bookmarksArr = JSONArray().apply {
+                annotations.bookmarkedPages.sorted().forEach { put(it) }
+            }
+            return JSONObject().apply {
+                put("bookId", annotations.bookId)
+                put("extraPages", annotations.extraPages)
+                put("bookmarkedPages", bookmarksArr)
+                put("marks", marksArr)
+                put("updatedAtMillis", annotations.updatedAtMillis)
+            }.toString()
+        }
+
+        fun decodeBookAnnotations(bookId: String, json: String): BookReaderAnnotations {
+            val root = JSONObject(json)
+            val marksArr = root.optJSONArray("marks") ?: JSONArray()
+            val marks = (0 until marksArr.length()).mapNotNull { i ->
+                val o = marksArr.optJSONObject(i) ?: return@mapNotNull null
+                val ptsArr = o.optJSONArray("points")
+                val points = if (ptsArr != null) {
+                    (0 until ptsArr.length()).mapNotNull { j ->
+                        val pair = ptsArr.optJSONArray(j) ?: return@mapNotNull null
+                        if (pair.length() < 2) null else PageMarkPoint(
+                            pair.optDouble(0, 0.0).toFloat(),
+                            pair.optDouble(1, 0.0).toFloat(),
+                        )
+                    }
+                } else emptyList()
+                val rObj = o.optJSONObject("rect")
+                val rect = if (rObj != null) {
+                    PageMarkRect(
+                        x = rObj.optDouble("x", 0.0).toFloat(),
+                        y = rObj.optDouble("y", 0.0).toFloat(),
+                        width = rObj.optDouble("width", 0.1).toFloat(),
+                        height = rObj.optDouble("height", 0.06).toFloat(),
+                    )
+                } else null
+                PageMark(
+                    id = o.optString("id"),
+                    pageIndex = o.optInt("pageIndex", 0),
+                    scope = o.optString("scope", "reader"),
+                    kind = runCatching { PageMarkKind.valueOf(o.optString("kind", PageMarkKind.INK.name)) }
+                        .getOrDefault(PageMarkKind.INK),
+                    colorArgb = o.optLong("colorArgb", 0xFF0F172A),
+                    opacity = o.optDouble("opacity", 1.0).toFloat(),
+                    strokeWidth = o.optDouble("strokeWidth", 0.004).toFloat(),
+                    penStyle = runCatching { InkPenStyle.valueOf(o.optString("penStyle", InkPenStyle.PEN.name)) }
+                        .getOrDefault(InkPenStyle.PEN),
+                    points = points,
+                    rect = rect,
+                    shapeKind = o.optString("shapeKind").takeIf { it.isNotBlank() }?.let {
+                        runCatching { MarkShapeKind.valueOf(it) }.getOrNull()
+                    },
+                    filled = o.optBoolean("filled", false),
+                    text = if (o.has("text") && !o.isNull("text")) o.optString("text") else null,
+                    bold = o.optBoolean("bold", false),
+                    italic = o.optBoolean("italic", false),
+                    keyCard = o.optBoolean("keyCard", false),
+                    isChecklist = o.optBoolean("isChecklist", false),
+                    fontSizeSp = o.optDouble("fontSizeSp", 14.0).toFloat(),
+                    createdAtMillis = o.optLong("createdAtMillis", 0L),
+                )
+            }
+            val bmArr = root.optJSONArray("bookmarkedPages") ?: JSONArray()
+            val bookmarks = buildSet {
+                for (i in 0 until bmArr.length()) add(bmArr.optInt(i, -1)).also { }
+            }.filter { it >= 0 }.toSet()
+
+            return BookReaderAnnotations(
+                bookId = root.optString("bookId", bookId),
+                marks = marks,
+                extraPages = root.optInt("extraPages", 0).coerceAtLeast(0),
+                bookmarkedPages = bookmarks,
+                updatedAtMillis = root.optLong("updatedAtMillis", 0L),
+            )
+        }
     }
 
     suspend fun loadLocalCollections(): List<BookCollection> = withContext(Dispatchers.IO) {

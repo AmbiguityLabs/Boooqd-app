@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,6 +9,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.openshelf.auth.OAuthRedirectBus
 import com.example.openshelf.ui.OpenShelfApp
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
@@ -17,11 +19,18 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OAuthRedirectBus.emit(intent?.data)
         configureFastCoverImageLoader()
         enableEdgeToEdge()
         setContent {
             OpenShelfApp()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        OAuthRedirectBus.emit(intent.data)
     }
 
     /**

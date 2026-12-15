@@ -1,6 +1,11 @@
 package com.example.openshelf.auth
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -9,8 +14,13 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.BuildConfig
+import com.example.openshelf.data.OpenShelfConfig
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -21,27 +31,92 @@ data class GoogleSignInPayload(
     val displayName: String,
 )
 
+data class AuthDiagnosticInfo(
+    val packageName: String,
+    val sha1Fingerprint: String,
+    val webClientId: String,
+    val redirectUri: String = OpenShelfConfig.OAUTH_REDIRECT_URI,
+)
+
 class GoogleSignInCancelledException : Exception("Sign-in cancelled")
 
 class GoogleAuthConfigException(message: String) : Exception(message)
 
+class GoogleSha1MismatchException(
+    val diagnostic: AuthDiagnosticInfo,
+    message: String,
+) : Exception(message)
+
 /**
- * Native-only Android Google Sign-In manager built on Jetpack Credential Manager.
+ * Process-scoped event bus for catching `com.aistudio.pdfforge.qrmxvt://auth-callback` redirects
+ * received by [com.example.MainActivity] in `onCreate` or `onNewIntent`.
+ */
+object OAuthRedirectBus {
+    private val _pendingUri = MutableStateFlow<Uri?>(null)
+    val pendingUri: StateFlow<Uri?> = _pendingUri.asStateFlow()
+
+    fun emit(uri: Uri?) {
+        if (uri != null &&
+            uri.scheme.equals(OpenShelfConfig.OAUTH_REDIRECT_SCHEME, ignoreCase = true) &&
+            uri.host.equals(OpenShelfConfig.OAUTH_REDIRECT_HOST, ignoreCase = true)
+        ) {
+            _pendingUri.value = uri
+        }
+    }
+
+    fun clear() {
+        _pendingUri.value = null
+    }
+}
+
+/**
+ * Native Android Google Sign-In manager built on Jetpack Credential Manager +
+ * automatic public Web Client ID resolution + Supabase Google OAuth PKCE browser fallback.
  *
- * Uses cryptographically random 32-byte nonces:
- * - Passes `SHA-256(rawNonce)` to Google's `GetSignInWithGoogleOption`
- * - Sends `idToken` + `rawNonce` to Supabase `/auth/v1/token?grant_type=id_token`
- *   so Supabase verifies the signed JWT nonce server-side against replay attacks.
+ * Google OAuth Web Client IDs are public client identifiers (not secrets) resolved automatically
+ * from:
+ * 1. Optional build-time override (`BuildConfig.GOOGLE_WEB_CLIENT_ID_OVERRIDE`)
+ * 2. Live backend / Supabase configuration (`fetchPublicGoogleClientId()`)
+ * 3. `OpenShelfConfig.DEFAULT_GOOGLE_WEB_CLIENT_ID`
  */
 object NativeGoogleAuthManager {
 
     private val secureRandom = SecureRandom()
 
-    fun isWebClientIdConfigured(clientId: String = BuildConfig.GOOGLE_WEB_CLIENT_ID): Boolean {
-        val clean = clientId.trim()
+    fun isWebClientIdConfigured(clientId: String? = resolveWebClientId()): Boolean {
+        val clean = clientId?.trim().orEmpty()
         return clean.isNotEmpty() &&
             !clean.startsWith("YOUR_") &&
             clean.endsWith(".apps.googleusercontent.com")
+    }
+
+    fun validateEmailPassword(email: String, password: String, isBn: Boolean): String? {
+        val cleanEmail = email.trim()
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@") || !cleanEmail.substringAfter("@").contains(".")) {
+            return if (isBn) "সঠিক ইমেইল ঠিকানা লিখুন।" else "Please enter a valid email address."
+        }
+        if (password.length < 6) {
+            return if (isBn) "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।" else "Password must be at least 6 characters."
+        }
+        return null
+    }
+
+    fun resolveWebClientId(
+        overrideClientId: String? = BuildConfig.GOOGLE_WEB_CLIENT_ID_OVERRIDE,
+        remoteClientId: String? = null,
+    ): String {
+        val candidates = listOf(
+            overrideClientId,
+            remoteClientId,
+            OpenShelfConfig.DEFAULT_GOOGLE_WEB_CLIENT_ID,
+        )
+        for (candidate in candidates) {
+            val clean = candidate?.trim().orEmpty()
+            if (isWebClientIdConfigured(clean)) {
+                return clean
+            }
+        }
+        return OpenShelfConfig.DEFAULT_GOOGLE_WEB_CLIENT_ID
     }
 
     fun generateRawNonce(): String {
@@ -55,25 +130,70 @@ object NativeGoogleAuthManager {
         return bytesToHex(digest)
     }
 
-    private fun bytesToHex(bytes: ByteArray): String {
-        val hexChars = CharArray(bytes.size * 2)
-        val digits = "0123456789abcdef"
-        for (i in bytes.indices) {
-            val v = bytes[i].toInt() and 0xFF
-            hexChars[i * 2] = digits[v ushr 4]
-            hexChars[i * 2 + 1] = digits[v and 0x0F]
-        }
-        return String(hexChars)
+    fun generatePkceVerifier(): String {
+        val bytes = ByteArray(48)
+        secureRandom.nextBytes(bytes)
+        return base64UrlNoPadding(bytes)
     }
 
-    suspend fun signInWithGoogle(activityContext: Context): GoogleSignInPayload {
-        val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
-        if (!isWebClientIdConfigured(webClientId)) {
-            throw GoogleAuthConfigException(
-                "GOOGLE_WEB_CLIENT_ID is not configured. Add your Google Web OAuth Client ID in AI Studio Secrets."
-            )
-        }
+    fun pkceCodeChallengeS256(verifier: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
+        return base64UrlNoPadding(digest)
+    }
 
+    fun buildSupabaseGoogleOAuthUrl(
+        codeChallenge: String,
+        redirectUri: String = OpenShelfConfig.OAUTH_REDIRECT_URI,
+    ): String {
+        val encodedRedirect = URLEncoder.encode(redirectUri, "UTF-8")
+        val encodedChallenge = URLEncoder.encode(codeChallenge, "UTF-8")
+        return "${OpenShelfConfig.SUPABASE_URL}/auth/v1/authorize" +
+            "?provider=google" +
+            "&redirect_to=$encodedRedirect" +
+            "&code_challenge=$encodedChallenge" +
+            "&code_challenge_method=s256" +
+            "&prompt=select_account"
+    }
+
+    fun launchBrowserOAuth(context: Context, url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    fun getApkSha1Fingerprint(context: Context): String {
+        return runCatching {
+            val pm = context.packageManager
+            val pkg = context.packageName
+            val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                val sigs = if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+            if (certBytes == null) return@runCatching "Unavailable"
+            val sha1 = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            sha1.joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("Unavailable")
+    }
+
+    suspend fun signInWithGoogle(
+        activityContext: Context,
+        remoteClientId: String? = null,
+    ): GoogleSignInPayload {
+        val webClientId = resolveWebClientId(remoteClientId = remoteClientId)
         val rawNonce = generateRawNonce()
         val hashedNonce = sha256Hex(rawNonce)
 
@@ -93,9 +213,15 @@ object NativeGoogleAuthManager {
             )
         } catch (_: GetCredentialCancellationException) {
             throw GoogleSignInCancelledException()
-        } catch (e: NoCredentialException) {
-            throw GoogleAuthConfigException(
-                "No Google account available on this device or Android OAuth SHA-1 client is not registered in Google Cloud Console."
+        } catch (_: NoCredentialException) {
+            val sha1 = getApkSha1Fingerprint(activityContext)
+            throw GoogleSha1MismatchException(
+                diagnostic = AuthDiagnosticInfo(
+                    packageName = activityContext.packageName,
+                    sha1Fingerprint = sha1,
+                    webClientId = webClientId,
+                ),
+                message = "Native Google One-Tap needs this APK's SHA-1 registered in Google Cloud Console, or use Browser OAuth below.",
             )
         } catch (e: GetCredentialException) {
             throw Exception(e.errorMessage?.toString()?.ifBlank { e.message } ?: "Google sign-in failed")
@@ -121,5 +247,39 @@ object NativeGoogleAuthManager {
         runCatching {
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
         }
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        val hexChars = CharArray(bytes.size * 2)
+        val digits = "0123456789abcdef"
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            hexChars[i * 2] = digits[v ushr 4]
+            hexChars[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(hexChars)
+    }
+
+    private fun base64UrlNoPadding(bytes: ByteArray): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        val out = StringBuilder((bytes.size * 4 + 2) / 3)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i++].toInt() and 0xFF
+            val hasB1 = i < bytes.size
+            val b1 = if (hasB1) bytes[i++].toInt() and 0xFF else 0
+            val hasB2 = i < bytes.size
+            val b2 = if (hasB2) bytes[i++].toInt() and 0xFF else 0
+
+            out.append(alphabet[b0 ushr 2])
+            out.append(alphabet[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            if (hasB1) {
+                out.append(alphabet[((b1 and 0x0F) shl 2) or (b2 ushr 6)])
+            }
+            if (hasB2) {
+                out.append(alphabet[b2 and 0x3F])
+            }
+        }
+        return out.toString()
     }
 }

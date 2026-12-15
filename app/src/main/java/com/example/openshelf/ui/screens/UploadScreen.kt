@@ -10,10 +10,12 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,14 +32,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -46,6 +51,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +78,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import com.example.engine.rust.NativeRustPdfBridge
+import com.example.engine.rust.RustCompressionConfig
+import com.example.engine.rust.RustCompressionMode
+import com.example.engine.rust.RustCompressionProgress
+import com.example.engine.rust.RustCompressionResult
+import com.example.engine.rust.RustPdfTriageReport
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.core.PdfProbeReport
 import com.example.openshelf.model.AppLang
@@ -79,6 +91,7 @@ import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
+import com.example.openshelf.ui.components.BookUploadManuscriptCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +102,7 @@ private data class StagedPdfInfo(
     val file: File,
     val displayName: String,
     val probe: PdfProbeReport,
+    val rustTriage: RustPdfTriageReport?,
     val autoCoverFile: File?,
     val autoCoverBitmap: Bitmap?,
 )
@@ -129,6 +143,13 @@ fun UploadScreen(
     var customCoverFile by remember { mutableStateOf<File?>(null) }
     var customCoverUri by remember { mutableStateOf<Uri?>(null) }
 
+    // Rust PDF Pipeline Optimization state
+    var optimizationMode by remember { mutableStateOf(RustCompressionMode.ZERO_LOSS_STRICT) }
+    var isOptimizingPdf by remember { mutableStateOf(false) }
+    var optimizeProgress by remember { mutableStateOf<RustCompressionProgress?>(null) }
+    var optimizedResult by remember { mutableStateOf<RustCompressionResult?>(null) }
+    var optimizedFile by remember { mutableStateOf<File?>(null) }
+
     var title by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<Category?>(null) }
@@ -144,6 +165,9 @@ fun UploadScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         isAnalyzingPdf = true
         pdfError = null
+        optimizedResult = null
+        optimizedFile = null
+        optimizeProgress = null
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -170,6 +194,9 @@ fun UploadScreen(
                         target.delete()
                         error(if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না" else "Password-protected PDFs cannot be uploaded")
                     }
+
+                    // Structural Rust PDF Triage (`pdfforge_core`)
+                    val triage = NativeRustPdfBridge.analyzePdf(target, displayName).getOrNull()
 
                     // Extract first page cover image automatically
                     var coverFile: File? = null
@@ -201,6 +228,7 @@ fun UploadScreen(
                         file = target,
                         displayName = displayName,
                         probe = probe,
+                        rustTriage = triage,
                         autoCoverFile = coverFile,
                         autoCoverBitmap = coverBitmap,
                     )
@@ -281,6 +309,7 @@ fun UploadScreen(
                     )
                     Button(
                         onClick = onOpenAuth,
+                        shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -295,8 +324,10 @@ fun UploadScreen(
     }
 
     val chosenCategory = selectedCategory ?: categories.firstOrNull()
+    val effectivePdfFile = optimizedFile?.takeIf { it.exists() && it.length() > 100L } ?: stagedPdf?.file
     val canSubmit = !isUploading &&
-        stagedPdf != null &&
+        !isOptimizingPdf &&
+        effectivePdfFile != null &&
         title.trim().length >= 2 &&
         author.trim().length >= 2 &&
         chosenCategory != null &&
@@ -316,9 +347,9 @@ fun UploadScreen(
                 )
                 Text(
                     text = if (isBn) {
-                        "এক-পাস নেটিভ PDF যাচাইকরণ ও অটো কভার এক্সট্র্যাকশনসহ দ্রুত আপলোড করুন।"
+                        "Rust PDF ট্রায়াজ, লসলেস অপটিমাইজেশন ও অটো কভার এক্সট্র্যাকশনসহ আপলোড করুন।"
                     } else {
-                        "Single-pass native PDF probe, automatic first-page cover extraction, and direct PDFGate upload."
+                        "Dual Rust core PDF probe, lossless optimization pipeline & auto-cover extraction."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -334,6 +365,22 @@ fun UploadScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+            }
+        }
+
+        // Animated Manuscript Calligraphy Card while uploading (`BookUploadManuscript.tsx`)
+        item {
+            AnimatedVisibility(visible = isUploading) {
+                val info = stagedPdf
+                BookUploadManuscriptCard(
+                    title = title,
+                    author = author,
+                    progress = uploadProgress,
+                    bytesTotal = effectivePdfFile?.length() ?: info?.probe?.fileSizeBytes ?: 0L,
+                    pageCount = info?.rustTriage?.pageCount ?: info?.probe?.estimatedPages ?: 0,
+                    lang = lang,
+                    useBnDigits = useBnDigits,
+                )
             }
         }
 
@@ -355,7 +402,7 @@ fun UploadScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
-                    .clickable(enabled = !isUploading && !isAnalyzingPdf) {
+                    .clickable(enabled = !isUploading && !isAnalyzingPdf && !isOptimizingPdf) {
                         pdfPicker.launch(arrayOf("application/pdf"))
                     }
                     .testTag("upload_pick_pdf_card"),
@@ -394,12 +441,11 @@ fun UploadScreen(
                         )
                         Text(
                             text = stagedPdf?.let { info ->
-                                val sizeStr = Formatters.fileSize(info.probe.fileSizeBytes, useBnDigits)
+                                val sizeStr = Formatters.fileSize(effectivePdfFile?.length() ?: info.probe.fileSizeBytes, useBnDigits)
                                 val ver = "PDF ${info.probe.versionMajor}.${info.probe.versionMinor}"
-                                val pages = if (info.probe.estimatedPages > 0) {
-                                    " • ~${Formatters.digits(info.probe.estimatedPages.toString(), useBnDigits)}p"
-                                } else ""
-                                "$sizeStr • $ver$pages • SHA-256 OK"
+                                val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
+                                val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
+                                "$sizeStr • $ver$pagesStr • SHA-256 OK"
                             } ?: if (isBn) "সর্বোচ্চ ১৫০ এমবি • পাসওয়ার্ড ছাড়া PDF" else "Up to 150 MB • Unencrypted PDF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -414,6 +460,174 @@ fun UploadScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+        }
+
+        // Rust Core (`pdfforge_core`) Triage & Lossless Optimization Panel
+        if (stagedPdf?.rustTriage != null) {
+            val triage = stagedPdf!!.rustTriage!!
+            item(key = "rust_triage_panel") {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_rust_triage_card"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isBn) "Rust PDF বিশ্লেষণ ও লসলেস অপটিমাইজেশন" else "Rust PDF Triage & Lossless Optimization",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = NativeRustPdfBridge.engineVersionLabel(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TriageBadgePill(
+                                label = "${Formatters.number(triage.objectCount, useBnDigits)} ${if (isBn) "অবজেক্ট" else "objs"}",
+                            )
+                            if (triage.vectorPages > 0) {
+                                TriageBadgePill("${Formatters.number(triage.vectorPages, useBnDigits)} Vector")
+                            }
+                            if (triage.bwScanPages > 0) {
+                                TriageBadgePill("${Formatters.number(triage.bwScanPages, useBnDigits)} B&W Scan")
+                            }
+                            if (triage.colorScanPages > 0) {
+                                TriageBadgePill("${Formatters.number(triage.colorScanPages, useBnDigits)} Color")
+                            }
+                            if (triage.duplicateStreamsFound > 0) {
+                                TriageBadgePill("${Formatters.number(triage.duplicateStreamsFound, useBnDigits)} Dup Streams")
+                            }
+                            if (triage.metadataBloatBytes > 0L) {
+                                TriageBadgePill("Bloat ${Formatters.fileSize(triage.metadataBloatBytes, useBnDigits)}")
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilterChip(
+                                selected = optimizationMode == RustCompressionMode.ZERO_LOSS_STRICT,
+                                onClick = { optimizationMode = RustCompressionMode.ZERO_LOSS_STRICT },
+                                enabled = !isOptimizingPdf && !isUploading,
+                                label = { Text(if (isBn) "১০০% লসলেস" else "Zero-Loss Strict") },
+                            )
+                            FilterChip(
+                                selected = optimizationMode == RustCompressionMode.HYBRID_SMART,
+                                onClick = { optimizationMode = RustCompressionMode.HYBRID_SMART },
+                                enabled = !isOptimizingPdf && !isUploading,
+                                label = { Text(if (isBn) "হাইব্রিড স্মার্ট" else "Hybrid Smart") },
+                            )
+                        }
+
+                        if (isOptimizingPdf) {
+                            val prog = optimizeProgress
+                            LinearProgressIndicator(
+                                progress = { (prog?.progressFraction ?: 0.1f).coerceIn(0.05f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(CircleShape),
+                            )
+                            Text(
+                                text = prog?.currentDetail ?: if (isBn) "পাইপলাইন চলছে..." else "Running Rust PDF pipeline...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (optimizedResult != null) {
+                            val res = optimizedResult!!
+                            val saved = (res.originalBytes - res.compressedBytes).coerceAtLeast(0L)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = if (saved > 0L) {
+                                            if (isBn) {
+                                                "সম্পন্ন (${Formatters.digits("${res.elapsedMs}ms", useBnDigits)}) • সাশ্রয় ${Formatters.fileSize(saved, useBnDigits)}"
+                                            } else {
+                                                "Verified Lossless (${res.elapsedMs}ms) • Saved ${Formatters.fileSize(saved, useBnDigits)}"
+                                            }
+                                        } else {
+                                            if (isBn) "যাচাই সম্পন্ন — ফাইলটি আগে থেকেই অপটিমাল" else "Verified Lossless — File is already optimal"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    val info = stagedPdf ?: return@OutlinedButton
+                                    isOptimizingPdf = true
+                                    scope.launch {
+                                        val outFile = File(info.file.parentFile, "opt_${info.file.name}")
+                                        val runRes = withContext(Dispatchers.IO) {
+                                            NativeRustPdfBridge.compressPdf(
+                                                inputFile = info.file,
+                                                displayName = info.displayName,
+                                                outputFile = outFile,
+                                                config = RustCompressionConfig(mode = optimizationMode),
+                                                onProgress = { p -> optimizeProgress = p },
+                                            )
+                                        }
+                                        isOptimizingPdf = false
+                                        runRes.onSuccess { res ->
+                                            optimizedResult = res
+                                            if (!res.alreadyOptimal && outFile.exists() && outFile.length() > 100L) {
+                                                optimizedFile = outFile
+                                            }
+                                        }.onFailure { err ->
+                                            pdfError = err.message
+                                        }
+                                    }
+                                },
+                                enabled = !isUploading,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .testTag("upload_optimize_pdf_button"),
+                            ) {
+                                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isBn) "লসলেস PDF অপটিমাইজ করুন" else "Run Lossless PDF Optimization")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -657,77 +871,77 @@ fun UploadScreen(
             }
         }
 
-        // Progress + Submit CTA
+        // Submit CTA
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isUploading) {
-                    LinearProgressIndicator(
-                        progress = { uploadProgress.coerceIn(0.05f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape),
-                    )
-                    Text(
-                        text = if (isBn) {
-                            "আপলোড হচ্ছে... ${Formatters.digits("${(uploadProgress * 100).toInt()}%", useBnDigits)}"
-                        } else {
-                            "Uploading... ${(uploadProgress * 100).toInt()}%"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        val info = stagedPdf ?: return@Button
-                        val cat = chosenCategory ?: return@Button
-                        val coverToUse = customCoverFile ?: info.autoCoverFile
-                        val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
-                        onUploadBook(
-                            info.file,
-                            coverToUse,
-                            title.trim(),
-                            author.trim(),
-                            cat.name,
-                            cat.id,
-                            language,
-                            description.trim(),
-                            year,
-                            editionLabel.trim().ifBlank { null },
-                            isPrivate,
-                        ) {
-                            stagedPdf = null
-                            customCoverFile = null
-                            customCoverUri = null
-                            title = ""
-                            author = ""
-                            description = ""
-                            publishedYearText = ""
-                            editionLabel = ""
-                            rightsConfirmed = false
-                        }
+            Button(
+                onClick = {
+                    val info = stagedPdf ?: return@Button
+                    val submitFile = effectivePdfFile ?: info.file
+                    val cat = chosenCategory ?: return@Button
+                    val coverToUse = customCoverFile ?: info.autoCoverFile
+                    val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
+                    onUploadBook(
+                        submitFile,
+                        coverToUse,
+                        title.trim(),
+                        author.trim(),
+                        cat.name,
+                        cat.id,
+                        language,
+                        description.trim(),
+                        year,
+                        editionLabel.trim().ifBlank { null },
+                        isPrivate,
+                    ) {
+                        stagedPdf = null
+                        optimizedResult = null
+                        optimizedFile = null
+                        optimizeProgress = null
+                        customCoverFile = null
+                        customCoverUri = null
+                        title = ""
+                        author = ""
+                        description = ""
+                        publishedYearText = ""
+                        editionLabel = ""
+                        rightsConfirmed = false
+                    }
+                },
+                enabled = canSubmit,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("upload_submit_button"),
+            ) {
+                Icon(Icons.Rounded.CloudUpload, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isUploading) {
+                        if (isBn) "আপলোড হচ্ছে..." else "Uploading..."
+                    } else {
+                        if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
                     },
-                    enabled = canSubmit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("upload_submit_button"),
-                ) {
-                    Icon(Icons.Rounded.CloudUpload, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (isUploading) {
-                            if (isBn) "আপলোড হচ্ছে..." else "Uploading..."
-                        } else {
-                            if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun TriageBadgePill(label: String) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        )
     }
 }
 

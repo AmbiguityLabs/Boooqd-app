@@ -2,53 +2,44 @@ package com.example.openshelf.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Verified
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
@@ -56,6 +47,11 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.components.BookCardItem
+import com.example.openshelf.ui.components.CreatorBadgeSpec
+import com.example.openshelf.ui.components.CreatorBadgeTone
+import com.example.openshelf.ui.components.CreatorHeroCard
+import com.example.openshelf.ui.components.CreatorStatSpec
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,6 +70,19 @@ fun PublicProfileScreen(
     val context = LocalContext.current
     val isBn = lang == AppLang.BN
 
+    val shareProfileAction: (() -> Unit)? = profile?.let { p ->
+        {
+            val slug = p.username?.takeIf { it.isNotBlank() } ?: p.id
+            val shareUrl = "${OpenShelfConfig.WEB_BASE_URL}/u/$slug"
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "${p.displayName} — boooqd")
+                putExtra(Intent.EXTRA_TEXT, "${p.displayName} on boooqd\n$shareUrl")
+            }
+            context.startActivity(Intent.createChooser(sendIntent, null))
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -90,18 +99,9 @@ fun PublicProfileScreen(
                     }
                 },
                 actions = {
-                    if (profile != null) {
+                    if (shareProfileAction != null) {
                         IconButton(
-                            onClick = {
-                                val slug = profile.username?.takeIf { it.isNotBlank() } ?: profile.id
-                                val shareUrl = "${OpenShelfConfig.WEB_BASE_URL}/u/$slug"
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "${profile.displayName} — boooqd")
-                                    putExtra(Intent.EXTRA_TEXT, "${profile.displayName} on boooqd\n$shareUrl")
-                                }
-                                context.startActivity(Intent.createChooser(sendIntent, null))
-                            },
+                            onClick = shareProfileAction,
                             modifier = Modifier.testTag("public_profile_share"),
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = if (isBn) "শেয়ার করুন" else "Share profile")
@@ -142,8 +142,57 @@ fun PublicProfileScreen(
             return@Scaffold
         }
 
-        val totalDownloads = books.sumOf { it.downloadCount }
-        val rows = books.chunked(2)
+        val totalDownloads = remember(books) { books.sumOf { it.downloadCount } }
+        val totalViews = remember(books) { books.sumOf { it.viewCount } }
+        val avgRating = remember(books) {
+            val rated = books.filter { it.ratingAvg > 0.0 }
+            if (rated.isEmpty()) 0.0 else rated.sumOf { it.ratingAvg } / rated.size
+        }
+        val rows = remember(books) { books.chunked(2) }
+        val badges = remember(books.size, totalDownloads, avgRating, profile.isAdminOrMod, isBn) {
+            listOf(
+                CreatorBadgeSpec(
+                    id = "pub_upload",
+                    title = if (isBn) "পাণ্ডুলিপি দাতা" else "Open Contributor",
+                    description = if (isBn) "পাবলিক বই শেয়ার করেছেন" else "Shared books with the community",
+                    tone = CreatorBadgeTone.EMERALD,
+                    unlocked = books.isNotEmpty(),
+                    icon = Icons.Rounded.CloudUpload,
+                ),
+                CreatorBadgeSpec(
+                    id = "pub_impact",
+                    title = if (isBn) "পাঠকপ্রিয়" else "Community Favorite",
+                    description = if (isBn) "১০০+ ডাউনলোড অর্জন" else "Reached 100+ reader downloads",
+                    tone = CreatorBadgeTone.AMBER,
+                    unlocked = totalDownloads >= 100,
+                    icon = Icons.Rounded.AutoStories,
+                ),
+                CreatorBadgeSpec(
+                    id = "pub_star",
+                    title = if (isBn) "উচ্চ রেটিং" else "Top Rated Shelf",
+                    description = if (isBn) "গড় রেটিং ৪.০+" else "Maintained 4.0+ average rating",
+                    tone = CreatorBadgeTone.INDIGO,
+                    unlocked = avgRating >= 4.0,
+                    icon = Icons.Rounded.Star,
+                ),
+                CreatorBadgeSpec(
+                    id = "pub_curator",
+                    title = if (isBn) "সংগ্রাহক" else "Archive Curator",
+                    description = if (isBn) "৫+ বই প্রকাশ করেছেন" else "Published 5+ editions",
+                    tone = CreatorBadgeTone.TEAL,
+                    unlocked = books.size >= 5,
+                    icon = Icons.Rounded.WorkspacePremium,
+                ),
+                CreatorBadgeSpec(
+                    id = "pub_mod",
+                    title = if (isBn) "অ্যাডমিন / মডারেটর" else "Verified Guardian",
+                    description = if (isBn) "ভেরিফাইড কমিউনিটি টিম" else "Verified community moderator",
+                    tone = CreatorBadgeTone.CRIMSON,
+                    unlocked = profile.isAdminOrMod,
+                    icon = Icons.Rounded.Shield,
+                ),
+            )
+        }
 
         LazyColumn(
             modifier = Modifier
@@ -152,127 +201,34 @@ fun PublicProfileScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(76.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (!profile.avatarUrl.isNullOrBlank()) {
-                                SubcomposeAsyncImage(
-                                    model = profile.avatarUrl,
-                                    contentDescription = profile.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Text(
-                                    text = profile.displayName.take(1).uppercase(),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = profile.displayName,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            if (profile.isAdminOrMod) {
-                                Icon(
-                                    Icons.Rounded.Verified,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-
-                        if (!profile.username.isNullOrBlank()) {
-                            Text(
-                                text = "@${profile.username}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-
-                        if (!profile.bio.isNullOrBlank()) {
-                            Text(
-                                text = profile.bio,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = Formatters.number(books.size, useBnDigits),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = if (isBn) "আপলোডকৃত বই" else "Public Books",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(
-                                        text = Formatters.number(totalDownloads, useBnDigits),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = if (isBn) "মোট ডাউনলোড" else "Total Downloads",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+            item(key = "public_creator_hero") {
+                CreatorHeroCard(
+                    displayName = profile.displayName,
+                    avatarFallbackLetter = profile.displayName.take(1).uppercase(),
+                    stats = listOf(
+                        CreatorStatSpec(if (isBn) "বই" else "Books", Formatters.number(books.size, useBnDigits)),
+                        CreatorStatSpec(if (isBn) "ডাউনলোড" else "Downloads", Formatters.number(totalDownloads, useBnDigits)),
+                        CreatorStatSpec(if (isBn) "ভিউ" else "Views", Formatters.number(totalViews, useBnDigits)),
+                        CreatorStatSpec(
+                            if (isBn) "রেটিং" else "Rating",
+                            if (avgRating > 0.0) Formatters.digits(String.format(Locale.US, "%.1f", avgRating), useBnDigits) else "—",
+                        ),
+                    ),
+                    avatarUrl = profile.avatarUrl,
+                    backdropCoverUrls = books.mapNotNull { it.coverUrl },
+                    handleText = profile.username?.takeIf { it.isNotBlank() }?.let { "@$it" },
+                    subtitle = if (profile.isAdminOrMod) (if (isBn) "ভেরিফাইড টিম" else "Verified Team") else (if (isBn) "কন্ট্রিবিউটর" else "Contributor"),
+                    bio = profile.bio,
+                    verified = profile.isAdminOrMod,
+                    onShare = shareProfileAction,
+                    badges = badges,
+                    badgesTitle = if (isBn) "ব্যাজ ও সম্মাননা" else "Badges",
+                    showAllBadgesLabel = { cnt -> if (isBn) "সব ($cnt)" else "All ($cnt)" },
+                    hideBadgesLabel = if (isBn) "সংক্ষিপ্ত" else "Hide",
+                )
             }
 
-            item {
+            item(key = "shared_header") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
@@ -284,7 +240,7 @@ fun PublicProfileScreen(
             }
 
             if (rows.isEmpty()) {
-                item {
+                item(key = "shared_empty") {
                     Text(
                         text = if (isBn) "এখনো কোনো পাবলিক বই শেয়ার করা হয়নি।" else "No public books uploaded yet.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -293,7 +249,7 @@ fun PublicProfileScreen(
                     )
                 }
             } else {
-                items(rows) { pair ->
+                items(rows, key = { "pubrow_${it.first().id}" }) { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

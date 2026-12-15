@@ -20,6 +20,15 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val customWebClientId = (project.findProperty("GOOGLE_WEB_CLIENT_ID") as? String)
+      ?: System.getenv("GOOGLE_WEB_CLIENT_ID")
+      ?: ""
+    buildConfigField(
+      "String",
+      "GOOGLE_WEB_CLIENT_ID_OVERRIDE",
+      "\"${customWebClientId.trim().replace("\"", "\\\"")}\"",
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

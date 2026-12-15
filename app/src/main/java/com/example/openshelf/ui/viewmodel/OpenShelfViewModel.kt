@@ -5,9 +5,13 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.openshelf.auth.AuthDiagnosticInfo
+import com.example.openshelf.auth.GoogleSha1MismatchException
 import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
+import com.example.openshelf.auth.OAuthRedirectBus
 import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfApiException
@@ -19,6 +23,7 @@ import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
@@ -28,7 +33,12 @@ import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.model.MoodPreset
+import com.example.openshelf.model.NotebookWorkspacePrefs
+import com.example.openshelf.model.PageMark
+import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageNote
+import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.model.UserProfile
@@ -96,7 +106,12 @@ data class OpenShelfUiState(
     val pageNotes: List<PageNote> = emptyList(),
     // Reader & PDF download
     val activeReader: ActiveReaderSession? = null,
+    val activeBookAnnotations: BookReaderAnnotations? = null,
+    val canUndoMark: Boolean = false,
+    val canRedoMark: Boolean = false,
     val isPreparingPdf: Boolean = false,
+    val preparingBook: Book? = null,
+    val isPreparingForDownload: Boolean = false,
     val pdfDownloadProgress: Float = 0f,
     // Collection detail modal
     val selectedCollection: BookCollection? = null,
@@ -111,6 +126,7 @@ data class OpenShelfUiState(
     val showAuthDialog: Boolean = false,
     val authLoading: Boolean = false,
     val authError: String? = null,
+    val authDiagnostic: AuthDiagnosticInfo? = null,
     val snackbarMessage: String? = null,
     // Account, quotas, uploads, notifications, announcements, modals & admin
     val userProfile: UserProfile? = null,
@@ -146,6 +162,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var spotlightJob: Job? = null
     private var browseJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
+    private var saveMarksJob: Job? = null
+    private val markUndoStack = ArrayDeque<List<PageMark>>()
+    private val markRedoStack = ArrayDeque<List<PageMark>>()
 
     init {
         viewModelScope.launch {
@@ -167,6 +186,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             adminReports = emptyList(),
                         )
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            OAuthRedirectBus.pendingUri.collect { uri ->
+                if (uri != null) {
+                    OAuthRedirectBus.clear()
+                    handleOAuthRedirectUri(uri)
                 }
             }
         }
@@ -379,6 +406,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedCollection = null,
                 browseAuthor = authorName,
                 browseCategory = null,
+            )
+        }
+        reloadBrowse()
+    }
+
+    fun openBrowseWithQuery(query: String) {
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.BROWSE,
+                selectedBook = null,
+                selectedCollection = null,
+                showSpotlightSearch = false,
+                browseQuery = query,
+                browseCategory = null,
+                browseAuthor = null,
             )
         }
         reloadBrowse()
@@ -701,11 +743,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val savedPage = _uiState.value.readingProgress.firstOrNull { it.bookId == book.id }?.lastPage ?: 0
 
-            // 1. Already local file or cached PDF?
             val localPath = book.localFilePath
             if (!localPath.isNullOrBlank()) {
                 val f = File(localPath)
                 if (f.exists() && f.length() > 100) {
+                    loadAnnotationsForBook(book.id)
                     _uiState.update {
                         it.copy(activeReader = ActiveReaderSession(book, f, savedPage))
                     }
@@ -714,6 +756,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val cachedFile = File(store.pdfCacheDir, "book_${book.id}.pdf")
             if (cachedFile.exists() && cachedFile.length() > 1024) {
+                loadAnnotationsForBook(book.id)
                 _uiState.update {
                     it.copy(activeReader = ActiveReaderSession(book, cachedFile, savedPage))
                 }
@@ -721,7 +764,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             // 2. Download via authenticated PDFGate ticket OR direct public file_url
-            _uiState.update { it.copy(isPreparingPdf = true, pdfDownloadProgress = 0.05f) }
+            _uiState.update {
+                it.copy(
+                    isPreparingPdf = true,
+                    preparingBook = book,
+                    isPreparingForDownload = false,
+                    pdfDownloadProgress = 0.05f,
+                )
+            }
             try {
                 val session = _uiState.value.prefs.session
                 val downloadUrl = when {
@@ -744,9 +794,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update { it.copy(pdfDownloadProgress = prog) }
                 }
                 refreshCacheStats()
+                loadAnnotationsForBook(book.id)
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         activeReader = ActiveReaderSession(book, cachedFile, savedPage),
                     )
@@ -755,6 +808,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         showAuthDialog = e.statusCode == 401,
                         snackbarMessage = e.message,
@@ -764,6 +819,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         snackbarMessage = e.message ?: "Could not open PDF",
                     )
@@ -783,7 +840,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            _uiState.update { it.copy(isPreparingPdf = true, pdfDownloadProgress = 0.05f) }
+            _uiState.update {
+                it.copy(
+                    isPreparingPdf = true,
+                    preparingBook = book,
+                    isPreparingForDownload = true,
+                    pdfDownloadProgress = 0.05f,
+                )
+            }
             try {
                 val session = _uiState.value.prefs.session
                 val downloadUrl = when {
@@ -811,6 +875,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         pendingExportBook = book,
                         snackbarMessage = if (isBn) "অফলাইনে সংরক্ষিত হয়েছে — এখন ফোনে সেভ করুন" else "Saved offline — choose folder to export",
@@ -821,6 +887,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         showAuthDialog = e.statusCode == 401,
                         snackbarMessage = e.message,
@@ -830,6 +898,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         snackbarMessage = e.message ?: "Download failed",
                     )
@@ -878,6 +948,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     localFilePath = file.absolutePath,
                 )
                 recordHistory(localBook)
+                loadAnnotationsForBook(localBook.id)
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -893,7 +964,155 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun closeReader() {
-        _uiState.update { it.copy(activeReader = null) }
+        saveMarksJob?.cancel()
+        _uiState.value.activeBookAnnotations?.let { ann ->
+            viewModelScope.launch { store.saveBookAnnotations(ann) }
+        }
+        markUndoStack.clear()
+        markRedoStack.clear()
+        _uiState.update {
+            it.copy(
+                activeReader = null,
+                activeBookAnnotations = null,
+                canUndoMark = false,
+                canRedoMark = false,
+            )
+        }
+    }
+
+    fun loadAnnotationsForBook(bookId: String) {
+        viewModelScope.launch {
+            markUndoStack.clear()
+            markRedoStack.clear()
+            val loaded = store.loadBookAnnotations(bookId)
+            _uiState.update {
+                it.copy(
+                    activeBookAnnotations = loaded,
+                    canUndoMark = false,
+                    canRedoMark = false,
+                )
+            }
+        }
+    }
+
+    private fun schedulePersistAnnotations(next: BookReaderAnnotations) {
+        saveMarksJob?.cancel()
+        saveMarksJob = viewModelScope.launch {
+            delay(280L)
+            store.saveBookAnnotations(next)
+        }
+    }
+
+    private fun commitMarksMutation(
+        pushUndo: Boolean,
+        transform: (BookReaderAnnotations) -> BookReaderAnnotations,
+    ) {
+        val current = _uiState.value.activeBookAnnotations ?: return
+        val updated = transform(current).copy(updatedAtMillis = System.currentTimeMillis())
+        if (pushUndo && updated.marks != current.marks) {
+            markUndoStack.addLast(current.marks)
+            if (markUndoStack.size > 60) markUndoStack.removeFirst()
+            markRedoStack.clear()
+        }
+        _uiState.update {
+            it.copy(
+                activeBookAnnotations = updated,
+                canUndoMark = markUndoStack.isNotEmpty(),
+                canRedoMark = markRedoStack.isNotEmpty(),
+            )
+        }
+        schedulePersistAnnotations(updated)
+    }
+
+    fun addPageMark(mark: PageMark) {
+        commitMarksMutation(pushUndo = true) { cur ->
+            cur.copy(marks = cur.marks + mark)
+        }
+    }
+
+    fun updatePageMark(mark: PageMark, pushUndo: Boolean = false) {
+        commitMarksMutation(pushUndo = pushUndo) { cur ->
+            cur.copy(marks = cur.marks.map { if (it.id == mark.id) mark else it })
+        }
+    }
+
+    fun erasePageMarks(
+        pageIndex: Int,
+        scope: String,
+        prev: PageMarkPoint,
+        curr: PageMarkPoint,
+        radiusNorm: Float,
+    ) {
+        val current = _uiState.value.activeBookAnnotations ?: return
+        val res = NotebookGeometry.computeEraseStep(
+            marks = current.marks,
+            pageIndex = pageIndex,
+            scope = scope,
+            ePrev = prev,
+            eCurr = curr,
+            radius = radiusNorm,
+        )
+        if (!res.changed) return
+        commitMarksMutation(pushUndo = true) { it.copy(marks = res.marks) }
+    }
+
+    fun deletePageMark(markId: String) {
+        commitMarksMutation(pushUndo = true) { cur ->
+            cur.copy(marks = cur.marks.filterNot { it.id == markId })
+        }
+    }
+
+    fun clearScopeMarks(pageIndex: Int, scope: String) {
+        commitMarksMutation(pushUndo = true) { cur ->
+            cur.copy(marks = cur.marks.filterNot { it.pageIndex == pageIndex && it.scope == scope })
+        }
+    }
+
+    fun undoPageMark() {
+        val current = _uiState.value.activeBookAnnotations ?: return
+        val prevMarks = markUndoStack.removeLastOrNull() ?: return
+        markRedoStack.addLast(current.marks)
+        val updated = current.copy(marks = prevMarks, updatedAtMillis = System.currentTimeMillis())
+        _uiState.update {
+            it.copy(
+                activeBookAnnotations = updated,
+                canUndoMark = markUndoStack.isNotEmpty(),
+                canRedoMark = markRedoStack.isNotEmpty(),
+            )
+        }
+        schedulePersistAnnotations(updated)
+    }
+
+    fun redoPageMark() {
+        val current = _uiState.value.activeBookAnnotations ?: return
+        val nextMarks = markRedoStack.removeLastOrNull() ?: return
+        markUndoStack.addLast(current.marks)
+        val updated = current.copy(marks = nextMarks, updatedAtMillis = System.currentTimeMillis())
+        _uiState.update {
+            it.copy(
+                activeBookAnnotations = updated,
+                canUndoMark = markUndoStack.isNotEmpty(),
+                canRedoMark = markRedoStack.isNotEmpty(),
+            )
+        }
+        schedulePersistAnnotations(updated)
+    }
+
+    fun toggleBookPageBookmark(pageIndex: Int) {
+        commitMarksMutation(pushUndo = false) { cur ->
+            val nextSet = if (cur.bookmarkedPages.contains(pageIndex)) {
+                cur.bookmarkedPages - pageIndex
+            } else {
+                cur.bookmarkedPages + pageIndex
+            }
+            cur.copy(bookmarkedPages = nextSet)
+        }
+    }
+
+    fun addNotebookExtraPage() {
+        commitMarksMutation(pushUndo = false) { cur ->
+            cur.copy(extraPages = cur.extraPages + 1)
+        }
     }
 
     fun saveReadingPage(book: Book, pageIndex: Int, totalPages: Int) {
@@ -1012,17 +1231,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // --- Native-Only Google Sign-In & Preferences ---
+    // --- Native Google Sign-In, Auto Client Resolution, Browser PKCE Fallback & Preferences ---
 
     fun setAuthDialogOpen(open: Boolean) {
-        _uiState.update { it.copy(showAuthDialog = open, authError = null) }
+        _uiState.update { it.copy(showAuthDialog = open, authError = null, authDiagnostic = null) }
     }
 
     fun signInWithGoogle(activityContext: Context) {
         viewModelScope.launch {
-            _uiState.update { it.copy(authLoading = true, authError = null) }
+            _uiState.update { it.copy(authLoading = true, authError = null, authDiagnostic = null) }
             try {
-                val googlePayload = NativeGoogleAuthManager.signInWithGoogle(activityContext)
+                val remoteClientId = runCatching { api.fetchPublicGoogleClientId() }.getOrNull()
+                val googlePayload = NativeGoogleAuthManager.signInWithGoogle(
+                    activityContext = activityContext,
+                    remoteClientId = remoteClientId,
+                )
                 val session = api.signInWithGoogleIdToken(
                     idToken = googlePayload.idToken,
                     rawNonce = googlePayload.rawNonce,
@@ -1034,6 +1257,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         authLoading = false,
                         showAuthDialog = false,
+                        authDiagnostic = null,
                         snackbarMessage = if (it.prefs.lang == AppLang.BN) {
                             "স্বাগতম, ${session.displayName}!"
                         } else {
@@ -1043,11 +1267,147 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (_: GoogleSignInCancelledException) {
                 _uiState.update { it.copy(authLoading = false, authError = null) }
+            } catch (e: GoogleSha1MismatchException) {
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authDiagnostic = e.diagnostic,
+                        authError = if (isBn) {
+                            "এই USB ডিবাগ APK-এর SHA-1 Google Cloud Console-এ যুক্ত না থাকায় Native One-Tap চালু হয়নি। নিচের ব্রাউজার Google লগইন ব্যবহার করুন অথবা SHA-1 কপি করে যোগ করুন।"
+                        } else {
+                            "Native Google One-Tap needs this USB APK's SHA-1 added in Google Cloud Console. Use Browser Google OAuth below or copy your SHA-1."
+                        },
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         authLoading = false,
                         authError = e.message ?: "Google sign-in failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun signInWithEmail(
+        email: String,
+        password: String,
+        isSignUp: Boolean,
+        displayName: String = "",
+    ) {
+        val isBn = _uiState.value.prefs.lang == AppLang.BN
+        val validationError = NativeGoogleAuthManager.validateEmailPassword(email, password, isBn)
+        if (validationError != null) {
+            _uiState.update { it.copy(authError = validationError) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null, authDiagnostic = null) }
+            try {
+                val session = if (isSignUp) {
+                    api.signUpWithEmailPassword(email = email, password = password, displayName = displayName)
+                } else {
+                    api.signInWithEmailPassword(email = email, password = password)
+                }
+                store.saveSession(session)
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        showAuthDialog = false,
+                        authDiagnostic = null,
+                        snackbarMessage = if (it.prefs.lang == AppLang.BN) {
+                            "স্বাগতম, ${session.displayName}!"
+                        } else {
+                            "Welcome, ${session.displayName}!"
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authError = e.message ?: if (isBn) "ইমেইল সাইন-ইন ব্যর্থ হয়েছে" else "Email sign-in failed",
+                    )
+                }
+            }
+        }
+    }
+
+    fun signInWithBrowserOAuth(context: Context) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null) }
+            try {
+                val verifier = NativeGoogleAuthManager.generatePkceVerifier()
+                store.savePkceCodeVerifier(verifier)
+                val challenge = NativeGoogleAuthManager.pkceCodeChallengeS256(verifier)
+                val authUrl = NativeGoogleAuthManager.buildSupabaseGoogleOAuthUrl(challenge)
+                NativeGoogleAuthManager.launchBrowserOAuth(context, authUrl)
+                _uiState.update { it.copy(authLoading = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        authError = e.message ?: "Could not open browser Google sign-in",
+                    )
+                }
+            }
+        }
+    }
+
+    fun handleOAuthRedirectUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authLoading = true, authError = null, showAuthDialog = true) }
+            try {
+                val fragmentParams = uri.fragment
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { Uri.parse("https://localhost/?$it") }
+
+                val errDesc = uri.getQueryParameter("error_description")
+                    ?: uri.getQueryParameter("error")
+                    ?: fragmentParams?.getQueryParameter("error_description")
+                    ?: fragmentParams?.getQueryParameter("error")
+                if (!errDesc.isNullOrBlank()) {
+                    throw OpenShelfApiException(400, errDesc)
+                }
+
+                val code = uri.getQueryParameter("code")
+                val accessToken = fragmentParams?.getQueryParameter("access_token")
+                val refreshToken = fragmentParams?.getQueryParameter("refresh_token").orEmpty()
+
+                val session = when {
+                    !code.isNullOrBlank() -> {
+                        val verifier = store.consumePkceCodeVerifier()
+                            ?: throw OpenShelfApiException(400, "Missing PKCE verifier; please try signing in again.")
+                        api.exchangePkceAuthCode(code, verifier)
+                    }
+                    !accessToken.isNullOrBlank() -> {
+                        store.savePkceCodeVerifier(null)
+                        api.fetchUserSessionFromTokens(accessToken, refreshToken)
+                    }
+                    else -> throw OpenShelfApiException(400, "No sign-in token returned from Google OAuth.")
+                }
+
+                store.saveSession(session)
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        showAuthDialog = false,
+                        authDiagnostic = null,
+                        snackbarMessage = if (it.prefs.lang == AppLang.BN) {
+                            "স্বাগতম, ${session.displayName}!"
+                        } else {
+                            "Welcome, ${session.displayName}!"
+                        },
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        authLoading = false,
+                        showAuthDialog = true,
+                        authError = e.message ?: "Could not finish Google sign-in",
                     )
                 }
             }
@@ -1088,6 +1448,26 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setReaderTheme(theme: ReaderTheme) {
         viewModelScope.launch { store.setReaderTheme(theme) }
+    }
+
+    fun setReaderViewMode(mode: PdfViewMode) {
+        viewModelScope.launch { store.setReaderViewMode(mode) }
+    }
+
+    fun setReaderFitMode(fit: PdfFitMode) {
+        viewModelScope.launch { store.setReaderFitMode(fit) }
+    }
+
+    fun setReaderInvertDark(invert: Boolean) {
+        viewModelScope.launch { store.setReaderInvertDark(invert) }
+    }
+
+    fun setReaderKeepScreenOn(keepOn: Boolean) {
+        viewModelScope.launch { store.setReaderKeepScreenOn(keepOn) }
+    }
+
+    fun setNotebookPrefs(prefs: NotebookWorkspacePrefs) {
+        viewModelScope.launch { store.setNotebookPrefs(prefs) }
     }
 
     fun clearHistory() {

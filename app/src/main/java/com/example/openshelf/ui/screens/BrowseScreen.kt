@@ -1,8 +1,15 @@
 package com.example.openshelf.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,37 +18,78 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
+import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import java.util.Locale
 
+private enum class BrowseEntityMode { BOOKS, AUTHORS }
+private enum class BrowseLayoutMode { GRID, LIST }
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BrowseScreen(
     state: OpenShelfUiState,
@@ -51,20 +99,192 @@ fun BrowseScreen(
     onClearAuthor: () -> Unit,
     onSortSelect: (BookSort) -> Unit,
     onSelectBook: (Book) -> Unit,
+    onQuickRead: (Book) -> Unit,
+    onSelectAuthor: (String) -> Unit,
     onToggleBookmark: (Book) -> Unit,
     onLoadMore: () -> Unit,
 ) {
     val lang = state.prefs.lang
+    val isBn = lang == AppLang.BN
     val bnDigits = state.useBnDigits
+    val glass = LocalBoooqdGlass.current
+
+    var entityMode by remember { mutableStateOf(BrowseEntityMode.BOOKS) }
+    var layoutMode by remember { mutableStateOf(BrowseLayoutMode.GRID) }
+    var showFilterSheet by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showFilterSheet) {
+        showFilterSheet = false
+    }
+
+    val activeFilterCount = (if (state.browseCategory != null) 1 else 0) +
+        (if (state.browseLanguage != null) 1 else 0) +
+        (if (!state.browseAuthor.isNullOrBlank()) 1 else 0)
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Top Mode Pill (`Books | Authors`) + Filter & View Controls (`BrowseScreen.tsx`)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = glass.barBg,
+                border = BorderStroke(1.dp, glass.border),
+            ) {
+                Row(
+                    modifier = Modifier.padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    val booksActive = entityMode == BrowseEntityMode.BOOKS
+                    Surface(
+                        onClick = { entityMode = BrowseEntityMode.BOOKS },
+                        shape = CircleShape,
+                        color = if (booksActive) glass.lensBg else Color.Transparent,
+                        border = if (booksActive) BorderStroke(1.dp, glass.lensBorder) else null,
+                        modifier = Modifier.testTag("browse_mode_books"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.MenuBook,
+                                contentDescription = null,
+                                tint = if (booksActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (isBn) "বই" else "Books",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (booksActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (booksActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    val authorsActive = entityMode == BrowseEntityMode.AUTHORS
+                    Surface(
+                        onClick = { entityMode = BrowseEntityMode.AUTHORS },
+                        shape = CircleShape,
+                        color = if (authorsActive) glass.lensBg else Color.Transparent,
+                        border = if (authorsActive) BorderStroke(1.dp, glass.lensBorder) else null,
+                        modifier = Modifier.testTag("browse_mode_authors"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Group,
+                                contentDescription = null,
+                                tint = if (authorsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (isBn) "লেখক" else "Authors",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (authorsActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (authorsActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (entityMode == BrowseEntityMode.BOOKS) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Filter Drawer Trigger Pill
+                    Surface(
+                        onClick = { showFilterSheet = true },
+                        shape = CircleShape,
+                        color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primaryContainer else glass.orbBg,
+                        border = BorderStroke(1.dp, if (activeFilterCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else glass.border),
+                        modifier = Modifier
+                            .height(38.dp)
+                            .testTag("browse_filter_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = if (isBn) "ফিল্টার" else "Filters",
+                                tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (isBn) "ফিল্টার" else "Filters",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (activeFilterCount > 0) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ) {
+                                    Text(
+                                        text = Formatters.digits(activeFilterCount.toString(), bnDigits),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Grid / List Toggle Pill
+                    Surface(
+                        onClick = {
+                            layoutMode = if (layoutMode == BrowseLayoutMode.GRID) BrowseLayoutMode.LIST else BrowseLayoutMode.GRID
+                        },
+                        shape = CircleShape,
+                        color = glass.orbBg,
+                        border = BorderStroke(1.dp, glass.border),
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("browse_layout_toggle"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (layoutMode == BrowseLayoutMode.GRID) {
+                                    Icons.AutoMirrored.Rounded.FormatListBulleted
+                                } else {
+                                    Icons.Rounded.GridView
+                                },
+                                contentDescription = if (layoutMode == BrowseLayoutMode.GRID) "List view" else "Grid view",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Search Input
         OutlinedTextField(
             value = state.browseQuery,
             onValueChange = onQueryChange,
             singleLine = true,
             placeholder = {
-                Text(if (lang == AppLang.BN) "বই বা লেখকের নাম লিখুন..." else "Filter books or authors...")
+                Text(
+                    if (entityMode == BrowseEntityMode.AUTHORS) {
+                        if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors..."
+                    } else {
+                        if (isBn) "বই বা লেখকের নাম লিখুন..." else "Search catalog by title, author..."
+                    },
+                )
             },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
@@ -74,130 +294,543 @@ fun BrowseScreen(
                     }
                 }
             },
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp)
                 .testTag("browse_search_input"),
         )
 
-        // Sort + Language + Active Author chips
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (!state.browseAuthor.isNullOrBlank()) {
-                item(key = "author_active") {
-                    FilterChip(
-                        selected = true,
-                        onClick = onClearAuthor,
-                        label = { Text("${state.browseAuthor} ✕") },
-                    )
-                }
-            }
-            items(BookSort.entries, key = { it.name }) { sort ->
-                val label = when (sort) {
-                    BookSort.POPULAR -> if (lang == AppLang.BN) "জনপ্রিয়" else "Popular"
-                    BookSort.NEWEST -> if (lang == AppLang.BN) "নতুন" else "Newest"
-                    BookSort.TOP_RATED -> if (lang == AppLang.BN) "সেরা রেটিং" else "Top Rated"
-                    BookSort.MOST_VIEWED -> if (lang == AppLang.BN) "সর্বাধিক পঠিত" else "Most Viewed"
-                }
-                FilterChip(
-                    selected = state.browseSort == sort,
-                    onClick = { onSortSelect(sort) },
-                    label = { Text(label) },
-                )
-            }
-            item(key = "lang_bn") {
-                FilterChip(
-                    selected = state.browseLanguage == "bn",
-                    onClick = { onLanguageSelect(if (state.browseLanguage == "bn") null else "bn") },
-                    label = { Text(if (lang == AppLang.BN) "বাংলা বই" else "Bengali") },
-                )
-            }
-            item(key = "lang_en") {
-                FilterChip(
-                    selected = state.browseLanguage == "en",
-                    onClick = { onLanguageSelect(if (state.browseLanguage == "en") null else "en") },
-                    label = { Text(if (lang == AppLang.BN) "ইংরেজি বই" else "English") },
-                )
-            }
-        }
-
-        // Categories filter row
-        if (state.categories.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
+        if (entityMode == BrowseEntityMode.BOOKS) {
+            Spacer(Modifier.height(8.dp))
+            // Quick Sort + Active Filters Strip
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "cat_all") {
+                if (!state.browseAuthor.isNullOrBlank()) {
+                    item(key = "author_active") {
+                        FilterChip(
+                            selected = true,
+                            onClick = onClearAuthor,
+                            label = { Text("${state.browseAuthor} ✕") },
+                        )
+                    }
+                }
+                if (state.browseCategory != null) {
+                    item(key = "cat_active") {
+                        FilterChip(
+                            selected = true,
+                            onClick = { onCategorySelect(null) },
+                            label = { Text("${state.browseCategory} ✕") },
+                        )
+                    }
+                }
+                if (state.browseLanguage != null) {
+                    item(key = "lang_active") {
+                        FilterChip(
+                            selected = true,
+                            onClick = { onLanguageSelect(null) },
+                            label = { Text("${Formatters.langLabel(state.browseLanguage, lang)} ✕") },
+                        )
+                    }
+                }
+                items(BookSort.entries, key = { it.name }) { sort ->
+                    val label = when (sort) {
+                        BookSort.POPULAR -> if (isBn) "জনপ্রিয়" else "Popular"
+                        BookSort.NEWEST -> if (isBn) "নতুন" else "Newest"
+                        BookSort.TOP_RATED -> if (isBn) "সেরা রেটিং" else "Top Rated"
+                        BookSort.MOST_VIEWED -> if (isBn) "সর্বাধিক পঠিত" else "Most Viewed"
+                    }
                     FilterChip(
-                        selected = state.browseCategory == null,
-                        onClick = { onCategorySelect(null) },
-                        label = { Text(if (lang == AppLang.BN) "সব বিষয়" else "All Topics") },
+                        selected = state.browseSort == sort,
+                        onClick = { onSortSelect(sort) },
+                        label = { Text(label) },
                     )
                 }
-                items(state.categories, key = { "bcat_${it.id}" }) { cat ->
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            when {
+                state.isLoadingBrowse && state.browseResults.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                state.browseResults.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = if (isBn) "এই ফিল্টারে কোনো বই পাওয়া যায়নি।" else "No books match these filters.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (activeFilterCount > 0 || state.browseQuery.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onQueryChange("")
+                                        onCategorySelect(null)
+                                        onLanguageSelect(null)
+                                        onClearAuthor()
+                                    },
+                                ) {
+                                    Text(if (isBn) "সব ফিল্টার মুছুন" else "Reset Filters")
+                                }
+                            }
+                        }
+                    }
+                }
+                layoutMode == BrowseLayoutMode.GRID -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 156.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(state.browseResults, key = { it.id }) { book ->
+                            BookCardItem(
+                                book = book,
+                                isBookmarked = state.bookmarkedIds.contains(book.id),
+                                useBnDigits = bnDigits,
+                                onClick = { onSelectBook(book) },
+                                onBookmarkClick = { onToggleBookmark(book) },
+                            )
+                        }
+                        if (state.hasMoreBrowse) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                BrowseLoadMoreRow(
+                                    isLoading = state.isLoadingBrowse,
+                                    isBn = isBn,
+                                    onLoadMore = onLoadMore,
+                                )
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(state.browseResults, key = { "list_${it.id}" }) { book ->
+                            BrowseListBookRow(
+                                book = book,
+                                isBookmarked = state.bookmarkedIds.contains(book.id),
+                                lang = lang,
+                                useBnDigits = bnDigits,
+                                onClick = { onSelectBook(book) },
+                                onQuickRead = { onQuickRead(book) },
+                                onBookmarkClick = { onToggleBookmark(book) },
+                            )
+                        }
+                        if (state.hasMoreBrowse) {
+                            item(key = "load_more_list") {
+                                BrowseLoadMoreRow(
+                                    isLoading = state.isLoadingBrowse,
+                                    isBn = isBn,
+                                    onLoadMore = onLoadMore,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Authors Directory Mode inside Browse (`BrowseScreen.tsx` mode switcher)
+            val filteredAuthors = remember(state.authors, state.browseQuery) {
+                val q = state.browseQuery.trim().lowercase(Locale.US)
+                if (q.isEmpty()) state.authors else state.authors.filter { it.name.lowercase(Locale.US).contains(q) }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (filteredAuthors.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (isBn) "কোনো লেখক পাওয়া যায়নি।" else "No authors found.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    items(filteredAuthors, key = { "bauth_${it.name}" }) { author ->
+                        BrowseAuthorShowcaseRow(
+                            author = author,
+                            isBn = isBn,
+                            useBnDigits = bnDigits,
+                            onClick = {
+                                entityMode = BrowseEntityMode.BOOKS
+                                onSelectAuthor(author.name)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFilterSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilterSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isBn) "ক্যাটালগ ফিল্টার" else "Catalog Filters",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(
+                        onClick = {
+                            onCategorySelect(null)
+                            onLanguageSelect(null)
+                            onClearAuthor()
+                            showFilterSheet = false
+                        },
+                    ) {
+                        Text(if (isBn) "রিসেট" else "Clear All")
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = if (isBn) "ভাষা" else "Language",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = state.browseCategory == cat.name,
-                        onClick = { onCategorySelect(if (state.browseCategory == cat.name) null else cat.name) },
-                        label = { Text(cat.name) },
+                        selected = state.browseLanguage == null,
+                        onClick = { onLanguageSelect(null) },
+                        label = { Text(if (isBn) "সব ভাষা" else "All") },
+                    )
+                    FilterChip(
+                        selected = state.browseLanguage == "bn",
+                        onClick = { onLanguageSelect(if (state.browseLanguage == "bn") null else "bn") },
+                        label = { Text(if (isBn) "বাংলা" else "Bengali") },
+                    )
+                    FilterChip(
+                        selected = state.browseLanguage == "en",
+                        onClick = { onLanguageSelect(if (state.browseLanguage == "en") null else "en") },
+                        label = { Text(if (isBn) "ইংরেজি" else "English") },
+                    )
+                }
+
+                if (state.categories.isNotEmpty()) {
+                    Text(
+                        text = if (isBn) "বিষয়" else "Topics",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilterChip(
+                            selected = state.browseCategory == null,
+                            onClick = { onCategorySelect(null) },
+                            label = { Text(if (isBn) "সব বিষয়" else "All Topics") },
+                        )
+                        state.categories.forEach { cat ->
+                            FilterChip(
+                                selected = state.browseCategory == cat.name,
+                                onClick = {
+                                    onCategorySelect(if (state.browseCategory == cat.name) null else cat.name)
+                                },
+                                label = { Text(cat.name) },
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { showFilterSheet = false },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text(if (isBn) "ফলাফল দেখুন" else "Apply Filters")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseLoadMoreRow(
+    isLoading: Boolean,
+    isBn: Boolean,
+    onLoadMore: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        OutlinedButton(
+            onClick = onLoadMore,
+            enabled = !isLoading,
+            shape = CircleShape,
+            modifier = Modifier
+                .height(48.dp)
+                .testTag("browse_load_more"),
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Text(if (isBn) "আরও বই লোড করুন" else "Load More Books")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowseListBookRow(
+    book: Book,
+    isBookmarked: Boolean,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onClick: () -> Unit,
+    onQuickRead: () -> Unit,
+    onBookmarkClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            BookCoverVisual(
+                book = book,
+                modifier = Modifier.width(62.dp),
+                cornerRadius = 7.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = book.author,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metaParts = buildList {
+                    if (book.category.isNotBlank()) add(book.category)
+                    add(Formatters.langLabel(book.language, lang))
+                    Formatters.fileSize(book.sizeBytes, useBnDigits).takeIf { it.isNotEmpty() }?.let { add(it) }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (book.ratingAvg > 0.0) {
+                        Icon(
+                            Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = Formatters.digits(String.format(Locale.US, "%.1f", book.ratingAvg), useBnDigits),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        text = metaParts.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    onClick = onQuickRead,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.AutoStories,
+                            contentDescription = "Quick Read",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onBookmarkClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = stringResource(R.string.action_bookmark),
+                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(8.dp))
-
-        if (state.isLoadingBrowse && state.browseResults.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
-        } else if (state.browseResults.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (lang == AppLang.BN) "এই ফিল্টারে কোনো বই পাওয়া যায়নি।" else "No books match these filters.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+@Composable
+private fun BrowseAuthorShowcaseRow(
+    author: AuthorSummary,
+    isBn: Boolean,
+    useBnDigits: Boolean,
+    onClick: () -> Unit,
+) {
+    val coverBackdrop = remember(author.previewCovers) {
+        author.previewCovers.firstOrNull { !it.isNullOrBlank() }
+    }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (!coverBackdrop.isNullOrBlank()) {
+                SubcomposeAsyncImage(
+                    model = coverBackdrop,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(0.08f)
+                        .blur(6.dp),
                 )
             }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 156.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 108.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                                Color.Transparent,
+                            )
+                        )
+                    )
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize(),
             ) {
-                items(state.browseResults, key = { it.id }) { book ->
-                    BookCardItem(
-                        book = book,
-                        isBookmarked = state.bookmarkedIds.contains(book.id),
-                        useBnDigits = bnDigits,
-                        onClick = { onSelectBook(book) },
-                        onBookmarkClick = { onToggleBookmark(book) },
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier.size(50.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (!author.avatarUrl.isNullOrBlank()) {
+                            SubcomposeAsyncImage(
+                                model = author.avatarUrl,
+                                contentDescription = author.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text(
+                                text = author.name.take(1).uppercase(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = author.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${Formatters.number(author.bookCount, useBnDigits)} ${if (isBn) "টি বই" else "books"}" +
+                            " · ${Formatters.number(author.totalDownloads, useBnDigits)} ${if (isBn) "ডাউনলোড" else "downloads"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (state.hasMoreBrowse) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                if (author.avgRating > 0.0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            OutlinedButton(
-                                onClick = onLoadMore,
-                                enabled = !state.isLoadingBrowse,
-                                modifier = Modifier.testTag("browse_load_more"),
-                            ) {
-                                if (state.isLoadingBrowse) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Text(if (lang == AppLang.BN) "আরও বই লোড করুন" else "Load More Books")
-                                }
-                            }
+                            Icon(
+                                Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = Formatters.digits(String.format(Locale.US, "%.1f", author.avgRating), useBnDigits),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
                         }
                     }
                 }

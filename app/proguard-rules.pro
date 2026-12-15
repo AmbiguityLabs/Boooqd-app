@@ -20,7 +20,8 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
-# Keep Rust JNI native bridge and callback signatures intact
+# Keep Rust JNI native bridges and callback signatures intact
 -keep class com.example.engine.rust.NativeRustPdfBridge { *; }
 -keep interface com.example.engine.rust.RustProgressCallback { *; }
-
+-keep class com.example.openshelf.core.BoooqdNativeCore { *; }
+-keep class com.example.openshelf.core.PdfProbeReport { *; }

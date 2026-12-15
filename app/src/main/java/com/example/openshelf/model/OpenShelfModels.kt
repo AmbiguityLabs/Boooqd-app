@@ -7,8 +7,111 @@ enum class AppLang { BN, EN }
 enum class AppThemeSetting { SYSTEM, LIGHT, DARK }
 enum class BrandPalette { EVERGREEN, COBALT, INDIGO, PLUM, CRIMSON, AMBER, ROSE, EMERALD }
 enum class ColorTone { NEUTRAL, TINTED, VIVID }
-enum class ReaderTheme { PAPER, SEPIA, DARK }
+enum class ReaderTheme { PAPER, SEPIA, SLATE, DARK }
 enum class LegalDocKind { PRIVACY, DMCA, TERMS }
+
+enum class PdfViewMode { CONTINUOUS, SINGLE, SPREAD }
+enum class PdfFitMode { FIT_WIDTH, FIT_PAGE }
+
+enum class PdfMarkupTool {
+    SCROLL,
+    PEN,
+    FOUNTAIN,
+    PENCIL,
+    MARKER,
+    CRAYON,
+    HIGHLIGHT_BOX,
+    ERASER,
+    LASSO,
+    LINE,
+    ARROW,
+    RECT,
+    CIRCLE,
+    TRIANGLE,
+    TEXT_BOX,
+    STICKY,
+    SIGNATURE,
+    LASER,
+    SPOTLIGHT,
+}
+
+enum class NotebookPaperStyle { RULED, CORNELL, GRID, DOTS, BLANK }
+enum class NotebookPaperTint { AUTO, WHITE, CREAM, PARCHMENT, SLATE, NIGHT }
+enum class NotebookFontScale(val label: String, val scale: Float) {
+    S("S", 0.86f),
+    M("M", 1.0f),
+    L("L", 1.18f),
+    XL("XL", 1.38f),
+}
+
+enum class InkPenStyle { PEN, FOUNTAIN, MARKER, PENCIL, CRAYON }
+enum class MarkShapeKind { LINE, ARROW, RECT, CIRCLE, TRIANGLE }
+enum class PageMarkKind { INK, SHAPE, HIGHLIGHT_RECT, TEXT, STICKY, SIGNATURE }
+
+data class PageMarkPoint(
+    val x: Float,
+    val y: Float,
+)
+
+data class PageMarkRect(
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float,
+)
+
+data class PageMark(
+    val id: String,
+    val pageIndex: Int, // 0-based
+    val scope: String = "reader", // "reader" | "notebook"
+    val kind: PageMarkKind,
+    val colorArgb: Long = 0xFF0F172A,
+    val opacity: Float = 1f,
+    val strokeWidth: Float = 0.004f, // normalized width on PDF (or ~3f..16f ratio * 0.001f)
+    val penStyle: InkPenStyle = InkPenStyle.PEN,
+    val points: List<PageMarkPoint> = emptyList(),
+    val rect: PageMarkRect? = null,
+    val shapeKind: MarkShapeKind? = null,
+    val filled: Boolean = false,
+    val text: String? = null,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val keyCard: Boolean = false,
+    val isChecklist: Boolean = false,
+    val fontSizeSp: Float = 14f,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class PdfOutlineEntry(
+    val title: String,
+    val pageIndex: Int,
+    val level: Int = 0,
+)
+
+data class PdfSearchHit(
+    val pageIndex: Int,
+    val matchCount: Int,
+    val snippet: String,
+)
+
+data class NotebookWorkspacePrefs(
+    val paperStyle: NotebookPaperStyle = NotebookPaperStyle.RULED,
+    val paperTint: NotebookPaperTint = NotebookPaperTint.AUTO,
+    val fontScale: NotebookFontScale = NotebookFontScale.M,
+    val highContrast: Boolean = false,
+    val stylusOnly: Boolean = false,
+    val smartShapes: Boolean = true,
+    val sheetHeightFraction: Float = 0.56f,
+    val customPaletteArgb: List<Long> = emptyList(),
+)
+
+data class BookReaderAnnotations(
+    val bookId: String,
+    val marks: List<PageMark> = emptyList(),
+    val extraPages: Int = 0,
+    val bookmarkedPages: Set<Int> = emptySet(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
 
 data class MoodPreset(
     val id: String,

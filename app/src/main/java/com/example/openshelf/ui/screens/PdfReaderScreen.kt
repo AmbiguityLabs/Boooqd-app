@@ -1,29 +1,32 @@
 package com.example.openshelf.ui.screens
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Path as AndroidPath
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.speech.tts.TextToSpeech
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,37 +35,44 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Architecture
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Brush
-import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,109 +80,126 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.R
 import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.core.PdfDocumentInspector
 import com.example.openshelf.core.PdfPageCacheEngine
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.Formatters
-import com.example.openshelf.model.PageNote
+import com.example.openshelf.model.NotebookWorkspacePrefs
+import com.example.openshelf.model.PageMark
+import com.example.openshelf.model.PageMarkKind
+import com.example.openshelf.model.PageMarkPoint
+import com.example.openshelf.model.PageMarkRect
+import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfMarkupTool
+import com.example.openshelf.model.PdfOutlineEntry
+import com.example.openshelf.model.PdfSearchHit
+import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.reader.AnnotationCanvasRenderer
+import com.example.openshelf.ui.reader.ConfirmClearSheetDialog
+import com.example.openshelf.ui.reader.NotebookNoteComposerDialog
+import com.example.openshelf.ui.reader.PdfAppleColorPickerSheet
+import com.example.openshelf.ui.reader.PdfPageSlot
+import com.example.openshelf.ui.reader.PdfSignaturePadDialog
+import com.example.openshelf.ui.reader.ReaderDirectorySheet
+import com.example.openshelf.ui.reader.ReaderSearchDialog
+import com.example.openshelf.ui.reader.ReaderViewSettingsSheet
+import com.example.openshelf.ui.reader.TeacherNotebookSheet
+import com.example.openshelf.ui.reader.TopScrollablePageBar
 import com.example.openshelf.ui.viewmodel.ActiveReaderSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-
-private data class InkStroke(
-    val points: List<Offset>, // Normalized 0f..1f coordinates relative to page width & height
-    val color: Color,
-    val widthRatio: Float,    // Stroke width relative to page width
-    val isHighlighter: Boolean,
-)
-
-private val INK_COLORS = listOf(
-    Color(0xFF18181B), // Obsidian Ink
-    Color(0xFFDC2626), // Crimson
-    Color(0xFF2563EB), // Cobalt
-    Color(0xFF0F766E), // Evergreen
-    Color(0xFFF59E0B), // Amber Highlighter
-    Color(0xFF7C3AED), // Plum
-)
+import java.util.Locale
+import java.util.UUID
 
 /**
- * Native Android PDF Reader Screen powered by `PdfPageCacheEngine` (`RGB_565` LRU + predictive prefetch).
- * Features Paper / Sepia / Night OLED reading themes, zoom controls, scrollable page scrubber,
- * Reader Notebook notes, freehand Pen & Highlighter ink annotations, Signature Pad stamp,
- * and Export Annotated Page PNG via FileProvider.
+ * Production-grade Native Android PDF Reader & Teacher Notebook Workspace:
+ * - High-DPI `PdfRenderer` + LRU `PdfPageCacheEngine` with continuous scroll, single page, & 2-up spread
+ * - Pinch-zoom (1.0x–4.5x) + 2D pan + double-tap smart zoom + page rotation + Keep Screen On
+ * - 4 themes (Paper / Sepia / Slate / Night) + Invert Dark mode
+ * - Scrollable Top Page Bar & Scrubber, PDF Contents/Outline + Marks Directory, In-book Search
+ * - Full Vector Markup Engine + Dockable/Fullscreen Teacher Notepad Sheet + 2x HiDPI PNG Export
  */
 @Composable
 fun PdfReaderScreen(
     session: ActiveReaderSession,
     readerTheme: ReaderTheme,
-    notesForBook: List<PageNote>,
+    viewMode: PdfViewMode,
+    fitMode: PdfFitMode,
+    invertDark: Boolean,
+    keepScreenOn: Boolean,
+    notebookPrefs: NotebookWorkspacePrefs,
+    annotations: BookReaderAnnotations?,
+    canUndo: Boolean,
+    canRedo: Boolean,
     lang: AppLang,
     useBnDigits: Boolean,
     onChangeReaderTheme: (ReaderTheme) -> Unit,
+    onChangeViewMode: (PdfViewMode) -> Unit,
+    onChangeFitMode: (PdfFitMode) -> Unit,
+    onToggleInvertDark: (Boolean) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit,
+    onUpdateNotebookPrefs: (NotebookWorkspacePrefs) -> Unit,
     onPageChanged: (Book, Int, Int) -> Unit,
-    onAddNote: (Int, String) -> Unit,
-    onDeleteNote: (String) -> Unit,
+    onToggleBookmarkPage: (Int) -> Unit,
+    onAddMark: (PageMark) -> Unit,
+    onUpdateMark: (PageMark) -> Unit,
+    onEraseStep: (pageIndex: Int, scope: String, prev: PageMarkPoint, curr: PageMarkPoint, radiusNorm: Float) -> Unit,
+    onDeleteMark: (String) -> Unit,
+    onClearScopeMarks: (pageIndex: Int, scope: String) -> Unit,
+    onUndoMark: () -> Unit,
+    onRedoMark: () -> Unit,
+    onAddExtraNotebookPage: () -> Unit,
     onClose: () -> Unit,
 ) {
-    BackHandler(onBack = onClose)
-
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isBn = lang == AppLang.BN
+
+    // Keep screen on management
+    DisposableEffect(keepScreenOn, context) {
+        val window = (context as? Activity)?.window
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     var pageCount by remember(session.localPdfFile) { mutableIntStateOf(0) }
     var openError by remember(session.localPdfFile) { mutableStateOf<String?>(null) }
     var rendererHolder by remember(session.localPdfFile) { mutableStateOf<Pair<ParcelFileDescriptor, PdfRenderer>?>(null) }
     var cacheEngine by remember(session.localPdfFile) { mutableStateOf<PdfPageCacheEngine?>(null) }
-    var showChrome by remember { mutableStateOf(true) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var showNotebookDialog by remember { mutableStateOf(false) }
-    var showJumpPageDialog by remember { mutableStateOf(false) }
-
-    // Ink & Signature annotation state (per page index)
-    var isAnnotating by remember { mutableStateOf(false) }
-    var isHighlighter by remember { mutableStateOf(false) }
-    var selectedInkColor by remember { mutableStateOf(INK_COLORS[1]) }
-    var strokeThicknessLevel by remember { mutableIntStateOf(1) } // 0 = thin, 1 = med, 2 = bold
-    var showSignatureDialog by remember { mutableStateOf(false) }
-    val pageStrokes = remember(session.book.id) { mutableStateMapOf<Int, List<InkStroke>>() }
+    var outlines by remember(session.localPdfFile) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
 
     DisposableEffect(session.localPdfFile) {
         try {
@@ -185,11 +212,7 @@ fun PdfReaderScreen(
                 val pfd = ParcelFileDescriptor.open(session.localPdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 val renderer = PdfRenderer(pfd)
                 rendererHolder = pfd to renderer
-                cacheEngine = PdfPageCacheEngine(
-                    docKey = session.book.id,
-                    renderer = renderer,
-                    targetWidthPx = 960,
-                )
+                cacheEngine = PdfPageCacheEngine(docKey = session.book.id, renderer = renderer, defaultWidthPx = 1024)
                 pageCount = renderer.pageCount
                 openError = null
             }
@@ -207,9 +230,84 @@ fun PdfReaderScreen(
         }
     }
 
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = session.initialPage.coerceAtLeast(0))
-    val currentPage by remember {
-        derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)) }
+    LaunchedEffect(session.localPdfFile, pageCount) {
+        if (pageCount > 0) {
+            outlines = PdfDocumentInspector.extractOutlines(session.localPdfFile, pageCount)
+        }
+    }
+
+    // TTS for PDF inline notes
+    var ttsReady by remember { mutableStateOf(false) }
+    val tts = remember(context) {
+        var inst: TextToSpeech? = null
+        inst = TextToSpeech(context) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            if (ttsReady) inst?.language = if (isBn) Locale("bn", "BD") else Locale.US
+        }
+        inst
+    }
+    DisposableEffect(tts) {
+        onDispose { runCatching { tts.stop() }; runCatching { tts.shutdown() } }
+    }
+
+    var showChrome by remember { mutableStateOf(true) }
+    var isNotebookOpen by remember { mutableStateOf(false) }
+    var isMarkupOpen by remember { mutableStateOf(false) }
+    var activeTool by remember { mutableStateOf(PdfMarkupTool.SCROLL) }
+    var activeColorArgb by remember { mutableLongStateOf(0xFFDC2626) }
+    var activeOpacity by remember { mutableFloatStateOf(1f) }
+    var strokeLevel by remember { mutableIntStateOf(1) }
+    var rotationDeg by remember { mutableIntStateOf(0) }
+
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+
+    var showDirectory by remember { mutableStateOf(false) }
+    var showViewSettings by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
+    var showColorPicker by remember { mutableStateOf(false) }
+    var showSignaturePad by remember { mutableStateOf(false) }
+    var showClearReaderConfirm by remember { mutableStateOf(false) }
+    var showShapeStrip by remember { mutableStateOf(false) }
+    var pendingTextComposerPage by remember { mutableStateOf<Int?>(null) }
+    var editingMarkId by remember { mutableStateOf<String?>(null) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchHits by remember { mutableStateOf<List<PdfSearchHit>>(emptyList()) }
+
+    val continuousListState = rememberLazyListState(initialFirstVisibleItemIndex = session.initialPage.coerceAtLeast(0))
+    val singlePagerState = rememberPagerState(
+        initialPage = session.initialPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
+        pageCount = { pageCount.coerceAtLeast(1) },
+    )
+    val spreadPageCount = ((pageCount + 1) / 2).coerceAtLeast(1)
+    val spreadPagerState = rememberPagerState(
+        initialPage = (session.initialPage / 2).coerceIn(0, spreadPageCount - 1),
+        pageCount = { spreadPageCount },
+    )
+
+    val currentPage by remember(viewMode, pageCount) {
+        derivedStateOf {
+            when (viewMode) {
+                PdfViewMode.CONTINUOUS -> continuousListState.firstVisibleItemIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                PdfViewMode.SINGLE -> singlePagerState.currentPage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                PdfViewMode.SPREAD -> (spreadPagerState.currentPage * 2).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+            }
+        }
+    }
+
+    fun jumpToPage(target: Int) {
+        if (pageCount <= 0) return
+        val clamped = target.coerceIn(0, pageCount - 1)
+        scope.launch {
+            when (viewMode) {
+                PdfViewMode.CONTINUOUS -> continuousListState.animateScrollToItem(clamped)
+                PdfViewMode.SINGLE -> singlePagerState.animateScrollToPage(clamped)
+                PdfViewMode.SPREAD -> spreadPagerState.animateScrollToPage((clamped / 2).coerceIn(0, spreadPageCount - 1))
+            }
+        }
     }
 
     LaunchedEffect(currentPage, pageCount, cacheEngine) {
@@ -219,866 +317,717 @@ fun PdfReaderScreen(
         }
     }
 
+    BackHandler {
+        when {
+            showColorPicker -> showColorPicker = false
+            showDirectory -> showDirectory = false
+            showViewSettings -> showViewSettings = false
+            showSearchDialog -> showSearchDialog = false
+            showSignaturePad -> showSignaturePad = false
+            pendingTextComposerPage != null -> pendingTextComposerPage = null
+            isNotebookOpen -> isNotebookOpen = false
+            isMarkupOpen -> {
+                isMarkupOpen = false
+                activeTool = PdfMarkupTool.SCROLL
+            }
+            else -> onClose()
+        }
+    }
+
+    val allMarks = annotations?.marks.orEmpty()
+    val readerMarks = remember(allMarks) { allMarks.filter { it.scope == "reader" } }
+    val notebookMarks = remember(allMarks) { allMarks.filter { it.scope == "notebook" } }
+    val readerMarksByPage = remember(readerMarks) { readerMarks.groupBy { it.pageIndex } }
+    val annotatedPages = remember(allMarks) { allMarks.map { it.pageIndex }.toSet() }
+    val bookmarkedPages = annotations?.bookmarkedPages.orEmpty()
+
+    val isDarkUi = readerTheme == ReaderTheme.DARK || readerTheme == ReaderTheme.SLATE
     val canvasBg = when (readerTheme) {
         ReaderTheme.PAPER -> Color(0xFFEAECEF)
         ReaderTheme.SEPIA -> Color(0xFFEDE0C8)
+        ReaderTheme.SLATE -> Color(0xFF1E2430)
         ReaderTheme.DARK -> Color(0xFF000000)
     }
 
-    val pageColorFilter: ColorFilter? = when (readerTheme) {
-        ReaderTheme.PAPER -> null
-        ReaderTheme.SEPIA -> ColorFilter.colorMatrix(
-            androidx.compose.ui.graphics.ColorMatrix(
-                floatArrayOf(
-                    0.96f, 0f, 0f, 0f, 0f,
-                    0f, 0.90f, 0f, 0f, 0f,
-                    0f, 0f, 0.78f, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f,
+    val pageColorFilter: ColorFilter? = remember(readerTheme, invertDark) {
+        when {
+            invertDark || readerTheme == ReaderTheme.DARK -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        -0.92f, 0f, 0f, 0f, 236f,
+                        0f, -0.92f, 0f, 0f, 236f,
+                        0f, 0f, -0.92f, 0f, 236f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
                 )
             )
-        )
-        ReaderTheme.DARK -> ColorFilter.colorMatrix(
-            androidx.compose.ui.graphics.ColorMatrix(
-                floatArrayOf(
-                    -0.92f, 0f, 0f, 0f, 235f,
-                    0f, -0.92f, 0f, 0f, 235f,
-                    0f, 0f, -0.92f, 0f, 235f,
-                    0f, 0f, 0f, 1f, 0f,
+            readerTheme == ReaderTheme.SLATE -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        0.88f, 0f, 0f, 0f, 0f,
+                        0f, 0.90f, 0f, 0f, 0f,
+                        0f, 0f, 0.95f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
                 )
             )
-        )
+            readerTheme == ReaderTheme.SEPIA -> ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        0.96f, 0f, 0f, 0f, 0f,
+                        0f, 0.90f, 0f, 0f, 0f,
+                        0f, 0f, 0.78f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
+                )
+            )
+            else -> null
+        }
     }
 
-    val activeWidthRatio = when (strokeThicknessLevel) {
-        0 -> if (isHighlighter) 0.022f else 0.0045f
-        2 -> if (isHighlighter) 0.048f else 0.012f
-        else -> if (isHighlighter) 0.034f else 0.0075f
-    }
+    val barContainer = if (isDarkUi) Color(0xFF0F172A).copy(alpha = 0.95f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    val barContent = if (isDarkUi) Color(0xFFF8FAFC) else MaterialTheme.colorScheme.onSurface
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(canvasBg)
-            .pointerInput(isAnnotating) {
-                if (!isAnnotating) {
-                    detectTapGestures(
-                        onTap = { showChrome = !showChrome },
-                        onDoubleTap = { zoomScale = if (zoomScale > 1.05f) 1f else 1.75f },
-                    )
-                }
-            },
+            .testTag("pdf_reader_screen"),
     ) {
         when {
             openError != null -> {
                 Column(
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(openError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = onClose) {
-                        Text(if (isBn) "ফিরে যান" else "Go Back")
-                    }
+                    Text(
+                        text = openError!!,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isDarkUi) Color.White else MaterialTheme.colorScheme.error,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onClose) { Text(if (isBn) "ফিরে যান" else "Go Back") }
                 }
             }
-            pageCount == 0 -> {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            cacheEngine == null -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
             }
             else -> {
-                val engine = cacheEngine
-                LazyColumn(
-                    state = listState,
-                    userScrollEnabled = !isAnnotating,
+                val engine = cacheEngine!!
+                BoxWithConstraints(
                     modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .pointerInput(activeTool) {
+                            if (activeTool == PdfMarkupTool.SCROLL) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (zoomScale * zoom).coerceIn(1f, 4.5f)
+                                    zoomScale = nextScale
+                                    if (nextScale > 1.02f) {
+                                        val maxPx = (size.width * (nextScale - 1f)) * 0.52f
+                                        val maxPy = (size.height * (nextScale - 1f)) * 0.52f
+                                        panX = (panX + pan.x).coerceIn(-maxPx, maxPx)
+                                        panY = (panY + pan.y).coerceIn(-maxPy, maxPy)
+                                    } else {
+                                        panX = 0f
+                                        panY = 0f
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    val isWideScreen = maxWidth >= 600.dp
+                    val pageWidthMax = if (fitMode == PdfFitMode.FIT_PAGE) 520.dp else 740.dp
+                    val viewportScrollEnabled = activeTool == PdfMarkupTool.SCROLL && zoomScale <= 1.04f
+
+                    val zoomLayerModifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = zoomScale
                             scaleY = zoomScale
-                        },
-                    contentPadding = PaddingValues(
-                        top = if (isAnnotating) 136.dp else 72.dp,
-                        bottom = 104.dp,
-                        start = 8.dp,
-                        end = 8.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(pageCount, key = { idx -> "pdf_page_$idx" }) { pageIdx ->
-                        if (engine != null) {
-                            PdfPageBitmapSlot(
-                                engine = engine,
-                                pageIndex = pageIdx,
+                            translationX = panX
+                            translationY = panY
+                        }
+
+                    val slotCallbacks: (Int) -> @Composable () -> Unit = { idx ->
+                        @Composable {
+                            PdfPageSlot(
+                                pageIndex = idx,
+                                cacheEngine = engine,
+                                zoomScale = zoomScale,
+                                rotationDeg = rotationDeg,
                                 colorFilter = pageColorFilter,
-                                useBnDigits = useBnDigits,
-                                strokes = pageStrokes[pageIdx].orEmpty(),
-                                isAnnotating = isAnnotating,
-                                inkColor = selectedInkColor,
-                                inkWidthRatio = activeWidthRatio,
-                                isHighlighter = isHighlighter,
-                                onAddStroke = { stroke ->
-                                    val prev = pageStrokes[pageIdx].orEmpty()
-                                    pageStrokes[pageIdx] = prev + stroke
+                                pageMarks = readerMarksByPage[idx].orEmpty(),
+                                activeTool = activeTool,
+                                activeColorArgb = activeColorArgb,
+                                activeOpacity = activeOpacity,
+                                strokeLevel = strokeLevel,
+                                smartShapes = notebookPrefs.smartShapes,
+                                editingMarkId = editingMarkId,
+                                lang = lang,
+                                onTapPageSurface = { _, _ ->
+                                    if (activeTool == PdfMarkupTool.TEXT_BOX || activeTool == PdfMarkupTool.STICKY) {
+                                        pendingTextComposerPage = idx
+                                    } else if (activeTool == PdfMarkupTool.SIGNATURE) {
+                                        showSignaturePad = true
+                                    } else {
+                                        showChrome = !showChrome
+                                    }
                                 },
+                                onDoubleTapZoom = {
+                                    if (zoomScale > 1.1f) {
+                                        zoomScale = 1f; panX = 0f; panY = 0f
+                                    } else {
+                                        zoomScale = 2.0f
+                                    }
+                                },
+                                onAddMark = onAddMark,
+                                onUpdateMark = { onUpdateMark(it) },
+                                onEraseStep = { p0, p1, r -> onEraseStep(idx, "reader", p0, p1, r) },
+                                onDeleteMark = onDeleteMark,
+                                onStartEditMark = { editingMarkId = it },
+                                onStopEditMark = { editingMarkId = null },
+                                onSpeakText = { txt -> if (ttsReady) tts.speak(txt, TextToSpeech.QUEUE_FLUSH, null, null) },
+                                modifier = Modifier.widthIn(max = pageWidthMax),
                             )
+                        }
+                    }
+
+                    when (viewMode) {
+                        PdfViewMode.CONTINUOUS -> {
+                            LazyColumn(
+                                state = continuousListState,
+                                userScrollEnabled = viewportScrollEnabled,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                contentPadding = PaddingValues(top = 128.dp, bottom = 140.dp, start = 10.dp, end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = zoomLayerModifier,
+                            ) {
+                                items(pageCount, key = { it }) { pageIdx ->
+                                    slotCallbacks(pageIdx)()
+                                }
+                            }
+                        }
+                        PdfViewMode.SINGLE -> {
+                            HorizontalPager(
+                                state = singlePagerState,
+                                userScrollEnabled = viewportScrollEnabled,
+                                contentPadding = PaddingValues(top = 120.dp, bottom = 110.dp, start = 12.dp, end = 12.dp),
+                                modifier = zoomLayerModifier,
+                            ) { pageIdx ->
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    slotCallbacks(pageIdx)()
+                                }
+                            }
+                        }
+                        PdfViewMode.SPREAD -> {
+                            HorizontalPager(
+                                state = spreadPagerState,
+                                userScrollEnabled = viewportScrollEnabled,
+                                contentPadding = PaddingValues(top = 120.dp, bottom = 110.dp, start = 12.dp, end = 12.dp),
+                                modifier = zoomLayerModifier,
+                            ) { spreadIdx ->
+                                val leftIdx = spreadIdx * 2
+                                val rightIdx = leftIdx + 1
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                        slotCallbacks(leftIdx)()
+                                    }
+                                    if (isWideScreen && rightIdx < pageCount) {
+                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                            slotCallbacks(rightIdx)()
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Top Reader Bar + Optional Annotate Toolbar
-        if (showChrome || isAnnotating) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter),
-            ) {
+        // Top Bar + TopScrollablePageBar
+        AnimatedVisibility(
+            visible = showChrome || isMarkupOpen,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                    color = barContainer,
+                    contentColor = barContent,
                     shadowElevation = 4.dp,
-                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = onClose, modifier = Modifier.testTag("reader_back_button")) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable(enabled = pageCount > 1) { showJumpPageDialog = true },
-                        ) {
+                        Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                             Text(
                                 text = session.book.title,
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (pageCount > 0) {
-                                Text(
-                                    text = if (isBn) {
-                                        "পৃষ্ঠা ${Formatters.digits("${currentPage + 1}", useBnDigits)} / ${Formatters.digits("$pageCount", useBnDigits)}"
-                                    } else {
-                                        "Page ${currentPage + 1} of $pageCount"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { isAnnotating = !isAnnotating },
-                            modifier = Modifier.testTag("reader_annotate_toggle"),
-                        ) {
-                            Icon(
-                                Icons.Rounded.Draw,
-                                contentDescription = if (isBn) "অ্যানোটেট" else "Annotate",
-                                tint = if (isAnnotating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            Text(
+                                text = session.book.author,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = barContent.copy(alpha = 0.7f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        IconButton(
-                            onClick = { zoomScale = (zoomScale - 0.25f).coerceAtLeast(1f) },
-                            modifier = Modifier.testTag("reader_zoom_out"),
-                        ) {
-                            Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out")
+                        IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.testTag("reader_search_button")) {
+                            Icon(Icons.Rounded.Search, contentDescription = if (isBn) "খুঁজুন" else "Search PDF")
                         }
-                        IconButton(
-                            onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(2.5f) },
-                            modifier = Modifier.testTag("reader_zoom_in"),
-                        ) {
-                            Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in")
+                        IconButton(onClick = { showViewSettings = true }, modifier = Modifier.testTag("reader_settings_button")) {
+                            Icon(Icons.Rounded.Tune, contentDescription = if (isBn) "ভিউ সেটিংস" else "View settings")
                         }
                         IconButton(
                             onClick = {
-                                val next = when (readerTheme) {
-                                    ReaderTheme.PAPER -> ReaderTheme.SEPIA
-                                    ReaderTheme.SEPIA -> ReaderTheme.DARK
-                                    ReaderTheme.DARK -> ReaderTheme.PAPER
-                                }
-                                onChangeReaderTheme(next)
+                                isMarkupOpen = !isMarkupOpen
+                                activeTool = if (isMarkupOpen) PdfMarkupTool.PEN else PdfMarkupTool.SCROLL
                             },
-                            modifier = Modifier.testTag("reader_theme_toggle"),
+                            modifier = Modifier.testTag("reader_markup_toggle"),
                         ) {
-                            Icon(Icons.Rounded.Contrast, contentDescription = "Toggle reading theme")
-                        }
-                        IconButton(
-                            onClick = { showNotebookDialog = true },
-                            modifier = Modifier.testTag("reader_notebook_button"),
-                        ) {
-                            Icon(Icons.Rounded.EditNote, contentDescription = "Reader notebook")
-                        }
-                    }
-                }
-
-                // Floating Apple-style Ink / Highlighter / Signature / Export Toolbar
-                if (isAnnotating) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                        shadowElevation = 6.dp,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("reader_annotate_toolbar"),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Surface(
-                                        onClick = { isHighlighter = false },
-                                        shape = CircleShape,
-                                        color = if (!isHighlighter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Edit,
-                                                contentDescription = null,
-                                                tint = if (!isHighlighter) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                if (isBn) "পেন" else "Pen",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (!isHighlighter) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = { isHighlighter = true },
-                                        shape = CircleShape,
-                                        color = if (isHighlighter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Brush,
-                                                contentDescription = null,
-                                                tint = if (isHighlighter) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                if (isBn) "হাইলাইট" else "Highlight",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (isHighlighter) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = { strokeThicknessLevel = (strokeThicknessLevel + 1) % 3 },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Text(
-                                            text = when (strokeThicknessLevel) {
-                                                0 -> "S"
-                                                2 -> "L"
-                                                else -> "M"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        )
-                                    }
-                                }
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(
-                                        onClick = { showSignatureDialog = true },
-                                        modifier = Modifier.testTag("reader_signature_button"),
-                                    ) {
-                                        Text(if (isBn) "স্বাক্ষর" else "Sign", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val cur = pageStrokes[currentPage].orEmpty()
-                                            if (cur.isNotEmpty()) {
-                                                pageStrokes[currentPage] = cur.dropLast(1)
-                                            }
-                                        },
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo", modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(
-                                        onClick = { pageStrokes.remove(currentPage) },
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear page", modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            val eng = cacheEngine ?: return@IconButton
-                                            scope.launch {
-                                                exportAnnotatedPage(
-                                                    context = context,
-                                                    engine = eng,
-                                                    pageIndex = currentPage,
-                                                    strokes = pageStrokes[currentPage].orEmpty(),
-                                                    isBn = isBn,
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .testTag("reader_export_page_button"),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.IosShare,
-                                            contentDescription = if (isBn) "পৃষ্ঠা এক্সপোর্ট" else "Export annotated page",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 6 Ink Colors Row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                INK_COLORS.forEach { col ->
-                                    val selected = selectedInkColor == col
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(col)
-                                            .border(
-                                                width = if (selected) 2.5.dp else 1.dp,
-                                                color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-                                                shape = CircleShape,
-                                            )
-                                            .clickable { selectedInkColor = col },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom Scrollable Page Bar
-        if (showChrome && pageCount > 1) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = Formatters.digits("${currentPage + 1}", useBnDigits),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Slider(
-                        value = currentPage.toFloat(),
-                        onValueChange = { target ->
-                            val idx = target.toInt().coerceIn(0, pageCount - 1)
-                            scope.launch { listState.scrollToItem(idx) }
-                        },
-                        valueRange = 0f..(pageCount - 1).toFloat(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 10.dp),
-                    )
-                    Text(
-                        text = Formatters.digits("$pageCount", useBnDigits),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
-    }
-
-    // Signature Pad Modal
-    if (showSignatureDialog) {
-        SignaturePadDialog(
-            lang = lang,
-            inkColor = selectedInkColor,
-            onStampSignature = { sigStrokes ->
-                // Stamp signature into bottom-right quadrant of current page (x: 0.52..0.92, y: 0.78..0.92)
-                val mapped = sigStrokes.map { rawPts ->
-                    val placed = rawPts.map { p ->
-                        Offset(
-                            x = 0.52f + p.x * 0.40f,
-                            y = 0.78f + p.y * 0.14f,
-                        )
-                    }
-                    InkStroke(
-                        points = placed,
-                        color = selectedInkColor,
-                        widthRatio = 0.0055f,
-                        isHighlighter = false,
-                    )
-                }
-                val prev = pageStrokes[currentPage].orEmpty()
-                pageStrokes[currentPage] = prev + mapped
-                showSignatureDialog = false
-            },
-            onDismiss = { showSignatureDialog = false },
-        )
-    }
-
-    // Reader Notebook Sheet Dialog
-    if (showNotebookDialog) {
-        var noteText by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNotebookDialog = false },
-            title = {
-                Text(
-                    if (isBn) "রিডার নোটবুক (পৃষ্ঠা ${Formatters.digits("${currentPage + 1}", useBnDigits)})"
-                    else "Reader Notebook (Page ${currentPage + 1})",
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { noteText = it },
-                        placeholder = {
-                            Text(if (isBn) "এই পৃষ্ঠার জন্য নোট লিখুন..." else "Add a note for this page...")
-                        },
-                        minLines = 2,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (notesForBook.isNotEmpty()) {
-                        LazyColumn(
-                            modifier = Modifier.height(180.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(notesForBook, key = { it.id }) { n ->
-                                Surface(
-                                    onClick = {
-                                        val idx = n.pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
-                                        scope.launch { listState.scrollToItem(idx) }
-                                        showNotebookDialog = false
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (isBn) "পৃষ্ঠা ${Formatters.digits("${n.pageIndex + 1}", useBnDigits)}" else "Page ${n.pageIndex + 1}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                            Text(n.note, style = MaterialTheme.typography.bodySmall)
-                                        }
-                                        IconButton(onClick = { onDeleteNote(n.id) }) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete note", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (noteText.isNotBlank()) {
-                            onAddNote(currentPage, noteText)
-                            noteText = ""
-                        }
-                    },
-                    enabled = noteText.isNotBlank(),
-                ) {
-                    Text(if (isBn) "সংরক্ষণ" else "Save Note")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNotebookDialog = false }) {
-                    Text(if (isBn) "বন্ধ করুন" else "Close")
-                }
-            },
-        )
-    }
-
-    if (showJumpPageDialog && pageCount > 1) {
-        var pageInput by remember { mutableStateOf("${currentPage + 1}") }
-        AlertDialog(
-            onDismissRequest = { showJumpPageDialog = false },
-            title = { Text(if (isBn) "নির্দিষ্ট পৃষ্ঠায় যান" else "Jump to Page") },
-            text = {
-                OutlinedTextField(
-                    value = pageInput,
-                    onValueChange = { input -> pageInput = input.filter { it.isDigit() } },
-                    label = {
-                        Text(
-                            if (isBn) "পৃষ্ঠা নম্বর (১–${Formatters.digits("$pageCount", useBnDigits)})"
-                            else "Page number (1–$pageCount)",
-                        )
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val target = (pageInput.toIntOrNull() ?: (currentPage + 1))
-                            .coerceIn(1, pageCount) - 1
-                        scope.launch { listState.scrollToItem(target) }
-                        showJumpPageDialog = false
-                    },
-                ) {
-                    Text(if (isBn) "যান" else "Go")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showJumpPageDialog = false }) {
-                    Text(if (isBn) "বাতিল" else "Cancel")
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun PdfPageBitmapSlot(
-    engine: PdfPageCacheEngine,
-    pageIndex: Int,
-    colorFilter: ColorFilter?,
-    useBnDigits: Boolean,
-    strokes: List<InkStroke>,
-    isAnnotating: Boolean,
-    inkColor: Color,
-    inkWidthRatio: Float,
-    isHighlighter: Boolean,
-    onAddStroke: (InkStroke) -> Unit,
-) {
-    val cached = remember(engine, pageIndex) { engine.getCached(pageIndex) }
-    val rendered by produceState<Bitmap?>(initialValue = cached, key1 = engine, key2 = pageIndex) {
-        if (value == null) {
-            value = engine.renderOrGetPage(pageIndex)
-        }
-    }
-
-    val activePoints = remember { mutableStateListOf<Offset>() }
-
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        shadowElevation = 2.dp,
-        color = Color.White,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        val bmp = rendered
-        if (bmp != null) {
-            val aspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.4f, 2f)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspect),
-            ) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "Page ${pageIndex + 1}",
-                    contentScale = ContentScale.FillBounds,
-                    colorFilter = colorFilter,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                // Vector Ink Overlay Canvas
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (isAnnotating) {
-                                Modifier.pointerInput(inkColor, inkWidthRatio, isHighlighter) {
-                                    detectDragGestures(
-                                        onDragStart = { pos ->
-                                            activePoints.clear()
-                                            if (size.width > 0 && size.height > 0) {
-                                                activePoints.add(
-                                                    Offset(
-                                                        (pos.x / size.width).coerceIn(0f, 1f),
-                                                        (pos.y / size.height).coerceIn(0f, 1f),
-                                                    )
-                                                )
-                                            }
-                                        },
-                                        onDrag = { change, _ ->
-                                            change.consume()
-                                            val pos = change.position
-                                            if (size.width > 0 && size.height > 0) {
-                                                activePoints.add(
-                                                    Offset(
-                                                        (pos.x / size.width).coerceIn(0f, 1f),
-                                                        (pos.y / size.height).coerceIn(0f, 1f),
-                                                    )
-                                                )
-                                            }
-                                        },
-                                        onDragEnd = {
-                                            if (activePoints.size >= 2) {
-                                                onAddStroke(
-                                                    InkStroke(
-                                                        points = activePoints.toList(),
-                                                        color = inkColor,
-                                                        widthRatio = inkWidthRatio,
-                                                        isHighlighter = isHighlighter,
-                                                    )
-                                                )
-                                            }
-                                            activePoints.clear()
-                                        },
-                                        onDragCancel = { activePoints.clear() },
-                                    )
-                                }
-                            } else Modifier
-                        ),
-                ) {
-                    fun drawNormStroke(pts: List<Offset>, col: Color, wRatio: Float, highlight: Boolean) {
-                        if (pts.size < 2) return
-                        val path = Path().apply {
-                            moveTo(pts[0].x * size.width, pts[0].y * size.height)
-                            for (i in 1 until pts.size) {
-                                lineTo(pts[i].x * size.width, pts[i].y * size.height)
-                            }
-                        }
-                        drawPath(
-                            path = path,
-                            color = if (highlight) col.copy(alpha = 0.34f) else col,
-                            style = Stroke(
-                                width = (wRatio * size.width).coerceAtLeast(2f),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round,
-                            ),
-                        )
-                    }
-
-                    strokes.forEach { s ->
-                        drawNormStroke(s.points, s.color, s.widthRatio, s.isHighlighter)
-                    }
-                    if (activePoints.size >= 2) {
-                        drawNormStroke(activePoints, inkColor, inkWidthRatio, isHighlighter)
-                    }
-                }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.71f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = Formatters.digits("${pageIndex + 1}", useBnDigits),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.Gray,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SignaturePadDialog(
-    lang: AppLang,
-    inkColor: Color,
-    onStampSignature: (List<List<Offset>>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val isBn = lang == AppLang.BN
-    val completedStrokes = remember { mutableStateListOf<List<Offset>>() }
-    val currentStroke = remember { mutableStateListOf<Offset>() }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isBn) "ডিজিটাল স্বাক্ষর" else "Signature Pad") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (isBn) "নিচে স্বাক্ষর আঁকুন এবং বর্তমান পৃষ্ঠায় স্ট্যাম্প করুন।" else "Draw your signature below to stamp onto the current page.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(160.dp),
-                ) {
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                detectDragGestures(
-                                    onDragStart = { pos ->
-                                        currentStroke.clear()
-                                        currentStroke.add(
-                                            Offset(
-                                                (pos.x / size.width).coerceIn(0f, 1f),
-                                                (pos.y / size.height).coerceIn(0f, 1f),
-                                            )
-                                        )
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        val pos = change.position
-                                        currentStroke.add(
-                                            Offset(
-                                                (pos.x / size.width).coerceIn(0f, 1f),
-                                                (pos.y / size.height).coerceIn(0f, 1f),
-                                            )
-                                        )
-                                    },
-                                    onDragEnd = {
-                                        if (currentStroke.size >= 2) {
-                                            completedStrokes.add(currentStroke.toList())
-                                        }
-                                        currentStroke.clear()
-                                    },
-                                    onDragCancel = { currentStroke.clear() },
-                                )
-                            },
-                    ) {
-                        fun drawPts(pts: List<Offset>) {
-                            if (pts.size < 2) return
-                            val path = Path().apply {
-                                moveTo(pts[0].x * size.width, pts[0].y * size.height)
-                                for (i in 1 until pts.size) {
-                                    lineTo(pts[i].x * size.width, pts[i].y * size.height)
-                                }
-                            }
-                            drawPath(
-                                path = path,
-                                color = inkColor,
-                                style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            Icon(
+                                Icons.Rounded.Draw,
+                                contentDescription = if (isBn) "মার্কআপ" else "Annotate",
+                                tint = if (isMarkupOpen) MaterialTheme.colorScheme.primary else barContent,
                             )
                         }
-                        completedStrokes.forEach { drawPts(it) }
-                        if (currentStroke.size >= 2) drawPts(currentStroke)
+                        IconButton(
+                            onClick = { isNotebookOpen = !isNotebookOpen },
+                            modifier = Modifier.testTag("reader_notebook_toggle"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.EditNote,
+                                contentDescription = if (isBn) "টিচার নোটবুক" else "Teacher Notebook",
+                                tint = if (isNotebookOpen) MaterialTheme.colorScheme.primary else barContent,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val engine = cacheEngine ?: return@IconButton
+                                scope.launch {
+                                    runCatching {
+                                        val file = withContext(Dispatchers.IO) {
+                                            val pageBmp = engine.renderOrGetPage(currentPage, 1440)
+                                            val outBmp = AnnotationCanvasRenderer.renderExportBitmap(
+                                                baseBitmap = pageBmp,
+                                                marks = readerMarksByPage[currentPage].orEmpty(),
+                                                targetWidthPx = 1600,
+                                            )
+                                            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                            val outFile = File(exportDir, "${session.book.id}_p${currentPage + 1}.png")
+                                            FileOutputStream(outFile).use { fos ->
+                                                outBmp.compress(Bitmap.CompressFormat.PNG, 96, fos)
+                                            }
+                                            outBmp.recycle()
+                                            outFile
+                                        }
+                                        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "image/png"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, session.book.title))
+                                    }.onFailure {
+                                        Toast.makeText(context, it.message ?: "Export failed", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("reader_export_button"),
+                        ) {
+                            Icon(Icons.Rounded.IosShare, contentDescription = if (isBn) "শেয়ার" else "Share annotated page")
+                        }
                     }
                 }
-                OutlinedButton(
-                    onClick = { completedStrokes.clear() },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (isBn) "মুছে আবার আঁকুন" else "Clear Pad")
+
+                TopScrollablePageBar(
+                    currentPage = currentPage,
+                    totalPages = pageCount,
+                    bookmarkedPages = bookmarkedPages,
+                    annotatedPages = annotatedPages,
+                    lang = lang,
+                    useBnDigits = useBnDigits,
+                    isDarkUi = isDarkUi,
+                    onJumpToPage = ::jumpToPage,
+                    onToggleBookmark = onToggleBookmarkPage,
+                    onOpenDirectory = { showDirectory = true },
+                )
+            }
+        }
+
+        // Bottom HUD (Zoom controls or Markup Tool Dock) when Notebook isn't open
+        if (!isNotebookOpen) {
+            AnimatedVisibility(
+                visible = showChrome || isMarkupOpen,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp, start = 12.dp, end = 12.dp),
+            ) {
+                if (isMarkupOpen) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showShapeStrip) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shadowElevation = 6.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    listOf(
+                                        PdfMarkupTool.ARROW to "Arrow",
+                                        PdfMarkupTool.LINE to "Line",
+                                        PdfMarkupTool.RECT to "Box",
+                                        PdfMarkupTool.CIRCLE to "Circle",
+                                        PdfMarkupTool.TRIANGLE to "Tri",
+                                    ).forEach { (tool, lbl) ->
+                                        FilterChip(
+                                            selected = activeTool == tool,
+                                            onClick = { activeTool = tool; showShapeStrip = false },
+                                            label = { Text(lbl) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = barContainer,
+                            contentColor = barContent,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = onUndoMark, enabled = canUndo, modifier = Modifier.size(38.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                                }
+                                IconButton(onClick = onRedoMark, enabled = canRedo, modifier = Modifier.size(38.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
+                                }
+                                MarkupPill(Icons.Rounded.PanTool, "Scroll", activeTool == PdfMarkupTool.SCROLL) {
+                                    activeTool = PdfMarkupTool.SCROLL
+                                }
+                                MarkupPill(Icons.Rounded.Edit, "Pen", activeTool == PdfMarkupTool.PEN) {
+                                    activeTool = PdfMarkupTool.PEN
+                                }
+                                MarkupPill(Icons.Rounded.Draw, "Fountain", activeTool == PdfMarkupTool.FOUNTAIN) {
+                                    activeTool = PdfMarkupTool.FOUNTAIN
+                                }
+                                MarkupPill(Icons.Rounded.Highlight, "Marker", activeTool == PdfMarkupTool.MARKER) {
+                                    activeTool = PdfMarkupTool.MARKER
+                                }
+                                MarkupPill(Icons.Rounded.Brush, "Box", activeTool == PdfMarkupTool.HIGHLIGHT_BOX) {
+                                    activeTool = PdfMarkupTool.HIGHLIGHT_BOX
+                                }
+                                MarkupPill(Icons.Rounded.AutoFixHigh, "Eraser", activeTool == PdfMarkupTool.ERASER) {
+                                    activeTool = PdfMarkupTool.ERASER
+                                }
+                                MarkupPill(Icons.Rounded.Architecture, "Shapes", showShapeStrip) {
+                                    showShapeStrip = !showShapeStrip
+                                }
+                                MarkupPill(Icons.Rounded.Gesture, "Lasso", activeTool == PdfMarkupTool.LASSO) {
+                                    activeTool = PdfMarkupTool.LASSO
+                                }
+                                MarkupPill(Icons.Rounded.NoteAdd, "Note", activeTool == PdfMarkupTool.TEXT_BOX) {
+                                    pendingTextComposerPage = currentPage
+                                }
+                                MarkupPill(Icons.Rounded.Draw, "Sign", activeTool == PdfMarkupTool.SIGNATURE) {
+                                    showSignaturePad = true
+                                }
+                                MarkupPill(Icons.Rounded.BorderColor, "Laser", activeTool == PdfMarkupTool.LASER) {
+                                    activeTool = PdfMarkupTool.LASER
+                                }
+                                MarkupPill(Icons.Rounded.Visibility, "Focus", activeTool == PdfMarkupTool.SPOTLIGHT) {
+                                    activeTool = PdfMarkupTool.SPOTLIGHT
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(activeColorArgb))
+                                        .border(2.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                        .clickable { showColorPicker = true }
+                                        .testTag("reader_color_well"),
+                                )
+                                IconButton(
+                                    onClick = { showClearReaderConfirm = true },
+                                    modifier = Modifier.size(38.dp),
+                                ) {
+                                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear", tint = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = barContainer,
+                        contentColor = barContent,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    zoomScale = (zoomScale - 0.35f).coerceAtLeast(1f)
+                                    if (zoomScale <= 1.02f) { panX = 0f; panY = 0f }
+                                },
+                                modifier = Modifier.size(40.dp).testTag("reader_zoom_out_button"),
+                            ) {
+                                Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out")
+                            }
+                            Text(
+                                text = "${(zoomScale * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clickable { zoomScale = 1f; panX = 0f; panY = 0f }
+                                    .padding(horizontal = 6.dp),
+                            )
+                            IconButton(
+                                onClick = { zoomScale = (zoomScale + 0.35f).coerceAtMost(4.5f) },
+                                modifier = Modifier.size(40.dp).testTag("reader_zoom_in_button"),
+                            ) {
+                                Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in")
+                            }
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onStampSignature(completedStrokes.toList()) },
-                enabled = completedStrokes.isNotEmpty(),
-            ) {
-                Text(if (isBn) "পৃষ্ঠায় বসান" else "Stamp on Page")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(if (isBn) "বাতিল" else "Cancel")
-            }
-        },
-    )
+        }
+
+        // Dockable & Resizable Teacher Notebook Sheet
+        AnimatedVisibility(
+            visible = isNotebookOpen,
+            enter = slideInVertically { it },
+            exit = slideOutVertically { it },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            TeacherNotebookSheet(
+                bookTitle = session.book.title,
+                bookAuthor = session.book.author,
+                currentPdfPage = currentPage,
+                totalPdfPages = pageCount.coerceAtLeast(1),
+                extraPages = annotations?.extraPages ?: 0,
+                notebookMarks = notebookMarks,
+                prefs = notebookPrefs,
+                readerTheme = readerTheme,
+                lang = lang,
+                useBnDigits = useBnDigits,
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onUndo = onUndoMark,
+                onRedo = onRedoMark,
+                onAddMark = onAddMark,
+                onUpdateMark = { onUpdateMark(it) },
+                onEraseStep = { pIdx, p0, p1, r -> onEraseStep(pIdx, "notebook", p0, p1, r) },
+                onDeleteMark = onDeleteMark,
+                onClearSheet = { pIdx -> onClearScopeMarks(pIdx, "notebook") },
+                onAddExtraPage = onAddExtraNotebookPage,
+                onUpdatePrefs = onUpdateNotebookPrefs,
+                onJumpPdfToPage = ::jumpToPage,
+                onClose = { isNotebookOpen = false },
+            )
+        }
+    }
+
+    // Dialogs & Sheets
+    if (showDirectory) {
+        ReaderDirectorySheet(
+            totalPages = pageCount,
+            currentPage = currentPage,
+            outlines = outlines,
+            bookmarkedPages = bookmarkedPages,
+            marks = allMarks,
+            lang = lang,
+            useBnDigits = useBnDigits,
+            onJumpToPage = ::jumpToPage,
+            onDismiss = { showDirectory = false },
+        )
+    }
+
+    if (showViewSettings) {
+        ReaderViewSettingsSheet(
+            readerTheme = readerTheme,
+            viewMode = viewMode,
+            fitMode = fitMode,
+            invertDark = invertDark,
+            keepScreenOn = keepScreenOn,
+            rotationDeg = rotationDeg,
+            lang = lang,
+            onChangeTheme = onChangeReaderTheme,
+            onChangeViewMode = onChangeViewMode,
+            onChangeFitMode = onChangeFitMode,
+            onToggleInvertDark = onToggleInvertDark,
+            onToggleKeepScreenOn = onToggleKeepScreenOn,
+            onRotateCw = { rotationDeg = (rotationDeg + 90) % 360 },
+            onDismiss = { showViewSettings = false },
+        )
+    }
+
+    if (showSearchDialog) {
+        ReaderSearchDialog(
+            query = searchQuery,
+            isSearching = isSearching,
+            hits = searchHits,
+            lang = lang,
+            useBnDigits = useBnDigits,
+            onQueryChange = { searchQuery = it },
+            onRunSearch = {
+                scope.launch {
+                    isSearching = true
+                    searchHits = PdfDocumentInspector.searchDocument(
+                        pdfFile = session.localPdfFile,
+                        cacheEngine = cacheEngine,
+                        query = searchQuery,
+                        pageCount = pageCount,
+                    )
+                    isSearching = false
+                }
+            },
+            onSelectHitPage = ::jumpToPage,
+            onDismiss = { showSearchDialog = false },
+        )
+    }
+
+    if (showColorPicker) {
+        PdfAppleColorPickerSheet(
+            selectedColorArgb = activeColorArgb,
+            opacity = activeOpacity,
+            strokeWidthLevel = strokeLevel,
+            customPaletteArgb = notebookPrefs.customPaletteArgb,
+            showStrokeSizes = true,
+            showOpacitySlider = true,
+            lang = lang,
+            onSelectColor = { activeColorArgb = it },
+            onChangeOpacity = { activeOpacity = it },
+            onChangeStrokeLevel = { strokeLevel = it },
+            onToggleCustomSwatch = { color ->
+                val list = notebookPrefs.customPaletteArgb.toMutableList()
+                val idx = list.indexOfFirst { (it and 0xFFFFFFL) == (color and 0xFFFFFFL) }
+                if (idx >= 0) list.removeAt(idx) else list.add(0, color)
+                onUpdateNotebookPrefs(notebookPrefs.copy(customPaletteArgb = list.take(12)))
+            },
+            onDismiss = { showColorPicker = false },
+        )
+    }
+
+    if (showSignaturePad) {
+        PdfSignaturePadDialog(
+            inkColor = Color(activeColorArgb),
+            lang = lang,
+            onConfirm = { rawPts ->
+                val mapped = rawPts.map { pt -> PageMarkPoint(0.54f + pt.x * 0.34f, 0.72f + pt.y * 0.14f) }
+                onAddMark(
+                    PageMark(
+                        id = UUID.randomUUID().toString(),
+                        pageIndex = currentPage,
+                        scope = "reader",
+                        kind = PageMarkKind.SIGNATURE,
+                        colorArgb = activeColorArgb,
+                        strokeWidth = 0.0045f,
+                        points = mapped,
+                    )
+                )
+            },
+            onDismiss = { showSignaturePad = false },
+        )
+    }
+
+    pendingTextComposerPage?.let { targetPage ->
+        NotebookNoteComposerDialog(
+            initialText = "",
+            lang = lang,
+            onLaunchVoiceDictation = { /* Voice input primarily inside notebook sheet */ },
+            onConfirm = { txt, isSticky, tintArgb, keyCard ->
+                onAddMark(
+                    PageMark(
+                        id = UUID.randomUUID().toString(),
+                        pageIndex = targetPage,
+                        scope = "reader",
+                        kind = if (isSticky) PageMarkKind.STICKY else PageMarkKind.TEXT,
+                        colorArgb = tintArgb,
+                        rect = PageMarkRect(0.12f, 0.16f, 0.56f, 0.16f),
+                        text = txt,
+                        keyCard = keyCard,
+                    )
+                )
+                pendingTextComposerPage = null
+            },
+            onDismiss = { pendingTextComposerPage = null },
+        )
+    }
+
+    if (showClearReaderConfirm) {
+        ConfirmClearSheetDialog(
+            pageIndex = currentPage,
+            lang = lang,
+            onConfirm = { onClearScopeMarks(currentPage, "reader") },
+            onDismiss = { showClearReaderConfirm = false },
+        )
+    }
 }
 
-private suspend fun exportAnnotatedPage(
-    context: android.content.Context,
-    engine: PdfPageCacheEngine,
-    pageIndex: Int,
-    strokes: List<InkStroke>,
-    isBn: Boolean,
+@Composable
+private fun MarkupPill(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
 ) {
-    val exported = withContext(Dispatchers.IO) {
-        runCatching {
-            val baseBmp = engine.renderOrGetPage(pageIndex) ?: error("Page not ready")
-            val outBmp = Bitmap.createBitmap(baseBmp.width, baseBmp.height, Bitmap.Config.ARGB_8888)
-            val canvas = AndroidCanvas(outBmp)
-            canvas.drawBitmap(baseBmp, 0f, 0f, null)
-
-            val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                style = AndroidPaint.Style.STROKE
-                strokeCap = AndroidPaint.Cap.ROUND
-                strokeJoin = AndroidPaint.Join.ROUND
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        modifier = Modifier.height(38.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
+            if (selected) {
+                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
             }
-            for (stroke in strokes) {
-                if (stroke.points.size < 2) continue
-                val col = if (stroke.isHighlighter) stroke.color.copy(alpha = 0.34f) else stroke.color
-                paint.color = col.toArgb()
-                paint.strokeWidth = (stroke.widthRatio * baseBmp.width).coerceAtLeast(3f)
-                val path = AndroidPath().apply {
-                    moveTo(stroke.points[0].x * baseBmp.width, stroke.points[0].y * baseBmp.height)
-                    for (i in 1 until stroke.points.size) {
-                        lineTo(stroke.points[i].x * baseBmp.width, stroke.points[i].y * baseBmp.height)
-                    }
-                }
-                canvas.drawPath(path, paint)
-            }
-
-            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val outFile = File(dir, "boooqd_page_${pageIndex + 1}.png")
-            FileOutputStream(outFile).use { fos ->
-                outBmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
-            }
-            outBmp.recycle()
-            outFile
-        }.getOrNull()
+        }
     }
-
-    if (exported == null) {
-        Toast.makeText(
-            context,
-            if (isBn) "পৃষ্ঠা এক্সপোর্ট করা যায়নি" else "Could not export annotated page",
-            Toast.LENGTH_SHORT,
-        ).show()
-        return
-    }
-
-    val uri = FileProvider.getUriForFile(
-        context,
-        "${BuildConfig.APPLICATION_ID}.fileprovider",
-        exported,
-    )
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(shareIntent, if (isBn) "অ্যানোটেটেড পৃষ্ঠা শেয়ার করুন" else "Share Annotated Page"))
 }
