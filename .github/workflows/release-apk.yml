@@ -192,7 +192,7 @@ jobs:
             echo "- Release Version: \`${APP_VERSION_NAME}\` (monotonic \`versionCode=${APP_VERSION_CODE}\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Run unit tests (non-blocking: failures are reported, release still builds)
+      - name: Run unit tests (non-blocking - failures reported, release still builds)
         id: unittests
         continue-on-error: true
         shell: bash
