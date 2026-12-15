@@ -236,6 +236,14 @@ class LocalShelfStore(private val context: Context) {
         }
     }
 
+    suspend fun peekPkceCodeVerifier(): String? {
+        var found: String? = null
+        context.openShelfDataStore.edit { p ->
+            found = p[Keys.AUTH_PKCE_VERIFIER]
+        }
+        return found?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun consumePkceCodeVerifier(): String? {
         var found: String? = null
         context.openShelfDataStore.edit { p ->

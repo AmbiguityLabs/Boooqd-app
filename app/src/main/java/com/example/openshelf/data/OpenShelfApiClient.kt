@@ -106,6 +106,48 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             return exp <= nowEpochSec + bufferSec
         }
 
+        fun extractJwtClaim(accessToken: String, claimKey: String): String? {
+            if (accessToken.isBlank()) return null
+            val parts = accessToken.split('.')
+            if (parts.size < 2) return null
+            val payload = decodeBase64UrlToUtf8(parts[1]) ?: return null
+            val fromJson = runCatching {
+                JSONObject(payload).optNullableStringInternal(claimKey)
+            }.getOrNull()
+            if (!fromJson.isNullOrBlank()) return fromJson
+            val pattern = Regex(""""${Regex.escape(claimKey)}"\s*:\s*"([^"\\]+)"""")
+            return pattern.find(payload)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
+        }
+
+        fun resolveWorkerUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isEmpty()) return trimmed
+            return if (trimmed.startsWith("/")) {
+                "${OpenShelfConfig.WORKER_BASE_URL.trimEnd('/')}$trimmed"
+            } else {
+                trimmed
+            }
+        }
+
+        fun isWorkerDomainUrl(rawUrl: String): Boolean {
+            val host = resolveWorkerUrl(rawUrl).toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            val configuredHost = OpenShelfConfig.WORKER_BASE_URL.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            return (configuredHost.isNotEmpty() && host == configuredHost) ||
+                host == "api.boooqd.com" ||
+                host.endsWith(".workers.dev")
+        }
+
+        fun applyWorkerHeadersIfNeeded(request: Request): Request {
+            if (!isWorkerDomainUrl(request.url.toString())) return request
+            val hasOrigin = request.header("Origin") != null
+            val hasReferer = request.header("Referer") != null
+            if (hasOrigin && hasReferer) return request
+            return request.newBuilder().apply {
+                if (!hasOrigin) header("Origin", OpenShelfConfig.WEB_BASE_URL)
+                if (!hasReferer) header("Referer", "${OpenShelfConfig.WEB_BASE_URL}/")
+            }.build()
+        }
+
         fun isProtectedOrPrivateFileUrl(url: String): Boolean {
             val lower = url.trim().lowercase()
             if (lower.isEmpty()) return false
@@ -114,10 +156,14 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 ((lower.contains("api.boooqd.com") || lower.contains("workers.dev")) && lower.contains("/file/"))
         }
 
-        fun extractCleanTicketRequest(rawUrl: String): CleanTicketRequest {
-            val trimmed = rawUrl.trim()
-            val parsed = trimmed.toHttpUrlOrNull() ?: return CleanTicketRequest(trimmed, null)
-            val tok = parsed.queryParameter("t")?.takeIf { it.isNotBlank() } ?: return CleanTicketRequest(trimmed, null)
+        fun extractCleanTicketRequest(rawUrl: String, explicitToken: String? = null): CleanTicketRequest {
+            val resolved = resolveWorkerUrl(rawUrl)
+            val parsed = resolved.toHttpUrlOrNull() ?: return CleanTicketRequest(resolved, explicitToken?.takeIf { it.isNotBlank() })
+            val queryTok = parsed.queryParameter("t")?.takeIf { it.isNotBlank() }
+            val tok = explicitToken?.trim()?.takeIf { it.isNotBlank() } ?: queryTok
+            if (queryTok.isNullOrBlank()) {
+                return CleanTicketRequest(cleanUrl = resolved, ticketToken = tok)
+            }
             val cleanBuilder = parsed.newBuilder().removeAllQueryParameters("t")
             return CleanTicketRequest(cleanUrl = cleanBuilder.build().toString(), ticketToken = tok)
         }
@@ -159,6 +205,9 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 maxRequestsPerHost = 12
             }
         )
+        addNetworkInterceptor { chain ->
+            chain.proceed(applyWorkerHeadersIfNeeded(chain.request()))
+        }
         if (cacheDir != null) {
             val httpCacheDir = File(cacheDir, "boooqd_http_cache").apply { mkdirs() }
             cache(Cache(httpCacheDir, 20L * 1024L * 1024L))
@@ -711,6 +760,10 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         accessToken: String,
         turnstileToken: String = "",
     ): PdfTicket = withContext(Dispatchers.IO) {
+        val cleanToken = accessToken.trim()
+        if (cleanToken.isBlank() || cleanToken == OpenShelfConfig.SUPABASE_ANON_KEY) {
+            throw OpenShelfApiException(401, "লগইন করুন")
+        }
         val payload = JSONObject().apply {
             put("book_id", bookId)
             put("scope", scope)
@@ -718,7 +771,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         }
         val req = Request.Builder()
             .url("${OpenShelfConfig.WORKER_BASE_URL}/download/ticket")
-            .header("Authorization", "Bearer $accessToken")
+            .header("Authorization", "Bearer $cleanToken")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
         client.newCall(req).execute().use { resp ->
@@ -727,7 +780,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not obtain PDF ticket (HTTP ${resp.code})"))
             }
             val json = JSONObject(body)
-            val url = json.optString("url")
+            val rawUrl = json.optString("url")
+            val url = resolveWorkerUrl(rawUrl)
             if (url.isBlank()) throw OpenShelfApiException(500, "Missing PDF stream URL")
             val sizeBytes = if (json.has("size_bytes") && !json.isNull("size_bytes")) {
                 json.optLong("size_bytes", 0L).takeIf { it > 0L }
@@ -747,6 +801,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 readStrict = json.optBoolean("read_strict", resolvedScope == "read"),
                 maxChunkBytes = maxChunk,
                 exp = json.optLong("exp", 0L),
+                token = json.optNullableString("token"),
             )
         }
     }
@@ -777,30 +832,70 @@ class OpenShelfApiClient(cacheDir: File? = null) {
     suspend fun downloadPdfWithTicket(
         ticket: PdfTicket,
         targetFile: File,
+        accessToken: String? = null,
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val cleanReq = extractCleanTicketRequest(ticket.url)
-        val headers = if (!cleanReq.ticketToken.isNullOrBlank()) {
+        val resolvedRawUrl = resolveWorkerUrl(ticket.url)
+        val cleanReq = extractCleanTicketRequest(resolvedRawUrl, ticket.token)
+        val primaryHeaders = if (!cleanReq.ticketToken.isNullOrBlank()) {
             mapOf("X-Read-Ticket" to cleanReq.ticketToken)
         } else {
             emptyMap()
         }
 
+        try {
+            return@withContext executeTicketDownloadAttempt(
+                ticket = ticket,
+                targetUrl = cleanReq.cleanUrl,
+                headers = primaryHeaders,
+                targetFile = targetFile,
+                onProgress = onProgress,
+            )
+        } catch (e: OpenShelfApiException) {
+            if (e.statusCode != 401 && e.statusCode != 403) throw e
+            val cleanAuthToken = accessToken?.trim()?.takeIf {
+                it.isNotBlank() && it != OpenShelfConfig.SUPABASE_ANON_KEY
+            }
+            val canAttachBearer = cleanAuthToken != null && isWorkerDomainUrl(resolvedRawUrl)
+            val hasFallbackDiff = (cleanReq.cleanUrl != resolvedRawUrl) || canAttachBearer
+            if (!hasFallbackDiff) throw e
+
+            val fallbackHeaders = LinkedHashMap<String, String>(primaryHeaders)
+            if (canAttachBearer && cleanAuthToken != null) {
+                fallbackHeaders["Authorization"] = "Bearer $cleanAuthToken"
+            }
+            return@withContext executeTicketDownloadAttempt(
+                ticket = ticket,
+                targetUrl = resolvedRawUrl,
+                headers = fallbackHeaders,
+                targetFile = targetFile,
+                onProgress = onProgress,
+            )
+        }
+    }
+
+    private suspend fun executeTicketDownloadAttempt(
+        ticket: PdfTicket,
+        targetUrl: String,
+        headers: Map<String, String>,
+        targetFile: File,
+        onProgress: (Float) -> Unit,
+    ): File {
         if (!ticket.readStrict && ticket.scope != "read") {
             try {
-                return@withContext downloadPdfToFile(
-                    url = cleanReq.cleanUrl,
+                return downloadPdfToFile(
+                    url = targetUrl,
                     targetFile = targetFile,
-                    onProgress = onProgress,
                     headers = headers,
+                    onProgress = onProgress,
                 )
             } catch (e: OpenShelfApiException) {
                 if (e.statusCode != 403) throw e
             }
         }
 
-        downloadPdfInRangeChunks(
-            url = cleanReq.cleanUrl,
+        return downloadPdfInRangeChunks(
+            url = targetUrl,
             headers = headers,
             knownSizeBytes = ticket.sizeBytes,
             maxChunkBytes = ticket.maxChunkBytes,
@@ -822,10 +917,9 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
         if (tempFile.exists()) tempFile.delete()
 
+        // Avoid sending un-ranged HEAD requests (triggers Worker READ_STRICT_RANGE 403);
+        // Content-Range on chunk 0 provides totalBytes automatically when knownSizeBytes is null.
         var totalBytes = knownSizeBytes?.takeIf { it > 0L }
-        if (totalBytes == null) {
-            totalBytes = probeContentLengthViaHead(url, headers)
-        }
 
         var succeeded = false
         try {
@@ -923,17 +1017,6 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 tempFile.delete()
             }
         }
-    }
-
-    private fun probeContentLengthViaHead(url: String, headers: Map<String, String>): Long? {
-        return runCatching {
-            val reqBuilder = Request.Builder().url(url).head()
-            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
-            }
-        }.getOrNull()
     }
 
     suspend fun downloadPdfToFile(
@@ -1657,7 +1740,10 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         val refreshToken = json.optString("refresh_token")
         val userObj = json.optJSONObject("user")
         val uid = userObj?.optString("id").orEmpty()
-        val email = userObj?.optString("email").orEmpty().ifBlank { fallbackEmail }
+            .ifBlank { extractJwtClaim(token, "sub").orEmpty() }
+        val email = userObj?.optString("email").orEmpty()
+            .ifBlank { extractJwtClaim(token, "email").orEmpty() }
+            .ifBlank { fallbackEmail }
         val meta = userObj?.optJSONObject("user_metadata")
         val displayName = meta?.optString("full_name")
             ?.ifBlank { meta.optString("name") }
@@ -1675,20 +1761,29 @@ class OpenShelfApiClient(cacheDir: File? = null) {
     }
 
     private fun parseErrorBody(body: String?, fallback: String): String {
-        if (body.isNullOrBlank()) return fallback
+        val trimmed = body?.trim().orEmpty()
+        if (trimmed.isEmpty()) return fallback
         return runCatching {
-            val j = JSONObject(body)
+            val j = JSONObject(trimmed)
             j.optNullableString("detail")
                 ?: j.optNullableString("error_description")
                 ?: j.optNullableString("msg")
                 ?: j.optNullableString("message")
                 ?: j.optNullableString("error")
                 ?: fallback
-        }.getOrDefault(fallback)
+        }.getOrElse {
+            if (!trimmed.startsWith("<")) {
+                "$fallback: ${trimmed.take(160)}"
+            } else {
+                fallback
+            }
+        }
     }
 
-    private fun JSONObject.optNullableString(key: String): String? {
-        if (isNull(key)) return null
-        return optString(key).takeIf { it.isNotBlank() }
-    }
+    private fun JSONObject.optNullableString(key: String): String? = optNullableStringInternal(key)
+}
+
+private fun JSONObject.optNullableStringInternal(key: String): String? {
+    if (isNull(key)) return null
+    return optString(key).takeIf { it.isNotBlank() }
 }

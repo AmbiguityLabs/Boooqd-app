@@ -2,6 +2,7 @@ package com.example.openshelf.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -10,11 +11,13 @@ import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.BuildConfig
 import com.example.openshelf.data.OpenShelfConfig
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -189,40 +192,66 @@ object NativeGoogleAuthManager {
         }.getOrDefault("Unavailable")
     }
 
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
     suspend fun signInWithGoogle(
         activityContext: Context,
         remoteClientId: String? = null,
     ): GoogleSignInPayload {
+        val hostContext = activityContext.findActivity() ?: activityContext
         val webClientId = resolveWebClientId(remoteClientId = remoteClientId)
         val rawNonce = generateRawNonce()
         val hashedNonce = sha256Hex(rawNonce)
 
-        val googleOption = GetSignInWithGoogleOption.Builder(webClientId)
+        val credentialManager = CredentialManager.create(hostContext)
+        val buttonOption = GetSignInWithGoogleOption.Builder(webClientId)
             .setNonce(hashedNonce)
             .build()
-
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleOption)
+        val buttonRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(buttonOption)
             .build()
 
-        val credentialManager = CredentialManager.create(activityContext)
-        val result = try {
+        val result: GetCredentialResponse = try {
             credentialManager.getCredential(
-                request = request,
-                context = activityContext,
+                request = buttonRequest,
+                context = hostContext,
             )
         } catch (_: GetCredentialCancellationException) {
             throw GoogleSignInCancelledException()
         } catch (_: NoCredentialException) {
-            val sha1 = getApkSha1Fingerprint(activityContext)
-            throw GoogleSha1MismatchException(
-                diagnostic = AuthDiagnosticInfo(
-                    packageName = activityContext.packageName,
-                    sha1Fingerprint = sha1,
-                    webClientId = webClientId,
-                ),
-                message = "Native Google One-Tap needs this APK's SHA-1 registered in Google Cloud Console, or use Browser OAuth below.",
-            )
+            val oneTapOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(webClientId)
+                .setAutoSelectEnabled(false)
+                .setNonce(hashedNonce)
+                .build()
+            val oneTapRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(oneTapOption)
+                .build()
+            try {
+                credentialManager.getCredential(
+                    request = oneTapRequest,
+                    context = hostContext,
+                )
+            } catch (_: GetCredentialCancellationException) {
+                throw GoogleSignInCancelledException()
+            } catch (_: NoCredentialException) {
+                val sha1 = getApkSha1Fingerprint(hostContext)
+                throw GoogleSha1MismatchException(
+                    diagnostic = AuthDiagnosticInfo(
+                        packageName = hostContext.packageName,
+                        sha1Fingerprint = sha1,
+                        webClientId = webClientId,
+                    ),
+                    message = "Native Google One-Tap needs this APK's SHA-1 registered in Google Cloud Console, or use Browser OAuth below.",
+                )
+            } catch (e: GetCredentialException) {
+                throw Exception(e.errorMessage?.toString()?.ifBlank { e.message } ?: "Google sign-in failed")
+            }
         } catch (e: GetCredentialException) {
             throw Exception(e.errorMessage?.toString()?.ifBlank { e.message } ?: "Google sign-in failed")
         }

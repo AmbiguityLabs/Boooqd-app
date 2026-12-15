@@ -587,4 +587,71 @@ class OpenShelfUnitTest {
             ),
         )
     }
+
+    @Test
+    fun apiClient_resolvesRelativeTicketUrlsExtractsClaimsAndChecksWorkerDomain() {
+        val relative = OpenShelfApiClient.extractCleanTicketRequest("/file/book-123?t=tok_xyz")
+        assertEquals("https://api.boooqd.com/file/book-123", relative.cleanUrl)
+        assertEquals("tok_xyz", relative.ticketToken)
+
+        val separateToken = OpenShelfApiClient.extractCleanTicketRequest(
+            rawUrl = "https://api.boooqd.com/file/book-123",
+            explicitToken = "separate_tok",
+        )
+        assertEquals("https://api.boooqd.com/file/book-123", separateToken.cleanUrl)
+        assertEquals("separate_tok", separateToken.ticketToken)
+
+        assertTrue(OpenShelfApiClient.isWorkerDomainUrl("https://api.boooqd.com/file/book-123?t=1"))
+        assertTrue(OpenShelfApiClient.isWorkerDomainUrl("/file/book-123"))
+        assertFalse(OpenShelfApiClient.isWorkerDomainUrl("https://huggingface.co/datasets/x/y/z.pdf"))
+
+        fun encodeB64(raw: String): String =
+            java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray(Charsets.UTF_8))
+
+        val header = encodeB64("""{"alg":"HS256","typ":"JWT"}""")
+        val payload = encodeB64("""{"sub":"uid-42","email":"reader@example.com","role":"authenticated"}""")
+        val jwt = "$header.$payload.sig"
+        assertEquals("uid-42", OpenShelfApiClient.extractJwtClaim(jwt, "sub"))
+        assertEquals("reader@example.com", OpenShelfApiClient.extractJwtClaim(jwt, "email"))
+        assertNull(OpenShelfApiClient.extractJwtClaim("invalid", "sub"))
+    }
+
+    @Test
+    fun apiClient_attachesWorkerOriginAndRefererHeadersOnlyForWorkerHosts() {
+        val workerReq = okhttp3.Request.Builder()
+            .url("https://api.boooqd.com/download/ticket")
+            .build()
+        val decoratedWorker = OpenShelfApiClient.applyWorkerHeadersIfNeeded(workerReq)
+        assertEquals(OpenShelfConfig.WEB_BASE_URL, decoratedWorker.header("Origin"))
+        assertEquals("${OpenShelfConfig.WEB_BASE_URL}/", decoratedWorker.header("Referer"))
+
+        val legacyWorkerReq = okhttp3.Request.Builder()
+            .url("https://e-bookbdbackend.pasamaraooo49.workers.dev/me/quota")
+            .build()
+        val decoratedLegacy = OpenShelfApiClient.applyWorkerHeadersIfNeeded(legacyWorkerReq)
+        assertEquals(OpenShelfConfig.WEB_BASE_URL, decoratedLegacy.header("Origin"))
+        assertEquals("${OpenShelfConfig.WEB_BASE_URL}/", decoratedLegacy.header("Referer"))
+
+        val supabaseReq = okhttp3.Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/books")
+            .build()
+        val untouchedSupabase = OpenShelfApiClient.applyWorkerHeadersIfNeeded(supabaseReq)
+        assertNull(untouchedSupabase.header("Origin"))
+        assertNull(untouchedSupabase.header("Referer"))
+
+        val hfReq = okhttp3.Request.Builder()
+            .url("https://cdn-lfs.huggingface.co/datasets/x/y/z.pdf")
+            .build()
+        val untouchedHf = OpenShelfApiClient.applyWorkerHeadersIfNeeded(hfReq)
+        assertNull(untouchedHf.header("Origin"))
+        assertNull(untouchedHf.header("Referer"))
+    }
+
+    @Test
+    fun pdfPageCacheEngine_usesArgb8888RequiredByAndroidPdfRenderer() {
+        assertEquals(
+            android.graphics.Bitmap.Config.ARGB_8888,
+            com.example.openshelf.core.PdfPageCacheEngine.RENDER_BITMAP_CONFIG,
+        )
+    }
 }

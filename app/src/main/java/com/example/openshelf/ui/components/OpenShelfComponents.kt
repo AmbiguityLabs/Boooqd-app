@@ -1007,22 +1007,43 @@ fun AuthModalDialog(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            OutlinedButton(
-                                onClick = {
-                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic.sha1Fingerprint))
-                                    copiedSha1 = true
-                                },
+                            Text(
+                                text = "Redirect URI: ${diagnostic.redirectUri}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = when {
-                                        copiedSha1 && lang == AppLang.BN -> "SHA-1 কপি হয়েছে"
-                                        copiedSha1 -> "SHA-1 Copied"
-                                        lang == AppLang.BN -> "SHA-1 কপি করুন"
-                                        else -> "Copy APK SHA-1"
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic.sha1Fingerprint))
+                                        copiedSha1 = true
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = when {
+                                            copiedSha1 && lang == AppLang.BN -> "SHA-1 কপি হয়েছে"
+                                            copiedSha1 -> "SHA-1 Copied"
+                                            lang == AppLang.BN -> "SHA-1 কপি"
+                                            else -> "Copy SHA-1"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(diagnostic.redirectUri))
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(
+                                        text = if (lang == AppLang.BN) "Redirect URI কপি" else "Copy Redirect",
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
                             }
                         }
                     }

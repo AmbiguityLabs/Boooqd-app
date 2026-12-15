@@ -274,7 +274,7 @@ object BoooqdNativeCore {
         }
 
         val size = file.length()
-        if (size < 16L || size > 150L * 1024L * 1024L) {
+        if (size < 16L || size > 500L * 1024L * 1024L) {
             return PdfProbeReport(false, false, false, 0, 0, 0, size)
         }
 

@@ -8,21 +8,27 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -121,14 +127,38 @@ fun PdfPageSlot(
         value = cacheEngine.getPageAspectRatio(pageIndex)
     }
 
-    val bitmap by produceState<Bitmap?>(
-        initialValue = cacheEngine.getCached(pageIndex, requestedRenderWidth),
-        pageIndex,
-        requestedRenderWidth,
-        cacheEngine,
-    ) {
+    var retryNonce by remember(pageIndex, cacheEngine) { mutableIntStateOf(0) }
+    var bitmap by remember(pageIndex, cacheEngine) {
+        mutableStateOf(cacheEngine.getCached(pageIndex, requestedRenderWidth))
+    }
+    var isRenderLoading by remember(pageIndex, cacheEngine) {
+        mutableStateOf(bitmap == null)
+    }
+    var renderFailed by remember(pageIndex, cacheEngine) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(pageIndex, requestedRenderWidth, cacheEngine, retryNonce) {
+        val cached = cacheEngine.getCached(pageIndex, requestedRenderWidth)
+        if (cached != null && !cached.isRecycled) {
+            bitmap = cached
+            isRenderLoading = false
+            renderFailed = false
+            return@LaunchedEffect
+        }
+        if (bitmap == null || bitmap?.isRecycled == true) {
+            isRenderLoading = true
+        }
+        renderFailed = false
         val loaded = cacheEngine.renderOrGetPage(pageIndex, requestedRenderWidth)
-        if (loaded != null) value = loaded
+        if (loaded != null && !loaded.isRecycled) {
+            bitmap = loaded
+            isRenderLoading = false
+            renderFailed = false
+        } else if (bitmap == null || bitmap?.isRecycled == true) {
+            isRenderLoading = false
+            renderFailed = true
+        }
     }
 
     val activePoints = remember(pageIndex) { mutableStateListOf<PageMarkPoint>() }
@@ -212,6 +242,25 @@ fun PdfPageSlot(
                         .fillMaxSize()
                         .graphicsLayer { rotationZ = rotationDeg.toFloat() },
                 )
+            } else if (renderFailed && !isRenderLoading) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFF8FAFC))
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = if (isBn) "পাতা ${pageIndex + 1} লোড করা যায়নি" else "Could not render page ${pageIndex + 1}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF475569),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { retryNonce++ }) {
+                        Text(if (isBn) "আবার চেষ্টা করুন" else "Tap to retry")
+                    }
+                }
             } else {
                 Box(
                     modifier = Modifier

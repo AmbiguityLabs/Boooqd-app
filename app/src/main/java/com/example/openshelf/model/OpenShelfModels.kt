@@ -266,6 +266,7 @@ data class PdfTicket(
     val readStrict: Boolean = false,
     val maxChunkBytes: Long = 1024L * 1024L,
     val exp: Long = 0L,
+    val token: String? = null,
 )
 
 data class UserProfile(

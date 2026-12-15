@@ -24,7 +24,8 @@ import kotlin.math.roundToInt
 /**
  * Production-grade PDF Page Bitmap Cache, High-DPI Tile Renderer & Predictive Prefetch Engine.
  *
- * - Renders base pages into memory-bounded `RGB_565` bitmaps (`1/12` heap, 8MB–48MB LRU).
+ * - Renders base pages into memory-bounded `ARGB_8888` bitmaps (required by Android `PdfRenderer`,
+ *   `1/8` heap, 12MB–64MB LRU).
  * - Supports multi-resolution zoom buckets AND exact `Matrix` region-tile rendering so zooming up to
  *   4.5x keeps text and vector glyphs razor-sharp without OOMs.
  * - Caches natural aspect ratios (`height / width`) per page index to avoid layout jumps.
@@ -36,6 +37,11 @@ class PdfPageCacheEngine(
     private val renderer: PdfRenderer,
     private val defaultWidthPx: Int = 1024,
 ) {
+    companion object {
+        // Android's PdfRenderer.Page.render throws IllegalArgumentException unless Bitmap.Config == ARGB_8888.
+        val RENDER_BITMAP_CONFIG: Bitmap.Config = Bitmap.Config.ARGB_8888
+    }
+
     private val renderMutex = Mutex()
     private val aspectRatios = ConcurrentHashMap<Int, Float>()
     private val pageNaturalSizes = ConcurrentHashMap<Int, Pair<Int, Int>>()
@@ -46,8 +52,8 @@ class PdfPageCacheEngine(
     val pageCount: Int = runCatching { renderer.pageCount }.getOrDefault(0)
 
     private val cacheBytesBudget: Int = run {
-        val budget = (Runtime.getRuntime().maxMemory() / 12L).toInt()
-        budget.coerceIn(8 * 1024 * 1024, 48 * 1024 * 1024)
+        val budget = (Runtime.getRuntime().maxMemory() / 8L).toInt()
+        budget.coerceIn(12 * 1024 * 1024, 64 * 1024 * 1024)
     }
 
     private val pageCache = object : LruCache<String, Bitmap>(cacheBytesBudget) {
@@ -136,7 +142,7 @@ class PdfPageCacheEngine(
             val clampedWidth = widthPx.coerceIn(360, 1920)
             val scale = clampedWidth.toFloat() / pw.toFloat()
             val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3200)
-            val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, Bitmap.Config.RGB_565)
+            val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, RENDER_BITMAP_CONFIG)
             Canvas(bmp).drawColor(Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             if (!isClosed) {
@@ -185,7 +191,7 @@ class PdfPageCacheEngine(
                         val scale = outW.toFloat() / regionWPoints
                         val outH = (regionHPoints * scale).roundToInt().coerceIn(200, 2400)
 
-                        val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.RGB_565)
+                        val bmp = Bitmap.createBitmap(outW, outH, RENDER_BITMAP_CONFIG)
                         Canvas(bmp).drawColor(Color.WHITE)
 
                         val matrix = Matrix().apply {

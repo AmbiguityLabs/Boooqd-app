@@ -10,6 +10,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.openshelf.auth.OAuthRedirectBus
+import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.ui.OpenShelfApp
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
@@ -60,6 +61,9 @@ class MainActivity : ComponentActivity() {
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(15, TimeUnit.SECONDS)
                     .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+                    .addNetworkInterceptor { chain ->
+                        chain.proceed(OpenShelfApiClient.applyWorkerHeadersIfNeeded(chain.request()))
+                    }
                     .build()
             }
             .build()

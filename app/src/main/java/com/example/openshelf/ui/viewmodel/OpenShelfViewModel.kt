@@ -203,7 +203,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 return@withLock latest
             }
             if (latest.refreshToken.isBlank()) {
-                if (forceRefresh) throw SessionExpiredException(expiredSessionMessage())
+                if (forceRefresh || OpenShelfApiClient.isJwtExpiringSoon(latest.accessToken)) {
+                    store.saveSession(null)
+                    cachedPdfTickets.clear()
+                    _uiState.update { state -> state.copy(prefs = state.prefs.copy(session = null)) }
+                    throw SessionExpiredException(expiredSessionMessage())
+                }
                 return@withLock latest
             }
             when (val res = api.refreshAuthSessionDetailed(latest.refreshToken)) {
@@ -220,6 +225,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 is AuthRefreshResult.InvalidToken -> {
                     store.saveSession(null)
+                    cachedPdfTickets.clear()
+                    _uiState.update { state -> state.copy(prefs = state.prefs.copy(session = null)) }
                     throw SessionExpiredException(expiredSessionMessage())
                 }
                 is AuthRefreshResult.TransientError -> {
@@ -239,6 +246,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             if (e.statusCode != 401) throw e
             val refreshed = ensureFreshSession(forceRefresh = true) ?: throw e
             block(refreshed)
+        }
+    }
+
+    /**
+     * Verifies whether a 401 error actually means the user's Supabase login is missing/expired.
+     * Avoids falsely popping up the Sign-In modal when the user is already validly signed in
+     * and an upstream file stream returned 401.
+     */
+    private suspend fun shouldPromptSignInOn401(): Boolean {
+        if (_uiState.value.prefs.session == null) return true
+        return try {
+            ensureFreshSession(forceRefresh = true) == null
+        } catch (_: SessionExpiredException) {
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -264,22 +287,33 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         targetFile: File,
     ): PdfTicket {
         var activeTicket = initialTicket
+        val currentToken = _uiState.value.prefs.session?.accessToken
         try {
-            api.downloadPdfWithTicket(activeTicket, targetFile) { prog ->
+            api.downloadPdfWithTicket(
+                ticket = activeTicket,
+                targetFile = targetFile,
+                accessToken = currentToken,
+            ) { prog ->
                 _uiState.update { it.copy(pdfDownloadProgress = prog) }
             }
         } catch (e: OpenShelfApiException) {
             if (e.statusCode in listOf(401, 403, 410)) {
                 val uid = _uiState.value.prefs.session?.userId.orEmpty()
                 cachedPdfTickets.remove("$uid:$bookId:${activeTicket.scope}")
+                var refreshedToken = currentToken
                 activeTicket = withFreshAuth { fresh ->
+                    refreshedToken = fresh.accessToken
                     api.requestPdfTicket(bookId, activeTicket.scope, fresh.accessToken)
                 }
                 if (uid.isNotBlank()) {
                     cachedPdfTickets["$uid:$bookId:${activeTicket.scope}"] =
                         CachedPdfTicket(activeTicket, System.currentTimeMillis() / 1000L)
                 }
-                api.downloadPdfWithTicket(activeTicket, targetFile) { prog ->
+                api.downloadPdfWithTicket(
+                    ticket = activeTicket,
+                    targetFile = targetFile,
+                    accessToken = refreshedToken,
+                ) { prog ->
                     _uiState.update { it.copy(pdfDownloadProgress = prog) }
                 }
             } else {
@@ -882,12 +916,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             val cachedFile = File(store.pdfCacheDir, "book_${book.id}.pdf")
-            if (cachedFile.exists() && cachedFile.length() > 1024) {
-                loadAnnotationsForBook(book.id)
-                _uiState.update {
-                    it.copy(activeReader = ActiveReaderSession(book, cachedFile, savedPage))
+            if (cachedFile.exists()) {
+                if (cachedFile.length() > 1024 && BoooqdNativeCore.probePdfFile(cachedFile).isReadable) {
+                    loadAnnotationsForBook(book.id)
+                    _uiState.update {
+                        it.copy(activeReader = ActiveReaderSession(book, cachedFile, savedPage))
+                    }
+                    return@launch
+                } else {
+                    cachedFile.delete()
                 }
-                return@launch
             }
 
             // 2. Download via authenticated PDFGate ticket OR direct public file_url
@@ -943,13 +981,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: OpenShelfApiException) {
+                val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
                         preparingBook = null,
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
-                        showAuthDialog = e.statusCode == 401,
+                        showAuthDialog = promptSignIn,
                         snackbarMessage = e.message,
                     )
                 }
@@ -970,7 +1009,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun downloadBookForOfflineOrExport(book: Book, onReadyToExport: (Book) -> Unit) {
         viewModelScope.launch {
             val localFile = book.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100 }
-                ?: store.getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 1024 }
+                ?: store.getCachedPdfFile(book.id).let { cached ->
+                    if (cached.exists() && cached.length() > 1024 && BoooqdNativeCore.probePdfFile(cached).isReadable) {
+                        cached
+                    } else {
+                        if (cached.exists()) cached.delete()
+                        null
+                    }
+                }
 
             if (localFile != null) {
                 _uiState.update { it.copy(pendingExportBook = book) }
@@ -1037,13 +1083,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: OpenShelfApiException) {
+                val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
                         preparingBook = null,
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
-                        showAuthDialog = e.statusCode == 401,
+                        showAuthDialog = promptSignIn,
                         snackbarMessage = e.message,
                     )
                 }
@@ -1437,6 +1484,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 store.saveSession(session)
                 _uiState.update {
                     it.copy(
+                        prefs = it.prefs.copy(session = session),
                         authLoading = false,
                         showAuthDialog = false,
                         authDiagnostic = null,
@@ -1496,6 +1544,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 store.saveSession(session)
                 _uiState.update {
                     it.copy(
+                        prefs = it.prefs.copy(session = session),
                         authLoading = false,
                         showAuthDialog = false,
                         authDiagnostic = null,
@@ -1560,9 +1609,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val session = when {
                     !code.isNullOrBlank() -> {
-                        val verifier = store.consumePkceCodeVerifier()
+                        val verifier = store.peekPkceCodeVerifier()
                             ?: throw OpenShelfApiException(400, "Missing PKCE verifier; please try signing in again.")
-                        api.exchangePkceAuthCode(code, verifier)
+                        api.exchangePkceAuthCode(code, verifier).also {
+                            store.savePkceCodeVerifier(null)
+                        }
                     }
                     !accessToken.isNullOrBlank() -> {
                         store.savePkceCodeVerifier(null)
@@ -1574,6 +1625,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 store.saveSession(session)
                 _uiState.update {
                     it.copy(
+                        prefs = it.prefs.copy(session = session),
                         authLoading = false,
                         showAuthDialog = false,
                         authDiagnostic = null,
@@ -1598,10 +1650,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun signOut() {
         viewModelScope.launch {
+            cachedPdfTickets.clear()
             store.saveSession(null)
             NativeGoogleAuthManager.clearGoogleCredentialState(getApplication())
             _uiState.update {
                 it.copy(
+                    prefs = it.prefs.copy(session = null),
                     snackbarMessage = if (it.prefs.lang == AppLang.BN) "সাইন আউট সম্পন্ন" else "Signed out",
                 )
             }
