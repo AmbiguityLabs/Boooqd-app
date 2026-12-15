@@ -20,6 +20,9 @@ data class AppUpdateInfo(
     val isUpdateAvailable: Boolean,
     val certMatches: Boolean,
     val expectedCertSha256: String,
+    val releaseName: String = "",
+    val releaseNotes: String = "",
+    val publishedAt: String = "",
 )
 
 object AppUpdateChecker {
@@ -32,6 +35,7 @@ object AppUpdateChecker {
 
     private val versionCodeRegex = Regex("""VERSION_CODE:(\d+)""")
     private val certShaRegex = Regex("""CERT_SHA256:([A-Fa-f0-9:]+)""")
+    private val htmlCommentRegex = Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL))
 
     fun isConfigured(): Boolean = BuildConfig.UPDATE_REPO.isNotBlank()
 
@@ -81,13 +85,26 @@ object AppUpdateChecker {
                 val json = JSONObject(payload)
                 val tagName = json.optString("tag_name").ifBlank { "1.0" }
                 val cleanVersionName = tagName.removePrefix("v")
+                val releaseName = json.optString("name").ifBlank { "boooqd v$cleanVersionName" }
                 val releasePageUrl = json.optString("html_url")
+                val publishedAt = json.optString("published_at")
                 val body = json.optString("body")
 
                 val parsedVc = versionCodeRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: cleanVersionName.substringAfterLast('.').toIntOrNull()
                     ?: BuildConfig.VERSION_CODE
                 val expectedSha = certShaRegex.find(body)?.groupValues?.getOrNull(1).orEmpty()
+
+                val cleanedNotes = htmlCommentRegex.replace(body, "")
+                    .lines()
+                    .map { it.trim() }
+                    .filter { line ->
+                        line.isNotBlank() &&
+                            !line.startsWith("- **Signing SHA-1:**", ignoreCase = true) &&
+                            !line.startsWith("In-place update-safe Android release", ignoreCase = true)
+                    }
+                    .take(8)
+                    .joinToString("\n")
 
                 val assets = json.optJSONArray("assets")
                 var apkUrl = ""
@@ -123,6 +140,9 @@ object AppUpdateChecker {
                     isUpdateAvailable = parsedVc > BuildConfig.VERSION_CODE,
                     certMatches = certMatches,
                     expectedCertSha256 = expectedSha,
+                    releaseName = releaseName,
+                    releaseNotes = cleanedNotes,
+                    publishedAt = publishedAt,
                 )
             }
         }

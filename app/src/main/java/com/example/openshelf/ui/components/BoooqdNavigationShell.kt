@@ -1564,10 +1564,11 @@ fun TopThreeDotsSettingsSheet(
                             }
                         }
                         if (AppUpdateChecker.isConfigured()) {
+                            val hasUpdate = state.appUpdateInfo?.isUpdateAvailable == true
                             Surface(
                                 onClick = onCheckForUpdate,
                                 shape = RoundedCornerShape(14.dp),
-                                color = glass.orbBg,
+                                color = if (hasUpdate) MaterialTheme.colorScheme.primaryContainer else glass.orbBg,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Row(
@@ -1582,12 +1583,17 @@ fun TopThreeDotsSettingsSheet(
                                         modifier = Modifier.size(17.dp),
                                     )
                                     Text(
-                                        text = if (state.isCheckingUpdate) {
-                                            if (isBn) "যাচাই..." else "Checking..."
-                                        } else {
-                                            if (isBn) "আপডেট দেখুন" else "Updates"
+                                        text = when {
+                                            state.isCheckingUpdate -> if (isBn) "যাচাই..." else "Checking..."
+                                            hasUpdate -> {
+                                                val v = state.appUpdateInfo?.latestVersionName.orEmpty()
+                                                if (isBn) "আপডেট v$v" else "Update v$v"
+                                            }
+                                            else -> if (isBn) "আপডেট দেখুন" else "Updates"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (hasUpdate) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

@@ -188,6 +188,7 @@ data class OpenShelfUiState(
     // In-place release update checker
     val appUpdateInfo: AppUpdateInfo? = null,
     val isCheckingUpdate: Boolean = false,
+    val showUpdateDialog: Boolean = false,
 ) {
     val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
     val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
@@ -506,7 +507,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             refreshCacheStats()
             refreshHome()
-            if (AppUpdateChecker.isConfigured()) {
+            if (!com.example.BuildConfig.DEBUG && AppUpdateChecker.isConfigured()) {
+                delay(1800L)
                 checkForAppUpdate(manual = false)
             }
         }
@@ -2733,6 +2735,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             result.onSuccess { info ->
                 _uiState.update { state ->
+                    val shouldOpenDialog = info.isUpdateAvailable &&
+                        (manual || info.latestVersionCode > state.prefs.dismissedUpdateVersionCode)
                     val toast = if (!manual) {
                         state.snackbarMessage
                     } else if (info.isUpdateAvailable && info.certMatches) {
@@ -2745,6 +2749,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     state.copy(
                         isCheckingUpdate = false,
                         appUpdateInfo = info,
+                        showUpdateDialog = shouldOpenDialog || state.showUpdateDialog,
                         snackbarMessage = toast,
                     )
                 }
@@ -2755,6 +2760,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         snackbarMessage = if (manual) (err.message ?: "Update check failed") else state.snackbarMessage,
                     )
                 }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        val info = _uiState.value.appUpdateInfo
+        if (info != null && info.isUpdateAvailable) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        } else {
+            checkForAppUpdate(manual = true)
+        }
+    }
+
+    fun dismissUpdateDialog(suppressForVersion: Boolean = false) {
+        val vc = _uiState.value.appUpdateInfo?.latestVersionCode ?: 0
+        _uiState.update { it.copy(showUpdateDialog = false) }
+        if (suppressForVersion && vc > 0) {
+            viewModelScope.launch {
+                store.setDismissedUpdateVersionCode(vc)
             }
         }
     }

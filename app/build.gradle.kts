@@ -40,8 +40,9 @@ android {
     )
 
     val updateRepo = (project.findProperty("GITHUB_REPOSITORY") as? String)
-      ?: System.getenv("GITHUB_REPOSITORY")
-      ?: ""
+      ?.takeIf { it.isNotBlank() }
+      ?: System.getenv("GITHUB_REPOSITORY")?.takeIf { it.isNotBlank() }
+      ?: "AmbiguityLabs/Boooqd-app"
     buildConfigField(
       "String",
       "UPDATE_REPO",

@@ -80,6 +80,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -109,6 +110,7 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ReadingProgress
+import com.example.openshelf.ui.components.AppUpdateAvailableDialog
 import com.example.openshelf.ui.components.AuthModalDialog
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookGridSkeletonRows
@@ -329,7 +331,8 @@ fun OpenShelfApp(
             !state.showAuthDialog &&
             !state.showMoodModal &&
             !state.showThemeDialog &&
-            !state.showNotificationsDialog,
+            !state.showNotificationsDialog &&
+            !state.showUpdateDialog,
     ) {
         viewModel.selectTab(OpenShelfTab.HOME)
     }
@@ -382,7 +385,8 @@ fun OpenShelfApp(
                     state.showMoodModal ||
                     state.showThemeDialog ||
                     state.showNotificationsDialog ||
-                    state.showAuthDialog
+                    state.showAuthDialog ||
+                    state.showUpdateDialog
                 val backdropBlurDp by animateDpAsState(
                     targetValue = if (shouldBlurStage) 18.dp else 0.dp,
                     animationSpec = BoooqdMotion.silkyEnterTween(380),
@@ -414,27 +418,31 @@ fun OpenShelfApp(
                 // Synchronized HorizontalPager for main bottom-capsule tabs (#6 Swipe to switch tabs)
                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { mainTabs.size })
                 val isOnMainCapsuleTab = mainTabs.any { it.tab == state.activeTab }
-                var pendingProgrammaticPage by remember { mutableStateOf<Int?>(null) }
+                var lastSyncedPagerIdx by remember { mutableIntStateOf(0) }
+                var wasOnMainCapsuleTab by remember { mutableStateOf(isOnMainCapsuleTab) }
 
-                LaunchedEffect(state.activeTab, mainTabs) {
+                LaunchedEffect(state.activeTab, isOnMainCapsuleTab, mainTabs) {
                     val idx = mainTabs.indexOfFirst { it.tab == state.activeTab }
-                    if (idx >= 0 && pagerState.currentPage != idx) {
-                        pendingProgrammaticPage = idx
-                        try {
-                            pagerState.animateScrollToPage(idx, animationSpec = BoooqdMotion.moveTween(250))
-                        } finally {
-                            if (pendingProgrammaticPage == idx) pendingProgrammaticPage = null
+                    if (idx >= 0) {
+                        lastSyncedPagerIdx = idx
+                        if (pagerState.currentPage != idx) {
+                            if (wasOnMainCapsuleTab) {
+                                pagerState.animateScrollToPage(idx, animationSpec = BoooqdMotion.moveTween(250))
+                            } else {
+                                pagerState.scrollToPage(idx)
+                            }
                         }
                     }
+                    wasOnMainCapsuleTab = isOnMainCapsuleTab
                 }
 
                 LaunchedEffect(pagerState, mainTabs) {
-                    snapshotFlow { Triple(pagerState.settledPage, pagerState.isScrollInProgress, state.activeTab) }
-                        .collect { (settled, scrolling, currentActive) ->
-                            val activeInMain = mainTabs.any { it.tab == currentActive }
-                            if (activeInMain && !scrolling && pendingProgrammaticPage == null) {
+                    snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                        .collect { (settled, scrolling) ->
+                            if (!scrolling && settled != lastSyncedPagerIdx) {
+                                lastSyncedPagerIdx = settled
                                 val target = mainTabs[settled.coerceIn(0, mainTabs.lastIndex)].tab
-                                if (target != currentActive) {
+                                if (target != state.activeTab) {
                                     viewModel.selectTab(target)
                                 }
                             }
@@ -1079,7 +1087,10 @@ fun OpenShelfApp(
                         onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
                         onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
                         onClearPdfCache = { viewModel.clearPdfCache() },
-                        onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
+                        onCheckForUpdate = {
+                            topMoreMenuOpen = false
+                            viewModel.openUpdateDialog()
+                        },
                         onSelectTab = { tab -> viewModel.selectTab(tab) },
                         onSelectHubSection = { idx -> viewModel.selectHubSection(idx) },
                         onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
@@ -1139,6 +1150,17 @@ fun OpenShelfApp(
                             onContinueWithGoogle = { viewModel.signInWithGoogle(context) },
                             onDismiss = { viewModel.setAuthDialogOpen(false) },
                         )
+                    }
+
+                    if (state.showUpdateDialog) {
+                        state.appUpdateInfo?.let { updateInfo ->
+                            AppUpdateAvailableDialog(
+                                updateInfo = updateInfo,
+                                lang = state.prefs.lang,
+                                onDismissLater = { viewModel.dismissUpdateDialog(suppressForVersion = true) },
+                                onDismissClose = { viewModel.dismissUpdateDialog(suppressForVersion = false) },
+                            )
+                        }
                     }
 
                     // Interaction #17: Floating Liquid-Glass Toast Open/Close Banner
@@ -1334,6 +1356,7 @@ private fun SingleTabContent(
             onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },
             onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
+            onOpenUpdateDialog = { viewModel.openUpdateDialog() },
             onSelectHeroMode = { viewModel.setHeroFeedMode(it) },
             onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
             onMoveHomeFeedSection = { id, dir -> viewModel.moveHomeFeedSection(id, dir) },

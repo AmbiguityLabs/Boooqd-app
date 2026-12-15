@@ -142,6 +142,7 @@ fun SettingsScreen(
     onToggleBengaliDigits: (Boolean) -> Unit,
     onClearPdfCache: () -> Unit,
     onCheckForUpdate: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
     onSelectHeroMode: (HeroFeedMode) -> Unit = {},
     onToggleHomeAnnouncements: (Boolean) -> Unit = {},
     onMoveHomeFeedSection: (HomeFeedSectionId, Int) -> Unit = { _, _ -> },
@@ -1242,9 +1243,9 @@ fun SettingsScreen(
                         Text(
                             text = if (!updateInfo.certMatches) {
                                 if (isBn) {
-                                    "সতর্কতা: নতুন রিলিজের (v${updateInfo.latestVersionName}) সাইনিং কী বর্তমান অ্যাপের সাথে মেলে না।"
+                                    "সতর্কতা: নতুন রিলিজের (v${updateInfo.latestVersionName}) সাইনিং কী আলাদা — ইনস্টল করার আগে পুরোনো অ্যাপ Uninstall করুন।"
                                 } else {
-                                    "Notice: Release v${updateInfo.latestVersionName} uses a different signing key."
+                                    "Notice: Release v${updateInfo.latestVersionName} uses a different signing key — uninstall current app first before installing."
                                 }
                             } else {
                                 if (isBn) {
@@ -1269,7 +1270,7 @@ fun SettingsScreen(
                                 color = glass.orbBg,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
+                                    .height(48.dp)
                                     .testTag("settings_check_update_button"),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1283,20 +1284,16 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            if (updateInfo != null && updateInfo.isUpdateAvailable && updateInfo.certMatches) {
+                            if (updateInfo != null && updateInfo.isUpdateAvailable) {
                                 Button(
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.apkDownloadUrl)))
-                                        }
-                                    },
+                                    onClick = { onOpenUpdateDialog() },
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(42.dp)
+                                        .height(48.dp)
                                         .testTag("settings_download_update_button"),
                                 ) {
-                                    Text(if (isBn) "আপডেট নিন" else "Download APK")
+                                    Text(if (isBn) "আপডেট নিন" else "Update Now")
                                 }
                             }
                         }

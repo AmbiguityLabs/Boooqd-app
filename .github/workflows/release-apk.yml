@@ -24,8 +24,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-release
+  cancel-in-progress: false
 
 jobs:
   build-release-apk:
@@ -192,16 +192,15 @@ jobs:
             echo "- Release Version: \`${APP_VERSION_NAME}\` (monotonic \`versionCode=${APP_VERSION_CODE}\`)"
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Run unit tests (non-blocking - failures reported, release still builds)
+      - name: Run unit tests
         id: unittests
-        continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
           ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee "${{ runner.temp }}/unit-test.log"
 
       - name: Surface unit test failure reason
-        if: steps.unittests.outcome == 'failure'
+        if: failure() && steps.unittests.outcome == 'failure'
         shell: bash
         run: |
           MSG=$(grep -E -A4 "FAILED|^e: |What went wrong|error:" "${{ runner.temp }}/unit-test.log" | head -c 3000 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')

@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.openshelf.model.AppLang
@@ -71,6 +72,7 @@ data class ShelfPrefs(
     val notebookPrefs: NotebookWorkspacePrefs = NotebookWorkspacePrefs(),
     val feedPrefs: FeedPreferences = FeedPreferences(),
     val session: UserSession? = null,
+    val dismissedUpdateVersionCode: Int = 0,
 )
 
 class LocalShelfStore(private val context: Context) {
@@ -113,6 +115,7 @@ class LocalShelfStore(private val context: Context) {
         val FEED_LANG_FILTER = stringPreferencesKey("feed_lang_filter")
         val FEED_DEFAULT_SORT = stringPreferencesKey("feed_default_sort")
         val FEED_PREFERRED_CATEGORIES = stringPreferencesKey("feed_preferred_categories")
+        val DISMISSED_UPDATE_VC = intPreferencesKey("dismissed_update_vc")
     }
 
     val pdfCacheDir: File
@@ -277,7 +280,12 @@ class LocalShelfStore(private val context: Context) {
                 )
             },
             session = session,
+            dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VC] ?: 0,
         )
+    }
+
+    suspend fun setDismissedUpdateVersionCode(versionCode: Int) {
+        context.openShelfDataStore.edit { it[Keys.DISMISSED_UPDATE_VC] = versionCode }
     }
 
     suspend fun setLangSetting(setting: AppLangSetting) {
