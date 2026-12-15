@@ -2,6 +2,7 @@ package com.example.openshelf
 
 import com.example.openshelf.auth.NativeGoogleAuthManager
 import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -434,5 +435,58 @@ class OpenShelfUnitTest {
         assertEquals(1, hits.size)
         assertEquals(0, hits.first().pageIndex)
         assertEquals(1, hits.first().matchCount)
+    }
+
+    @Test
+    fun apiClient_detectsJwtExpirationWithinBufferAndRejectsMalformedTokens() {
+        fun encodeBase64Url(raw: String): String {
+            val std = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw.toByteArray(Charsets.UTF_8))
+            return std
+        }
+        val header = encodeBase64Url("""{"alg":"HS256","typ":"JWT"}""")
+        val now = 1_750_000_000L
+
+        val expiredJwt = "$header.${encodeBase64Url("""{"sub":"u1","exp":${now - 10}}""")}.sig"
+        val soonExpiringJwt = "$header.${encodeBase64Url("""{"sub":"u1","exp":${now + 30}}""")}.sig"
+        val freshJwt = "$header.${encodeBase64Url("""{"sub":"u1","exp":${now + 3600}}""")}.sig"
+
+        assertTrue(OpenShelfApiClient.isJwtExpiringSoon(expiredJwt, bufferSec = 60L, nowEpochSec = now))
+        assertTrue(OpenShelfApiClient.isJwtExpiringSoon(soonExpiringJwt, bufferSec = 60L, nowEpochSec = now))
+        assertFalse(OpenShelfApiClient.isJwtExpiringSoon(freshJwt, bufferSec = 60L, nowEpochSec = now))
+        assertTrue(OpenShelfApiClient.isJwtExpiringSoon("", bufferSec = 60L, nowEpochSec = now))
+        assertTrue(OpenShelfApiClient.isJwtExpiringSoon("not-a-jwt", bufferSec = 60L, nowEpochSec = now))
+    }
+
+    @Test
+    fun apiClient_identifiesPrivateFileUrlsExtractsTicketHeaderAndParsesContentRange() {
+        assertTrue(
+            OpenShelfApiClient.isProtectedOrPrivateFileUrl(
+                "https://huggingface.co/datasets/mdmahbub2024/e-bookBd/resolve/main/books/test.pdf",
+            ),
+        )
+        assertTrue(
+            OpenShelfApiClient.isProtectedOrPrivateFileUrl(
+                "https://api.boooqd.com/file/123e4567-e89b-12d3-a456-426614174000?t=abc",
+            ),
+        )
+        assertFalse(OpenShelfApiClient.isProtectedOrPrivateFileUrl("https://cdn.example.com/open/sample.pdf"))
+        assertFalse(OpenShelfApiClient.isProtectedOrPrivateFileUrl(""))
+
+        val extracted = OpenShelfApiClient.extractCleanTicketRequest(
+            "https://api.boooqd.com/file/123e4567-e89b-12d3-a456-426614174000?t=signed_tok_123&dl=1",
+        )
+        assertEquals(
+            "https://api.boooqd.com/file/123e4567-e89b-12d3-a456-426614174000?dl=1",
+            extracted.cleanUrl,
+        )
+        assertEquals("signed_tok_123", extracted.ticketToken)
+
+        val plain = OpenShelfApiClient.extractCleanTicketRequest("https://cdn.example.com/open/sample.pdf")
+        assertEquals("https://cdn.example.com/open/sample.pdf", plain.cleanUrl)
+        assertNull(plain.ticketToken)
+
+        assertEquals(1234567L, OpenShelfApiClient.parseContentRangeTotal("bytes 0-524287/1234567"))
+        assertNull(OpenShelfApiClient.parseContentRangeTotal("bytes 0-524287/*"))
+        assertNull(OpenShelfApiClient.parseContentRangeTotal(null))
     }
 }

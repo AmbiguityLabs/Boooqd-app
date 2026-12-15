@@ -467,6 +467,7 @@ fun ProfileScreen(
                         onClick = onOpenMoodModal,
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -492,6 +493,7 @@ fun ProfileScreen(
                                     text = if (isBn) "আজ আপনার মুড কেমন?" else "Mood Check-In",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
                                     text = if (isBn) "মুড অনুযায়ী পড়ার রঙ ও আবহ সাজান" else "Match reading colors & atmosphere to how you feel",

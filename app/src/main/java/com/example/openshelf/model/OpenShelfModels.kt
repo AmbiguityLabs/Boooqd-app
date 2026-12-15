@@ -256,6 +256,18 @@ data class UserSession(
     val refreshToken: String = "",
 )
 
+data class PdfTicket(
+    val url: String,
+    val scope: String,
+    val bookId: String,
+    val sizeBytes: Long? = null,
+    val sha256: String? = null,
+    val lastPage: Int = 1,
+    val readStrict: Boolean = false,
+    val maxChunkBytes: Long = 1024L * 1024L,
+    val exp: Long = 0L,
+)
+
 data class UserProfile(
     val id: String,
     val displayName: String,

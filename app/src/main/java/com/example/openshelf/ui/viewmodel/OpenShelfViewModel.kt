@@ -12,6 +12,7 @@ import com.example.openshelf.auth.NativeGoogleAuthManager
 import com.example.openshelf.auth.OAuthRedirectBus
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.core.NotebookGeometry
+import com.example.openshelf.data.AuthRefreshResult
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfApiException
@@ -38,6 +39,7 @@ import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageNote
 import com.example.openshelf.model.PdfFitMode
+import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.ReadingProgress
@@ -53,6 +55,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.UUID
 
@@ -163,8 +167,89 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var browseJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
     private var saveMarksJob: Job? = null
+    private val sessionRefreshMutex = Mutex()
     private val markUndoStack = ArrayDeque<List<PageMark>>()
     private val markRedoStack = ArrayDeque<List<PageMark>>()
+
+    private class SessionExpiredException(message: String) : Exception(message)
+
+    private fun expiredSessionMessage(): String {
+        val isBn = _uiState.value.prefs.lang == AppLang.BN
+        return if (isBn) {
+            "আপনার সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার সাইন ইন করুন।"
+        } else {
+            "Your session expired. Please sign in again."
+        }
+    }
+
+    private suspend fun ensureFreshSession(forceRefresh: Boolean = false): UserSession? {
+        val current = _uiState.value.prefs.session ?: return null
+        val needsRefresh = forceRefresh || OpenShelfApiClient.isJwtExpiringSoon(current.accessToken)
+        if (!needsRefresh) return current
+
+        return sessionRefreshMutex.withLock {
+            val latest = _uiState.value.prefs.session ?: return@withLock null
+            if (!forceRefresh && !OpenShelfApiClient.isJwtExpiringSoon(latest.accessToken)) {
+                return@withLock latest
+            }
+            if (latest.refreshToken.isBlank()) {
+                if (forceRefresh) throw SessionExpiredException(expiredSessionMessage())
+                return@withLock latest
+            }
+            when (val res = api.refreshAuthSessionDetailed(latest.refreshToken)) {
+                is AuthRefreshResult.Success -> {
+                    store.saveSession(res.session)
+                    _uiState.update { state -> state.copy(prefs = state.prefs.copy(session = res.session)) }
+                    res.session
+                }
+                is AuthRefreshResult.InvalidToken -> {
+                    store.saveSession(null)
+                    throw SessionExpiredException(expiredSessionMessage())
+                }
+                is AuthRefreshResult.TransientError -> {
+                    if (forceRefresh) throw OpenShelfApiException(503, res.message)
+                    latest
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> withFreshAuth(block: suspend (UserSession) -> T): T {
+        val session = ensureFreshSession(forceRefresh = false)
+            ?: throw SessionExpiredException(expiredSessionMessage())
+        return try {
+            block(session)
+        } catch (e: OpenShelfApiException) {
+            if (e.statusCode != 401) throw e
+            val refreshed = ensureFreshSession(forceRefresh = true) ?: throw e
+            block(refreshed)
+        }
+    }
+
+    private suspend fun downloadWithTicketRetry(
+        bookId: String,
+        initialTicket: PdfTicket,
+        targetFile: File,
+    ): PdfTicket {
+        var activeTicket = initialTicket
+        try {
+            api.downloadPdfWithTicket(activeTicket, targetFile) { prog ->
+                _uiState.update { it.copy(pdfDownloadProgress = prog) }
+            }
+        } catch (e: OpenShelfApiException) {
+            if (e.statusCode in listOf(401, 403, 410)) {
+                activeTicket = withFreshAuth { fresh ->
+                    api.requestPdfTicket(bookId, activeTicket.scope, fresh.accessToken)
+                }
+                api.downloadPdfWithTicket(activeTicket, targetFile) { prog ->
+                    _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                }
+            } else {
+                throw e
+            }
+        }
+        return activeTicket
+    }
 
     init {
         viewModelScope.launch {
@@ -632,9 +717,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                 )
             }
-            _uiState.value.prefs.session?.let { sess ->
-                if (!book.id.startsWith("local_")) {
-                    api.syncBookmarkToCloud(sess.userId, book.id, !exists, sess.accessToken)
+            if (_uiState.value.prefs.session != null && !book.id.startsWith("local_")) {
+                runCatching {
+                    val sess = ensureFreshSession(forceRefresh = false)
+                    if (sess != null) api.syncBookmarkToCloud(sess.userId, book.id, !exists, sess.accessToken)
                 }
             }
         }
@@ -647,9 +733,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val updated = if (willLike) current + book.id else current - book.id
             store.saveLikedIds(updated)
             _uiState.update { it.copy(likedBookIds = updated) }
-            _uiState.value.prefs.session?.let { sess ->
-                if (!book.id.startsWith("local_")) {
-                    api.syncLikeToCloud(sess.userId, book.id, willLike, sess.accessToken)
+            if (_uiState.value.prefs.session != null && !book.id.startsWith("local_")) {
+                runCatching {
+                    val sess = ensureFreshSession(forceRefresh = false)
+                    if (sess != null) api.syncLikeToCloud(sess.userId, book.id, willLike, sess.accessToken)
                 }
             }
         }
@@ -773,25 +860,27 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
                 val session = _uiState.value.prefs.session
-                val downloadUrl = when {
-                    session != null -> runCatching {
-                        api.requestPdfTicketUrl(book.id, "read", session.accessToken)
-                    }.getOrElse { err ->
-                        if (book.fileUrl.startsWith("http")) book.fileUrl else throw err
+                var initialPage = savedPage
+                if (session != null) {
+                    val initialTicket = withFreshAuth { fresh ->
+                        api.requestPdfTicket(book.id, "read", fresh.accessToken)
                     }
-                    book.fileUrl.startsWith("http") -> book.fileUrl
-                    else -> {
-                        val isBn = _uiState.value.prefs.lang == AppLang.BN
-                        throw OpenShelfApiException(
-                            401,
-                            if (isBn) "এই বইটি পড়তে প্রথমে প্রোফাইল থেকে সাইন ইন করুন"
-                            else "Please sign in to read this book from PDFGate",
-                        )
+                    val usedTicket = downloadWithTicketRetry(book.id, initialTicket, cachedFile)
+                    if (initialPage == 0 && usedTicket.lastPage > 1) {
+                        initialPage = usedTicket.lastPage - 1
                     }
-                }
-                api.downloadPdfToFile(downloadUrl, cachedFile) { prog ->
-                    _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                    api.downloadPdfToFile(book.fileUrl, cachedFile) { prog ->
+                        _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                    }
+                } else {
+                    throw OpenShelfApiException(
+                        401,
+                        if (isBn) "এই বইটি পড়তে প্রথমে প্রোফাইল থেকে সাইন ইন করুন"
+                        else "Please sign in to read this book from PDFGate",
+                    )
                 }
                 refreshCacheStats()
                 loadAnnotationsForBook(book.id)
@@ -801,7 +890,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         preparingBook = null,
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
-                        activeReader = ActiveReaderSession(book, cachedFile, savedPage),
+                        activeReader = ActiveReaderSession(book, cachedFile, initialPage),
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
+                        pdfDownloadProgress = 0f,
+                        showAuthDialog = true,
+                        snackbarMessage = e.message,
                     )
                 }
             } catch (e: OpenShelfApiException) {
@@ -849,29 +949,37 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             try {
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
                 val session = _uiState.value.prefs.session
-                val downloadUrl = when {
-                    session != null -> runCatching {
-                        api.requestPdfTicketUrl(book.id, "download", session.accessToken)
-                    }.getOrElse { err ->
-                        if (book.fileUrl.startsWith("http")) book.fileUrl else throw err
-                    }
-                    book.fileUrl.startsWith("http") -> book.fileUrl
-                    else -> {
-                        val isBn = _uiState.value.prefs.lang == AppLang.BN
-                        throw OpenShelfApiException(
-                            401,
-                            if (isBn) "পিডিএফ ডাউনলোড করতে প্রথমে সাইন ইন করুন"
-                            else "Please sign in to download this PDF",
-                        )
-                    }
-                }
                 val targetFile = store.getCachedPdfFile(book.id)
-                api.downloadPdfToFile(downloadUrl, targetFile) { prog ->
-                    _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                if (session != null) {
+                    val ticket = try {
+                        withFreshAuth { fresh ->
+                            api.requestPdfTicket(book.id, "download", fresh.accessToken)
+                        }
+                    } catch (e: OpenShelfApiException) {
+                        // When Worker requires Turnstile on scope="download", seamlessly stream via "read" ticket
+                        if (e.statusCode == 403) {
+                            withFreshAuth { fresh ->
+                                api.requestPdfTicket(book.id, "read", fresh.accessToken)
+                            }
+                        } else {
+                            throw e
+                        }
+                    }
+                    downloadWithTicketRetry(book.id, ticket, targetFile)
+                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                    api.downloadPdfToFile(book.fileUrl, targetFile) { prog ->
+                        _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                    }
+                } else {
+                    throw OpenShelfApiException(
+                        401,
+                        if (isBn) "পিডিএফ ডাউনলোড করতে প্রথমে সাইন ইন করুন"
+                        else "Please sign in to download this PDF",
+                    )
                 }
                 refreshCacheStats()
-                val isBn = _uiState.value.prefs.lang == AppLang.BN
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -883,6 +991,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 onReadyToExport(book)
+            } catch (e: SessionExpiredException) {
+                _uiState.update {
+                    it.copy(
+                        isPreparingPdf = false,
+                        preparingBook = null,
+                        isPreparingForDownload = false,
+                        pdfDownloadProgress = 0f,
+                        showAuthDialog = true,
+                        snackbarMessage = e.message,
+                    )
+                }
             } catch (e: OpenShelfApiException) {
                 _uiState.update {
                     it.copy(
@@ -1131,9 +1250,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             store.saveReadingProgress(updated)
             _uiState.update { it.copy(readingProgress = updated) }
 
-            val token = _uiState.value.prefs.session?.accessToken
-            if (token != null && !book.id.startsWith("local_")) {
-                api.reportReadingProgress(book.id, pageIndex + 1, token)
+            if (_uiState.value.prefs.session != null && !book.id.startsWith("local_")) {
+                runCatching {
+                    val fresh = ensureFreshSession(forceRefresh = false)
+                    if (fresh != null) api.reportReadingProgress(book.id, pageIndex + 1, fresh.accessToken)
+                }
             }
         }
     }
@@ -1166,22 +1287,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Reviews & Demand Requests ---
 
     fun postReview(bookId: String, rating: Int, body: String) {
-        val session = _uiState.value.prefs.session
-        if (session == null) {
+        if (_uiState.value.prefs.session == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
         viewModelScope.launch {
             try {
-                api.submitReview(bookId, session, rating, body)
-                val fresh = api.fetchReviews(bookId)
+                withFreshAuth { fresh -> api.submitReview(bookId, fresh, rating, body) }
+                val freshReviews = api.fetchReviews(bookId)
                 val isBn = _uiState.value.prefs.lang == AppLang.BN
                 _uiState.update {
                     it.copy(
-                        bookReviews = fresh,
+                        bookReviews = freshReviews,
                         snackbarMessage = if (isBn) "রিভিউ প্রকাশিত হয়েছে" else "Review published",
                     )
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Failed to post review") }
             }
@@ -1202,21 +1324,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                 )
             }
-            _uiState.value.prefs.session?.let { session ->
-                runCatching { api.toggleRequestVote(req.id, session, !voted) }
+            if (_uiState.value.prefs.session != null) {
+                runCatching {
+                    val fresh = ensureFreshSession(forceRefresh = false)
+                    if (fresh != null) api.toggleRequestVote(req.id, fresh, !voted)
+                }
             }
         }
     }
 
     fun createBookRequest(title: String, author: String, categoryId: Int?, note: String?) {
-        val session = _uiState.value.prefs.session
-        if (session == null) {
+        if (_uiState.value.prefs.session == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
         viewModelScope.launch {
             try {
-                api.submitBookRequest(session, title, author, categoryId, note)
+                withFreshAuth { fresh -> api.submitBookRequest(fresh, title, author, categoryId, note) }
                 val fresh = api.fetchBookRequests(40)
                 val isBn = _uiState.value.prefs.lang == AppLang.BN
                 _uiState.update {
@@ -1225,6 +1349,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         snackbarMessage = if (isBn) "বইয়ের অনুরোধ জমা হয়েছে" else "Book request submitted",
                     )
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Failed to submit request") }
             }
@@ -1487,11 +1613,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         if (session == null) return
         viewModelScope.launch {
             runCatching {
+                val activeSession = runCatching { ensureFreshSession(forceRefresh = false) }.getOrNull() ?: session
                 supervisorScope {
-                    val profileDef = async { runCatching { api.fetchUserProfile(session.userId, session.accessToken) }.getOrNull() }
-                    val quotaDef = async { runCatching { api.fetchMyQuota(session.accessToken) }.getOrNull() }
-                    val uploadsDef = async { runCatching { api.fetchMyUploads(session.userId, session.accessToken) }.getOrDefault(emptyList()) }
-                    val notifsDef = async { runCatching { api.fetchUserNotifications(session.userId, session.accessToken) }.getOrDefault(emptyList()) }
+                    val profileDef = async { runCatching { api.fetchUserProfile(activeSession.userId, activeSession.accessToken) }.getOrNull() }
+                    val quotaDef = async { runCatching { api.fetchMyQuota(activeSession.accessToken) }.getOrNull() }
+                    val uploadsDef = async { runCatching { api.fetchMyUploads(activeSession.userId, activeSession.accessToken) }.getOrDefault(emptyList()) }
+                    val notifsDef = async { runCatching { api.fetchUserNotifications(activeSession.userId, activeSession.accessToken) }.getOrDefault(emptyList()) }
 
                     val profile = profileDef.await()
                     val quota = quotaDef.await()
@@ -1512,15 +1639,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateProfile(displayName: String, username: String?, bio: String?) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.updateUserProfile(session.userId, displayName, username, bio, session.accessToken)
-                loadAccountData(session)
+                val usedSession = withFreshAuth { fresh ->
+                    api.updateUserProfile(fresh.userId, displayName, username, bio, fresh.accessToken)
+                    fresh
+                }
+                loadAccountData(usedSession)
                 _uiState.update {
                     it.copy(snackbarMessage = if (isBn) "প্রোফাইল আপডেট হয়েছে" else "Profile updated")
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Could not update profile") }
             }
@@ -1541,8 +1673,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         isPrivate: Boolean,
         onSuccess: () -> Unit,
     ) {
-        val session = _uiState.value.prefs.session
-        if (session == null) {
+        if (_uiState.value.prefs.session == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
@@ -1550,21 +1681,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update { it.copy(isUploadingBook = true, uploadProgress = 0.05f) }
             try {
-                api.uploadBookToLibrary(
-                    pdfFile = pdfFile,
-                    coverFile = coverFile,
-                    title = title,
-                    author = author,
-                    category = category,
-                    categoryId = categoryId,
-                    language = language,
-                    description = description,
-                    publishedYear = publishedYear,
-                    editionLabel = editionLabel,
-                    isPrivate = isPrivate,
-                    accessToken = session.accessToken,
-                ) { prog ->
-                    _uiState.update { it.copy(uploadProgress = prog) }
+                val usedSession = withFreshAuth { fresh ->
+                    api.uploadBookToLibrary(
+                        pdfFile = pdfFile,
+                        coverFile = coverFile,
+                        title = title,
+                        author = author,
+                        category = category,
+                        categoryId = categoryId,
+                        language = language,
+                        description = description,
+                        publishedYear = publishedYear,
+                        editionLabel = editionLabel,
+                        isPrivate = isPrivate,
+                        accessToken = fresh.accessToken,
+                    ) { prog ->
+                        _uiState.update { it.copy(uploadProgress = prog) }
+                    }
+                    fresh
                 }
                 _uiState.update {
                     it.copy(
@@ -1574,8 +1708,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 onSuccess()
-                loadAccountData(session)
+                loadAccountData(usedSession)
                 refreshHome()
+            } catch (e: SessionExpiredException) {
+                _uiState.update {
+                    it.copy(
+                        isUploadingBook = false,
+                        uploadProgress = 0f,
+                        showAuthDialog = true,
+                        snackbarMessage = e.message,
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -1589,11 +1732,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleBookVisibility(bookId: String, isPrivate: Boolean) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.setBookVisibility(bookId, isPrivate, session.accessToken)
+                withFreshAuth { fresh -> api.setBookVisibility(bookId, isPrivate, fresh.accessToken) }
                 _uiState.update { state ->
                     state.copy(
                         myUploads = state.myUploads.map { if (it.id == bookId) it.copy(isPrivate = isPrivate) else it },
@@ -1604,6 +1747,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         },
                     )
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Visibility update failed") }
             }
@@ -1611,11 +1756,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteOwnBook(bookId: String) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.deleteOwnBook(bookId, session.accessToken)
+                withFreshAuth { fresh -> api.deleteOwnBook(bookId, fresh.accessToken) }
                 _uiState.update { state ->
                     state.copy(
                         myUploads = state.myUploads.filterNot { it.id == bookId },
@@ -1623,6 +1768,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 refreshHome()
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Delete failed") }
             }
@@ -1630,18 +1777,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun submitBookReport(bookId: String, reason: String, details: String) {
-        val session = _uiState.value.prefs.session
-        if (session == null) {
+        if (_uiState.value.prefs.session == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.submitBookReport(bookId, reason, details, session)
+                withFreshAuth { fresh -> api.submitBookReport(bookId, reason, details, fresh) }
                 _uiState.update {
                     it.copy(snackbarMessage = if (isBn) "রিপোর্ট জমা হয়েছে। ধন্যবাদ!" else "Report submitted. Thank you!")
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Report failed") }
             }
@@ -1683,9 +1831,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingAdmin = true) }
             runCatching {
+                val activeSession = runCatching { ensureFreshSession(forceRefresh = false) }.getOrNull() ?: session
                 supervisorScope {
-                    val pendingDef = async { runCatching { api.fetchPendingBooks(session.accessToken) }.getOrDefault(emptyList()) }
-                    val reportsDef = async { runCatching { api.fetchAdminReports(session.accessToken) }.getOrDefault(emptyList()) }
+                    val pendingDef = async { runCatching { api.fetchPendingBooks(activeSession.accessToken) }.getOrDefault(emptyList()) }
+                    val reportsDef = async { runCatching { api.fetchAdminReports(activeSession.accessToken) }.getOrDefault(emptyList()) }
                     _uiState.update {
                         it.copy(
                             adminPendingBooks = pendingDef.await(),
@@ -1701,12 +1850,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun adminApproveBook(bookId: String) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         if (_uiState.value.userProfile?.isAdminOrMod != true) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.adminApproveBook(bookId, session.accessToken)
+                withFreshAuth { fresh -> api.adminApproveBook(bookId, fresh.accessToken) }
                 _uiState.update {
                     it.copy(
                         adminPendingBooks = it.adminPendingBooks.filterNot { b -> b.id == bookId },
@@ -1714,6 +1863,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 refreshHome()
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Approve failed") }
             }
@@ -1721,18 +1872,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun adminRejectBook(bookId: String, reason: String) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         if (_uiState.value.userProfile?.isAdminOrMod != true) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.adminRejectBook(bookId, reason, session.accessToken)
+                withFreshAuth { fresh -> api.adminRejectBook(bookId, reason, fresh.accessToken) }
                 _uiState.update {
                     it.copy(
                         adminPendingBooks = it.adminPendingBooks.filterNot { b -> b.id == bookId },
                         snackbarMessage = if (isBn) "বইটি বাতিল করা হয়েছে" else "Book rejected",
                     )
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Reject failed") }
             }
@@ -1740,18 +1893,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun adminDeleteBook(bookId: String) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         if (_uiState.value.userProfile?.isAdminOrMod != true) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.adminDeleteBook(bookId, session.accessToken)
+                withFreshAuth { fresh -> api.adminDeleteBook(bookId, fresh.accessToken) }
                 _uiState.update {
                     it.copy(
                         adminPendingBooks = it.adminPendingBooks.filterNot { b -> b.id == bookId },
                         snackbarMessage = if (isBn) "বইটি স্থায়ীভাবে মুছে ফেলা হয়েছে" else "Book deleted",
                     )
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Delete failed") }
             }
@@ -1759,18 +1914,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun adminResolveReport(reportId: String, status: String) {
-        val session = _uiState.value.prefs.session ?: return
+        if (_uiState.value.prefs.session == null) return
         if (_uiState.value.userProfile?.isAdminOrMod != true) return
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                api.adminResolveReport(reportId, status, session.accessToken)
+                withFreshAuth { fresh -> api.adminResolveReport(reportId, status, fresh.accessToken) }
                 _uiState.update {
                     it.copy(
                         adminReports = it.adminReports.filterNot { r -> r.id == reportId },
                         snackbarMessage = if (isBn) "রিপোর্ট আপডেট হয়েছে" else "Report updated",
                     )
                 }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(snackbarMessage = e.message ?: "Report update failed") }
             }
@@ -1780,7 +1937,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun markAllNotificationsRead() {
         val session = _uiState.value.prefs.session ?: return
         viewModelScope.launch {
-            api.markAllNotificationsRead(session.userId, session.accessToken)
+            val fresh = runCatching { ensureFreshSession(forceRefresh = false) }.getOrNull() ?: session
+            api.markAllNotificationsRead(fresh.userId, fresh.accessToken)
             _uiState.update { state ->
                 state.copy(notifications = state.notifications.map { it.copy(isRead = true) })
             }

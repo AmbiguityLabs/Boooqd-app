@@ -9,6 +9,7 @@ import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.Category
+import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.QuotaBucket
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.model.UserQuota
@@ -19,6 +20,7 @@ import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -35,11 +37,100 @@ import java.util.concurrent.TimeUnit
 
 class OpenShelfApiException(val statusCode: Int, message: String) : Exception(message)
 
+sealed class AuthRefreshResult {
+    data class Success(val session: UserSession) : AuthRefreshResult()
+    data class InvalidToken(val message: String) : AuthRefreshResult()
+    data class TransientError(val message: String) : AuthRefreshResult()
+}
+
+data class CleanTicketRequest(
+    val cleanUrl: String,
+    val ticketToken: String?,
+)
+
 /**
  * Live Supabase PostgREST + Native Google ID Token Auth + PDFGate Worker (api.boooqd.com) API client.
  * Tuned with HTTP/2 connection pooling, 20MB disk response cache, and 128KB buffered streaming I/O.
  */
 class OpenShelfApiClient(cacheDir: File? = null) {
+
+    companion object {
+        private val JWT_EXP_REGEX = Regex(""""exp"\s*:\s*(\d+)""")
+        private val BASE64_URL_LOOKUP = IntArray(256) { -1 }.apply {
+            for (i in 0..25) {
+                this['A'.code + i] = i
+                this['a'.code + i] = 26 + i
+            }
+            for (i in 0..9) {
+                this['0'.code + i] = 52 + i
+            }
+            this['-'.code] = 62
+            this['+'.code] = 62
+            this['_'.code] = 63
+            this['/'.code] = 63
+        }
+
+        fun decodeBase64UrlToUtf8(input: String): String? {
+            val cleaned = input.trim().trimEnd('=')
+            if (cleaned.isEmpty()) return ""
+            val out = ByteArray((cleaned.length * 3) / 4 + 1)
+            var outLen = 0
+            var buffer = 0
+            var bitsCollected = 0
+            for (ch in cleaned) {
+                val code = ch.code
+                if (code >= 256) return null
+                val val6 = BASE64_URL_LOOKUP[code]
+                if (val6 < 0) return null
+                buffer = (buffer shl 6) or val6
+                bitsCollected += 6
+                if (bitsCollected >= 8) {
+                    bitsCollected -= 8
+                    out[outLen++] = ((buffer ushr bitsCollected) and 0xFF).toByte()
+                }
+            }
+            return String(out, 0, outLen, Charsets.UTF_8)
+        }
+
+        fun isJwtExpiringSoon(
+            accessToken: String,
+            bufferSec: Long = 60L,
+            nowEpochSec: Long = System.currentTimeMillis() / 1000L,
+        ): Boolean {
+            if (accessToken.isBlank()) return true
+            val parts = accessToken.split('.')
+            if (parts.size < 2) return true
+            val payload = decodeBase64UrlToUtf8(parts[1]) ?: return true
+            val expMatch = JWT_EXP_REGEX.find(payload) ?: return false
+            val exp = expMatch.groupValues[1].toLongOrNull() ?: return false
+            return exp <= nowEpochSec + bufferSec
+        }
+
+        fun isProtectedOrPrivateFileUrl(url: String): Boolean {
+            val lower = url.trim().lowercase()
+            if (lower.isEmpty()) return false
+            return lower.contains("huggingface.co/datasets/") ||
+                lower.contains("hf.co/datasets/") ||
+                ((lower.contains("api.boooqd.com") || lower.contains("workers.dev")) && lower.contains("/file/"))
+        }
+
+        fun extractCleanTicketRequest(rawUrl: String): CleanTicketRequest {
+            val trimmed = rawUrl.trim()
+            val parsed = trimmed.toHttpUrlOrNull() ?: return CleanTicketRequest(trimmed, null)
+            val tok = parsed.queryParameter("t")?.takeIf { it.isNotBlank() } ?: return CleanTicketRequest(trimmed, null)
+            val cleanBuilder = parsed.newBuilder().removeAllQueryParameters("t")
+            return CleanTicketRequest(cleanUrl = cleanBuilder.build().toString(), ticketToken = tok)
+        }
+
+        fun parseContentRangeTotal(contentRange: String?): Long? {
+            if (contentRange.isNullOrBlank()) return null
+            val slashIdx = contentRange.lastIndexOf('/')
+            if (slashIdx < 0 || slashIdx + 1 >= contentRange.length) return null
+            val tail = contentRange.substring(slashIdx + 1).trim()
+            if (tail == "*") return null
+            return tail.toLongOrNull()?.takeIf { it > 0L }
+        }
+    }
 
     private val client: OkHttpClient = OkHttpClient.Builder().apply {
         connectTimeout(12, TimeUnit.SECONDS)
@@ -565,8 +656,13 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         }
     }
 
-    suspend fun refreshAuthSession(refreshToken: String): UserSession? = withContext(Dispatchers.IO) {
-        if (refreshToken.isBlank()) return@withContext null
+    suspend fun refreshAuthSession(refreshToken: String): UserSession? =
+        (refreshAuthSessionDetailed(refreshToken) as? AuthRefreshResult.Success)?.session
+
+    suspend fun refreshAuthSessionDetailed(refreshToken: String): AuthRefreshResult = withContext(Dispatchers.IO) {
+        if (refreshToken.isBlank()) {
+            return@withContext AuthRefreshResult.InvalidToken("Missing refresh token")
+        }
         val payload = JSONObject().apply {
             put("refresh_token", refreshToken)
         }
@@ -575,26 +671,36 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
-        runCatching {
+        try {
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) return@use null
-                parseAuthSession(JSONObject(body), "", "")
+                if (resp.isSuccessful) {
+                    return@withContext AuthRefreshResult.Success(parseAuthSession(JSONObject(body), "", ""))
+                }
+                val msg = parseErrorBody(body, "Session refresh failed (HTTP ${resp.code})")
+                if (resp.code in listOf(400, 401, 403, 422)) {
+                    AuthRefreshResult.InvalidToken(msg)
+                } else {
+                    AuthRefreshResult.TransientError(msg)
+                }
             }
-        }.getOrNull()
+        } catch (e: Exception) {
+            AuthRefreshResult.TransientError(e.message ?: "Network error refreshing session")
+        }
     }
 
     // --- PDFGate Worker (api.boooqd.com) Tickets & PDF Streaming ---
 
-    suspend fun requestPdfTicketUrl(
+    suspend fun requestPdfTicket(
         bookId: String,
         scope: String,
         accessToken: String,
-    ): String = withContext(Dispatchers.IO) {
+        turnstileToken: String = "",
+    ): PdfTicket = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("book_id", bookId)
             put("scope", scope)
-            put("turnstile", "")
+            put("turnstile", turnstileToken)
         }
         val req = Request.Builder()
             .url("${OpenShelfConfig.WORKER_BASE_URL}/download/ticket")
@@ -604,14 +710,38 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         client.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not obtain PDF ticket"))
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not obtain PDF ticket (HTTP ${resp.code})"))
             }
             val json = JSONObject(body)
             val url = json.optString("url")
             if (url.isBlank()) throw OpenShelfApiException(500, "Missing PDF stream URL")
-            url
+            val sizeBytes = if (json.has("size_bytes") && !json.isNull("size_bytes")) {
+                json.optLong("size_bytes", 0L).takeIf { it > 0L }
+            } else null
+            val resolvedScope = json.optString("scope", scope).ifBlank { scope }
+            val maxChunk = json.optLong("max_chunk_bytes", 1024L * 1024L)
+                .takeIf { it > 0L }
+                ?.coerceIn(64L * 1024L, 1024L * 1024L)
+                ?: (1024L * 1024L)
+            PdfTicket(
+                url = url,
+                scope = resolvedScope,
+                bookId = json.optString("book_id", bookId).ifBlank { bookId },
+                sizeBytes = sizeBytes,
+                sha256 = json.optNullableString("sha256"),
+                lastPage = json.optInt("last_page", 1).coerceAtLeast(1),
+                readStrict = json.optBoolean("read_strict", resolvedScope == "read"),
+                maxChunkBytes = maxChunk,
+                exp = json.optLong("exp", 0L),
+            )
         }
     }
+
+    suspend fun requestPdfTicketUrl(
+        bookId: String,
+        scope: String,
+        accessToken: String,
+    ): String = requestPdfTicket(bookId, scope, accessToken).url
 
     suspend fun reportReadingProgress(bookId: String, lastPage: Int, accessToken: String) =
         withContext(Dispatchers.IO) {
@@ -630,13 +760,177 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             }
         }
 
-    suspend fun downloadPdfToFile(
-        url: String,
+    suspend fun downloadPdfWithTicket(
+        ticket: PdfTicket,
         targetFile: File,
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url(url).get().build()
-        client.newCall(req).execute().use { resp ->
+        val cleanReq = extractCleanTicketRequest(ticket.url)
+        val headers = if (!cleanReq.ticketToken.isNullOrBlank()) {
+            mapOf("X-Read-Ticket" to cleanReq.ticketToken)
+        } else {
+            emptyMap()
+        }
+
+        if (!ticket.readStrict && ticket.scope != "read") {
+            try {
+                return@withContext downloadPdfToFile(
+                    url = cleanReq.cleanUrl,
+                    targetFile = targetFile,
+                    onProgress = onProgress,
+                    headers = headers,
+                )
+            } catch (e: OpenShelfApiException) {
+                if (e.statusCode != 403) throw e
+            }
+        }
+
+        downloadPdfInRangeChunks(
+            url = cleanReq.cleanUrl,
+            headers = headers,
+            knownSizeBytes = ticket.sizeBytes,
+            maxChunkBytes = ticket.maxChunkBytes,
+            targetFile = targetFile,
+            onProgress = onProgress,
+        )
+    }
+
+    private fun downloadPdfInRangeChunks(
+        url: String,
+        headers: Map<String, String>,
+        knownSizeBytes: Long?,
+        maxChunkBytes: Long,
+        targetFile: File,
+        onProgress: (Float) -> Unit,
+    ): File {
+        val step = maxChunkBytes.coerceIn(64L * 1024L, 1024L * 1024L)
+        targetFile.parentFile?.mkdirs()
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+        if (tempFile.exists()) tempFile.delete()
+
+        var totalBytes = knownSizeBytes?.takeIf { it > 0L }
+        if (totalBytes == null) {
+            totalBytes = probeContentLengthViaHead(url, headers)
+        }
+
+        var succeeded = false
+        try {
+            FileOutputStream(tempFile).use { output ->
+                val buf = ByteArray(131072)
+                var offset = 0L
+
+                while (totalBytes == null || offset < totalBytes) {
+                    val end = if (totalBytes != null) {
+                        minOf(offset + step - 1L, totalBytes - 1L)
+                    } else {
+                        offset + step - 1L
+                    }
+                    val reqBuilder = Request.Builder()
+                        .url(url)
+                        .header("Range", "bytes=$offset-$end")
+                    headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.code == 416 && offset > 0L && totalBytes == null) {
+                            totalBytes = offset
+                            return@use
+                        }
+                        if (!resp.isSuccessful) {
+                            val detail = parseErrorBody(resp.body?.string(), "PDF download failed (HTTP ${resp.code})")
+                            throw OpenShelfApiException(resp.code, detail)
+                        }
+                        val body = resp.body ?: throw OpenShelfApiException(500, "Empty PDF chunk response")
+
+                        if (resp.code == 200) {
+                            val fullLen = body.contentLength()
+                            body.byteStream().use { input ->
+                                var written = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    output.write(buf, 0, n)
+                                    written += n
+                                    if (fullLen > 0L) {
+                                        onProgress((written.toFloat() / fullLen.toFloat()).coerceIn(0f, 1f))
+                                    }
+                                }
+                                offset = written
+                                totalBytes = written
+                            }
+                            return@use
+                        }
+
+                        if (totalBytes == null) {
+                            totalBytes = parseContentRangeTotal(resp.header("Content-Range"))
+                        }
+
+                        var chunkWritten = 0L
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                chunkWritten += n
+                            }
+                        }
+
+                        if (chunkWritten <= 0L) {
+                            if (totalBytes == null && offset > 0L) {
+                                totalBytes = offset
+                                return@use
+                            }
+                            throw OpenShelfApiException(500, "PDF stream interrupted unexpectedly")
+                        }
+
+                        offset += chunkWritten
+                        val knownTotal = totalBytes
+                        if (knownTotal != null && knownTotal > 0L) {
+                            onProgress((offset.toFloat() / knownTotal.toFloat()).coerceIn(0f, 1f))
+                        } else if (chunkWritten < (end - (offset - chunkWritten) + 1L)) {
+                            totalBytes = offset
+                        }
+                    }
+                }
+            }
+
+            if (!tempFile.exists() || tempFile.length() == 0L) {
+                throw OpenShelfApiException(500, "Downloaded PDF file is empty")
+            }
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+            succeeded = true
+            onProgress(1f)
+            return targetFile
+        } finally {
+            if (!succeeded && tempFile.exists()) {
+                tempFile.delete()
+            }
+        }
+    }
+
+    private fun probeContentLengthViaHead(url: String, headers: Map<String, String>): Long? {
+        return runCatching {
+            val reqBuilder = Request.Builder().url(url).head()
+            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun downloadPdfToFile(
+        url: String,
+        targetFile: File,
+        headers: Map<String, String> = emptyMap(),
+        onProgress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val reqBuilder = Request.Builder().url(url).get()
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw OpenShelfApiException(resp.code, "PDF download failed (HTTP ${resp.code})")
             }
@@ -644,25 +938,36 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             val total = body.contentLength()
             targetFile.parentFile?.mkdirs()
             val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
-            body.byteStream().use { input ->
-                FileOutputStream(tempFile).use { output ->
-                    val buf = ByteArray(131072)
-                    var readTotal = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        readTotal += n
-                        if (total > 0L) {
-                            onProgress((readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+            var succeeded = false
+            try {
+                body.byteStream().use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buf = ByteArray(131072)
+                        var readTotal = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                            readTotal += n
+                            if (total > 0L) {
+                                onProgress((readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            }
                         }
                     }
                 }
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+                succeeded = true
+                onProgress(1f)
+                targetFile
+            } finally {
+                if (!succeeded && tempFile.exists()) {
+                    tempFile.delete()
+                }
             }
-            if (targetFile.exists()) targetFile.delete()
-            tempFile.renameTo(targetFile)
-            onProgress(1f)
-            targetFile
         }
     }
 

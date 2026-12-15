@@ -85,6 +85,15 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("MAX_ACTIVE_UPLOADS")
+  ignoreList.add("PROXY_ALLOWED_HOSTS")
+  ignoreList.add("PROXY_ENFORCE")
+  ignoreList.add("VITE_GOOGLE_CLIENT_ID")
+  ignoreList.add("VITE_PWA_DEV")
+  ignoreList.add("VITE_SUPABASE_ANON_KEY")
+  ignoreList.add("VITE_SUPABASE_URL")
+  ignoreList.add("VITE_TURNSTILE_SITEKEY")
+  ignoreList.add("VITE_WORKER_URL")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
