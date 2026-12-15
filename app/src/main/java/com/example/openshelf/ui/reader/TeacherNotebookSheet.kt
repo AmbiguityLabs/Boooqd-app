@@ -183,30 +183,55 @@ fun TeacherNotebookSheet(
     val totalSheets = (totalPdfPages + extraPages).coerceAtLeast(1)
     val sheetListState = rememberLazyListState(initialFirstVisibleItemIndex = activeSheetPage.coerceIn(0, totalSheets - 1))
 
-    // Keep TTS engine ready for Read Aloud on note cards
+    // Lazy, lifecycle-safe TTS engine for Read Aloud on note cards
+    var ttsInstance by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember(context) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) {
-                instance?.language = if (isBn) Locale("bn", "BD") else Locale.US
-            }
-        }
-        instance
-    }
-    DisposableEffect(tts) {
+    var ttsDisposed by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
         onDispose {
-            runCatching { tts.stop() }
-            runCatching { tts.shutdown() }
+            ttsDisposed = true
+            val inst = ttsInstance
+            ttsInstance = null
+            ttsReady = false
+            if (inst != null) {
+                runCatching { inst.stop() }
+                runCatching { inst.shutdown() }
+            }
         }
     }
     fun speak(text: String) {
-        if (text.isBlank()) return
-        if (ttsReady) {
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "note_${System.currentTimeMillis()}")
-        } else {
-            Toast.makeText(context, if (isBn) "ভয়েস ইঞ্জিন প্রস্তুত হচ্ছে" else "Preparing speech engine…", Toast.LENGTH_SHORT).show()
+        val clean = text.trim()
+        if (clean.isEmpty() || ttsDisposed) return
+        val existing = ttsInstance
+        if (existing != null) {
+            if (ttsReady) {
+                runCatching { existing.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "note_${System.currentTimeMillis()}") }
+            } else {
+                Toast.makeText(context, if (isBn) "ভয়েস ইঞ্জিন প্রস্তুত হচ্ছে" else "Preparing speech engine…", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        runCatching {
+            var created: TextToSpeech? = null
+            created = TextToSpeech(context) { status ->
+                if (ttsDisposed) {
+                    runCatching { created?.stop() }
+                    runCatching { created?.shutdown() }
+                    return@TextToSpeech
+                }
+                val ok = status == TextToSpeech.SUCCESS
+                ttsReady = ok
+                if (ok) {
+                    runCatching {
+                        created?.language = if (isBn) Locale("bn", "BD") else Locale.US
+                        created?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "note_${System.currentTimeMillis()}")
+                    }
+                }
+            }
+            ttsInstance = created
+        }.onFailure {
+            Toast.makeText(context, if (isBn) "ভয়েস ইঞ্জিন পাওয়া যায়নি" else "Speech engine unavailable", Toast.LENGTH_SHORT).show()
         }
     }
 

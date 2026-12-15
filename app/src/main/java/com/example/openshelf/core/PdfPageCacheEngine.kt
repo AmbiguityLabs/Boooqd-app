@@ -6,25 +6,30 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 /**
  * Production-grade PDF Page Bitmap Cache, High-DPI Tile Renderer & Predictive Prefetch Engine.
  *
- * - Renders base pages into memory-bounded `RGB_565` bitmaps (`1/10` heap, 16MB–72MB LRU).
+ * - Renders base pages into memory-bounded `RGB_565` bitmaps (`1/12` heap, 8MB–48MB LRU).
  * - Supports multi-resolution zoom buckets AND exact `Matrix` region-tile rendering so zooming up to
- *   5.0x keeps text and vector glyphs razor-sharp without OOMs.
+ *   4.5x keeps text and vector glyphs razor-sharp without OOMs.
  * - Caches natural aspect ratios (`height / width`) per page index to avoid layout jumps.
- * - Supports rotated rendering (0/90/180/270 deg) or metadata inspection cleanly on `Dispatchers.IO`.
+ * - Coordinates `PdfRenderer` / `ParcelFileDescriptor` closure inside `renderMutex` so background IO
+ *   renders can never race with native `PdfRenderer.close()`.
  */
 class PdfPageCacheEngine(
     private val docKey: String,
@@ -35,9 +40,14 @@ class PdfPageCacheEngine(
     private val aspectRatios = ConcurrentHashMap<Int, Float>()
     private val pageNaturalSizes = ConcurrentHashMap<Int, Pair<Int, Int>>()
 
+    @Volatile
+    private var isClosed = false
+
+    val pageCount: Int = runCatching { renderer.pageCount }.getOrDefault(0)
+
     private val cacheBytesBudget: Int = run {
-        val tenthHeap = (Runtime.getRuntime().maxMemory() / 10L).toInt()
-        tenthHeap.coerceIn(16 * 1024 * 1024, 72 * 1024 * 1024)
+        val budget = (Runtime.getRuntime().maxMemory() / 12L).toInt()
+        budget.coerceIn(8 * 1024 * 1024, 48 * 1024 * 1024)
     }
 
     private val pageCache = object : LruCache<String, Bitmap>(cacheBytesBudget) {
@@ -45,8 +55,6 @@ class PdfPageCacheEngine(
     }
 
     private var prefetchJob: Job? = null
-
-    val pageCount: Int get() = renderer.pageCount
 
     private fun bucketWidth(requestedWidthPx: Int): Int = when {
         requestedWidthPx <= 640 -> 640
@@ -58,25 +66,30 @@ class PdfPageCacheEngine(
     private fun cacheKey(pageIndex: Int, widthPx: Int): String = "$docKey:$pageIndex:$widthPx"
 
     fun getCached(pageIndex: Int, requestedWidthPx: Int = defaultWidthPx): Bitmap? {
+        if (isClosed) return null
         val bucket = bucketWidth(requestedWidthPx)
-        return pageCache.get(cacheKey(pageIndex, bucket))
+        val candidate = pageCache.get(cacheKey(pageIndex, bucket))
             ?: pageCache.get(cacheKey(pageIndex, bucketWidth(defaultWidthPx)))
+        return candidate?.takeIf { !it.isRecycled }
     }
 
     fun getCachedAspectRatio(pageIndex: Int): Float? = aspectRatios[pageIndex]
 
     suspend fun getPageAspectRatio(pageIndex: Int): Float {
         aspectRatios[pageIndex]?.let { return it }
+        if (isClosed || pageIndex !in 0 until pageCount) return 1.414f
         return withContext(Dispatchers.IO) {
             aspectRatios[pageIndex]?.let { return@withContext it }
+            if (isClosed) return@withContext 1.414f
             renderMutex.withLock {
                 aspectRatios[pageIndex]?.let { return@withLock it }
+                if (isClosed) return@withLock 1.414f
                 runCatching {
                     renderer.openPage(pageIndex).use { page ->
                         val w = page.width.coerceAtLeast(1)
                         val h = page.height.coerceAtLeast(1)
                         pageNaturalSizes[pageIndex] = w to h
-                        val ratio = h.toFloat() / w.toFloat()
+                        val ratio = (h.toFloat() / w.toFloat()).takeIf { it.isFinite() } ?: 1.414f
                         aspectRatios[pageIndex] = ratio
                         ratio
                     }
@@ -86,33 +99,50 @@ class PdfPageCacheEngine(
     }
 
     suspend fun renderOrGetPage(pageIndex: Int, requestedWidthPx: Int = defaultWidthPx): Bitmap? {
-        if (pageIndex !in 0 until renderer.pageCount) return null
+        if (isClosed || pageIndex !in 0 until pageCount) return null
         val width = bucketWidth(requestedWidthPx)
         val key = cacheKey(pageIndex, width)
-        pageCache.get(key)?.let { return it }
+        pageCache.get(key)?.takeIf { !it.isRecycled }?.let { return it }
 
         return withContext(Dispatchers.IO) {
-            pageCache.get(key)?.let { return@withContext it }
+            if (isClosed) return@withContext null
+            pageCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
             renderMutex.withLock {
-                pageCache.get(key)?.let { return@withLock it }
-                runCatching {
-                    renderer.openPage(pageIndex).use { page ->
-                        val pw = page.width.coerceAtLeast(1)
-                        val ph = page.height.coerceAtLeast(1)
-                        pageNaturalSizes[pageIndex] = pw to ph
-                        aspectRatios[pageIndex] = ph.toFloat() / pw.toFloat()
-
-                        val clampedWidth = width.coerceIn(360, 1920)
-                        val scale = clampedWidth.toFloat() / pw.toFloat()
-                        val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3200)
-                        val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, Bitmap.Config.RGB_565)
-                        Canvas(bmp).drawColor(Color.WHITE)
-                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        pageCache.put(key, bmp)
-                        bmp
-                    }
-                }.getOrNull()
+                if (isClosed) return@withLock null
+                pageCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withLock it }
+                try {
+                    renderBitmapLocked(pageIndex, width, key)
+                } catch (_: OutOfMemoryError) {
+                    pageCache.trimToSize(0)
+                    runCatching {
+                        renderBitmapLocked(pageIndex, 640, cacheKey(pageIndex, 640))
+                    }.getOrNull()
+                } catch (_: Throwable) {
+                    null
+                }
             }
+        }
+    }
+
+    private fun renderBitmapLocked(pageIndex: Int, widthPx: Int, key: String): Bitmap? {
+        if (isClosed) return null
+        return renderer.openPage(pageIndex).use { page ->
+            val pw = page.width.coerceAtLeast(1)
+            val ph = page.height.coerceAtLeast(1)
+            pageNaturalSizes[pageIndex] = pw to ph
+            val ratio = (ph.toFloat() / pw.toFloat()).takeIf { it.isFinite() } ?: 1.414f
+            aspectRatios[pageIndex] = ratio
+
+            val clampedWidth = widthPx.coerceIn(360, 1920)
+            val scale = clampedWidth.toFloat() / pw.toFloat()
+            val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3200)
+            val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, Bitmap.Config.RGB_565)
+            Canvas(bmp).drawColor(Color.WHITE)
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            if (!isClosed) {
+                pageCache.put(key, bmp)
+            }
+            bmp
         }
     }
 
@@ -128,7 +158,7 @@ class PdfPageCacheEngine(
         normBottom: Float,
         outputWidthPx: Int,
     ): Bitmap? {
-        if (pageIndex !in 0 until renderer.pageCount) return null
+        if (isClosed || pageIndex !in 0 until pageCount) return null
         val l = normLeft.coerceIn(0f, 0.98f)
         val t = normTop.coerceIn(0f, 0.98f)
         val r = normRight.coerceIn(l + 0.02f, 1f)
@@ -137,13 +167,15 @@ class PdfPageCacheEngine(
         val normH = (b - t).coerceAtLeast(0.05f)
 
         val tileKey = "$docKey:tile:$pageIndex:${(l * 100).roundToInt()}:${(t * 100).roundToInt()}:${(r * 100).roundToInt()}:${(b * 100).roundToInt()}:$outputWidthPx"
-        pageCache.get(tileKey)?.let { return it }
+        pageCache.get(tileKey)?.takeIf { !it.isRecycled }?.let { return it }
 
         return withContext(Dispatchers.IO) {
-            pageCache.get(tileKey)?.let { return@withContext it }
+            if (isClosed) return@withContext null
+            pageCache.get(tileKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
             renderMutex.withLock {
-                pageCache.get(tileKey)?.let { return@withLock it }
-                runCatching {
+                if (isClosed) return@withLock null
+                pageCache.get(tileKey)?.takeIf { !it.isRecycled }?.let { return@withLock it }
+                try {
                     renderer.openPage(pageIndex).use { page ->
                         val pw = page.width.coerceAtLeast(1).toFloat()
                         val ph = page.height.coerceAtLeast(1).toFloat()
@@ -161,10 +193,17 @@ class PdfPageCacheEngine(
                             postScale(scale, scale)
                         }
                         page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        pageCache.put(tileKey, bmp)
+                        if (!isClosed) {
+                            pageCache.put(tileKey, bmp)
+                        }
                         bmp
                     }
-                }.getOrNull()
+                } catch (_: OutOfMemoryError) {
+                    pageCache.trimToSize(0)
+                    null
+                } catch (_: Throwable) {
+                    null
+                }
             }
         }
     }
@@ -175,9 +214,11 @@ class PdfPageCacheEngine(
      */
     suspend fun searchPageTextNativeApi35(pageIndex: Int, query: String): Int {
         if (Build.VERSION.SDK_INT < 35) return -1
-        if (pageIndex !in 0 until renderer.pageCount) return 0
+        if (isClosed || pageIndex !in 0 until pageCount) return 0
         return withContext(Dispatchers.IO) {
+            if (isClosed) return@withContext -1
             renderMutex.withLock {
+                if (isClosed) return@withLock -1
                 runCatching {
                     renderer.openPage(pageIndex).use { page ->
                         val method = page.javaClass.getMethod("searchText", String::class.java)
@@ -190,14 +231,15 @@ class PdfPageCacheEngine(
     }
 
     fun prefetchAround(scope: CoroutineScope, currentPage: Int, totalPages: Int, widthPx: Int = defaultWidthPx) {
+        if (isClosed || totalPages <= 1) return
         prefetchJob?.cancel()
-        if (totalPages <= 1) return
         val targets = listOf(currentPage + 1, currentPage + 2, currentPage - 1)
             .filter { it in 0 until totalPages && getCached(it, widthPx) == null }
         if (targets.isEmpty()) return
 
         prefetchJob = scope.launch(Dispatchers.IO) {
             for (idx in targets) {
+                if (!coroutineContext.isActive || isClosed) break
                 renderOrGetPage(idx, widthPx)
             }
         }
@@ -205,6 +247,25 @@ class PdfPageCacheEngine(
 
     fun clear() {
         prefetchJob?.cancel()
+        prefetchJob = null
         pageCache.evictAll()
+    }
+
+    /**
+     * Marks engine closed, cancels prefetching, clears cached bitmaps, and safely closes [renderer]
+     * (and optional [pfd]) inside [renderMutex] on `Dispatchers.IO` so active page renders finish
+     * cleanly before native resources are freed.
+     */
+    fun closeAsync(pfd: ParcelFileDescriptor? = null) {
+        isClosed = true
+        clear()
+        CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+            renderMutex.withLock {
+                runCatching { renderer.close() }
+                if (pfd != null) {
+                    runCatching { pfd.close() }
+                }
+            }
+        }
     }
 }

@@ -489,4 +489,40 @@ class OpenShelfUnitTest {
         assertNull(OpenShelfApiClient.parseContentRangeTotal("bytes 0-524287/*"))
         assertNull(OpenShelfApiClient.parseContentRangeTotal(null))
     }
+
+    @Test
+    fun pdfInspector_extractsOutlinesStreamingWhileSkippingLargeBinaryStreams() = kotlinx.coroutines.runBlocking {
+        val dummyBinaryPayload = ByteArray(256 * 1024) { (it % 251).toByte() }
+        val pdfBytes = buildString {
+            append("%PDF-1.6\n")
+            append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>\nendobj\n")
+            append("2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n")
+            append("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>\nendobj\n")
+            append("4 0 obj\n<< /Type/Page /Parent 2 0 R /Contents 6 0 R >>\nendobj\n")
+            append("5 0 obj\n<< /Length ${dummyBinaryPayload.size} /Subtype /Image /Filter /DCTDecode >>\nstream\n")
+        }.toByteArray(Charsets.ISO_8859_1) + dummyBinaryPayload + buildString {
+            append("\nendstream\nendobj\n")
+            append("6 0 obj\n<< /Length 44 >>\nstream\nBT (Physics Chapter Two) Tj ET\nendstream\nendobj\n")
+            append("10 0 obj\n<< /Type /Outlines /First 11 0 R /Last 12 0 R >>\nendobj\n")
+            append("11 0 obj\n<< /Title (Introduction) /Parent 10 0 R /Next 12 0 R /Dest [3 0 R /Fit] >>\nendobj\n")
+            append("12 0 obj\n<< /Title (Chapter 2 \\(Stream\\)) /Parent 10 0 R /Dest [4 0 R /Fit] >>\nendobj\n")
+            append("%%EOF\n")
+        }.toByteArray(Charsets.ISO_8859_1)
+
+        val pdfFile = File.createTempFile("inspect_outlines_", ".pdf").apply {
+            writeBytes(pdfBytes)
+            deleteOnExit()
+        }
+
+        val outlines = com.example.openshelf.core.PdfDocumentInspector.extractOutlines(pdfFile, pageCount = 2)
+        assertEquals(2, outlines.size)
+        assertEquals("Introduction", outlines[0].title)
+        assertEquals(0, outlines[0].pageIndex)
+        assertEquals("Chapter 2 (Stream)", outlines[1].title)
+        assertEquals(1, outlines[1].pageIndex)
+
+        val hits = com.example.openshelf.core.PdfDocumentInspector.searchPdfStreams(pdfFile, "physics", pageCount = 2)
+        assertEquals(1, hits.size)
+        assertEquals(1, hits.first().pageIndex)
+    }
 }

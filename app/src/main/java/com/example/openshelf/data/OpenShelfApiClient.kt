@@ -932,7 +932,10 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw OpenShelfApiException(resp.code, "PDF download failed (HTTP ${resp.code})")
+                throw OpenShelfApiException(
+                    resp.code,
+                    parseErrorBody(resp.body?.string(), "PDF download failed (HTTP ${resp.code})"),
+                )
             }
             val body = resp.body ?: throw OpenShelfApiException(500, "Empty PDF response")
             val total = body.contentLength()
@@ -1653,11 +1656,12 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         if (body.isNullOrBlank()) return fallback
         return runCatching {
             val j = JSONObject(body)
-            j.optString("detail")
-                .ifBlank { j.optString("error_description") }
-                .ifBlank { j.optString("msg") }
-                .ifBlank { j.optString("message") }
-                .ifBlank { fallback }
+            j.optNullableString("detail")
+                ?: j.optNullableString("error_description")
+                ?: j.optNullableString("msg")
+                ?: j.optNullableString("message")
+                ?: j.optNullableString("error")
+                ?: fallback
         }.getOrDefault(fallback)
     }
 

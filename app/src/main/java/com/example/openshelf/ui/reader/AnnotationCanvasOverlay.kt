@@ -500,9 +500,10 @@ object AnnotationCanvasRenderer {
         paperStyle: NotebookPaperStyle? = null,
         targetWidthPx: Int = 1600,
     ): Bitmap {
+        val safeBase = baseBitmap?.takeIf { !it.isRecycled }
         val outW = targetWidthPx.coerceIn(960, 2200)
-        val outH = if (baseBitmap != null) {
-            ((baseBitmap.height.toFloat() / baseBitmap.width.coerceAtLeast(1).toFloat()) * outW).roundToInt()
+        val outH = if (safeBase != null) {
+            ((safeBase.height.toFloat() / safeBase.width.coerceAtLeast(1).toFloat()) * outW).roundToInt()
         } else {
             (outW * 1.32f).roundToInt()
         }.coerceIn(720, 3200)
@@ -510,9 +511,9 @@ object AnnotationCanvasRenderer {
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = AndroidCanvas(out)
 
-        if (baseBitmap != null) {
+        if (safeBase != null) {
             canvas.drawBitmap(
-                baseBitmap,
+                safeBase,
                 null,
                 android.graphics.Rect(0, 0, outW, outH),
                 null,

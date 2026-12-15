@@ -198,9 +198,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             when (val res = api.refreshAuthSessionDetailed(latest.refreshToken)) {
                 is AuthRefreshResult.Success -> {
-                    store.saveSession(res.session)
-                    _uiState.update { state -> state.copy(prefs = state.prefs.copy(session = res.session)) }
-                    res.session
+                    val merged = res.session.copy(
+                        userId = res.session.userId.ifBlank { latest.userId },
+                        email = res.session.email.ifBlank { latest.email },
+                        displayName = res.session.displayName.ifBlank { latest.displayName },
+                        refreshToken = res.session.refreshToken.ifBlank { latest.refreshToken },
+                    )
+                    store.saveSession(merged)
+                    _uiState.update { state -> state.copy(prefs = state.prefs.copy(session = merged)) }
+                    merged
                 }
                 is AuthRefreshResult.InvalidToken -> {
                     store.saveSession(null)

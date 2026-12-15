@@ -4,8 +4,10 @@ import android.os.Build
 import com.example.openshelf.model.PdfOutlineEntry
 import com.example.openshelf.model.PdfSearchHit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.Inflater
@@ -17,6 +19,24 @@ import kotlin.coroutines.coroutineContext
  * `PdfRenderer.Page.searchText` on Android 15 (API 35+).
  */
 object PdfDocumentInspector {
+
+    private val CONTENTS_SINGLE_REGEX = Regex("""/Contents\s+(\d+)\s+\d+\s+R""")
+    private val CONTENTS_ARRAY_REGEX = Regex("""/Contents\s*\[(.*?)]""", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val REF_REGEX = Regex("""(\d+)\s+\d+\s+R""")
+    private val OUTLINES_REF_REGEX = Regex("""/Outlines\s+(\d+)\s+\d+\s+R""")
+    private val DEST_REF_REGEX = Regex("""/Dest\s*\[\s*(\d+)\s+\d+\s+R""")
+    private val ACTION_DEST_REF_REGEX = Regex("""/A\s*<<[^>]*/D\s*\[\s*(\d+)\s+\d+\s+R""")
+    private val FIRST_REF_REGEX = Regex("""/First\s+(\d+)\s+\d+\s+R""")
+    private val NEXT_REF_REGEX = Regex("""/Next\s+(\d+)\s+\d+\s+R""")
+    private val TYPE_PAGE_REGEX = Regex("""/Type\s*/Page(?![sA-Za-z0-9])""")
+    private val TYPE_CATALOG_REGEX = Regex("""/Type\s*/Catalog(?![A-Za-z0-9])""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val TITLE_CONTROL_REGEX = Regex("""[\r\n\t]+""")
+
+    private const val MAX_HEADER_BYTES = 16 * 1024
+    private const val MAX_SEARCH_STREAM_BYTES = 1024 * 1024
+    private const val MAX_SEARCH_TOTAL_TEXT_CHARS = 3_000_000
+    private const val MAX_OUTLINE_OBJECTS = 4096
 
     /**
      * Searches for [query] across document pages. On API 35+ uses native `PdfRenderer.Page.searchText`,
@@ -54,7 +74,7 @@ object PdfDocumentInspector {
             if (nativeWorked) return@withContext hits
         }
 
-        // 2. Fallback stream scanner for API 24..34 (handles uncompressed & FlateDecode streams)
+        // 2. Fallback streaming scanner for API 24..34 (handles uncompressed & FlateDecode streams)
         searchPdfStreams(pdfFile, cleanQuery, pageCount, maxHits)
     }
 
@@ -64,37 +84,42 @@ object PdfDocumentInspector {
         pageCount: Int,
         maxHits: Int = 80,
     ): List<PdfSearchHit> {
-        if (!pdfFile.exists() || pdfFile.length() > 80L * 1024L * 1024L) return emptyList()
-        val raw = runCatching { pdfFile.readBytes() }.getOrNull() ?: return emptyList()
-        val lowerQ = query.lowercase()
-        val rawStr = String(raw, Charsets.ISO_8859_1)
+        if (!pdfFile.exists() || pdfFile.length() > 120L * 1024L * 1024L) return emptyList()
+        val lowerQ = query.trim().lowercase()
+        if (lowerQ.isEmpty() || pageCount <= 0) return emptyList()
 
-        // Map object number -> decompressed stream text chunks & detect /Page objects in order
         val pageObjNums = mutableListOf<Int>()
-        val pageRegex = Regex("""(\d+)\s+\d+\s+obj\b(.*?)endobj""", setOf(RegexOption.DOT_MATCHES_ALL))
-        val contentsSingleRegex = Regex("""/Contents\s+(\d+)\s+\d+\s+R""")
-        val contentsArrayRegex = Regex("""/Contents\s*\[(.*?)]""", setOf(RegexOption.DOT_MATCHES_ALL))
-        val refRegex = Regex("""(\d+)\s+\d+\s+R""")
-
         val objStreams = HashMap<Int, String>()
         val pageStreamMap = LinkedHashMap<Int, List<Int>>() // 0-based page index -> stream obj nums
+        var totalStoredChars = 0
 
-        for (m in pageRegex.findAll(rawStr)) {
-            val objNum = m.groupValues[1].toIntOrNull() ?: continue
-            val body = m.groupValues[2]
-
-            val isPage = body.contains("/Type /Page") && !body.contains("/Type /Pages")
-            if (isPage) {
+        streamPdfObjects(
+            pdfFile = pdfFile,
+            shouldCaptureStream = { header ->
+                !header.contains("/Subtype /Image") &&
+                    !header.contains("/Subtype/Image") &&
+                    !header.contains("/Type /Font") &&
+                    !header.contains("/Type/Font") &&
+                    !header.contains("/DCTDecode") &&
+                    !header.contains("/JPXDecode") &&
+                    !header.contains("/JBIG2Decode") &&
+                    !header.contains("/CCITTFaxDecode") &&
+                    !header.contains("/ObjStm") &&
+                    !header.contains("/XRef")
+            },
+            maxStreamBytes = MAX_SEARCH_STREAM_BYTES,
+        ) { objNum, header, streamBytes ->
+            if (TYPE_PAGE_REGEX.containsMatchIn(header)) {
                 val pageIdx = pageObjNums.size
                 pageObjNums.add(objNum)
                 val streamIds = mutableListOf<Int>()
-                val arrMatch = contentsArrayRegex.find(body)
+                val arrMatch = CONTENTS_ARRAY_REGEX.find(header)
                 if (arrMatch != null) {
-                    for (r in refRegex.findAll(arrMatch.groupValues[1])) {
+                    for (r in REF_REGEX.findAll(arrMatch.groupValues[1])) {
                         r.groupValues[1].toIntOrNull()?.let { streamIds.add(it) }
                     }
                 } else {
-                    contentsSingleRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                    CONTENTS_SINGLE_REGEX.find(header)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
                         streamIds.add(it)
                     }
                 }
@@ -103,24 +128,21 @@ object PdfDocumentInspector {
                 }
             }
 
-            val streamIdx = body.indexOf("stream")
-            if (streamIdx >= 0) {
-                val endStreamIdx = body.lastIndexOf("endstream")
-                if (endStreamIdx > streamIdx + 6) {
-                    var start = streamIdx + 6
-                    if (start < endStreamIdx && body[start] == '\r') start++
-                    if (start < endStreamIdx && body[start] == '\n') start++
-                    val streamSlice = body.substring(start, endStreamIdx).toByteArray(Charsets.ISO_8859_1)
-                    val decoded = if (body.substring(0, streamIdx).contains("/FlateDecode")) {
-                        inflateFlate(streamSlice)
-                    } else {
-                        String(streamSlice, Charsets.UTF_8)
-                    }
-                    if (decoded.isNotEmpty()) {
-                        objStreams[objNum] = extractPdfTextOperators(decoded)
+            if (streamBytes != null && streamBytes.isNotEmpty() && totalStoredChars < MAX_SEARCH_TOTAL_TEXT_CHARS) {
+                val decoded = if (header.contains("/FlateDecode")) {
+                    inflateFlate(streamBytes)
+                } else {
+                    String(streamBytes, Charsets.UTF_8)
+                }
+                if (decoded.isNotEmpty()) {
+                    val extracted = extractPdfTextOperators(decoded)
+                    if (extracted.isNotEmpty()) {
+                        objStreams[objNum] = extracted
+                        totalStoredChars += extracted.length
                     }
                 }
             }
+            true
         }
 
         val hits = ArrayList<PdfSearchHit>()
@@ -152,83 +174,334 @@ object PdfDocumentInspector {
     }
 
     /**
-     * Extracts `/Outlines` / Bookmark tree entries (`Title` + target page index) from a local PDF file.
+     * Extracts `/Outlines` / Bookmark tree entries (`Title` + target page index) from a local PDF file
+     * using zero-copy streaming so large PDFs (15–150 MB) never spike heap memory.
      */
     suspend fun extractOutlines(pdfFile: File, pageCount: Int): List<PdfOutlineEntry> = withContext(Dispatchers.IO) {
-        if (!pdfFile.exists() || pdfFile.length() > 48L * 1024L * 1024L) return@withContext emptyList()
-        val raw = runCatching { pdfFile.readBytes() }.getOrNull() ?: return@withContext emptyList()
-        val rawStr = String(raw, Charsets.ISO_8859_1)
-
-        // Collect ordered /Page object IDs
-        val pageObjIds = LinkedHashMap<Int, Int>() // objId -> 0-based pageIndex
-        val objRegex = Regex("""(\d+)\s+\d+\s+obj\b(.*?)endobj""", setOf(RegexOption.DOT_MATCHES_ALL))
-        val objMap = HashMap<Int, String>()
-
-        for (m in objRegex.findAll(rawStr)) {
-            val id = m.groupValues[1].toIntOrNull() ?: continue
-            val body = m.groupValues[2]
-            objMap[id] = body
-            if (body.contains("/Type /Page") && !body.contains("/Type /Pages")) {
-                pageObjIds[id] = pageObjIds.size
-            }
+        if (!pdfFile.exists() || pageCount <= 0 || pdfFile.length() > 150L * 1024L * 1024L) {
+            return@withContext emptyList()
         }
 
-        // Locate /Outlines root
+        val pageObjIds = LinkedHashMap<Int, Int>() // objId -> 0-based pageIndex
+        val objMap = HashMap<Int, String>()
         var outlineRootId: Int? = null
-        val outlinesRefRegex = Regex("""/Outlines\s+(\d+)\s+\d+\s+R""")
-        for (body in objMap.values) {
-            if (body.contains("/Type /Catalog") || body.contains("/Outlines")) {
-                val found = outlinesRefRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                if (found != null) {
-                    outlineRootId = found
-                    break
+
+        streamPdfObjects(
+            pdfFile = pdfFile,
+            shouldCaptureStream = { false }, // Never buffer image/content stream payloads for outline inspection
+            maxStreamBytes = 0,
+            checkActive = { coroutineContext.ensureActive() },
+        ) { id, header, _ ->
+            if (TYPE_PAGE_REGEX.containsMatchIn(header)) {
+                pageObjIds.putIfAbsent(id, pageObjIds.size)
+            }
+            if (outlineRootId == null && (TYPE_CATALOG_REGEX.containsMatchIn(header) || header.contains("/Outlines"))) {
+                OUTLINES_REF_REGEX.find(header)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                    outlineRootId = it
                 }
             }
+            val isOutlineRelevant = header.contains("/Title") ||
+                header.contains("/Outlines") ||
+                header.contains("/First") ||
+                header.contains("/Next") ||
+                header.contains("/Dest")
+            if (isOutlineRelevant && objMap.size < MAX_OUTLINE_OBJECTS) {
+                objMap[id] = header
+            }
+            true
         }
-        if (outlineRootId == null) return@withContext emptyList()
 
+        val rootId = outlineRootId ?: return@withContext emptyList()
         val result = ArrayList<PdfOutlineEntry>()
         val visited = HashSet<Int>()
 
         fun walkOutline(nodeId: Int, level: Int) {
-            if (result.size >= 160 || !visited.add(nodeId)) return
+            if (level > 20 || result.size >= 160 || !visited.add(nodeId)) return
             val body = objMap[nodeId] ?: return
 
             val title = extractPdfTitle(body)
-            val destPageId = Regex("""/Dest\s*\[\s*(\d+)\s+\d+\s+R""").find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                ?: Regex("""/A\s*<<[^>]*/D\s*\[\s*(\d+)\s+\d+\s+R""").find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val destPageId = DEST_REF_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: ACTION_DEST_REF_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
             val pageIndex = destPageId?.let { pageObjIds[it] }?.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
 
             if (!title.isNullOrBlank() && pageIndex != null) {
                 result.add(PdfOutlineEntry(title = title.trim(), pageIndex = pageIndex, level = level))
             }
 
-            val firstId = Regex("""/First\s+(\d+)\s+\d+\s+R""").find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val firstId = FIRST_REF_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (firstId != null) {
                 walkOutline(firstId, level + 1)
             }
-            val nextId = Regex("""/Next\s+(\d+)\s+\d+\s+R""").find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val nextId = NEXT_REF_REGEX.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (nextId != null) {
                 walkOutline(nextId, level)
             }
         }
 
-        val rootBody = objMap[outlineRootId] ?: return@withContext emptyList()
-        val firstChild = Regex("""/First\s+(\d+)\s+\d+\s+R""").find(rootBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val rootBody = objMap[rootId] ?: return@withContext emptyList()
+        val firstChild = FIRST_REF_REGEX.find(rootBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (firstChild != null) {
             walkOutline(firstChild, 0)
         }
         result
     }
 
+    private enum class ScanState { OUTSIDE, IN_HEADER, IN_STREAM }
+
+    /**
+     * Single-pass buffered streaming parser for PDF indirect objects (`<id> <gen> obj ... endobj`).
+     * Skips binary `stream ... endstream` payloads without heap allocation when [shouldCaptureStream] is false.
+     */
+    private fun streamPdfObjects(
+        pdfFile: File,
+        shouldCaptureStream: (header: String) -> Boolean,
+        maxStreamBytes: Int,
+        checkActive: (() -> Unit)? = null,
+        onObject: (objId: Int, header: String, streamBytes: ByteArray?) -> Boolean,
+    ) {
+        runCatching {
+            BufferedInputStream(pdfFile.inputStream(), 65536).use { input ->
+                var state = ScanState.OUTSIDE
+                var currentObjId = -1
+                val headerBuf = ByteArrayOutputStream(512)
+                var streamBuf: ByteArrayOutputStream? = null
+                var currentHeader = ""
+
+                // Token tracking for OUTSIDE state (<id> <gen> obj)
+                val tokBuf = StringBuilder(32)
+                var tok2: String? = null
+                var tok1: String? = null
+
+                // Keyword detection inside IN_HEADER (ignoring literal (...) strings)
+                var parenDepth = 0
+                var escapeNext = false
+                var headerWord = StringBuilder(16)
+                var pendingStreamCr = false
+
+                // Keyword detection inside IN_STREAM (`endstream` / `endobj`)
+                val streamTail = ByteArray(10)
+                var streamTailLen = 0
+                var seenEndStream = false
+
+                var bytesReadCount = 0L
+                val ioChunk = ByteArray(16384)
+
+                fun isDelimiter(b: Int): Boolean {
+                    return b <= 32 || b == '('.code || b == ')'.code || b == '<'.code || b == '>'.code ||
+                        b == '['.code || b == ']'.code || b == '{'.code || b == '}'.code ||
+                        b == '/'.code || b == '%'.code
+                }
+
+                fun resetOutside() {
+                    state = ScanState.OUTSIDE
+                    currentObjId = -1
+                    headerBuf.reset()
+                    streamBuf = null
+                    currentHeader = ""
+                    tokBuf.setLength(0)
+                    tok2 = null
+                    tok1 = null
+                    parenDepth = 0
+                    escapeNext = false
+                    headerWord.setLength(0)
+                    pendingStreamCr = false
+                    streamTailLen = 0
+                    seenEndStream = false
+                }
+
+                fun pushStreamTail(b: Byte) {
+                    if (streamTailLen < streamTail.size) {
+                        streamTail[streamTailLen++] = b
+                    } else {
+                        System.arraycopy(streamTail, 1, streamTail, 0, streamTail.size - 1)
+                        streamTail[streamTail.size - 1] = b
+                    }
+                }
+
+                fun tailMatches(ascii: String): Boolean {
+                    val len = ascii.length
+                    if (streamTailLen < len) return false
+                    val offset = streamTailLen - len
+                    for (i in 0 until len) {
+                        if (streamTail[offset + i] != ascii[i].code.toByte()) return false
+                    }
+                    return true
+                }
+
+                fun finishObject(capturedBytes: ByteArray?) {
+                    val hdr = if (currentHeader.isNotEmpty()) currentHeader else String(headerBuf.toByteArray(), Charsets.ISO_8859_1)
+                    val keepGoing = onObject(currentObjId, hdr, capturedBytes)
+                    resetOutside()
+                    if (!keepGoing) throw StopScanException()
+                }
+
+                while (true) {
+                    checkActive?.invoke()
+                    val n = input.read(ioChunk)
+                    if (n <= 0) break
+
+                    for (idx in 0 until n) {
+                        val rawByte = ioChunk[idx]
+                        val b = rawByte.toInt() and 0xFF
+                        bytesReadCount++
+                        if ((bytesReadCount and 0xFFFFL) == 0L) {
+                            checkActive?.invoke()
+                        }
+
+                        when (state) {
+                            ScanState.OUTSIDE -> {
+                                if (isDelimiter(b)) {
+                                    if (tokBuf.isNotEmpty()) {
+                                        val word = tokBuf.toString()
+                                        tokBuf.setLength(0)
+                                        if (word == "obj" && b <= 32 || word == "obj" && (b == '<'.code || b == '['.code || b == '/'.code || b == '('.code || b == '%'.code)) {
+                                            val id = tok2?.toIntOrNull()
+                                            val gen = tok1?.toIntOrNull()
+                                            if (id != null && gen != null && id > 0) {
+                                                currentObjId = id
+                                                headerBuf.reset()
+                                                if (b == '<'.code || b == '['.code || b == '/'.code || b == '('.code) {
+                                                    headerBuf.write(b)
+                                                    if (b == '('.code) parenDepth = 1
+                                                }
+                                                state = ScanState.IN_HEADER
+                                                tok2 = null
+                                                tok1 = null
+                                                continue
+                                            }
+                                        }
+                                        tok2 = tok1
+                                        tok1 = word
+                                    }
+                                } else if (tokBuf.length < 24) {
+                                    tokBuf.append(b.toChar())
+                                } else {
+                                    tokBuf.setLength(0)
+                                    tok2 = null
+                                    tok1 = null
+                                }
+                            }
+
+                            ScanState.IN_HEADER -> {
+                                if (pendingStreamCr) {
+                                    pendingStreamCr = false
+                                    // Per PDF spec, `stream` + CRLF or LF; ignore optional LF right after CR
+                                    if (b == '\n'.code) {
+                                        continue
+                                    }
+                                }
+
+                                if (headerBuf.size() < MAX_HEADER_BYTES) {
+                                    headerBuf.write(b)
+                                }
+
+                                if (parenDepth > 0) {
+                                    if (escapeNext) {
+                                        escapeNext = false
+                                    } else if (b == '\\'.code) {
+                                        escapeNext = true
+                                    } else if (b == '('.code) {
+                                        parenDepth++
+                                    } else if (b == ')'.code) {
+                                        parenDepth--
+                                    }
+                                    headerWord.setLength(0)
+                                    continue
+                                }
+
+                                if (b == '('.code) {
+                                    parenDepth = 1
+                                    headerWord.setLength(0)
+                                    continue
+                                }
+
+                                if (isDelimiter(b)) {
+                                    if (headerWord.isNotEmpty()) {
+                                        val w = headerWord.toString()
+                                        headerWord.setLength(0)
+                                        if (w == "endobj" && (b <= 32 || b == '%'.code)) {
+                                            val rawHdr = headerBuf.toByteArray()
+                                            val trimLen = (rawHdr.size - 7).coerceAtLeast(0)
+                                            currentHeader = String(rawHdr, 0, trimLen, Charsets.ISO_8859_1)
+                                            finishObject(null)
+                                            continue
+                                        }
+                                        if (w == "stream" && (b == '\r'.code || b == '\n'.code)) {
+                                            val rawHdr = headerBuf.toByteArray()
+                                            val trimLen = (rawHdr.size - 7).coerceAtLeast(0)
+                                            currentHeader = String(rawHdr, 0, trimLen, Charsets.ISO_8859_1)
+                                            val capture = maxStreamBytes > 0 && shouldCaptureStream(currentHeader)
+                                            streamBuf = if (capture) ByteArrayOutputStream(1024) else null
+                                            streamTailLen = 0
+                                            seenEndStream = false
+                                            state = ScanState.IN_STREAM
+                                            if (b == '\r'.code) pendingStreamCr = true
+                                            continue
+                                        }
+                                    }
+                                } else if (headerWord.length < 16) {
+                                    headerWord.append(b.toChar())
+                                } else {
+                                    headerWord.setLength(0)
+                                }
+                            }
+
+                            ScanState.IN_STREAM -> {
+                                if (pendingStreamCr) {
+                                    pendingStreamCr = false
+                                    if (b == '\n'.code) {
+                                        continue
+                                    }
+                                }
+                                if (!seenEndStream) {
+                                    streamBuf?.let { sb ->
+                                        if (sb.size() < maxStreamBytes) {
+                                            sb.write(b)
+                                        }
+                                    }
+                                    pushStreamTail(rawByte)
+                                    if (tailMatches("endstream")) {
+                                        seenEndStream = true
+                                        streamTailLen = 0
+                                    } else if (tailMatches("endobj")) {
+                                        val bytes = streamBuf?.let { sb ->
+                                            val arr = sb.toByteArray()
+                                            val keep = (arr.size - 6).coerceAtLeast(0)
+                                            arr.copyOf(keep)
+                                        }
+                                        finishObject(bytes)
+                                    }
+                                } else {
+                                    pushStreamTail(rawByte)
+                                    if (tailMatches("endobj")) {
+                                        val bytes = streamBuf?.let { sb ->
+                                            val arr = sb.toByteArray()
+                                            val keep = (arr.size - 9).coerceAtLeast(0)
+                                            arr.copyOf(keep)
+                                        }
+                                        finishObject(bytes)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }.onFailure { err ->
+            if (err !is StopScanException && err is kotlinx.coroutines.CancellationException) throw err
+        }
+    }
+
+    private class StopScanException : RuntimeException()
+
     private fun inflateFlate(data: ByteArray): String {
         return runCatching {
             val inflater = Inflater()
             inflater.setInput(data)
-            val out = ByteArrayOutputStream(data.size * 2)
+            val out = ByteArrayOutputStream((data.size * 2).coerceAtMost(2 * 1024 * 1024))
             val buf = ByteArray(4096)
             var guard = 0
-            while (!inflater.finished() && guard < 256) {
+            while (!inflater.finished() && guard < 512 && out.size() < 2 * 1024 * 1024) {
                 val n = inflater.inflate(buf)
                 if (n <= 0) break
                 out.write(buf, 0, n)
@@ -266,7 +539,7 @@ object PdfDocumentInspector {
                 sb.append(ch)
             }
         }
-        return sb.toString().replace(Regex("\\s+"), " ").trim()
+        return sb.toString().replace(WHITESPACE_REGEX, " ").trim()
     }
 
     private fun extractPdfTitle(body: String): String? {
@@ -298,7 +571,7 @@ object PdfDocumentInspector {
                 else -> sb.append(ch)
             }
         }
-        return sb.toString().replace(Regex("[\\r\\n\\t]+"), " ").trim()
+        return sb.toString().replace(TITLE_CONTROL_REGEX, " ").trim()
     }
 
     private fun countOccurrences(haystack: String, needle: String): Int {

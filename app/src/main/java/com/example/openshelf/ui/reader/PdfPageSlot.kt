@@ -179,10 +179,11 @@ fun PdfPageSlot(
     }
 
     // Swapped ratio for 90 / 270 deg rotations keeps the page framed neatly
+    val safeRatio = if (aspectRatio.isFinite()) aspectRatio.coerceIn(0.4f, 2.4f) else 1.414f
     val effectiveAspectRatio = if (rotationDeg % 180 == 0) {
-        (1f / aspectRatio.coerceIn(0.4f, 2.4f))
+        (1f / safeRatio)
     } else {
-        aspectRatio.coerceIn(0.4f, 2.4f)
+        safeRatio
     }
 
     Surface(
@@ -201,7 +202,7 @@ fun PdfPageSlot(
             val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
             val bmp = bitmap
-            if (bmp != null) {
+            if (bmp != null && !bmp.isRecycled) {
                 Image(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = if (isBn) "পাতা ${pageIndex + 1}" else "PDF Page ${pageIndex + 1}",

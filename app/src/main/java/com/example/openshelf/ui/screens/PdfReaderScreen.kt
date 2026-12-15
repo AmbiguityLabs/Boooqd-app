@@ -134,7 +134,10 @@ import com.example.openshelf.ui.reader.ReaderViewSettingsSheet
 import com.example.openshelf.ui.reader.TeacherNotebookSheet
 import com.example.openshelf.ui.reader.TopScrollablePageBar
 import com.example.openshelf.ui.viewmodel.ActiveReaderSession
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -200,54 +203,149 @@ fun PdfReaderScreen(
     var rendererHolder by remember(session.localPdfFile) { mutableStateOf<Pair<ParcelFileDescriptor, PdfRenderer>?>(null) }
     var cacheEngine by remember(session.localPdfFile) { mutableStateOf<PdfPageCacheEngine?>(null) }
     var outlines by remember(session.localPdfFile) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
+    var didRestoreInitialPage by remember(session.localPdfFile) { mutableStateOf(false) }
+
+    LaunchedEffect(session.localPdfFile) {
+        pageCount = 0
+        openError = null
+        outlines = emptyList()
+        didRestoreInitialPage = false
+
+        var openedHolder: Pair<ParcelFileDescriptor, PdfRenderer>? = null
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val probe = BoooqdNativeCore.probePdfFile(session.localPdfFile)
+                if (!probe.isValidHeader) {
+                    return@withContext Result.failure<Triple<ParcelFileDescriptor, PdfRenderer, PdfPageCacheEngine>>(
+                        IllegalStateException(
+                            if (isBn) "ফাইলটি সঠিক PDF ফরম্যাটে নেই বা ক্ষতিগ্রস্ত।" else "Invalid or corrupted PDF file header."
+                        )
+                    )
+                }
+                if (probe.isEncrypted) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF ফাইল সাপোর্টেড নয়।" else "Password-protected PDF files are not supported."
+                        )
+                    )
+                }
+                val pfd = ParcelFileDescriptor.open(session.localPdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                try {
+                    val renderer = PdfRenderer(pfd)
+                    openedHolder = pfd to renderer
+                    val count = renderer.pageCount
+                    if (count <= 0) {
+                        runCatching { renderer.close() }
+                        runCatching { pfd.close() }
+                        openedHolder = null
+                        return@withContext Result.failure(
+                            IllegalStateException(
+                                if (isBn) "PDF ফাইলে কোনো পাতা পাওয়া যায়নি।" else "PDF document contains no pages."
+                            )
+                        )
+                    }
+                    val engine = PdfPageCacheEngine(docKey = session.book.id, renderer = renderer, defaultWidthPx = 1024)
+                    Result.success(Triple(pfd, renderer, engine))
+                } catch (t: Throwable) {
+                    runCatching { openedHolder?.second?.close() }
+                    runCatching { pfd.close() }
+                    openedHolder = null
+                    Result.failure(t)
+                }
+            }
+
+            result.onSuccess { (pfd, renderer, engine) ->
+                rendererHolder = pfd to renderer
+                cacheEngine = engine
+                pageCount = engine.pageCount
+                openError = null
+            }.onFailure { err ->
+                openError = err.message ?: "Failed to open PDF document"
+            }
+        } catch (t: Throwable) {
+            openedHolder?.let { (pfd, r) ->
+                CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+                    runCatching { r.close() }
+                    runCatching { pfd.close() }
+                }
+            }
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            openError = t.message ?: "Failed to open PDF document"
+        }
+    }
 
     DisposableEffect(session.localPdfFile) {
-        try {
-            val probe = BoooqdNativeCore.probePdfFile(session.localPdfFile)
-            if (!probe.isValidHeader) {
-                openError = if (isBn) "ফাইলটি সঠিক PDF ফরম্যাটে নেই বা ক্ষতিগ্রস্ত।" else "Invalid or corrupted PDF file header."
-            } else if (probe.isEncrypted) {
-                openError = if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF ফাইল সাপোর্টেড নয়।" else "Password-protected PDF files are not supported."
-            } else {
-                val pfd = ParcelFileDescriptor.open(session.localPdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(pfd)
-                rendererHolder = pfd to renderer
-                cacheEngine = PdfPageCacheEngine(docKey = session.book.id, renderer = renderer, defaultWidthPx = 1024)
-                pageCount = renderer.pageCount
-                openError = null
-            }
-        } catch (e: Exception) {
-            openError = e.message ?: "Failed to open PDF document"
-        }
         onDispose {
-            cacheEngine?.clear()
+            val eng = cacheEngine
+            val holder = rendererHolder
             cacheEngine = null
-            rendererHolder?.let { (pfd, r) ->
-                runCatching { r.close() }
-                runCatching { pfd.close() }
-            }
             rendererHolder = null
+            if (eng != null) {
+                eng.closeAsync(holder?.first)
+            } else if (holder != null) {
+                CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+                    runCatching { holder.second.close() }
+                    runCatching { holder.first.close() }
+                }
+            }
         }
     }
 
     LaunchedEffect(session.localPdfFile, pageCount) {
         if (pageCount > 0) {
-            outlines = PdfDocumentInspector.extractOutlines(session.localPdfFile, pageCount)
+            outlines = runCatching {
+                PdfDocumentInspector.extractOutlines(session.localPdfFile, pageCount)
+            }.getOrDefault(emptyList())
         }
     }
 
-    // TTS for PDF inline notes
+    // Lazy, lifecycle-safe TTS for PDF inline notes (only initialized when tapped)
+    var ttsInstance by remember { mutableStateOf<TextToSpeech?>(null) }
     var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember(context) {
-        var inst: TextToSpeech? = null
-        inst = TextToSpeech(context) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) inst?.language = if (isBn) Locale("bn", "BD") else Locale.US
+    var ttsDisposed by remember { mutableStateOf(false) }
+
+    fun speakSafely(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty() || ttsDisposed) return
+        val existing = ttsInstance
+        if (existing != null) {
+            if (ttsReady) {
+                runCatching { existing.speak(clean, TextToSpeech.QUEUE_FLUSH, null, null) }
+            }
+            return
         }
-        inst
+        runCatching {
+            var created: TextToSpeech? = null
+            created = TextToSpeech(context) { status ->
+                if (ttsDisposed) {
+                    runCatching { created?.stop() }
+                    runCatching { created?.shutdown() }
+                    return@TextToSpeech
+                }
+                val ok = status == TextToSpeech.SUCCESS
+                ttsReady = ok
+                if (ok) {
+                    runCatching {
+                        created?.language = if (isBn) Locale("bn", "BD") else Locale.US
+                        created?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, null)
+                    }
+                }
+            }
+            ttsInstance = created
+        }
     }
-    DisposableEffect(tts) {
-        onDispose { runCatching { tts.stop() }; runCatching { tts.shutdown() } }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            ttsDisposed = true
+            val inst = ttsInstance
+            ttsInstance = null
+            ttsReady = false
+            if (inst != null) {
+                runCatching { inst.stop() }
+                runCatching { inst.shutdown() }
+            }
+        }
     }
 
     var showChrome by remember { mutableStateOf(true) }
@@ -288,6 +386,20 @@ fun PdfReaderScreen(
         pageCount = { spreadPageCount },
     )
 
+    LaunchedEffect(cacheEngine, pageCount) {
+        if (!didRestoreInitialPage && cacheEngine != null && pageCount > 0) {
+            val target = session.initialPage.coerceIn(0, pageCount - 1)
+            if (target > 0) {
+                runCatching {
+                    continuousListState.scrollToItem(target)
+                    singlePagerState.scrollToPage(target)
+                    spreadPagerState.scrollToPage((target / 2).coerceIn(0, ((pageCount + 1) / 2 - 1).coerceAtLeast(0)))
+                }
+            }
+            didRestoreInitialPage = true
+        }
+    }
+
     val currentPage by remember(viewMode, pageCount) {
         derivedStateOf {
             when (viewMode) {
@@ -310,10 +422,11 @@ fun PdfReaderScreen(
         }
     }
 
-    LaunchedEffect(currentPage, pageCount, cacheEngine) {
-        if (pageCount > 0) {
-            onPageChanged(session.book, currentPage, pageCount)
+    LaunchedEffect(currentPage, pageCount, cacheEngine, didRestoreInitialPage) {
+        if (pageCount > 0 && (didRestoreInitialPage || session.initialPage <= 0)) {
             cacheEngine?.prefetchAround(this, currentPage, pageCount)
+            delay(180L)
+            onPageChanged(session.book, currentPage, pageCount)
         }
     }
 
@@ -410,7 +523,7 @@ fun PdfReaderScreen(
                     Button(onClick = onClose) { Text(if (isBn) "ফিরে যান" else "Go Back") }
                 }
             }
-            cacheEngine == null -> {
+            cacheEngine == null || pageCount <= 0 -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
@@ -490,7 +603,7 @@ fun PdfReaderScreen(
                                 onDeleteMark = onDeleteMark,
                                 onStartEditMark = { editingMarkId = it },
                                 onStopEditMark = { editingMarkId = null },
-                                onSpeakText = { txt -> if (ttsReady) tts.speak(txt, TextToSpeech.QUEUE_FLUSH, null, null) },
+                                onSpeakText = { txt -> speakSafely(txt) },
                                 modifier = Modifier.widthIn(max = pageWidthMax),
                             )
                         }
