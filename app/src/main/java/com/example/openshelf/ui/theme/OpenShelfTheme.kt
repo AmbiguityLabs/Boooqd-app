@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -23,6 +24,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import kotlin.math.cos
+import kotlin.math.sin
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BrandPalette
@@ -77,6 +82,9 @@ data class BoooqdGlassTokens(
     val lensBorder: Color,
     val auraPrimary: Color,
     val auraSecondary: Color,
+    val prismCyan: Color,
+    val prismViolet: Color,
+    val prismAmber: Color,
 )
 
 enum class BoooqdGlassTone {
@@ -104,6 +112,9 @@ val LocalBoooqdGlass = staticCompositionLocalOf {
         lensBorder = Color(0x330F5E54),
         auraPrimary = Color(0x180F5E54),
         auraSecondary = Color(0x12166534),
+        prismCyan = Color(0xFF22D3EE),
+        prismViolet = Color(0xFFA78BFA),
+        prismAmber = Color(0xFFFBBF24),
     )
 }
 
@@ -136,23 +147,70 @@ fun BoooqdGlassSurface(
     tone: BoooqdGlassTone = BoooqdGlassTone.CARD,
     borderColor: Color = LocalBoooqdGlass.current.border,
     topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
-    borderWidth: Dp = 0.dp,
+    borderWidth: Dp = 0.85.dp,
     shadowElevation: Dp = 0.dp,
+    prismStrength: Float = when (tone) {
+        BoooqdGlassTone.BAR, BoooqdGlassTone.ORB -> 1.15f
+        BoooqdGlassTone.SHEET -> 0.95f
+        BoooqdGlassTone.PILL -> 1.0f
+        BoooqdGlassTone.CARD -> 0.82f
+        BoooqdGlassTone.SUBTLE -> 0.60f
+    },
+    prismAnimated: Boolean = (
+        tone == BoooqdGlassTone.BAR ||
+            tone == BoooqdGlassTone.ORB ||
+            tone == BoooqdGlassTone.SHEET
+        ),
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
+    val primary = MaterialTheme.colorScheme.primary
     val fillColor = tone.resolveColor(glass)
+    val touchState = remember { PrismWarpTouchState() }
+    val phase by rememberPrismWarpPhase(animated = prismAnimated)
+    val shader = rememberPrismShaderHandle()
+
     val stroke = if (borderWidth > 0.dp) {
-        boooqdGlassStroke(
-            borderColor = borderColor,
-            topHighlightColor = topHighlightColor,
+        BorderStroke(
             width = borderWidth,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    topHighlightColor,
+                    glass.prismCyan.copy(alpha = if (glass.isDark) 0.44f else 0.34f),
+                    primary.copy(alpha = if (glass.isDark) 0.28f else 0.18f),
+                    glass.prismViolet.copy(alpha = if (glass.isDark) 0.38f else 0.26f),
+                    borderColor,
+                ),
+                start = Offset.Zero,
+                end = Offset(820f, 440f),
+            ),
         )
     } else {
         null
     }
+
+    val glassContent: @Composable () -> Unit = {
+        Box(
+            propagateMinConstraints = true,
+            modifier = Modifier
+                .prismPointerWarp(touchState = touchState, enabled = enabled)
+                .drawBehind {
+                    drawPrismWarpGlassInterior(
+                        glass = glass,
+                        primaryColor = primary,
+                        phaseRad = phase,
+                        touchState = touchState,
+                        prismStrength = prismStrength,
+                        cachedShader = shader,
+                    )
+                },
+        ) {
+            content()
+        }
+    }
+
     if (onClick != null) {
         Surface(
             onClick = onClick,
@@ -163,7 +221,7 @@ fun BoooqdGlassSurface(
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = stroke,
             shadowElevation = shadowElevation,
-            content = content,
+            content = glassContent,
         )
     } else {
         Surface(
@@ -173,7 +231,7 @@ fun BoooqdGlassSurface(
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = stroke,
             shadowElevation = shadowElevation,
-            content = content,
+            content = glassContent,
         )
     }
 }
@@ -187,7 +245,8 @@ fun BoooqdAtmosphericBackdrop(
     val baseBg = MaterialTheme.colorScheme.background
     val primaryGlow = glass.auraPrimary
     val secondaryGlow = glass.auraSecondary
-    val specularWash = if (glass.isDark) Color(0x0DFFFFFF) else Color(0x4DFFFFFF)
+    val prismPhase by rememberPrismWarpPhase(animated = true)
+    val specularWash = if (glass.isDark) Color(0x10FFFFFF) else Color(0x52FFFFFF)
 
     Box(
         modifier = modifier
@@ -199,36 +258,50 @@ fun BoooqdAtmosphericBackdrop(
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
             val maxDim = maxOf(w, h)
+            val driftX = cos(prismPhase) * 0.045f
+            val driftY = sin(prismPhase) * 0.045f
 
-            // Top-right soft chromatic aura
+            // Top-right liquid prism caustic aura
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(primaryGlow, Color.Transparent),
-                    center = Offset(w * 0.88f, h * 0.08f),
-                    radius = maxDim * 0.65f,
+                    colors = listOf(
+                        primaryGlow,
+                        glass.prismCyan.copy(alpha = if (glass.isDark) 0.09f else 0.06f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * (0.86f + driftX), h * (0.09f + driftY)),
+                    radius = maxDim * 0.66f,
                 ),
-                radius = maxDim * 0.65f,
-                center = Offset(w * 0.88f, h * 0.08f),
+                radius = maxDim * 0.66f,
+                center = Offset(w * (0.86f + driftX), h * (0.09f + driftY)),
             )
-            // Mid-left depth aura
+            // Mid-left chromatic depth aura
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(secondaryGlow, Color.Transparent),
-                    center = Offset(w * 0.08f, h * 0.44f),
-                    radius = maxDim * 0.60f,
+                    colors = listOf(
+                        secondaryGlow,
+                        glass.prismViolet.copy(alpha = if (glass.isDark) 0.08f else 0.055f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * (0.08f - driftX), h * (0.44f - driftY)),
+                    radius = maxDim * 0.62f,
                 ),
-                radius = maxDim * 0.60f,
-                center = Offset(w * 0.08f, h * 0.44f),
+                radius = maxDim * 0.62f,
+                center = Offset(w * (0.08f - driftX), h * (0.44f - driftY)),
             )
-            // Bottom ambient balance glow
+            // Bottom-right prism warm balance aura
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(primaryGlow.copy(alpha = primaryGlow.alpha * 0.72f), Color.Transparent),
-                    center = Offset(w * 0.72f, h * 0.92f),
+                    colors = listOf(
+                        primaryGlow.copy(alpha = primaryGlow.alpha * 0.78f),
+                        glass.prismAmber.copy(alpha = if (glass.isDark) 0.055f else 0.04f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * (0.72f + driftY), h * (0.91f - driftX)),
                     radius = maxDim * 0.58f,
                 ),
                 radius = maxDim * 0.58f,
-                center = Offset(w * 0.72f, h * 0.92f),
+                center = Offset(w * (0.72f + driftY), h * (0.91f - driftX)),
             )
             // Gentle top ambient sheen for Light/Dark edge-to-edge clarity
             drawRect(
@@ -415,6 +488,9 @@ fun OpenShelfTheme(
             lensBorder = colorScheme.primary.copy(alpha = 0.42f),
             auraPrimary = colorScheme.primary.copy(alpha = auraPrimaryAlpha),
             auraSecondary = colorScheme.tertiary.copy(alpha = auraSecondaryAlpha),
+            prismCyan = Color(0xFF22D3EE),
+            prismViolet = Color(0xFFA78BFA),
+            prismAmber = Color(0xFFFBBF24),
         )
     } else {
         val barBase = lerp(Color(0xFFFFFFFF), colorScheme.primary, glassTintStrength * 0.45f)
@@ -437,6 +513,9 @@ fun OpenShelfTheme(
             lensBorder = colorScheme.primary.copy(alpha = 0.30f),
             auraPrimary = colorScheme.primary.copy(alpha = auraPrimaryAlpha),
             auraSecondary = colorScheme.tertiary.copy(alpha = auraSecondaryAlpha),
+            prismCyan = Color(0xFF06B6D4),
+            prismViolet = Color(0xFF7C3AED),
+            prismAmber = Color(0xFFF59E0B),
         )
     }
 

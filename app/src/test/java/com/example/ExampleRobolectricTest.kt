@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -27,20 +28,31 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app launches and navigates across all tabs and modals without crashing`() {
+    fun `app launches and navigates across all tabs and top search bar without bottom search`() {
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("bottom_thumb_search_button").assertDoesNotExist()
+
         composeTestRule.onNodeWithTag("nav_tab_browse").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("browse_mode_explore").assertIsDisplayed()
+
         composeTestRule.onNodeWithTag("nav_tab_library").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("nav_tab_profile").performClick()
         composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("nav_tab_hub").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("hub_menu_explore").assertIsDisplayed()
         composeTestRule.onNodeWithTag("hub_menu_demand").performClick()
         composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("header_search_button").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("spotlight_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("spotlight_close_button").performClick()
+        composeTestRule.waitForIdle()
+
         composeTestRule.onNodeWithTag("nav_tab_home").performClick()
         composeTestRule.waitForIdle()
     }

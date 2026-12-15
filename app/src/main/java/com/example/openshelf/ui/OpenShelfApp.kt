@@ -127,6 +127,7 @@ import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
+import com.example.openshelf.ui.components.TopSearchResultsOverlay
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
@@ -181,8 +182,8 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabItemSpec> = 
     } else {
         CapsuleTabItemSpec(
             tab = OpenShelfTab.BROWSE,
-            labelEn = "Browse",
-            labelBn = "খুঁজুন",
+            labelEn = "Explore",
+            labelBn = "এক্সপ্লোর",
             selectedIcon = Icons.Rounded.Explore,
             unselectedIcon = Icons.Outlined.Explore,
             tag = "nav_tab_browse",
@@ -207,6 +208,7 @@ private fun capsuleMainTabsFor(isSignedIn: Boolean): List<CapsuleTabItemSpec> = 
 )
 
 private fun hubPopoverItemsFor(isSignedIn: Boolean, isAdminOrMod: Boolean): List<HubMenuItemSpec> = buildList {
+    add(HubMenuItemSpec(HubDestinationAction.Section(3), "Explore All", "সব এক্সপ্লোর", Icons.Rounded.Explore, "hub_menu_explore"))
     add(HubMenuItemSpec(HubDestinationAction.Section(1), "Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, "hub_menu_collections"))
     add(HubMenuItemSpec(HubDestinationAction.Section(0), "Requests", "চাহিদা", Icons.Rounded.LocalFireDepartment, "hub_menu_demand"))
     add(HubMenuItemSpec(HubDestinationAction.Section(2), "Authors", "লেখক", Icons.Rounded.Group, "hub_menu_authors"))
@@ -488,7 +490,7 @@ fun OpenShelfApp(
                                     val hubSel = state.activeTab == OpenShelfTab.HUB
                                     NavigationRailItem(
                                         selected = hubSel,
-                                        onClick = { viewModel.selectHubSection(1) },
+                                        onClick = { viewModel.selectHubSection(3) },
                                         icon = {
                                             BoooqdIconSwap(
                                                 icon = Icons.Rounded.GridView,
@@ -536,18 +538,11 @@ fun OpenShelfApp(
                                         sectionTitle = scrollCollapseState.collapsedTitle,
                                         isSearchOpen = state.showSpotlightSearch,
                                         searchQuery = state.spotlightQuery,
-                                        searchResults = state.spotlightResults,
-                                        isSearching = state.isSpotlightSearching,
                                         onOpenDrawer = { drawerOpen = true },
                                         onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
                                         onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
                                         onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
                                         onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
-                                        onSelectSearchBook = { book -> viewModel.openBookDetail(book) },
-                                        onQuickReadBook = { book ->
-                                            viewModel.setSpotlightOpen(false)
-                                            viewModel.openBookInReader(book)
-                                        },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -563,11 +558,41 @@ fun OpenShelfApp(
                                             pagerState = pagerState,
                                             onResumeReading = resumeReadingAction,
                                         )
+                                        if (state.showSpotlightSearch) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .zIndex(15f)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = { viewModel.setSpotlightOpen(false) },
+                                                    ),
+                                            )
+                                        }
+                                        TopSearchResultsOverlay(
+                                            visible = state.showSpotlightSearch,
+                                            isWide = true,
+                                            query = state.spotlightQuery,
+                                            results = state.spotlightResults,
+                                            isSearching = state.isSpotlightSearching,
+                                            lang = state.prefs.lang,
+                                            onSelectBook = { viewModel.openBookDetail(it) },
+                                            onQuickRead = { book ->
+                                                viewModel.setSpotlightOpen(false)
+                                                viewModel.openBookInReader(book)
+                                            },
+                                            onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 6.dp, start = 14.dp, end = 14.dp)
+                                                .zIndex(30f),
+                                        )
                                     }
                                 }
                             }
                         } else {
-                            // Compact Handheld: Collapsing Top Header + Pager Main Tabs + Lower-Third Thumb Search + Capsule Bar
+                            // Compact Handheld: Collapsing Top Header + Top Search Bar + Pager Main Tabs + Capsule Bar
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Column(modifier = Modifier.fillMaxSize()) {
                                     CollapsingLiquidHeader(
@@ -577,8 +602,6 @@ fun OpenShelfApp(
                                         sectionTitle = scrollCollapseState.collapsedTitle,
                                         isSearchOpen = state.showSpotlightSearch,
                                         searchQuery = state.spotlightQuery,
-                                        searchResults = state.spotlightResults,
-                                        isSearching = state.isSpotlightSearching,
                                         onOpenDrawer = {
                                             hubMenuOpen = false
                                             drawerOpen = true
@@ -593,11 +616,6 @@ fun OpenShelfApp(
                                         },
                                         onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
                                         onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
-                                        onSelectSearchBook = { book -> viewModel.openBookDetail(book) },
-                                        onQuickReadBook = { book ->
-                                            viewModel.setSpotlightOpen(false)
-                                            viewModel.openBookInReader(book)
-                                        },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -612,41 +630,53 @@ fun OpenShelfApp(
                                             pagerState = pagerState,
                                             onResumeReading = resumeReadingAction,
                                         )
+                                        // Dismiss active top search or hub popover when tapping below the header
+                                        if (state.showSpotlightSearch || hubMenuOpen) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .zIndex(15f)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {
+                                                            if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                                            if (hubMenuOpen) hubMenuOpen = false
+                                                        },
+                                                    ),
+                                            )
+                                        }
+                                        TopSearchResultsOverlay(
+                                            visible = state.showSpotlightSearch,
+                                            isWide = false,
+                                            query = state.spotlightQuery,
+                                            results = state.spotlightResults,
+                                            isSearching = state.isSpotlightSearching,
+                                            lang = state.prefs.lang,
+                                            onSelectBook = { viewModel.openBookDetail(it) },
+                                            onQuickRead = { book ->
+                                                viewModel.setSpotlightOpen(false)
+                                                viewModel.openBookInReader(book)
+                                            },
+                                            onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 6.dp, start = 14.dp, end = 14.dp)
+                                                .zIndex(30f),
+                                        )
                                     }
                                 }
 
-                                // Dismiss active thumb search or hub popover on outside tap
-                                if (state.showSpotlightSearch || hubMenuOpen) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .zIndex(15f)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null,
-                                                onClick = {
-                                                    if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
-                                                    if (hubMenuOpen) hubMenuOpen = false
-                                                },
-                                            ),
-                                    )
-                                }
-
-                                // Floating Capsule + Long-press Shortcuts + Docked Lower-Third Thumb Search
+                                // Floating Prism Warp Capsule + Long-press Shortcuts + Detached Hub Orb
                                 BoooqdUpgradedBottomBar(
                                     mainTabs = mainTabs,
                                     hubItems = hubItems,
                                     activeTab = state.activeTab,
                                     activeHubSection = state.activeHubSection,
                                     pagerSlotFraction = livePagerSlotFraction,
-                                    collapseFraction = scrollCollapseState.collapseFraction,
                                     avatarUrl = state.userProfile?.avatarUrl,
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
-                                    isThumbSearchOpen = state.showSpotlightSearch,
-                                    searchQuery = state.spotlightQuery,
-                                    searchResults = state.spotlightResults,
-                                    isSearching = state.isSpotlightSearching,
                                     shortcutsForTab = { tab ->
                                         when (tab) {
                                             OpenShelfTab.HOME -> listOf(
@@ -677,7 +707,7 @@ fun OpenShelfApp(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
                                                     icon = Icons.Rounded.Explore,
-                                                    onClick = { viewModel.selectTab(OpenShelfTab.BROWSE) },
+                                                    onClick = { viewModel.openCatalogBrowse() },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "সেটিংস" else "Settings",
@@ -694,7 +724,7 @@ fun OpenShelfApp(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
                                                     icon = Icons.Rounded.Explore,
-                                                    onClick = { viewModel.selectTab(OpenShelfTab.BROWSE) },
+                                                    onClick = { viewModel.openCatalogBrowse() },
                                                 ),
                                             )
                                             OpenShelfTab.PROFILE -> listOf(
@@ -716,25 +746,16 @@ fun OpenShelfApp(
                                         hubMenuOpen = false
                                         viewModel.selectTab(tab)
                                     },
-                                    onToggleHubMenu = { hubMenuOpen = !hubMenuOpen },
+                                    onToggleHubMenu = {
+                                        if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                        hubMenuOpen = !hubMenuOpen
+                                    },
                                     onHubAction = { action ->
                                         hubMenuOpen = false
                                         when (action) {
                                             is HubDestinationAction.Section -> viewModel.selectHubSection(action.index)
                                             is HubDestinationAction.Tab -> viewModel.selectTab(action.tab)
                                         }
-                                    },
-                                    onOpenThumbSearch = {
-                                        hubMenuOpen = false
-                                        viewModel.setSpotlightOpen(true)
-                                    },
-                                    onCloseThumbSearch = { viewModel.setSpotlightOpen(false) },
-                                    onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
-                                    onSearchSubmit = { q -> viewModel.openBrowseWithQuery(q) },
-                                    onSelectSearchBook = { book -> viewModel.openBookDetail(book) },
-                                    onQuickReadBook = { book ->
-                                        viewModel.setSpotlightOpen(false)
-                                        viewModel.openBookInReader(book)
                                     },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -1025,7 +1046,7 @@ fun OpenShelfApp(
                             .navigationBarsPadding()
                             .padding(
                                 horizontal = 16.dp,
-                                vertical = if (state.selectedBook == null && state.activeReader == null) 132.dp else 20.dp,
+                                vertical = if (state.selectedBook == null && state.activeReader == null) 96.dp else 20.dp,
                             ),
                     )
 
@@ -1094,21 +1115,11 @@ private fun SingleTabContent(
         OpenShelfTab.HOME -> HomeScreen(
             state = state,
             onSelectBook = { viewModel.openBookDetail(it) },
-            onToggleBookmark = { viewModel.toggleBookmark(it) },
             onResumeReading = onResumeReading,
-            onSelectCategory = { viewModel.navigateToCategory(it) },
-            onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
-            onSelectCollection = { viewModel.openCollection(it) },
-            onExploreAllBooks = { viewModel.selectTab(OpenShelfTab.BROWSE) },
-            onOpenDemandHub = { viewModel.selectHubSection(0) },
-            onOpenCollectionsHub = { viewModel.selectHubSection(1) },
-            onOpenAuthorsHub = { viewModel.selectHubSection(2) },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+            onExploreAllBooks = { viewModel.openCatalogBrowse() },
             onDismissAnnouncement = { viewModel.dismissAnnouncement() },
-            onRefresh = { viewModel.refreshHome(isUserPull = true) },
             onRetry = { viewModel.refreshHome(isUserPull = false) },
-            onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
-            onRetryHomeFeed = { viewModel.retryHomeFeed() },
+            onRefresh = { viewModel.refreshHome(isUserPull = true) },
         )
 
         OpenShelfTab.BROWSE -> BrowseScreen(
@@ -1122,8 +1133,15 @@ private fun SingleTabContent(
             onQuickRead = { viewModel.openBookInReader(it) },
             onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
             onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onRefresh = { viewModel.refreshBrowse() },
+            onSelectCollection = { viewModel.openCollection(it) },
+            onOpenDemandHub = { viewModel.selectHubSection(0) },
+            onOpenCollectionsHub = { viewModel.selectHubSection(1) },
+            onOpenAuthorsHub = { viewModel.selectHubSection(2) },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+            onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
+            onRetryHomeFeed = { viewModel.retryHomeFeed() },
             onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
+            onRefresh = { viewModel.refreshBrowse() },
         )
 
         OpenShelfTab.UPLOAD -> UploadScreen(
@@ -1156,7 +1174,6 @@ private fun SingleTabContent(
         OpenShelfTab.HUB -> ExploreHubScreen(
             state = state,
             onSelectSection = { idx -> viewModel.selectHubSection(idx) },
-            onRefresh = { viewModel.refreshHub() },
             onToggleVote = { viewModel.toggleRequestVote(it) },
             onCreateRequest = { title, author, catId, note ->
                 viewModel.createBookRequest(title, author, catId, note)
@@ -1165,6 +1182,13 @@ private fun SingleTabContent(
             onSelectCollection = { viewModel.openCollection(it) },
             onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
             onSelectBook = { viewModel.openBookDetail(it) },
+            onToggleBookmark = { viewModel.toggleBookmark(it) },
+            onSelectCategory = { viewModel.navigateToCategory(it) },
+            onExploreAllBooks = { viewModel.openCatalogBrowse() },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+            onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
+            onRetryHomeFeed = { viewModel.retryHomeFeed() },
+            onRefresh = { viewModel.refreshHub() },
         )
 
         OpenShelfTab.PROFILE -> ProfileScreen(

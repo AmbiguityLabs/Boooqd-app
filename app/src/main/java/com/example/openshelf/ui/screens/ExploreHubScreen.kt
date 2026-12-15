@@ -2,6 +2,7 @@ package com.example.openshelf.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
@@ -62,10 +65,12 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -101,15 +106,19 @@ import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.components.boooqdErrorShake
+import com.example.openshelf.ui.components.exploreDirectoryItems
+import com.example.openshelf.ui.components.rememberExploreDirectoryFoldState
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private data class HubTabSpec(
@@ -145,13 +154,19 @@ fun ExploreHubScreen(
     onSelectCollection: (BookCollection) -> Unit,
     onSelectAuthor: (String) -> Unit,
     onSelectBook: (Book) -> Unit,
+    onToggleBookmark: (Book) -> Unit = {},
+    onSelectCategory: (String) -> Unit = {},
+    onExploreAllBooks: () -> Unit = {},
+    onOpenUpload: () -> Unit = {},
+    onLoadMoreHomeFeed: () -> Unit = {},
+    onRetryHomeFeed: () -> Unit = {},
     onRefresh: () -> Unit,
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
     val bnDigits = state.useBnDigits
     val glass = LocalBoooqdGlass.current
-    val tabIdx = state.activeHubSection.coerceIn(0, 2)
+    val tabIdx = state.activeHubSection.coerceIn(0, 3)
 
     var showRequestDialog by remember { mutableStateOf(false) }
     var demandTab by remember { mutableStateOf("open") } // open vs fulfilled
@@ -161,10 +176,37 @@ fun ExploreHubScreen(
     var authorQuery by remember { mutableStateOf("") }
     var spotlightAuthor by remember { mutableStateOf<AuthorSummary?>(null) }
 
-    val listStates = remember { List(3) { androidx.compose.foundation.lazy.LazyListState() } }
+    val listStates = remember { List(4) { androidx.compose.foundation.lazy.LazyListState() } }
+    val foldState = rememberExploreDirectoryFoldState()
+    val coroutineScope = rememberCoroutineScope()
     val scrollCollapse = LocalBoooqdScrollCollapse.current
     val celebration = LocalBoooqdCelebration.current
-    val hubTitle = if (isBn) "কমিউনিটি হাব" else "Community Hub"
+    val hubTitle = if (isBn) "এক্সপ্লোর হাব" else "Explore"
+
+    val shouldLoadMoreFeed by remember(
+        tabIdx,
+        state.homeFeedBooks.size,
+        state.hasMoreHomeFeed,
+        state.isLoadingHomeFeed,
+        state.homeFeedError,
+    ) {
+        derivedStateOf {
+            if (tabIdx != 3 || !state.hasMoreHomeFeed || state.isLoadingHomeFeed || state.homeFeedError != null) {
+                false
+            } else {
+                val layoutInfo = listStates[3].layoutInfo
+                val totalItems = layoutInfo.totalItemsCount
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                totalItems > 0 && lastVisible >= (totalItems - 3).coerceAtLeast(0)
+            }
+        }
+    }
+
+    LaunchedEffect(shouldLoadMoreFeed) {
+        if (shouldLoadMoreFeed) {
+            onLoadMoreHomeFeed()
+        }
+    }
 
     LaunchedEffect(tabIdx, isBn) {
         val activeList = listStates[tabIdx]
@@ -180,16 +222,18 @@ fun ExploreHubScreen(
     }
 
     val tabs = listOf(
+        HubTabSpec(3, "Explore", "সব", Icons.Filled.Explore, Icons.Outlined.Explore, state.homeFeedBooks.size),
         HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot, state.bookRequests.size),
         HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, state.publicCollections.size),
         HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group, state.authors.size),
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Borderless Liquid-Glass 3-Section Capsule
-        Surface(
+        // Prism Warp Liquid-Glass 4-Section Capsule
+        BoooqdGlassSurface(
             shape = CircleShape,
-            color = glass.barBg,
+            tone = BoooqdGlassTone.BAR,
+            prismStrength = 1.25f,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -201,18 +245,32 @@ fun ExploreHubScreen(
                 tabs.forEach { tab ->
                     val active = tabIdx == tab.index
                     val tabInteraction = remember { MutableInteractionSource() }
+                    val pillModifier = Modifier
+                        .weight(1f)
+                        .boooqdPressScale(tabInteraction)
+                        .clip(CircleShape)
+                        .let { base ->
+                            if (active) {
+                                base.boooqdPrismLensEffect(
+                                    cornerRadiusDp = 24f,
+                                    animated = true,
+                                    prismStrength = 1.15f,
+                                    borderWidthDp = 0.9f,
+                                )
+                            } else {
+                                base
+                            }
+                        }
+                        .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}")
                     Surface(
                         onClick = { onSelectSection(tab.index) },
                         interactionSource = tabInteraction,
                         shape = CircleShape,
                         color = if (active) glass.lensBg else Color.Transparent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .boooqdPressScale(tabInteraction)
-                            .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}"),
+                        modifier = pillModifier,
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
@@ -220,15 +278,16 @@ fun ExploreHubScreen(
                                 icon = if (active) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = null,
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 15.dp,
+                                size = 14.dp,
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(3.dp))
                             Text(
                                 text = if (isBn) tab.titleBn else tab.titleEn,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -260,6 +319,63 @@ fun ExploreHubScreen(
                 modifier = Modifier.fillMaxSize(),
             ) { currentTab ->
             when (currentTab) {
+            3 -> {
+                val showExploreScrollTop by remember {
+                    derivedStateOf { listStates[3].firstVisibleItemIndex >= 2 }
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listStates[3],
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        exploreDirectoryItems(
+                            state = state,
+                            foldState = foldState,
+                            onSelectBook = onSelectBook,
+                            onToggleBookmark = onToggleBookmark,
+                            onSelectCategory = onSelectCategory,
+                            onSelectAuthor = onSelectAuthor,
+                            onSelectCollection = onSelectCollection,
+                            onExploreAllBooks = onExploreAllBooks,
+                            onOpenDemandHub = { onSelectSection(0) },
+                            onOpenCollectionsHub = { onSelectSection(1) },
+                            onOpenAuthorsHub = { onSelectSection(2) },
+                            onOpenUpload = onOpenUpload,
+                            onRetryHomeFeed = onRetryHomeFeed,
+                        )
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showExploreScrollTop,
+                        enter = BoooqdMotion.fabEnter(),
+                        exit = BoooqdMotion.fabExit(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 96.dp),
+                    ) {
+                        BoooqdGlassSurface(
+                            onClick = {
+                                coroutineScope.launch { listStates[3].animateScrollToItem(0) }
+                            },
+                            shape = CircleShape,
+                            tone = BoooqdGlassTone.ORB,
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowUpward,
+                                    contentDescription = if (isBn) "উপরে যান" else "Back to top",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             0 -> {
                 val filteredRequests = remember(state.bookRequests, demandTab, demandQuery, demandSortNewest) {
                     val q = demandQuery.trim().lowercase(Locale.US)
@@ -277,7 +393,7 @@ fun ExploreHubScreen(
 
                 LazyColumn(
                     state = listStates[0],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item(key = "req_header") {
@@ -412,7 +528,7 @@ fun ExploreHubScreen(
                 }
                 LazyColumn(
                     state = listStates[1],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "col_filters") {
@@ -456,7 +572,7 @@ fun ExploreHubScreen(
                 }
                 LazyColumn(
                     state = listStates[2],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 136.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "auth_search") {

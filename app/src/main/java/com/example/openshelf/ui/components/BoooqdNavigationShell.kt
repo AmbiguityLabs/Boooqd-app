@@ -121,6 +121,7 @@ import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -334,15 +335,11 @@ fun CollapsingLiquidHeader(
     sectionTitle: String?,
     isSearchOpen: Boolean,
     searchQuery: String,
-    searchResults: List<Book>,
-    isSearching: Boolean,
     onOpenDrawer: () -> Unit,
     onBrandClick: () -> Unit,
     onSetSearchOpen: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
-    onSelectSearchBook: (Book) -> Unit,
-    onQuickReadBook: (Book) -> Unit,
 ) {
     val isBn = lang == AppLang.BN
     val fraction = collapseFraction.coerceIn(0f, 1f)
@@ -372,38 +369,49 @@ fun CollapsingLiquidHeader(
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = verticalPad),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
+            // Slide-over Side Menu trigger orb (#9)
+            val menuInteraction = remember { MutableInteractionSource() }
+            BoooqdGlassSurface(
+                onClick = onOpenDrawer,
+                shape = CircleShape,
+                tone = BoooqdGlassTone.ORB,
+                shadowElevation = 4.dp,
+                prismStrength = 1.25f,
+                modifier = Modifier
+                    .boooqdPressScale(menuInteraction)
+                    .size(orbSize)
+                    .minimumInteractiveComponentSize()
+                    .testTag("header_menu_button"),
             ) {
-                // Slide-over Side Menu trigger orb (#9)
-                val menuInteraction = remember { MutableInteractionSource() }
-                BoooqdGlassSurface(
-                    onClick = onOpenDrawer,
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.ORB,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .boooqdPressScale(menuInteraction)
-                        .size(orbSize)
-                        .minimumInteractiveComponentSize()
-                        .testTag("header_menu_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Menu,
-                            contentDescription = if (isBn) "মেনু খুলুন" else "Open menu",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
-                        )
-                    }
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Menu,
+                        contentDescription = if (isBn) "মেনু খুলুন" else "Open menu",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
+                    )
                 }
+            }
 
-                Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(8.dp))
 
+            if (isSearchOpen && !isWide) {
+                // Compact Top Search Bar (replaces brand title cleanly inside top header)
+                TopGlassSearchPill(
+                    query = searchQuery,
+                    isBn = isBn,
+                    onQueryChange = onSearchQueryChange,
+                    onSubmit = { onSearchSubmit(searchQuery.trim()) },
+                    onClose = { onSetSearchOpen(false) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
+                )
+            } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .weight(1f)
                         .clip(CircleShape)
                         .clickable(onClick = onBrandClick)
                         .padding(end = 10.dp, top = 2.dp, bottom = 2.dp),
@@ -413,6 +421,7 @@ fun CollapsingLiquidHeader(
                         shape = CircleShape,
                         tone = BoooqdGlassTone.ORB,
                         shadowElevation = 4.dp,
+                        prismStrength = 1.2f,
                         modifier = Modifier.size(orbSize),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -434,260 +443,159 @@ fun CollapsingLiquidHeader(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                 }
-            }
 
-            if (isWide && isSearchOpen) {
-                BoooqdGlassSurface(
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.BAR,
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .width(390.dp)
-                        .height(46.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                if (isWide && isSearchOpen) {
+                    TopGlassSearchPill(
+                        query = searchQuery,
+                        isBn = isBn,
+                        onQueryChange = onSearchQueryChange,
+                        onSubmit = { onSearchSubmit(searchQuery.trim()) },
+                        onClose = { onSetSearchOpen(false) },
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 6.dp),
+                            .width(390.dp)
+                            .height(46.dp),
+                    )
+                } else {
+                    val searchInteraction = remember { MutableInteractionSource() }
+                    BoooqdGlassSurface(
+                        onClick = { onSetSearchOpen(true) },
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 4.dp,
+                        prismStrength = 1.25f,
+                        modifier = Modifier
+                            .boooqdPressScale(searchInteraction)
+                            .size(orbSize)
+                            .minimumInteractiveComponentSize()
+                            .testTag("header_search_button"),
                     ) {
-                        DissolvingSearchInput(
-                            query = searchQuery,
-                            onQueryChange = onSearchQueryChange,
-                            placeholder = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(start = 8.dp, end = 6.dp)
-                                        .size(18.dp),
-                                )
-                            },
-                            onSubmit = { onSearchSubmit(searchQuery.trim()) },
-                            testTagName = "spotlight_search_input",
-                            modifier = Modifier.weight(1f),
-                        )
-                        BoooqdGlassSurface(
-                            onClick = { onSetSearchOpen(false) },
-                            shape = CircleShape,
-                            tone = BoooqdGlassTone.ORB,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("spotlight_close_button"),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.cd_close),
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.action_search),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
+                            )
                         }
                     }
                 }
-            } else {
-                val searchInteraction = remember { MutableInteractionSource() }
-                BoooqdGlassSurface(
-                    onClick = { onSetSearchOpen(!isSearchOpen) },
-                    shape = CircleShape,
-                    tone = if (isSearchOpen) BoooqdGlassTone.SHEET else BoooqdGlassTone.ORB,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .boooqdPressScale(searchInteraction)
-                        .size(orbSize)
-                        .minimumInteractiveComponentSize()
-                        .testTag("header_search_button"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        BoooqdIconSwap(
-                            icon = if (isSearchOpen) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.action_search),
-                            tint = if (isSearchOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            size = if (fraction > 0.5f) 18.dp else 20.dp,
-                        )
-                    }
-                }
             }
-        }
-
-        if (isWide && isSearchOpen && searchQuery.trim().isNotEmpty()) {
-            ThumbSearchResultsCard(
-                query = searchQuery,
-                results = searchResults,
-                isSearching = isSearching,
-                lang = lang,
-                onSelectBook = onSelectSearchBook,
-                onQuickRead = onQuickReadBook,
-                onViewAll = { onSearchSubmit(searchQuery.trim()) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 62.dp, end = 16.dp)
-                    .width(420.dp)
-                    .zIndex(50f),
-            )
         }
     }
 }
 
-/**
- * Tab Idea #2: Search by your thumb — Lower-third Search Bar docked right above the bottom nav pill,
- * featuring `#11 Input clear with dissolve` and floating live results above it.
- */
 @Composable
-fun ThumbDockedSearchPanel(
-    isOpen: Boolean,
-    collapseFraction: Float,
+private fun TopGlassSearchPill(
+    query: String,
+    isBn: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoooqdGlassSurface(
+        shape = CircleShape,
+        tone = BoooqdGlassTone.SHEET,
+        shadowElevation = 10.dp,
+        prismStrength = 1.25f,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+        ) {
+            DissolvingSearchInput(
+                query = query,
+                onQueryChange = onQueryChange,
+                placeholder = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(start = 8.dp, end = 6.dp)
+                            .size(18.dp),
+                    )
+                },
+                onSubmit = onSubmit,
+                testTagName = "spotlight_search_input",
+                modifier = Modifier.weight(1f),
+            )
+            if (query.trim().isNotEmpty()) {
+                Surface(
+                    onClick = onSubmit,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("spotlight_submit_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = if (isBn) "খুঁজুন" else "Search",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            BoooqdGlassSurface(
+                onClick = onClose,
+                shape = CircleShape,
+                tone = BoooqdGlassTone.ORB,
+                prismStrength = 1.1f,
+                modifier = Modifier
+                    .size(34.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("spotlight_close_button"),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.cd_close),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopSearchResultsOverlay(
+    visible: Boolean,
+    isWide: Boolean,
     query: String,
     results: List<Book>,
     isSearching: Boolean,
     lang: AppLang,
-    onOpenSearch: () -> Unit,
-    onCloseSearch: () -> Unit,
-    onQueryChange: (String) -> Unit,
-    onSubmit: (String) -> Unit,
     onSelectBook: (Book) -> Unit,
     onQuickRead: (Book) -> Unit,
+    onViewAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isBn = lang == AppLang.BN
-    val compactHeight by animateDpAsState(
-        targetValue = if (collapseFraction > 0.55f) 38.dp else 44.dp,
-        animationSpec = BoooqdMotion.moveTween(200),
-        label = "thumb_pill_height",
-    )
-
-    Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.fillMaxWidth(),
+    AnimatedVisibility(
+        visible = visible && query.trim().isNotEmpty(),
+        enter = BoooqdMotion.dropdownEnter(TransformOrigin(if (isWide) 0.9f else 0.5f, 0f)),
+        exit = BoooqdMotion.dropdownExit(TransformOrigin(if (isWide) 0.9f else 0.5f, 0f)),
+        modifier = modifier,
     ) {
-        // Floating search results panel appearing smoothly above the thumb search bar
-        AnimatedVisibility(
-            visible = isOpen && query.trim().isNotEmpty(),
-            enter = BoooqdMotion.dropdownEnter(TransformOrigin(0.5f, 1f)),
-            exit = BoooqdMotion.dropdownExit(TransformOrigin(0.5f, 1f)),
-        ) {
-            ThumbSearchResultsCard(
-                query = query,
-                results = results,
-                isSearching = isSearching,
-                lang = lang,
-                onSelectBook = onSelectBook,
-                onQuickRead = onQuickRead,
-                onViewAll = { onSubmit(query.trim()) },
-            )
-        }
-
-        if (isOpen) {
-            BoooqdGlassSurface(
-                shape = CircleShape,
-                tone = BoooqdGlassTone.SHEET,
-                shadowElevation = 12.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 8.dp),
-                ) {
-                    DissolvingSearchInput(
-                        query = query,
-                        onQueryChange = onQueryChange,
-                        placeholder = if (isBn) "হাতের নাগালে বই খুঁজুন..." else "Search books, authors...",
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(start = 8.dp, end = 6.dp)
-                                    .size(19.dp),
-                            )
-                        },
-                        onSubmit = { onSubmit(query.trim()) },
-                        testTagName = "spotlight_search_input",
-                        modifier = Modifier.weight(1f),
-                    )
-                    Surface(
-                        onClick = { onSubmit(query.trim()) },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .minimumInteractiveComponentSize(),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = if (isBn) "খুঁজুন" else "Search",
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    BoooqdGlassSurface(
-                        onClick = onCloseSearch,
-                        shape = CircleShape,
-                        tone = BoooqdGlassTone.ORB,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("spotlight_close_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_close),
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            val pillInteraction = remember { MutableInteractionSource() }
-            BoooqdGlassSurface(
-                onClick = onOpenSearch,
-                shape = CircleShape,
-                tone = BoooqdGlassTone.BAR,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .boooqdPressScale(pillInteraction)
-                    .fillMaxWidth()
-                    .height(compactHeight)
-                    .testTag("bottom_thumb_search_button"),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = stringResource(R.string.action_search),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = if (isBn) "বই, লেখক বা বিভাগ খুঁজুন..." else "Search books, authors...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-        }
+        ThumbSearchResultsCard(
+            query = query,
+            results = results,
+            isSearching = isSearching,
+            lang = lang,
+            onSelectBook = onSelectBook,
+            onQuickRead = onQuickRead,
+            onViewAll = onViewAll,
+            modifier = if (isWide) Modifier.width(420.dp) else Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -1039,7 +947,7 @@ fun BoooqdSlideOverDrawer(
                     )
                     DrawerMenuItem(
                         icon = Icons.Rounded.Search,
-                        label = if (isBn) "দ্রুত থাম্ব অনুসন্ধান" else "Quick Thumb Search",
+                        label = if (isBn) "বই খুঁজুন" else "Search Books",
                         selected = false,
                         onClick = { onDismiss(); onOpenThumbSearch() },
                     )
@@ -1057,7 +965,13 @@ fun BoooqdSlideOverDrawer(
                     )
 
                     HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                    DrawerMenuSectionLabel(if (isBn) "কমিউনিটি হাব" else "Community Hub")
+                    DrawerMenuSectionLabel(if (isBn) "এক্সপ্লোর হাব" else "Explore Hub")
+                    DrawerMenuItem(
+                        icon = Icons.Rounded.Explore,
+                        label = if (isBn) "সব এক্সপ্লোর করুন" else "Explore All",
+                        selected = activeTab == OpenShelfTab.HUB && activeHubSection == 3,
+                        onClick = { onDismiss(); onSelectHubSection(3) },
+                    )
                     DrawerMenuItem(
                         icon = Icons.Rounded.CollectionsBookmark,
                         label = if (isBn) "বুকলিস্ট" else "Booklists",
@@ -1215,24 +1129,13 @@ fun BoooqdUpgradedBottomBar(
     activeTab: OpenShelfTab,
     activeHubSection: Int,
     pagerSlotFraction: Float?,
-    collapseFraction: Float,
     avatarUrl: String?,
     lang: AppLang,
     hubMenuOpen: Boolean,
-    isThumbSearchOpen: Boolean,
-    searchQuery: String,
-    searchResults: List<Book>,
-    isSearching: Boolean,
     shortcutsForTab: (OpenShelfTab) -> List<TabLongPressShortcut>,
     onSelectMainTab: (OpenShelfTab) -> Unit,
     onToggleHubMenu: () -> Unit,
     onHubAction: (HubDestinationAction) -> Unit,
-    onOpenThumbSearch: () -> Unit,
-    onCloseThumbSearch: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onSearchSubmit: (String) -> Unit,
-    onSelectSearchBook: (Book) -> Unit,
-    onQuickReadBook: (Book) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalBoooqdGlass.current
@@ -1356,26 +1259,7 @@ fun BoooqdUpgradedBottomBar(
             }
         }
 
-        // Tab Idea #2: Lower-Third Thumb Search Pill docked directly above the bottom capsule
-        ThumbDockedSearchPanel(
-            isOpen = isThumbSearchOpen,
-            collapseFraction = collapseFraction,
-            query = searchQuery,
-            results = searchResults,
-            isSearching = isSearching,
-            lang = lang,
-            onOpenSearch = {
-                longPressedTabIdx = null
-                onOpenThumbSearch()
-            },
-            onCloseSearch = onCloseThumbSearch,
-            onQueryChange = onSearchQueryChange,
-            onSubmit = onSearchSubmit,
-            onSelectBook = onSelectSearchBook,
-            onQuickRead = onQuickReadBook,
-        )
-
-        // Bottom Row: [ 4-Tab Floating Pill Capsule (Full width) ] + [ Detached Hub Orb (60.dp) ]
+        // Bottom Row: [ 4-Tab Floating Prism Warp Pill Capsule ] + [ Detached Hub Orb (58.dp) ]
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1424,10 +1308,12 @@ fun BoooqdUpgradedBottomBar(
                     }
                 }
 
-                // 4-Tab Floating Pill Capsule
+                // 4-Tab Floating Prism Warp Pill Capsule
                 BoooqdGlassSurface(
                     shape = CircleShape,
                     tone = BoooqdGlassTone.BAR,
+                    prismStrength = 1.32f,
+                    borderWidth = 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(60.dp)
@@ -1482,7 +1368,6 @@ fun BoooqdUpgradedBottomBar(
                                 animationSpec = if (directTracking) tween(16) else BoooqdMotion.spatialSpring(),
                                 label = "capsule_lens_offset",
                             )
-                            // Motion #5: Stretch moving knob 12% horizontally when traveling between slots
                             val deltaSlots = abs(targetOffset.value - lensOffset.value) / slotWidth.value.coerceAtLeast(1f)
                             val motionEnergy = if (isScrubbing) 1f else deltaSlots.coerceIn(0f, 1f)
                             val lensStretchX by animateFloatAsState(
@@ -1506,7 +1391,14 @@ fun BoooqdUpgradedBottomBar(
                                     .graphicsLayer {
                                         scaleX = lensStretchX
                                         scaleY = lensSquishY
-                                    },
+                                    }
+                                    .clip(CircleShape)
+                                    .boooqdPrismLensEffect(
+                                        cornerRadiusDp = 28f,
+                                        animated = true,
+                                        prismStrength = 1.25f + motionEnergy * 0.35f,
+                                        borderWidthDp = 1.15f,
+                                    ),
                             ) {}
                         }
 
@@ -1552,7 +1444,6 @@ fun BoooqdUpgradedBottomBar(
                                             )
                                         }
                                     } else {
-                                        // Icon-only capsule slot (zero text label underneath)
                                         BoooqdIconSwap(
                                             icon = if (selected) item.selectedIcon else item.unselectedIcon,
                                             contentDescription = label,
@@ -1567,7 +1458,7 @@ fun BoooqdUpgradedBottomBar(
                 }
             }
 
-            // Detached Right Circular Liquid-Glass Hub Orb (icon-only, borderless)
+            // Detached Right Circular Prism Warp Liquid-Glass Hub Orb (icon-only)
             val hubLabel = when {
                 activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
                 lang == AppLang.BN -> "আরও"
@@ -1576,14 +1467,16 @@ fun BoooqdUpgradedBottomBar(
             val hubTint = if (isHubActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             val hubInteraction = remember { MutableInteractionSource() }
 
-            Surface(
+            BoooqdGlassSurface(
                 onClick = {
                     longPressedTabIdx = null
                     onToggleHubMenu()
                 },
-                interactionSource = hubInteraction,
                 shape = CircleShape,
-                color = if (isHubActive) glass.lensBg else glass.orbBg,
+                tone = if (isHubActive) BoooqdGlassTone.SHEET else BoooqdGlassTone.ORB,
+                borderColor = if (isHubActive) glass.lensBorder else glass.border,
+                borderWidth = 1.05.dp,
+                prismStrength = 1.35f,
                 modifier = Modifier
                     .boooqdPressScale(hubInteraction)
                     .size(58.dp)

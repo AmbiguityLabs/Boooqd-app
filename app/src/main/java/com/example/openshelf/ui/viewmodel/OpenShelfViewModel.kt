@@ -76,7 +76,7 @@ data class ActiveReaderSession(
 data class OpenShelfUiState(
     val prefs: ShelfPrefs = ShelfPrefs(),
     val activeTab: OpenShelfTab = OpenShelfTab.HOME,
-    val activeHubSection: Int = 0, // 0 = Demand, 1 = Collections, 2 = Authors
+    val activeHubSection: Int = 3, // 0 = Demand, 1 = Collections, 2 = Authors, 3 = Explore All
     val isLoadingHome: Boolean = true,
     val homeError: String? = null,
     val trendingBooks: List<Book> = emptyList(),
@@ -102,6 +102,7 @@ data class OpenShelfUiState(
     val browseResults: List<Book> = emptyList(),
     val isLoadingBrowse: Boolean = false,
     val hasMoreBrowse: Boolean = true,
+    val preferBrowseCatalogToken: Int = 0,
     // Spotlight instant search
     val showSpotlightSearch: Boolean = false,
     val spotlightQuery: String = "",
@@ -717,11 +718,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun openCatalogBrowse() {
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.BROWSE,
+                selectedBook = null,
+                selectedCollection = null,
+                preferBrowseCatalogToken = it.preferBrowseCatalogToken + 1,
+            )
+        }
+        if (_uiState.value.browseResults.isEmpty()) {
+            reloadBrowse()
+        }
+    }
+
     fun selectHubSection(sectionIndex: Int) {
         _uiState.update {
             it.copy(
                 activeTab = OpenShelfTab.HUB,
-                activeHubSection = sectionIndex.coerceIn(0, 2),
+                activeHubSection = sectionIndex.coerceIn(0, 3),
                 selectedBook = null,
                 selectedCollection = null,
             )
@@ -736,6 +751,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedCollection = null,
                 browseCategory = categoryName,
                 browseAuthor = null,
+                preferBrowseCatalogToken = it.preferBrowseCatalogToken + 1,
             )
         }
         reloadBrowse()
@@ -749,6 +765,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedCollection = null,
                 browseAuthor = authorName,
                 browseCategory = null,
+                preferBrowseCatalogToken = it.preferBrowseCatalogToken + 1,
             )
         }
         reloadBrowse()
@@ -764,6 +781,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 browseQuery = query,
                 browseCategory = null,
                 browseAuthor = null,
+                preferBrowseCatalogToken = it.preferBrowseCatalogToken + 1,
             )
         }
         reloadBrowse()
