@@ -147,23 +147,7 @@ fun TopTenShelfShowcase(
 
         // 1. Podium Stage: Top 1 Elevated Center + Top 2 (Left) & Top 3 (Right) Tilted/Angled
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    val center = Offset(size.width / 2f, size.height * 0.36f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                primary.copy(alpha = if (glass.isDark) 0.20f else 0.09f),
-                                Color.Transparent,
-                            ),
-                            center = center,
-                            radius = (size.width * 0.56f).coerceAtLeast(1f),
-                        ),
-                        center = center,
-                        radius = (size.width * 0.56f).coerceAtLeast(1f),
-                    )
-                },
+            modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
             val stageWidth = maxWidth.coerceAtMost(540.dp)

@@ -887,4 +887,60 @@ class OpenShelfUnitTest {
         assertFalse(authMsg.contains("JWT"))
         assertFalse(authMsg.contains("401"))
     }
+
+    @Test
+    fun theme_solidAndMildTintedBackgroundsBlendSmoothly() {
+        com.example.openshelf.model.BrandPalette.entries.forEach { palette ->
+            listOf(false, true).forEach { isDark ->
+                val neutral = com.example.openshelf.ui.theme.resolveBoooqdColorScheme(
+                    isDark = isDark,
+                    palette = palette,
+                    colorTone = com.example.openshelf.model.ColorTone.NEUTRAL,
+                )
+                val tinted = com.example.openshelf.ui.theme.resolveBoooqdColorScheme(
+                    isDark = isDark,
+                    palette = palette,
+                    colorTone = com.example.openshelf.model.ColorTone.TINTED,
+                )
+                val vivid = com.example.openshelf.ui.theme.resolveBoooqdColorScheme(
+                    isDark = isDark,
+                    palette = palette,
+                    colorTone = com.example.openshelf.model.ColorTone.VIVID,
+                )
+
+                assertEquals(1.0f, neutral.background.alpha, 0.001f)
+                assertEquals(1.0f, tinted.background.alpha, 0.001f)
+                assertEquals(1.0f, vivid.background.alpha, 0.001f)
+                assertNotEquals(neutral.background, tinted.background)
+                assertNotEquals(tinted.background, vivid.background)
+
+                if (isDark) {
+                    assertTrue(
+                        "Tinted dark bg should stay very mild/dark for $palette",
+                        tinted.background.red < 0.12f && tinted.background.green < 0.12f && tinted.background.blue < 0.12f,
+                    )
+                } else {
+                    assertTrue(
+                        "Tinted light bg should stay very mild/soft for $palette",
+                        tinted.background.red > 0.90f && tinted.background.green > 0.90f && tinted.background.blue > 0.90f,
+                    )
+                }
+
+                val tintedGlass = com.example.openshelf.ui.theme.resolveBoooqdGlassTokens(
+                    isDark = isDark,
+                    colorScheme = tinted,
+                    colorTone = com.example.openshelf.model.ColorTone.TINTED,
+                )
+                val neutralGlass = com.example.openshelf.ui.theme.resolveBoooqdGlassTokens(
+                    isDark = isDark,
+                    colorScheme = neutral,
+                    colorTone = com.example.openshelf.model.ColorTone.NEUTRAL,
+                )
+                assertTrue(
+                    "Tinted glass cards should use softer opacity than neutral to blend smoothly",
+                    tintedGlass.cardBg.alpha < neutralGlass.cardBg.alpha,
+                )
+            }
+        }
+    }
 }

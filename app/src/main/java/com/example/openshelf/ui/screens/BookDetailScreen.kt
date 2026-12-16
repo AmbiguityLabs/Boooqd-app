@@ -230,14 +230,6 @@ fun BookDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f),
-                                    Color.Transparent,
-                                )
-                            )
-                        )
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.Top) {
