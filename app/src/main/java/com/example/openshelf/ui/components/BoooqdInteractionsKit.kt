@@ -1,6 +1,5 @@
 package com.example.openshelf.ui.components
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -27,8 +26,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -55,8 +52,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,14 +127,12 @@ import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
-import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.BoooqdMotionPolicy
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
-import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.CancellationException
@@ -150,7 +143,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
 

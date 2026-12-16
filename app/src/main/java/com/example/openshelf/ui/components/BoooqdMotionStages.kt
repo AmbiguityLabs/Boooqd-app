@@ -26,8 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -58,12 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -74,7 +70,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -87,23 +82,6 @@ import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.ui.theme.MonoFontFamily
-
-/**
- * 1. Standard Material 3 Loading Indicator.
- */
-@Composable
-fun BookOpeningLoader(
-    modifier: Modifier = Modifier,
-    sizeDp: Dp = 44.dp,
-) {
-    CircularProgressIndicator(
-        modifier = modifier.size(sizeDp),
-        color = MaterialTheme.colorScheme.primary,
-        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-        strokeWidth = 3.5.dp,
-        strokeCap = StrokeCap.Round,
-    )
-}
 
 /**
  * 2. Lightweight Material 3 Book Opening Progress Dialog (replaces custom book opening animation).

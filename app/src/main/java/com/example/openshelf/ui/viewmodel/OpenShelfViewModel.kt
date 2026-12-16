@@ -956,20 +956,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         reloadBrowse()
     }
 
-    fun navigateToAuthor(authorName: String) {
-        _uiState.update {
-            it.copy(
-                activeTab = OpenShelfTab.BROWSE,
-                selectedBook = null,
-                selectedCollection = null,
-                browseAuthor = authorName,
-                browseCategory = null,
-                preferBrowseCatalogToken = it.preferBrowseCatalogToken + 1,
-            )
-        }
-        reloadBrowse()
-    }
-
     fun openBrowseWithQuery(query: String) {
         _uiState.update {
             it.copy(
@@ -1270,16 +1256,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
-    }
-
-    fun createLocalCollection(name: String, description: String) {
-        saveOrUpdateLocalCollection(
-            existingId = null,
-            name = name,
-            description = description,
-            accentTone = "evergreen",
-            orderedBooks = emptyList(),
-        )
     }
 
     fun saveOrUpdateLocalCollection(
@@ -2573,31 +2549,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             if (fresh != null) {
                 api.reportReadingProgress(pending.first, pending.second, fresh.accessToken)
             }
-        }
-    }
-
-    fun addPageNote(bookId: String, pageIndex: Int, text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
-        viewModelScope.launch {
-            val note = PageNote(
-                id = UUID.randomUUID().toString(),
-                bookId = bookId,
-                pageIndex = pageIndex,
-                note = clean,
-                createdAtMillis = System.currentTimeMillis(),
-            )
-            val updated = listOf(note) + _uiState.value.pageNotes
-            store.savePageNotes(updated, currentUserId())
-            _uiState.update { it.copy(pageNotes = updated) }
-        }
-    }
-
-    fun deletePageNote(noteId: String) {
-        viewModelScope.launch {
-            val updated = _uiState.value.pageNotes.filterNot { it.id == noteId }
-            store.savePageNotes(updated, currentUserId())
-            _uiState.update { it.copy(pageNotes = updated) }
         }
     }
 

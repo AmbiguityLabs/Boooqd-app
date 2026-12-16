@@ -4,7 +4,6 @@ import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -13,7 +12,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -34,9 +32,7 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -291,21 +287,6 @@ private class PrismPointerWarpNode(
         }
     }
 }
-
-@Composable
-fun boooqdPrismBorderStroke(
-    glass: BoooqdGlassTokens = LocalBoooqdGlass.current,
-    width: Dp = 1.dp,
-): BorderStroke = BorderStroke(
-    width = width,
-    brush = Brush.verticalGradient(
-        colors = listOf(
-            if (glass.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.96f),
-            if (glass.isDark) Color.White.copy(alpha = 0.08f) else glass.border.copy(alpha = 0.25f),
-            if (glass.isDark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.72f),
-        ),
-    ),
-)
 
 internal fun DrawScope.drawPrismWarpGlassInterior(
     glass: BoooqdGlassTokens,

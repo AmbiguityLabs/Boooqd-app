@@ -114,7 +114,6 @@ class LocalShelfStore(private val context: Context) {
         val AUTH_UID = stringPreferencesKey("auth_uid")
         val AUTH_EMAIL = stringPreferencesKey("auth_email")
         val AUTH_NAME = stringPreferencesKey("auth_name")
-        val AUTH_PKCE_VERIFIER = stringPreferencesKey("auth_pkce_verifier")
         val FEED_HERO_MODE = stringPreferencesKey("feed_hero_mode")
         val FEED_SHOW_ANNOUNCEMENTS = booleanPreferencesKey("feed_show_announcements")
         val FEED_HOME_ORDER = stringPreferencesKey("feed_home_order")
@@ -440,33 +439,6 @@ class LocalShelfStore(private val context: Context) {
                 p[Keys.AUTH_NAME] = session.displayName
             }
         }
-    }
-
-    suspend fun savePkceCodeVerifier(verifier: String?) {
-        context.openShelfDataStore.edit { p ->
-            if (verifier.isNullOrBlank()) {
-                p.remove(Keys.AUTH_PKCE_VERIFIER)
-            } else {
-                p[Keys.AUTH_PKCE_VERIFIER] = verifier
-            }
-        }
-    }
-
-    suspend fun peekPkceCodeVerifier(): String? {
-        var found: String? = null
-        context.openShelfDataStore.edit { p ->
-            found = p[Keys.AUTH_PKCE_VERIFIER]
-        }
-        return found?.takeIf { it.isNotBlank() }
-    }
-
-    suspend fun consumePkceCodeVerifier(): String? {
-        var found: String? = null
-        context.openShelfDataStore.edit { p ->
-            found = p[Keys.AUTH_PKCE_VERIFIER]
-            p.remove(Keys.AUTH_PKCE_VERIFIER)
-        }
-        return found?.takeIf { it.isNotBlank() }
     }
 
     // --- Per-User Bookmarks, History, Progress, Likes, Notes, Custom Booklists ---

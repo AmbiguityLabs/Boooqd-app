@@ -79,14 +79,6 @@ object BoooqdNativeCore {
     private var entries: Array<IndexedEntry> = emptyArray()
     private var trigramPostings: Map<Long, IntArray> = emptyMap()
 
-    fun engineLabel(): String {
-        return if (isRustNativeLoaded) {
-            runCatching { nativeEngineInfo() }.getOrDefault("boooqd-rust-core/2.0")
-        } else {
-            "boooqd-core/2.0 (Zero-Alloc ART + Rust JNI Ready)"
-        }
-    }
-
     fun rebuildSearchIndex(books: List<Book>): Int {
         if (books.isEmpty()) return 0
 

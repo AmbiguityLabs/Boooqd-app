@@ -9,7 +9,6 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -296,16 +295,12 @@ object BoooqdMotion {
         val damped = (d * resistance * maxPullPx) / (maxPullPx + d * resistance)
         return if (overscrollPx >= 0f) damped else -damped
     }
-
-    fun staggerDelay(index: Int, maxItems: Int = 10): Int =
-        index.coerceIn(0, maxItems) * StaggerRowStepMs
 }
 
 // 20. Shared element layoutId keys
 object BoooqdSharedKeys {
     fun bookCover(bookId: String): String = "shared_cover_$bookId"
     fun bookTitle(bookId: String): String = "shared_title_$bookId"
-    fun screenHeaderTitle(tabName: String): String = "shared_header_title_$tabName"
     const val THUMB_SEARCH_SHELL = "shared_thumb_search_shell"
 }
 

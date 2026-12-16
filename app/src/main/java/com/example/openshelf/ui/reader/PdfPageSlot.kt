@@ -1,6 +1,5 @@
 package com.example.openshelf.ui.reader
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -69,7 +68,6 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Individual crisp PDF page surface powered by `PdfPageCacheEngine`:

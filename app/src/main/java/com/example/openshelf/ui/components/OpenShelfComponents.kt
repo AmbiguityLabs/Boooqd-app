@@ -2,7 +2,6 @@ package com.example.openshelf.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +32,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Close
@@ -42,18 +40,13 @@ import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,7 +84,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
@@ -670,148 +662,6 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
                             .width(3.dp)
                             .background(Color.Black.copy(alpha = 0.28f)),
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SpotlightSearchDialog(
-    query: String,
-    results: List<Book>,
-    isSearching: Boolean,
-    lang: AppLang,
-    onQueryChange: (String) -> Unit,
-    onSelectBook: (Book) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        BoooqdGlassSurface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 40.dp),
-            shape = RoundedCornerShape(24.dp),
-            tone = BoooqdGlassTone.SHEET,
-            shadowElevation = 12.dp,
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        placeholder = {
-                            Text(
-                                if (lang == AppLang.BN) "বই বা লেখক খুঁজুন..." else "Search books, authors...",
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { onQueryChange("") }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
-                                }
-                            }
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("spotlight_search_input"),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("spotlight_close_button")) {
-                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close))
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                when {
-                    isSearching -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            M3ExpressiveLoadingIndicator(
-                                size = 40.dp,
-                                contained = true,
-                            )
-                        }
-                    }
-                    query.trim().length < 2 -> {
-                        Text(
-                            text = if (lang == AppLang.BN) "কমপক্ষে ২ অক্ষর লিখে লাইভ লাইব্রেরি সার্চ করুন" else "Type at least 2 characters to search the live library",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 20.dp, horizontal = 8.dp),
-                        )
-                    }
-                    results.isEmpty() -> {
-                        Text(
-                            text = if (lang == AppLang.BN) "কোনো বই পাওয়া যায়নি" else "No matching books found",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 20.dp, horizontal = 8.dp),
-                        )
-                    }
-                    else -> {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.height(340.dp),
-                        ) {
-                            items(results, key = { it.id }) { book ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onSelectBook(book) }
-                                        .padding(8.dp),
-                                ) {
-                                    BookCoverVisual(
-                                        book = book,
-                                        modifier = Modifier.width(42.dp),
-                                        cornerRadius = 5.dp,
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = book.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "${book.author} • ${book.category}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Outlined.AutoStories,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }

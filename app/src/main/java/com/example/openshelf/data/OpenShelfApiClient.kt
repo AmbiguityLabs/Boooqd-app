@@ -1024,55 +1024,6 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         }
     }
 
-    suspend fun exchangePkceAuthCode(
-        authCode: String,
-        codeVerifier: String,
-    ): UserSession = withContext(Dispatchers.IO) {
-        val payload = JSONObject().apply {
-            put("auth_code", authCode)
-            put("code_verifier", codeVerifier)
-        }
-        val req = Request.Builder()
-            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/token?grant_type=pkce")
-            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .build()
-        client.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Google OAuth verification failed"))
-            }
-            parseAuthSession(JSONObject(body), "", "")
-        }
-    }
-
-    suspend fun fetchUserSessionFromTokens(
-        accessToken: String,
-        refreshToken: String,
-    ): UserSession = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${OpenShelfConfig.SUPABASE_URL}/auth/v1/user")
-            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-            .header("Authorization", "Bearer $accessToken")
-            .get()
-            .build()
-        client.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not fetch user profile"))
-            }
-            val synthetic = JSONObject().apply {
-                put("access_token", accessToken)
-                put("refresh_token", refreshToken)
-                put("user", JSONObject(body))
-            }
-            parseAuthSession(synthetic, "", "")
-        }
-    }
-
-    suspend fun refreshAuthSession(refreshToken: String): UserSession? =
-        (refreshAuthSessionDetailed(refreshToken) as? AuthRefreshResult.Success)?.session
-
     suspend fun refreshAuthSessionDetailed(refreshToken: String): AuthRefreshResult = withContext(Dispatchers.IO) {
         if (refreshToken.isBlank()) {
             return@withContext AuthRefreshResult.InvalidToken("Missing refresh token")
@@ -1156,12 +1107,6 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             )
         }
     }
-
-    suspend fun requestPdfTicketUrl(
-        bookId: String,
-        scope: String,
-        accessToken: String,
-    ): String = requestPdfTicket(bookId, scope, accessToken).url
 
     suspend fun reportReadingProgress(bookId: String, lastPage: Int, accessToken: String) =
         withContext(Dispatchers.IO) {

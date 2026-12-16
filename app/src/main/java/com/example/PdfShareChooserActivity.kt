@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,7 +72,6 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.OpenShelfTheme
-import com.example.openshelf.ui.theme.boooqdPressScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -151,10 +149,15 @@ class PdfShareChooserActivity : ComponentActivity() {
     private fun sniffPdfMagicHeader(uri: Uri): Boolean {
         return runCatching {
             contentResolver.openInputStream(uri)?.use { input ->
-                val head = ByteArray(1024)
-                val n = input.read(head)
-                if (n < 5) return@use false
-                val str = String(head, 0, n, Charsets.ISO_8859_1)
+                val head = ByteArray(4096)
+                var filled = 0
+                while (filled < head.size) {
+                    val n = input.read(head, filled, head.size - filled)
+                    if (n < 0) break
+                    filled += n
+                }
+                if (filled < 5) return@use false
+                val str = String(head, 0, filled, Charsets.ISO_8859_1)
                 str.contains("%PDF-")
             } ?: true
         }.getOrDefault(true)

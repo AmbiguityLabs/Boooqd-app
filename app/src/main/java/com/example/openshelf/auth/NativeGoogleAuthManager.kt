@@ -3,9 +3,7 @@ package com.example.openshelf.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -20,9 +18,6 @@ import com.example.openshelf.data.OpenShelfConfig
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -43,34 +38,10 @@ data class AuthDiagnosticInfo(
 
 class GoogleSignInCancelledException : Exception("Sign-in cancelled")
 
-class GoogleAuthConfigException(message: String) : Exception(message)
-
 class GoogleSha1MismatchException(
     val diagnostic: AuthDiagnosticInfo,
     message: String,
 ) : Exception(message)
-
-/**
- * Process-scoped event bus for catching `com.boooqd.app://auth-callback` redirects
- * received by [com.example.MainActivity] in `onCreate` or `onNewIntent`.
- */
-object OAuthRedirectBus {
-    private val _pendingUri = MutableStateFlow<Uri?>(null)
-    val pendingUri: StateFlow<Uri?> = _pendingUri.asStateFlow()
-
-    fun emit(uri: Uri?) {
-        if (uri != null &&
-            uri.scheme.equals(OpenShelfConfig.OAUTH_REDIRECT_SCHEME, ignoreCase = true) &&
-            uri.host.equals(OpenShelfConfig.OAUTH_REDIRECT_HOST, ignoreCase = true)
-        ) {
-            _pendingUri.value = uri
-        }
-    }
-
-    fun clear() {
-        _pendingUri.value = null
-    }
-}
 
 /**
  * Native Android Google Sign-In manager built on Jetpack Credential Manager +
@@ -156,16 +127,6 @@ object NativeGoogleAuthManager {
             "&code_challenge=$encodedChallenge" +
             "&code_challenge_method=s256" +
             "&prompt=select_account"
-    }
-
-    fun launchBrowserOAuth(context: Context, url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addCategory(Intent.CATEGORY_BROWSABLE)
-            if (context !is Activity) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        context.startActivity(intent)
     }
 
     @Suppress("DEPRECATION")

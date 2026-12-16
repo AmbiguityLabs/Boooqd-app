@@ -154,68 +154,6 @@ class PdfPageCacheEngine(
     }
 
     /**
-     * Renders a crisp zoomed sub-rectangle (`normLeft..normRight`, `normTop..normBottom` in `0f..1f`)
-     * directly from PDF vector commands using a `Matrix` transform, keeping memory small at 2x–5x zoom.
-     */
-    suspend fun renderZoomRegionTile(
-        pageIndex: Int,
-        normLeft: Float,
-        normTop: Float,
-        normRight: Float,
-        normBottom: Float,
-        outputWidthPx: Int,
-    ): Bitmap? {
-        if (isClosed || pageIndex !in 0 until pageCount) return null
-        val l = normLeft.coerceIn(0f, 0.98f)
-        val t = normTop.coerceIn(0f, 0.98f)
-        val r = normRight.coerceIn(l + 0.02f, 1f)
-        val b = normBottom.coerceIn(t + 0.02f, 1f)
-        val normW = (r - l).coerceAtLeast(0.05f)
-        val normH = (b - t).coerceAtLeast(0.05f)
-
-        val tileKey = "$docKey:tile:$pageIndex:${(l * 100).roundToInt()}:${(t * 100).roundToInt()}:${(r * 100).roundToInt()}:${(b * 100).roundToInt()}:$outputWidthPx"
-        pageCache.get(tileKey)?.takeIf { !it.isRecycled }?.let { return it }
-
-        return withContext(Dispatchers.IO) {
-            if (isClosed) return@withContext null
-            pageCache.get(tileKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
-            renderMutex.withLock {
-                if (isClosed) return@withLock null
-                pageCache.get(tileKey)?.takeIf { !it.isRecycled }?.let { return@withLock it }
-                try {
-                    renderer.openPage(pageIndex).use { page ->
-                        val pw = page.width.coerceAtLeast(1).toFloat()
-                        val ph = page.height.coerceAtLeast(1).toFloat()
-                        val outW = outputWidthPx.coerceIn(400, 1800)
-                        val regionWPoints = pw * normW
-                        val regionHPoints = ph * normH
-                        val scale = outW.toFloat() / regionWPoints
-                        val outH = (regionHPoints * scale).roundToInt().coerceIn(200, 2400)
-
-                        val bmp = Bitmap.createBitmap(outW, outH, RENDER_BITMAP_CONFIG)
-                        Canvas(bmp).drawColor(Color.WHITE)
-
-                        val matrix = Matrix().apply {
-                            postTranslate(-l * pw, -t * ph)
-                            postScale(scale, scale)
-                        }
-                        page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        if (!isClosed) {
-                            pageCache.put(tileKey, bmp)
-                        }
-                        bmp
-                    }
-                } catch (_: OutOfMemoryError) {
-                    pageCache.trimToSize(0)
-                    null
-                } catch (_: Throwable) {
-                    null
-                }
-            }
-        }
-    }
-
-    /**
      * Native API 35+ text search using `PdfRenderer.Page.searchText` via reflection-free safe check,
      * falling back automatically below API 35 to `PdfDocumentInspector`.
      */
