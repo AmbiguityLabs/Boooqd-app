@@ -108,6 +108,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import java.util.Locale
@@ -1379,7 +1380,7 @@ fun ThemeCustomizationDialog(
                             FilterChip(
                                 selected = themeSetting == mode,
                                 onClick = { onSelectTheme(mode) },
-                                border = null,
+                                border = boooqdChipBorder(selected = themeSetting == mode),
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1482,7 +1483,7 @@ fun ThemeCustomizationDialog(
                             FilterChip(
                                 selected = colorTone == tone,
                                 onClick = { onSelectColorTone(tone) },
-                                border = null,
+                                border = boooqdChipBorder(selected = colorTone == tone),
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1510,7 +1511,7 @@ fun ThemeCustomizationDialog(
                         FilterChip(
                             selected = langSetting == AppLangSetting.SYSTEM,
                             onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
-                            border = null,
+                            border = boooqdChipBorder(selected = langSetting == AppLangSetting.SYSTEM),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1521,7 +1522,7 @@ fun ThemeCustomizationDialog(
                         FilterChip(
                             selected = langSetting == AppLangSetting.EN,
                             onClick = { onSelectLangSetting(AppLangSetting.EN) },
-                            border = null,
+                            border = boooqdChipBorder(selected = langSetting == AppLangSetting.EN),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -1532,7 +1533,7 @@ fun ThemeCustomizationDialog(
                         FilterChip(
                             selected = langSetting == AppLangSetting.BN,
                             onClick = { onSelectLangSetting(AppLangSetting.BN) },
-                            border = null,
+                            border = boooqdChipBorder(selected = langSetting == AppLangSetting.BN),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

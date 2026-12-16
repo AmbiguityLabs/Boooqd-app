@@ -65,6 +65,7 @@ import kotlin.math.roundToInt
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdChipBorder
 
 @Composable
 private fun SettingsOrderRow(
@@ -260,7 +261,7 @@ fun HomeFeedConfiguratorCard(
                     FilterChip(
                         selected = feedPrefs.heroMode == mode,
                         onClick = { onHeroModeChange(mode) },
-                        border = null,
+                        border = boooqdChipBorder(selected = feedPrefs.heroMode == mode),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -414,7 +415,7 @@ fun ExploreFeedConfiguratorCard(
                     FilterChip(
                         selected = feedPrefs.feedLangFilter == filter,
                         onClick = { onSelectLangFilter(filter) },
-                        border = null,
+                        border = boooqdChipBorder(selected = feedPrefs.feedLangFilter == filter),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -444,7 +445,7 @@ fun ExploreFeedConfiguratorCard(
                     FilterChip(
                         selected = feedPrefs.defaultBrowseSort == sort,
                         onClick = { onSelectDefaultSort(sort) },
-                        border = null,
+                        border = boooqdChipBorder(selected = feedPrefs.defaultBrowseSort == sort),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -484,7 +485,7 @@ fun ExploreFeedConfiguratorCard(
                         FilterChip(
                             selected = selected,
                             onClick = { onTogglePreferredCategory(cat.name) },
-                            border = null,
+                            border = boooqdChipBorder(selected = selected),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = glass.orbBg,
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -702,7 +703,7 @@ fun ReaderDefaultsSettingsCard(
                     FilterChip(
                         selected = readerTheme == theme,
                         onClick = { onSelectReaderTheme(theme) },
-                        border = null,
+                        border = boooqdChipBorder(selected = readerTheme == theme),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -729,7 +730,7 @@ fun ReaderDefaultsSettingsCard(
                     FilterChip(
                         selected = invertMode == mode,
                         onClick = { onSelectInvertMode(mode) },
-                        border = null,
+                        border = boooqdChipBorder(selected = invertMode == mode),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -798,7 +799,7 @@ fun ReaderDefaultsSettingsCard(
                     FilterChip(
                         selected = viewMode == mode,
                         onClick = { onSelectViewMode(mode) },
-                        border = null,
+                        border = boooqdChipBorder(selected = viewMode == mode),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -820,7 +821,7 @@ fun ReaderDefaultsSettingsCard(
                     FilterChip(
                         selected = fitMode == fit,
                         onClick = { onSelectFitMode(fit) },
-                        border = null,
+                        border = boooqdChipBorder(selected = fitMode == fit),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -840,10 +841,11 @@ fun ReaderDefaultsSettingsCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 listOf(1.5f to "1.5x", 2.0f to "2.0x", 2.5f to "2.5x").forEach { (preset, label) ->
+                    val isZoomSelected = abs(doubleTapZoom - preset) < 0.05f
                     FilterChip(
-                        selected = abs(doubleTapZoom - preset) < 0.05f,
+                        selected = isZoomSelected,
                         onClick = { onSelectDoubleTapZoom(preset) },
-                        border = null,
+                        border = boooqdChipBorder(selected = isZoomSelected),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

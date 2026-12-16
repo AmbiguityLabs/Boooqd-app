@@ -1229,14 +1229,23 @@ internal fun ExploreSegmentedChip(
     label: String,
     modifier: Modifier = Modifier,
 ) {
+    val glass = LocalBoooqdGlass.current
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            glass.orbBg
         },
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.75.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                glass.border
+            },
+        ),
         modifier = modifier.minimumInteractiveComponentSize(),
     ) {
         Text(

@@ -250,8 +250,44 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             FileInputStream(file).use { input ->
                 while (true) {
                     val read = input.read(buffer)
-                    if (read <= 0) break
+                    if (read < 0) break
+                    if (read == 0) continue
                     sink.write(buffer, 0, read)
+                    written += read
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotify >= 80L || written >= total) {
+                        lastNotify = now
+                        onBytesWritten(written, total)
+                    }
+                }
+            }
+        }
+    }
+
+    private class SliceProgressRequestBody(
+        private val file: File,
+        private val offset: Long,
+        private val sliceLength: Long,
+        private val mediaType: MediaType,
+        private val onBytesWritten: (written: Long, total: Long) -> Unit,
+    ) : RequestBody() {
+        override fun contentType(): MediaType = mediaType
+        override fun contentLength(): Long = sliceLength
+        override fun writeTo(sink: BufferedSink) {
+            val total = sliceLength.coerceAtLeast(1L)
+            val buffer = ByteArray(131072)
+            var remaining = sliceLength
+            var written = 0L
+            var lastNotify = 0L
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.seek(offset)
+                while (remaining > 0L) {
+                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                    val read = raf.read(buffer, 0, toRead)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    sink.write(buffer, 0, read)
+                    remaining -= read
                     written += read
                     val now = System.currentTimeMillis()
                     if (now - lastNotify >= 80L || written >= total) {
@@ -1673,24 +1709,113 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         onProgress(0.24f)
 
         if (mode != "dedup" && plan != null) {
-            val directUrl = plan.optString("url")
-            val proxySig = plan.optString("psig")
-            val proxyExp = plan.optLong("pexp", 0L)
-            val canProxy = plan.optBoolean("canProxy", false)
+            val pdfMediaType = "application/pdf".toMediaType()
+            val partsArray = plan.optJSONArray("parts")
+            if ((mode == "multipart" || partsArray != null) && partsArray != null && partsArray.length() > 0) {
+                val totalFileBytes = pdfFile.length().coerceAtLeast(1L)
+                var completedBytes = 0L
+                for (idx in 0 until partsArray.length()) {
+                    val partObj = partsArray.optJSONObject(idx) ?: continue
+                    val partUrl = partObj.optString("url")
+                        .ifBlank { partObj.optString("uploadUrl") }
+                        .ifBlank { partObj.optString("signedUrl") }
+                    val partProxySig = partObj.optString("psig").ifBlank { plan.optString("psig") }
+                    val partProxyExp = partObj.optLong("pexp", plan.optLong("pexp", 0L))
+                    val partCanProxy = partObj.optBoolean("canProxy", plan.optBoolean("canProxy", false))
+                    val start = partObj.optLong("start", partObj.optLong("offset", 0L)).coerceAtLeast(0L)
+                    val explicitEnd = if (partObj.has("end")) partObj.optLong("end", totalFileBytes) else -1L
+                    val explicitSize = partObj.optLong("size", partObj.optLong("length", -1L))
+                    val partLen = when {
+                        explicitEnd > start -> explicitEnd - start
+                        explicitSize > 0L -> explicitSize
+                        else -> (totalFileBytes - start).coerceAtLeast(0L)
+                    }
+                    if (partUrl.isBlank() || partLen <= 0L) continue
 
-            if (directUrl.isNotBlank()) {
-                val pdfMediaType = "application/pdf".toMediaType()
+                    val partBody = SliceProgressRequestBody(pdfFile, start, partLen, pdfMediaType) { written, _ ->
+                        val frac = ((completedBytes + written).toFloat() / totalFileBytes.toFloat()).coerceIn(0f, 1f)
+                        onProgress(0.24f + frac * 0.62f)
+                    }
+                    var partFailCode = 500
+                    var partFailMsg: String? = null
+                    val directOk = runCatching {
+                        val req = Request.Builder().url(partUrl).put(partBody).build()
+                        largeTransferClient.newCall(req).execute().use { r ->
+                            if (r.isSuccessful) {
+                                r.header("ETag")?.let { etags.add(it.trim('"')) }
+                                true
+                            } else {
+                                partFailCode = r.code
+                                partFailMsg = parseErrorBody(r.body?.string(), "Part ${idx + 1} transfer failed (${r.code})")
+                                false
+                            }
+                        }
+                    }.getOrElse { err ->
+                        partFailMsg = err.message ?: "Direct part ${idx + 1} upload failed"
+                        false
+                    }
+
+                    if (!directOk && partCanProxy && partProxySig.isNotBlank() && partLen <= 95L * 1024L * 1024L) {
+                        val encUrl = URLEncoder.encode(partUrl, "UTF-8")
+                        val encSig = URLEncoder.encode(partProxySig, "UTF-8")
+                        val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$partProxyExp"
+                        val proxyPartBody = SliceProgressRequestBody(pdfFile, start, partLen, pdfMediaType) { written, _ ->
+                            val frac = ((completedBytes + written).toFloat() / totalFileBytes.toFloat()).coerceIn(0f, 1f)
+                            onProgress(0.24f + frac * 0.62f)
+                        }
+                        val proxyReq = Request.Builder()
+                            .url(proxyUrl)
+                            .header("Authorization", "Bearer $accessToken")
+                            .put(proxyPartBody)
+                            .build()
+                        largeTransferClient.newCall(proxyReq).execute().use { r ->
+                            if (!r.isSuccessful) {
+                                throw OpenShelfApiException(
+                                    r.code,
+                                    parseErrorBody(r.body?.string(), "Part ${idx + 1} transfer failed (${r.code})"),
+                                )
+                            }
+                            r.header("ETag")?.let { etags.add(it.trim('"')) }
+                        }
+                    } else if (!directOk) {
+                        throw OpenShelfApiException(partFailCode, partFailMsg ?: "Could not transfer PDF part ${idx + 1}")
+                    }
+                    completedBytes += partLen
+                }
+            } else {
+                val directUrl = plan.optString("url")
+                    .ifBlank { plan.optString("uploadUrl") }
+                    .ifBlank { plan.optString("signedUrl") }
+                val proxySig = plan.optString("psig")
+                val proxyExp = plan.optLong("pexp", 0L)
+                val canProxy = plan.optBoolean("canProxy", false)
+
+                if (directUrl.isBlank()) {
+                    throw OpenShelfApiException(500, "Server did not return an upload URL for this file")
+                }
+
                 val putBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
                     val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
                     onProgress(0.24f + frac * 0.62f)
                 }
                 val directReq = Request.Builder().url(directUrl).put(putBody).build()
+                var directFailCode = 500
+                var directFailMsg: String? = null
                 val directOk = runCatching {
                     largeTransferClient.newCall(directReq).execute().use { r ->
-                        r.header("ETag")?.let { etags.add(it.trim('"')) }
-                        r.isSuccessful
+                        if (r.isSuccessful) {
+                            r.header("ETag")?.let { etags.add(it.trim('"')) }
+                            true
+                        } else {
+                            directFailCode = r.code
+                            directFailMsg = parseErrorBody(r.body?.string(), "Direct PDF upload failed (${r.code})")
+                            false
+                        }
                     }
-                }.getOrDefault(false)
+                }.getOrElse { err ->
+                    directFailMsg = err.message ?: "Direct PDF transfer failed"
+                    false
+                }
 
                 if (!directOk && canProxy && proxySig.isNotBlank()) {
                     if (pdfFile.length() > 95L * 1024L * 1024L) {
@@ -1720,7 +1845,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                         r.header("ETag")?.let { etags.add(it.trim('"')) }
                     }
                 } else if (!directOk) {
-                    throw OpenShelfApiException(500, "Could not transfer PDF to storage")
+                    throw OpenShelfApiException(directFailCode, directFailMsg ?: "Could not transfer PDF to storage")
                 }
             }
         }

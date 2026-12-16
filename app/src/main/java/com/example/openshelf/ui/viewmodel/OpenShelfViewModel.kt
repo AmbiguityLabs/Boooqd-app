@@ -197,6 +197,7 @@ data class OpenShelfUiState(
     val isLoadingPublicProfile: Boolean = false,
     val isUploadingBook: Boolean = false,
     val uploadProgress: Float = 0f,
+    val uploadError: String? = null,
     val adminPendingBooks: List<Book> = emptyList(),
     val adminReports: List<BookReport> = emptyList(),
     val isLoadingAdmin: Boolean = false,
@@ -3080,6 +3081,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun clearUploadError() {
+        _uiState.update { it.copy(uploadError = null) }
+    }
+
     fun uploadBook(
         pdfFile: File,
         coverFile: File?,
@@ -3100,7 +3105,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
-            _uiState.update { it.copy(isUploadingBook = true, uploadProgress = 0.05f) }
+            _uiState.update { it.copy(isUploadingBook = true, uploadProgress = 0.05f, uploadError = null) }
             try {
                 val usedSession = withFreshAuth { fresh ->
                     api.uploadBookToLibrary(
@@ -3125,6 +3130,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
+                        uploadError = null,
                         snackbarMessage = if (isBn) "বইটি সফলভাবে জমা হয়েছে!" else "Book submitted successfully!",
                     )
                 }
@@ -3132,25 +3138,29 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 loadAccountData(usedSession)
                 refreshHome()
             } catch (e: SessionExpiredException) {
+                val msg = e.message ?: if (isBn) "সেশনের মেয়াদ শেষ হয়েছে, অনুগ্রহ করে আবার সাইন ইন করুন।" else "Session expired. Please sign in again."
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
+                        uploadError = msg,
                         showAuthDialog = true,
-                        snackbarMessage = e.message,
+                        snackbarMessage = msg,
                     )
                 }
             } catch (e: Exception) {
                 val lang = _uiState.value.prefs.lang
+                val msg = HumanMessages.fromThrowable(
+                    e, lang,
+                    fallbackEn = "Couldn't upload your book right now. Please try again.",
+                    fallbackBn = "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।",
+                )
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
-                        snackbarMessage = HumanMessages.fromThrowable(
-                            e, lang,
-                            fallbackEn = "Couldn't upload your book right now. Please try again.",
-                            fallbackBn = "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।",
-                        ),
+                        uploadError = msg,
+                        snackbarMessage = msg,
                     )
                 }
             }

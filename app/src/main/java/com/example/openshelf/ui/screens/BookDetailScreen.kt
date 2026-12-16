@@ -114,6 +114,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import kotlinx.coroutines.delay
@@ -887,7 +888,7 @@ fun BookDetailScreen(
                         FilterChip(
                             selected = selectedReason == key,
                             onClick = { selectedReason = key },
-                            border = null,
+                            border = boooqdChipBorder(selected = selectedReason == key),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = glass.orbBg,
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

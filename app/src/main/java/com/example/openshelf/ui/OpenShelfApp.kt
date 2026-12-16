@@ -1387,6 +1387,8 @@ private fun SingleTabContent(
             useBnDigits = state.useBnDigits,
             isUploading = state.isUploadingBook,
             uploadProgress = state.uploadProgress,
+            uploadError = state.uploadError,
+            onClearUploadError = { viewModel.clearUploadError() },
             onOpenAuth = { viewModel.setAuthDialogOpen(true) },
             onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone ->
                 viewModel.uploadBook(pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone)

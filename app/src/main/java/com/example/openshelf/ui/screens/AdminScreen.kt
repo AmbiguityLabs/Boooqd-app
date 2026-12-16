@@ -28,6 +28,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +68,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
+import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
@@ -216,6 +218,11 @@ fun AdminScreen(
                     FilterChip(
                         selected = activeSubTab == 0,
                         onClick = { activeSubTab = 0 },
+                        border = boooqdChipBorder(selected = activeSubTab == 0),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -234,6 +241,11 @@ fun AdminScreen(
                     FilterChip(
                         selected = activeSubTab == 1,
                         onClick = { activeSubTab = 1 },
+                        border = boooqdChipBorder(selected = activeSubTab == 1),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

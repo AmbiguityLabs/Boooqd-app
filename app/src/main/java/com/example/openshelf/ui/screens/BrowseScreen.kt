@@ -119,6 +119,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
+import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
@@ -636,7 +637,7 @@ fun BrowseScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = onClearAuthor,
-                                    border = null,
+                                    border = boooqdChipBorder(selected = true),
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = glass.orbBg,
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -653,7 +654,7 @@ fun BrowseScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = { onCategorySelect(null) },
-                                    border = null,
+                                    border = boooqdChipBorder(selected = true),
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = glass.orbBg,
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -670,7 +671,7 @@ fun BrowseScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = { onLanguageSelect(null) },
-                                    border = null,
+                                    border = boooqdChipBorder(selected = true),
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = glass.orbBg,
                                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -692,7 +693,7 @@ fun BrowseScreen(
                             FilterChip(
                                 selected = state.browseSort == sort,
                                 onClick = { onSortSelect(sort) },
-                                border = null,
+                                border = boooqdChipBorder(selected = state.browseSort == sort),
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = glass.orbBg,
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -910,7 +911,7 @@ fun BrowseScreen(
                     FilterChip(
                         selected = state.browseLanguage == null,
                         onClick = { onLanguageSelect(null) },
-                        border = null,
+                        border = boooqdChipBorder(selected = state.browseLanguage == null),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -920,7 +921,7 @@ fun BrowseScreen(
                     FilterChip(
                         selected = state.browseLanguage == "bn",
                         onClick = { onLanguageSelect(if (state.browseLanguage == "bn") null else "bn") },
-                        border = null,
+                        border = boooqdChipBorder(selected = state.browseLanguage == "bn"),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -930,7 +931,7 @@ fun BrowseScreen(
                     FilterChip(
                         selected = state.browseLanguage == "en",
                         onClick = { onLanguageSelect(if (state.browseLanguage == "en") null else "en") },
-                        border = null,
+                        border = boooqdChipBorder(selected = state.browseLanguage == "en"),
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = glass.orbBg,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -955,7 +956,7 @@ fun BrowseScreen(
                         FilterChip(
                             selected = state.browseCategory == null,
                             onClick = { onCategorySelect(null) },
-                            border = null,
+                            border = boooqdChipBorder(selected = state.browseCategory == null),
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = glass.orbBg,
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -968,7 +969,7 @@ fun BrowseScreen(
                                 onClick = {
                                     onCategorySelect(if (state.browseCategory == cat.name) null else cat.name)
                                 },
-                                border = null,
+                                border = boooqdChipBorder(selected = state.browseCategory == cat.name),
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = glass.orbBg,
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

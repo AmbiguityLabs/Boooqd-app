@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,7 @@ import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 
 private data class LegalSection(val heading: String, val body: String)
@@ -141,16 +143,31 @@ fun LegalScreen(
                     FilterChip(
                         selected = docKind == LegalDocKind.PRIVACY,
                         onClick = { onSelectDoc(LegalDocKind.PRIVACY) },
+                        border = boooqdChipBorder(selected = docKind == LegalDocKind.PRIVACY),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = { Text(if (isBn) "গোপনীয়তা" else "Privacy") },
                     )
                     FilterChip(
                         selected = docKind == LegalDocKind.DMCA,
                         onClick = { onSelectDoc(LegalDocKind.DMCA) },
+                        border = boooqdChipBorder(selected = docKind == LegalDocKind.DMCA),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = { Text("DMCA") },
                     )
                     FilterChip(
                         selected = docKind == LegalDocKind.TERMS,
                         onClick = { onSelectDoc(LegalDocKind.TERMS) },
+                        border = boooqdChipBorder(selected = docKind == LegalDocKind.TERMS),
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = { Text(if (isBn) "শর্তাবলি" else "Terms") },
                     )
                 }

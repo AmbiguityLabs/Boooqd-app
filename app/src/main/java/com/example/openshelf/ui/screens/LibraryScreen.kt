@@ -123,6 +123,7 @@ import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
+import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
@@ -414,7 +415,7 @@ fun LibraryScreen(
                                     FilterChip(
                                         selected = colScope == key,
                                         onClick = { colScope = key },
-                                        border = null,
+                                        border = boooqdChipBorder(selected = colScope == key),
                                         colors = FilterChipDefaults.filterChipColors(
                                             containerColor = glass.orbBg,
                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -429,7 +430,7 @@ fun LibraryScreen(
                                     FilterChip(
                                         selected = colKind == key,
                                         onClick = { colKind = if (colKind == key) "all" else key },
-                                        border = null,
+                                        border = boooqdChipBorder(selected = colKind == key),
                                         colors = FilterChipDefaults.filterChipColors(
                                             containerColor = glass.orbBg,
                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,

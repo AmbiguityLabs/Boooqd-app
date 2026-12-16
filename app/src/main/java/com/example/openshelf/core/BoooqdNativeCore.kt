@@ -280,7 +280,7 @@ object BoooqdNativeCore {
 
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
-                val headLen = size.coerceAtMost(1024L).toInt()
+                val headLen = size.coerceAtMost(4096L).toInt()
                 val head = ByteArray(headLen)
                 raf.readFully(head)
 
@@ -365,7 +365,7 @@ object BoooqdNativeCore {
 
                     if (firstChunk) {
                         firstChunk = false
-                        val checkLen = n.coerceAtMost(1024)
+                        val checkLen = n.coerceAtMost(4096)
                         val magicIdx = indexOfBytes(buf, checkLen, PDF_MAGIC)
                         if (magicIdx >= 0 && magicIdx + 8 <= checkLen &&
                             buf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
