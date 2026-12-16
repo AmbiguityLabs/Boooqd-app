@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Person
@@ -79,6 +80,7 @@ import com.example.openshelf.model.PdfFitMode
 import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.components.AnimatedStretchSwitch
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -121,6 +123,7 @@ fun SettingsScreen(
     onSelectPalette: (BrandPalette) -> Unit,
     onSelectColorTone: (ColorTone) -> Unit,
     onToggleBengaliDigits: (Boolean) -> Unit,
+    onToggleUploadCloudAnimation: (Boolean) -> Unit = {},
     onClearPdfCache: () -> Unit,
     onCheckForUpdate: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
@@ -283,6 +286,17 @@ fun SettingsScreen(
             kw.contains(qNorm) || (qNorm.length >= 3 && qNorm.contains(kw))
         }
     }
+    val uploadAnimationKeywords = remember {
+        listOf(
+            "upload", "cloud", "heart", "animation", "choreography",
+            "cover", "white", "আপলোড", "মেঘ", "অ্যানিমেশন",
+        )
+    }
+    val matchesUploadAnimation = remember(qNorm, uploadAnimationKeywords) {
+        qNorm.isNotEmpty() && uploadAnimationKeywords.any { kw ->
+            kw.contains(qNorm) || (qNorm.length >= 3 && qNorm.contains(kw))
+        }
+    }
     val filteredMatches = remember(qNorm, allBranches) {
         if (qNorm.isEmpty()) emptyList()
         else allBranches.filter { spec ->
@@ -373,7 +387,7 @@ fun SettingsScreen(
 
                 if (qNorm.isNotEmpty()) {
                     item(key = "settings_search_results") {
-                        if (!matchesInlineTheme && filteredMatches.isEmpty()) {
+                        if (!matchesInlineTheme && !matchesUploadAnimation && filteredMatches.isEmpty()) {
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -396,6 +410,13 @@ fun SettingsScreen(
                                         onSelectTheme = onSelectTheme,
                                         onSelectPalette = onSelectPalette,
                                         onSelectColorTone = onSelectColorTone,
+                                    )
+                                }
+                                if (matchesUploadAnimation) {
+                                    UploadAnimationPreferenceCard(
+                                        enabled = state.prefs.uploadCloudAnimationEnabled,
+                                        isBn = isBn,
+                                        onToggle = onToggleUploadCloudAnimation,
                                     )
                                 }
                                 if (filteredMatches.isNotEmpty()) {
@@ -495,6 +516,12 @@ fun SettingsScreen(
                                 onSelectColorTone = onSelectColorTone,
                             )
                         }
+                        Spacer(Modifier.height(12.dp))
+                        UploadAnimationPreferenceCard(
+                            enabled = state.prefs.uploadCloudAnimationEnabled,
+                            isBn = isBn,
+                            onToggle = onToggleUploadCloudAnimation,
+                        )
                         Spacer(Modifier.height(12.dp))
                         SettingsBranchGroupCard(
                             specs = personalizationBranches,
@@ -785,5 +812,72 @@ private fun SettingsCategoryRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun UploadAnimationPreferenceCard(
+    enabled: Boolean,
+    isBn: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    BoooqdGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_upload_cloud_animation_card"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggle(!enabled) }
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+        ) {
+            val iconBg = Color(0xFF6366F1)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = iconBg.copy(alpha = 0.16f),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudUpload,
+                        contentDescription = null,
+                        tint = iconBg,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isBn) "মেঘ-হৃদয় আপলোড অ্যানিমেশন" else "Cloud Heart Upload Animation",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (isBn) {
+                        "আপলোডের সময় ৩-মেঘের হৃদয় ও ভাসমান সাদা বইয়ের দৃশ্য দেখান"
+                    } else {
+                        "Show 3-cloud heart & floating white book during upload"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            AnimatedStretchSwitch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_upload_cloud_animation_switch"),
+            )
+        }
     }
 }

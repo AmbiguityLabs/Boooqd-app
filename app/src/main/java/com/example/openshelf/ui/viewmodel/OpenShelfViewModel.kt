@@ -3336,6 +3336,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { store.setBengaliDigits(enabled) }
     }
 
+    fun setUploadCloudAnimationEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(uploadCloudAnimationEnabled = enabled))
+        }
+        viewModelScope.launch { store.setUploadCloudAnimationEnabled(enabled) }
+    }
+
     fun setReaderTheme(theme: ReaderTheme) {
         viewModelScope.launch { store.setReaderTheme(theme) }
     }

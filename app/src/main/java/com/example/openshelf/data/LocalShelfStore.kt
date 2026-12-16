@@ -70,6 +70,7 @@ data class ShelfPrefs(
     val palette: BrandPalette = BrandPalette.EVERGREEN,
     val colorTone: ColorTone = ColorTone.NEUTRAL,
     val bengaliDigits: Boolean = true,
+    val uploadCloudAnimationEnabled: Boolean = true,
     val readerTheme: ReaderTheme = ReaderTheme.PAPER,
     val readerViewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
     val readerFitMode: PdfFitMode = PdfFitMode.FIT_WIDTH,
@@ -93,6 +94,7 @@ class LocalShelfStore(private val context: Context) {
         val PALETTE = stringPreferencesKey("palette")
         val COLOR_TONE = stringPreferencesKey("color_tone")
         val BN_DIGITS = booleanPreferencesKey("bn_digits")
+        val UPLOAD_CLOUD_ANIMATION = booleanPreferencesKey("upload_cloud_animation")
         val READER_THEME = stringPreferencesKey("reader_theme")
         val READER_VIEW_MODE = stringPreferencesKey("reader_view_mode")
         val READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
@@ -194,6 +196,7 @@ class LocalShelfStore(private val context: Context) {
                 ColorTone.valueOf(p[Keys.COLOR_TONE] ?: ColorTone.NEUTRAL.name)
             }.getOrDefault(ColorTone.NEUTRAL),
             bengaliDigits = p[Keys.BN_DIGITS] ?: true,
+            uploadCloudAnimationEnabled = p[Keys.UPLOAD_CLOUD_ANIMATION] ?: true,
             readerTheme = runCatching {
                 ReaderTheme.valueOf(p[Keys.READER_THEME] ?: ReaderTheme.PAPER.name)
             }.getOrDefault(ReaderTheme.PAPER),
@@ -349,6 +352,10 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun setBengaliDigits(enabled: Boolean) {
         context.openShelfDataStore.edit { it[Keys.BN_DIGITS] = enabled }
+    }
+
+    suspend fun setUploadCloudAnimationEnabled(enabled: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.UPLOAD_CLOUD_ANIMATION] = enabled }
     }
 
     suspend fun setReaderTheme(theme: ReaderTheme) {

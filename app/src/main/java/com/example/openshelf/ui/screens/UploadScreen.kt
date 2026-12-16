@@ -8,6 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -86,19 +93,20 @@ import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.AnimatedCheckToggle
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
-import com.example.openshelf.ui.components.BookUploadManuscriptCard
+import com.example.openshelf.ui.components.CloudHeartBookUploadStage
 import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
+import com.example.openshelf.ui.components.PinnedUploadLoadingBar
 import com.example.openshelf.ui.components.RegisterUnsavedGuard
 import com.example.openshelf.ui.components.UnsavedWarningContext
+import com.example.openshelf.ui.components.UploadChoreographyPhase
 import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
-import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
@@ -122,6 +130,7 @@ fun UploadScreen(
     useBnDigits: Boolean,
     isUploading: Boolean,
     uploadProgress: Float,
+    uploadCloudAnimationEnabled: Boolean = true,
     uploadError: String? = null,
     existingDuplicateBook: Book? = null,
     isCheckingDuplicatePdf: Boolean = false,
@@ -209,6 +218,18 @@ fun UploadScreen(
     var uploadSuccessCheck by remember { mutableStateOf(false) }
     var lastHandledSuccessToken by remember { mutableIntStateOf(uploadSuccessToken) }
     var lastHandledDiscardToken by remember { mutableIntStateOf(discardDraftToken) }
+
+    // Choreographed cloud-heart upload state + visual snapshots (preserved through exit ascent)
+    var choreographyPhase by remember {
+        mutableStateOf(if (isUploading) UploadChoreographyPhase.UPLOADING else UploadChoreographyPhase.IDLE)
+    }
+    var uploadCoverBitmapSnap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var uploadCoverUriSnap by remember { mutableStateOf<Uri?>(null) }
+    var uploadTitleSnap by remember { mutableStateOf(activeUploadTitle.orEmpty()) }
+    var uploadAuthorSnap by remember { mutableStateOf(activeUploadAuthor.orEmpty()) }
+    var uploadBytesSnap by remember { mutableLongStateOf(activeUploadBytes) }
+    var pendingSuccessReset by remember { mutableStateOf(false) }
+    var hasObservedActiveUpload by remember { mutableStateOf(isUploading) }
 
     // Deferred action while waiting for optional Android 13+ notification permission prompt
     var pendingDispatchAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -334,10 +355,84 @@ fun UploadScreen(
         }
     }
 
-    LaunchedEffect(uploadSuccessToken) {
-        if (uploadSuccessToken > lastHandledSuccessToken) {
+    // Drive upload cloud-heart choreography transitions (or instant bar-only reset when toggled off in Settings)
+    LaunchedEffect(
+        isUploading,
+        uploadSuccessToken,
+        uploadCloudAnimationEnabled,
+        activeUploadTitle,
+        activeUploadAuthor,
+        activeUploadBytes,
+    ) {
+        if (isUploading) {
+            hasObservedActiveUpload = true
+            uploadCoverBitmapSnap = stagedPdf?.autoCoverBitmap ?: uploadCoverBitmapSnap
+            uploadCoverUriSnap = customCoverUri ?: uploadCoverUriSnap
+            uploadTitleSnap = (activeUploadTitle ?: title).ifBlank { uploadTitleSnap }
+            uploadAuthorSnap = (activeUploadAuthor ?: author).ifBlank { uploadAuthorSnap }
+            uploadBytesSnap = activeUploadBytes.takeIf { it > 0L }
+                ?: stagedPdf?.probe?.fileSizeBytes
+                ?: uploadBytesSnap
+            if (choreographyPhase == UploadChoreographyPhase.IDLE) {
+                pendingSuccessReset = false
+                choreographyPhase = UploadChoreographyPhase.UPLOADING
+            }
+        } else if (uploadSuccessToken > lastHandledSuccessToken) {
             lastHandledSuccessToken = uploadSuccessToken
-            resetFormAfterSuccess()
+            hasObservedActiveUpload = false
+            if (uploadCloudAnimationEnabled && choreographyPhase == UploadChoreographyPhase.UPLOADING) {
+                pendingSuccessReset = true
+                choreographyPhase = UploadChoreographyPhase.ASCENDING
+            } else {
+                pendingSuccessReset = false
+                choreographyPhase = UploadChoreographyPhase.IDLE
+                uploadCoverBitmapSnap = null
+                uploadCoverUriSnap = null
+                uploadTitleSnap = ""
+                uploadAuthorSnap = ""
+                uploadBytesSnap = 0L
+                resetFormAfterSuccess()
+            }
+        } else if (hasObservedActiveUpload && choreographyPhase == UploadChoreographyPhase.UPLOADING && !pendingSuccessReset) {
+            // Upload failed or cancelled — return form UI cleanly so errors/matches are visible
+            hasObservedActiveUpload = false
+            choreographyPhase = UploadChoreographyPhase.IDLE
+            uploadCoverBitmapSnap = null
+            uploadCoverUriSnap = null
+        } else if (!uploadCloudAnimationEnabled &&
+            (choreographyPhase == UploadChoreographyPhase.ASCENDING || choreographyPhase == UploadChoreographyPhase.RESTORING_UI)
+        ) {
+            if (pendingSuccessReset) {
+                pendingSuccessReset = false
+                resetFormAfterSuccess()
+            }
+            hasObservedActiveUpload = false
+            choreographyPhase = UploadChoreographyPhase.IDLE
+            uploadCoverBitmapSnap = null
+            uploadCoverUriSnap = null
+            uploadTitleSnap = ""
+            uploadAuthorSnap = ""
+            uploadBytesSnap = 0L
+        }
+    }
+
+    LaunchedEffect(choreographyPhase, isUploading, hasObservedActiveUpload) {
+        if (choreographyPhase == UploadChoreographyPhase.UPLOADING && !isUploading && !hasObservedActiveUpload) {
+            delay(1800L)
+            if (!isUploading && !hasObservedActiveUpload && choreographyPhase == UploadChoreographyPhase.UPLOADING) {
+                choreographyPhase = UploadChoreographyPhase.IDLE
+            }
+        }
+        if (choreographyPhase == UploadChoreographyPhase.RESTORING_UI) {
+            delay(460L)
+            hasObservedActiveUpload = false
+            choreographyPhase = UploadChoreographyPhase.IDLE
+            uploadCoverBitmapSnap = null
+            uploadCoverUriSnap = null
+            uploadTitleSnap = ""
+            uploadAuthorSnap = ""
+            uploadBytesSnap = 0L
+            pendingSuccessReset = false
         }
     }
 
@@ -578,12 +673,57 @@ fun UploadScreen(
         )
     }
 
-    LazyColumn(
-        state = uploadListState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance(108.dp)),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    val isFormHiddenForChoreography = uploadCloudAnimationEnabled && (
+        choreographyPhase == UploadChoreographyPhase.UPLOADING ||
+            choreographyPhase == UploadChoreographyPhase.ASCENDING
+        )
+    val showPinnedBar = choreographyPhase != UploadChoreographyPhase.IDLE || isUploading
+    val formTopPadding by animateDpAsState(
+        targetValue = if (!uploadCloudAnimationEnabled && showPinnedBar) 92.dp else 8.dp,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "upload_form_top_clearance",
+    )
+
+    val formAlpha by animateFloatAsState(
+        targetValue = if (isFormHiddenForChoreography) 0f else 1f,
+        animationSpec = if (isFormHiddenForChoreography) {
+            tween(durationMillis = 170, easing = FastOutSlowInEasing)
+        } else {
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
+        },
+        label = "upload_form_vanish_alpha",
+    )
+    val formScale by animateFloatAsState(
+        targetValue = if (isFormHiddenForChoreography) 0.94f else 1f,
+        animationSpec = if (isFormHiddenForChoreography) {
+            tween(durationMillis = 170, easing = FastOutSlowInEasing)
+        } else {
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
+        },
+        label = "upload_form_vanish_scale",
+    )
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // 1. Upload Form UI Elements (vanish cleanly on submit when animation is ON, or stay visible when OFF)
+        if (!isFormHiddenForChoreography || formAlpha > 0.01f) {
+            LazyColumn(
+                state = uploadListState,
+                userScrollEnabled = !isFormHiddenForChoreography,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = formAlpha
+                        scaleX = formScale
+                        scaleY = formScale
+                    },
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = formTopPadding,
+                    bottom = boooqdBottomNavClearance(108.dp),
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
         item(key = "upload_header") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -610,53 +750,6 @@ fun UploadScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                }
-            }
-        }
-
-        // Background Upload Progress Card + Cancel Action
-        item(key = "upload_progress") {
-            AnimatedVisibility(
-                visible = isUploading,
-                enter = BoooqdMotion.expandPanelEnter(),
-                exit = BoooqdMotion.collapsePanelExit(),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BookUploadManuscriptCard(
-                        title = activeUploadTitle ?: title,
-                        author = activeUploadAuthor ?: author,
-                        progress = uploadProgress,
-                        bytesTotal = activeUploadBytes.takeIf { it > 0L }
-                            ?: effectivePdfFile?.length()
-                            ?: stagedPdf?.probe?.fileSizeBytes
-                            ?: 0L,
-                        pageCount = activeUploadPages.takeIf { it > 0 }
-                            ?: stagedPdf?.rustTriage?.pageCount
-                            ?: stagedPdf?.probe?.estimatedPages
-                            ?: 0,
-                        lang = lang,
-                        useBnDigits = useBnDigits,
-                    )
-                    OutlinedButton(
-                        onClick = onCancelUpload,
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("upload_cancel_button"),
-                    ) {
-                        Icon(
-                            Icons.Outlined.Close,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isBn) "আপলোড বাতিল করুন" else "Cancel Upload",
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
                 }
             }
         }
@@ -1198,18 +1291,19 @@ fun UploadScreen(
                             attemptedSubmit = true
                             submitErrorShake++
                             scope.launch {
+                                val draftOffset = if (restorableDraft != null) 1 else 0
                                 when {
                                     effectivePdfFile == null -> {
                                         pdfShake++
-                                        uploadListState.animateScrollToItem(2)
+                                        uploadListState.animateScrollToItem(1 + draftOffset)
                                     }
                                     title.trim().length < 2 || cleanNiche.length < 2 -> {
                                         metaShake++
-                                        uploadListState.animateScrollToItem(3)
+                                        uploadListState.animateScrollToItem(2 + draftOffset)
                                     }
                                     !rightsConfirmed -> {
                                         rightsShake++
-                                        uploadListState.animateScrollToItem(5)
+                                        uploadListState.animateScrollToItem(4 + draftOffset)
                                     }
                                 }
                             }
@@ -1241,6 +1335,14 @@ fun UploadScreen(
                             ?: authors.firstOrNull { it.name.trim().equals(author.trim(), ignoreCase = true) }?.avatarUrl
 
                         val dispatchUpload: () -> Unit = {
+                            uploadCoverBitmapSnap = info.autoCoverBitmap
+                            uploadCoverUriSnap = customCoverUri
+                            uploadTitleSnap = title.trim()
+                            uploadAuthorSnap = author.trim()
+                            uploadBytesSnap = submitFile.length()
+                            pendingSuccessReset = false
+                            choreographyPhase = UploadChoreographyPhase.UPLOADING
+
                             onUploadBook(
                                 submitFile,
                                 coverToUse,
@@ -1260,7 +1362,7 @@ fun UploadScreen(
                                 pages,
                                 resolvedAvatar,
                             ) {
-                                resetFormAfterSuccess()
+                                // Handled via uploadSuccessToken -> ASCENDING -> RESTORING_UI choreography
                             }
                         }
 
@@ -1300,6 +1402,61 @@ fun UploadScreen(
                     accentColor = MaterialTheme.colorScheme.primary,
                 )
             }
+        }
+            }
+        }
+
+        // 2. Three-Cloud Heart & Connector-Free Floating White Book Stage (only when enabled in Settings)
+        if (uploadCloudAnimationEnabled && (
+                choreographyPhase == UploadChoreographyPhase.UPLOADING ||
+                    choreographyPhase == UploadChoreographyPhase.ASCENDING
+                )
+        ) {
+            CloudHeartBookUploadStage(
+                phase = choreographyPhase,
+                progress = uploadProgress,
+                bookTitle = uploadTitleSnap.ifBlank { activeUploadTitle ?: title },
+                bookAuthor = uploadAuthorSnap.ifBlank { activeUploadAuthor ?: author },
+                coverBitmap = uploadCoverBitmapSnap ?: stagedPdf?.autoCoverBitmap,
+                coverUri = uploadCoverUriSnap ?: customCoverUri,
+                lang = lang,
+                onAscendFinished = {
+                    if (pendingSuccessReset) {
+                        resetFormAfterSuccess()
+                        pendingSuccessReset = false
+                    }
+                    choreographyPhase = UploadChoreographyPhase.RESTORING_UI
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 74.dp, bottom = boooqdBottomNavClearance(80.dp)),
+            )
+        }
+
+        // 3. Maintained Top Loading Bar across upload lifecycle
+        AnimatedVisibility(
+            visible = showPinnedBar,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(260)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            PinnedUploadLoadingBar(
+                progress = uploadProgress,
+                phase = choreographyPhase,
+                title = uploadTitleSnap.ifBlank { activeUploadTitle ?: title },
+                bytesTotal = uploadBytesSnap.takeIf { it > 0L }
+                    ?: activeUploadBytes.takeIf { it > 0L }
+                    ?: effectivePdfFile?.length()
+                    ?: 0L,
+                lang = lang,
+                useBnDigits = useBnDigits,
+                onCancelUpload = {
+                    choreographyPhase = UploadChoreographyPhase.IDLE
+                    onCancelUpload()
+                },
+            )
         }
     }
 }
