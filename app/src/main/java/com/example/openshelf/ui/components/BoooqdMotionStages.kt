@@ -40,6 +40,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,24 +85,24 @@ import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.ui.theme.MonoFontFamily
 
 /**
- * 1. Material 3 Expressive Loading Indicator with morphing tonal geometry.
+ * 1. Standard Material 3 Loading Indicator.
  */
 @Composable
 fun BookOpeningLoader(
     modifier: Modifier = Modifier,
-    sizeDp: Dp = 68.dp,
+    sizeDp: Dp = 44.dp,
 ) {
-    M3ExpressiveLoadingIndicator(
-        modifier = modifier,
-        size = sizeDp,
-        contained = true,
+    CircularProgressIndicator(
+        modifier = modifier.size(sizeDp),
         color = MaterialTheme.colorScheme.primary,
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+        strokeWidth = 3.5.dp,
+        strokeCap = StrokeCap.Round,
     )
 }
 
 /**
- * 2. Material You Live Book Read Opening Stage.
+ * 2. Lightweight Material 3 Book Opening Progress Dialog (replaces custom book opening animation).
  */
 @Composable
 fun BookReadOpeningStageOverlay(
@@ -112,112 +113,118 @@ fun BookReadOpeningStageOverlay(
     onDismiss: (() -> Unit)? = null,
 ) {
     val isBn = lang == AppLang.BN
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0.08f, 1f),
-        animationSpec = BoooqdMotion.effectsSpring(),
-        label = "read_open_progress",
-    )
-    val pct = (animatedProgress.coerceIn(0f, 1f) * 100f).toInt()
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val pct = (clampedProgress * 100f).toInt()
     val statusText = when {
-        animatedProgress < 0.35f -> if (isBn) "আর্কাইভের সাথে সংযুক্ত হচ্ছে..." else "Connecting to Archive..."
-        animatedProgress < 0.72f -> if (isBn) "বইয়ের পাতা প্রস্তুত হচ্ছে..." else "Preparing Secure Stream..."
-        else -> if (isBn) "রিডার খোলা হচ্ছে..." else "Opening Manuscript..."
+        clampedProgress < 0.35f -> if (isBn) "আর্কাইভের সাথে সংযুক্ত হচ্ছে..." else "Connecting to archive..."
+        clampedProgress < 0.72f -> if (isBn) "বইয়ের পাতা প্রস্তুত হচ্ছে..." else "Preparing pages..."
+        else -> if (isBn) "রিডার খোলা হচ্ছে..." else "Opening reader..."
     }
 
     Dialog(
         onDismissRequest = { onDismiss?.invoke() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        BoooqdGlassSurface(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 28.dp)
+                .testTag("m3_book_opening_dialog"),
             shape = RoundedCornerShape(28.dp),
-            tone = BoooqdGlassTone.SHEET,
-            shadowElevation = 14.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(124.dp),
-                ) {
-                    CircularProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                        strokeWidth = 4.dp,
-                        strokeCap = StrokeCap.Round,
-                    )
-                    BookCoverVisual(
-                        book = book,
-                        modifier = Modifier.width(66.dp),
-                        cornerRadius = 10.dp,
-                    )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    ShimmerSweepText(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        baseColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        highlightColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
-                }
+                CircularProgressIndicator(
+                    modifier = Modifier.size(40.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeWidth = 3.5.dp,
+                    strokeCap = StrokeCap.Round,
+                )
 
                 Text(
                     text = book.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = book.author,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
 
-                M3ExpressiveLinearProgress(
-                    progress = { animatedProgress },
-                    wavy = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                )
+                if (book.author.isNotBlank()) {
+                    Text(
+                        text = book.author,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (clampedProgress > 0.02f) {
+                    LinearProgressIndicator(
+                        progress = { clampedProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        strokeCap = StrokeCap.Round,
+                    )
+                }
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    RollingNumberText(
-                        text = Formatters.digits("$pct%", useBnDigits),
+                    Text(
+                        text = statusText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    if (book.sizeBytes > 0L) {
-                        Text(
-                            text = "• ${Formatters.fileSize(book.sizeBytes, useBnDigits)}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = buildString {
+                            append(Formatters.digits("$pct%", useBnDigits))
+                            if (book.sizeBytes > 0L) {
+                                append(" · ")
+                                append(Formatters.fileSize(book.sizeBytes, useBnDigits))
+                            }
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
                 }
 
                 if (onDismiss != null) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
                         Text(if (isBn) "পেছনে যান" else "Hide")
                     }
                 }

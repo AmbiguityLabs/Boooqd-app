@@ -143,6 +143,8 @@ fun UploadScreen(
         pageCount: Int,
         onSuccess: () -> Unit,
     ) -> Unit,
+    discardDraftToken: Int = 0,
+    onUnsavedDraftChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -189,6 +191,7 @@ fun UploadScreen(
     var submitErrorShake by remember { mutableIntStateOf(0) }
     var uploadSuccessCheck by remember { mutableStateOf(false) }
     var lastHandledSuccessToken by remember { mutableIntStateOf(uploadSuccessToken) }
+    var lastHandledDiscardToken by remember { mutableIntStateOf(discardDraftToken) }
 
     // Deferred action while waiting for optional Android 13+ notification permission prompt
     var pendingDispatchAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -201,9 +204,7 @@ fun UploadScreen(
         pendingDispatchAction = null
     }
 
-    fun resetFormAfterSuccess() {
-        celebration?.fireConfetti()
-        uploadSuccessCheck = true
+    fun clearDraft() {
         attemptedSubmit = false
         stagedPdf = null
         optimizedResult = null
@@ -211,6 +212,7 @@ fun UploadScreen(
         optimizeProgress = null
         customCoverFile = null
         customCoverUri = null
+        pdfError = null
         title = ""
         author = ""
         nicheText = ""
@@ -219,7 +221,43 @@ fun UploadScreen(
         description = ""
         publishedYearText = ""
         editionLabel = ""
+        isPrivate = false
         rightsConfirmed = false
+        onClearUploadError()
+    }
+
+    fun resetFormAfterSuccess() {
+        celebration?.fireConfetti()
+        uploadSuccessCheck = true
+        clearDraft()
+    }
+
+    val hasUnsavedDraft = session != null && !isUploading && (
+        stagedPdf != null ||
+            isStagingPdf ||
+            customCoverFile != null ||
+            title.isNotBlank() ||
+            author.isNotBlank() ||
+            nicheText.isNotBlank() ||
+            hashtagInput.isNotBlank() ||
+            hashtags.isNotEmpty() ||
+            description.isNotBlank() ||
+            publishedYearText.isNotBlank() ||
+            editionLabel.isNotBlank()
+        )
+
+    LaunchedEffect(hasUnsavedDraft) {
+        onUnsavedDraftChanged(hasUnsavedDraft)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onUnsavedDraftChanged(false) }
+    }
+
+    LaunchedEffect(discardDraftToken) {
+        if (discardDraftToken > lastHandledDiscardToken) {
+            lastHandledDiscardToken = discardDraftToken
+            clearDraft()
+        }
     }
 
     LaunchedEffect(uploadSuccessToken) {

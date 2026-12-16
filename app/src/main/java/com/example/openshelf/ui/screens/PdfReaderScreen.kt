@@ -443,6 +443,23 @@ fun PdfReaderScreen(
     var showShapeStrip by remember { mutableStateOf(false) }
     var pendingTextComposerPage by remember { mutableStateOf<Int?>(null) }
     var editingMarkId by remember { mutableStateOf<String?>(null) }
+    var inlineEditDirty by remember { mutableStateOf(false) }
+    var inlineEditDraft by remember { mutableStateOf("") }
+    var pendingInlineExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun clearInlineEditState() {
+        editingMarkId = null
+        inlineEditDirty = false
+        inlineEditDraft = ""
+    }
+
+    fun attemptExitInlineEdit(afterAction: () -> Unit) {
+        if (editingMarkId != null && inlineEditDirty) {
+            pendingInlineExitAction = afterAction
+        } else {
+            afterAction()
+        }
+    }
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
@@ -536,12 +553,16 @@ fun PdfReaderScreen(
             showSearchDialog -> showSearchDialog = false
             showSignaturePad -> showSignaturePad = false
             pendingTextComposerPage != null -> pendingTextComposerPage = null
+            editingMarkId != null -> attemptExitInlineEdit { clearInlineEditState() }
             isNotebookOpen -> isNotebookOpen = false
             isMarkupOpen -> {
-                isMarkupOpen = false
-                activeTool = PdfMarkupTool.SCROLL
+                attemptExitInlineEdit {
+                    clearInlineEditState()
+                    isMarkupOpen = false
+                    activeTool = PdfMarkupTool.SCROLL
+                }
             }
-            else -> onClose()
+            else -> attemptExitInlineEdit(onClose)
         }
     }
 
@@ -686,9 +707,19 @@ fun PdfReaderScreen(
                                 onUpdateMark = { onUpdateMark(it) },
                                 onEraseStep = { p0, p1, r -> onEraseStep(idx, "reader", p0, p1, r) },
                                 onDeleteMark = onDeleteMark,
-                                onStartEditMark = { editingMarkId = it },
-                                onStopEditMark = { editingMarkId = null },
+                                onStartEditMark = { nextId ->
+                                    attemptExitInlineEdit {
+                                        inlineEditDirty = false
+                                        inlineEditDraft = ""
+                                        editingMarkId = nextId
+                                    }
+                                },
+                                onStopEditMark = { attemptExitInlineEdit { clearInlineEditState() } },
                                 onSpeakText = { txt -> speakSafely(txt) },
+                                onNoteDraftChanged = { dirty, draft ->
+                                    inlineEditDirty = dirty
+                                    inlineEditDraft = draft
+                                },
                                 modifier = Modifier.widthIn(max = pageWidthMax),
                             )
                         }
@@ -778,7 +809,10 @@ fun PdfReaderScreen(
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = onClose, modifier = Modifier.testTag("reader_back_button")) {
+                        IconButton(
+                            onClick = { attemptExitInlineEdit(onClose) },
+                            modifier = Modifier.testTag("reader_back_button"),
+                        ) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
                         }
                         Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -1352,6 +1386,30 @@ fun PdfReaderScreen(
             lang = lang,
             onConfirm = { onClearScopeMarks(currentPage, "reader") },
             onDismiss = { showClearReaderConfirm = false },
+        )
+    }
+
+    pendingInlineExitAction?.let { proceed ->
+        val editingMark = editingMarkId?.let { id -> readerMarks.firstOrNull { it.id == id } }
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.INLINE_NOTE_EDIT,
+            lang = lang,
+            onKeepEditing = { pendingInlineExitAction = null },
+            onDiscard = {
+                pendingInlineExitAction = null
+                clearInlineEditState()
+                proceed()
+            },
+            onSaveAndLeave = if (editingMark != null) {
+                {
+                    onUpdateMark(editingMark.copy(text = inlineEditDraft.trim()))
+                    pendingInlineExitAction = null
+                    clearInlineEditState()
+                    proceed()
+                }
+            } else {
+                null
+            },
         )
     }
 }

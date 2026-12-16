@@ -800,8 +800,29 @@ private fun BooklistStudioDialog(
         if (idx >= 0) selectedBooks.removeAt(idx) else selectedBooks.add(book)
     }
 
+    val initialTitle = remember(editingCollection) { editingCollection?.name.orEmpty().trim() }
+    val initialDescription = remember(editingCollection) { editingCollection?.description.orEmpty().trim() }
+    val initialAccentTone = remember(editingCollection) { editingCollection?.accentTone ?: "evergreen" }
+    val initialBookIds = remember(editingCollection, bookPool) {
+        editingCollection?.bookIds?.mapNotNull { bookPool[it]?.id }.orEmpty()
+    }
+    var showUnsavedWarning by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = title.trim() != initialTitle ||
+        description.trim() != initialDescription ||
+        accentTone != initialAccentTone ||
+        selectedBooks.map { it.id } != initialBookIds
+
+    fun attemptClose() {
+        if (hasUnsavedChanges) {
+            showUnsavedWarning = true
+        } else {
+            onDismiss()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::attemptClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
@@ -819,7 +840,7 @@ private fun BooklistStudioDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = ::attemptClose) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = if (isBn) "ফিরে যান" else "Close",
@@ -1176,6 +1197,32 @@ private fun BooklistStudioDialog(
                 }
             }
         }
+    }
+
+    if (showUnsavedWarning) {
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.BOOKLIST_STUDIO,
+            lang = if (isBn) AppLang.BN else AppLang.EN,
+            onKeepEditing = { showUnsavedWarning = false },
+            onDiscard = {
+                showUnsavedWarning = false
+                onDismiss()
+            },
+            onSaveAndLeave = if (title.trim().isNotEmpty()) {
+                {
+                    showUnsavedWarning = false
+                    onSave(
+                        editingCollection?.id,
+                        title,
+                        description,
+                        accentTone,
+                        selectedBooks.toList(),
+                    )
+                }
+            } else {
+                null
+            },
+        )
     }
 }
 

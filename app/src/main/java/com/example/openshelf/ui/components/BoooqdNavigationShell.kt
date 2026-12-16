@@ -102,6 +102,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -338,13 +339,15 @@ fun EdgeSwipeBackWrapper(
                 }
             },
     ) {
-        val currentOffset = dragOffset.value
-        val progress = (abs(currentOffset) / with(density) { 140.dp.toPx() }).coerceIn(0f, 1f)
+        val maxPullPx = with(density) { 140.dp.toPx() }
+        val showEdgePill by remember { derivedStateOf { abs(dragOffset.value) > 4f || isHeld } }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    val currentOffset = dragOffset.value
+                    val progress = (abs(currentOffset) / maxPullPx).coerceIn(0f, 1f)
                     translationX = currentOffset * 0.45f
                     scaleX = 1f - progress * 0.03f
                     scaleY = 1f - progress * 0.03f
@@ -353,18 +356,24 @@ fun EdgeSwipeBackWrapper(
             content()
         }
 
-        if (abs(currentOffset) > 4f || isHeld) {
+        if (showEdgePill) {
             val alignment = if (activeEdgeSign >= 0f) Alignment.CenterStart else Alignment.CenterEnd
-            val pillOffset = if (activeEdgeSign >= 0f) (-18 + progress * 26).dp else (18 - progress * 26).dp
             BoooqdGlassSurface(
                 shape = CircleShape,
                 tone = BoooqdGlassTone.ORB,
                 shadowElevation = 10.dp,
                 modifier = Modifier
                     .align(alignment)
-                    .offset(x = pillOffset)
                     .size(44.dp)
-                    .alpha(progress.coerceIn(0.2f, 1f))
+                    .graphicsLayer {
+                        val progress = (abs(dragOffset.value) / maxPullPx).coerceIn(0f, 1f)
+                        translationX = if (activeEdgeSign >= 0f) {
+                            (-18f + progress * 26f).dp.toPx()
+                        } else {
+                            (18f - progress * 26f).dp.toPx()
+                        }
+                        alpha = progress.coerceIn(0.2f, 1f)
+                    }
                     .zIndex(90f),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -1273,7 +1282,7 @@ fun BoooqdUpgradedBottomBar(
         tapPopActive ||
         longPressedTabIdx != null
 
-    val navVisibility by animateFloatAsState(
+    val navVisibilityState = animateFloatAsState(
         targetValue = if (shouldShowBar) 1f else 0f,
         animationSpec = if (shouldShowBar) {
             BoooqdMotion.silkyEnterTween(210)
@@ -1282,6 +1291,9 @@ fun BoooqdUpgradedBottomBar(
         },
         label = "bottom_nav_scroll_visibility",
     )
+    val isBarMounted by remember(shouldShowBar) {
+        derivedStateOf { shouldShowBar || navVisibilityState.value > 0.01f }
+    }
 
     val visualSlot = if (isScrubbing) scrubSlot else activeMainIdx
     val tabCount = mainTabs.size.coerceAtLeast(1)
@@ -1332,16 +1344,17 @@ fun BoooqdUpgradedBottomBar(
                 }
             },
     ) {
-        if (navVisibility > 0.01f || shouldShowBar) {
-            val slipTranslationPx = (1f - navVisibility) * with(density) { 44.dp.toPx() }
+        if (isBarMounted) {
+            val maxSlipPx = with(density) { 44.dp.toPx() }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
-                        alpha = navVisibility
-                        translationY = slipTranslationPx
+                        val v = navVisibilityState.value
+                        alpha = v
+                        translationY = (1f - v) * maxSlipPx
                     },
             ) {
                 // Tab Idea #7: Long-press Shortcut Popover anchored directly above the held tab slot
@@ -1540,13 +1553,12 @@ fun BoooqdUpgradedBottomBar(
                         if (effectiveFloatSlot >= 0f) {
                             val targetOffset = slotWidth * effectiveFloatSlot
                             val directTracking = isScrubbing || (pagerSlotFraction != null && abs(pagerSlotFraction - activeMainIdx) > 0.01f)
-                            val lensOffset by animateDpAsState(
+                            val lensOffsetState = animateDpAsState(
                                 targetValue = targetOffset,
                                 animationSpec = if (directTracking) tween(16) else BoooqdMotion.spatialSpring(),
                                 label = "capsule_lens_offset",
                             )
-                            val deltaSlots = abs(targetOffset.value - lensOffset.value) / slotWidth.value.coerceAtLeast(1f)
-                            val motionEnergy = if (isLensPopped) 1f else deltaSlots.coerceIn(0f, 1f)
+                            val motionEnergy = if (isLensPopped || directTracking) 1f else 0f
                             val lensPop by animateFloatAsState(
                                 targetValue = if (isLensPopped) 1f else 0f,
                                 animationSpec = BoooqdMotion.spatialSpring(),
@@ -1557,12 +1569,12 @@ fun BoooqdUpgradedBottomBar(
                                 animationSpec = BoooqdMotion.effectsSpring(),
                                 label = "capsule_lens_strength",
                             )
-                            val lensStretchX by animateFloatAsState(
+                            val lensStretchXState = animateFloatAsState(
                                 targetValue = 1f + (0.24f * lensPop) + (BoooqdMotion.KnobMovingStretchX - 1f) * motionEnergy * 0.35f,
                                 animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
                                 label = "capsule_lens_stretch_x",
                             )
-                            val lensStretchY by animateFloatAsState(
+                            val lensStretchYState = animateFloatAsState(
                                 targetValue = 1f + (0.28f * lensPop) - (1f - BoooqdMotion.KnobMovingSquishY) * (1f - lensPop) * motionEnergy,
                                 animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
                                 label = "capsule_lens_stretch_y",
@@ -1592,12 +1604,12 @@ fun BoooqdUpgradedBottomBar(
                                     color = lensFillColor,
                                     shadowElevation = (14f * lensPop).dp,
                                     modifier = Modifier
-                                        .offset(x = lensOffset)
                                         .width(slotWidth)
                                         .fillMaxHeight()
                                         .graphicsLayer {
-                                            scaleX = lensStretchX
-                                            scaleY = lensStretchY
+                                            translationX = lensOffsetState.value.toPx()
+                                            scaleX = lensStretchXState.value
+                                            scaleY = lensStretchYState.value
                                         }
                                         .boooqdPrismLensEffect(
                                             cornerRadiusDp = 34f,
@@ -1718,7 +1730,7 @@ fun BoooqdUpgradedBottomBar(
                         }
                     }
                     val hubWarpActive = hubPressed || hubMenuOpen || hubBurstActive
-                    val hubPopScale by animateFloatAsState(
+                    val hubPopScaleState = animateFloatAsState(
                         targetValue = when {
                             hubPressed -> 1.12f
                             hubMenuOpen -> 1.06f
@@ -1755,8 +1767,9 @@ fun BoooqdUpgradedBottomBar(
                         modifier = Modifier
                             .boooqdPressScale(hubInteraction)
                             .graphicsLayer {
-                                scaleX = hubPopScale
-                                scaleY = hubPopScale
+                                val s = hubPopScaleState.value
+                                scaleX = s
+                                scaleY = s
                             }
                             .size(62.dp)
                             .shadow(elevation = 12.dp, shape = CircleShape, clip = false)

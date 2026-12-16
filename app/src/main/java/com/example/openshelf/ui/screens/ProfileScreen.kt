@@ -699,12 +699,30 @@ fun ProfileScreen(
     }
 
     if (showEditProfileDialog && session != null) {
-        var nameInput by remember { mutableStateOf(profile?.displayName ?: session.displayName) }
-        var usernameInput by remember { mutableStateOf(profile?.username.orEmpty()) }
-        var bioInput by remember { mutableStateOf(profile?.bio.orEmpty()) }
+        val initialName = remember(profile?.displayName, session.displayName) {
+            profile?.displayName ?: session.displayName
+        }
+        val initialUsername = remember(profile?.username) { profile?.username.orEmpty() }
+        val initialBio = remember(profile?.bio) { profile?.bio.orEmpty() }
+        var nameInput by remember { mutableStateOf(initialName) }
+        var usernameInput by remember { mutableStateOf(initialUsername) }
+        var bioInput by remember { mutableStateOf(initialBio) }
+        var showUnsavedProfileWarning by remember { mutableStateOf(false) }
+
+        val hasUnsavedProfileEdits = nameInput.trim() != initialName.trim() ||
+            usernameInput.trim() != initialUsername.trim() ||
+            bioInput.trim() != initialBio.trim()
+
+        fun attemptCloseEdit() {
+            if (hasUnsavedProfileEdits) {
+                showUnsavedProfileWarning = true
+            } else {
+                showEditProfileDialog = false
+            }
+        }
 
         AlertDialog(
-            onDismissRequest = { showEditProfileDialog = false },
+            onDismissRequest = ::attemptCloseEdit,
             containerColor = glass.sheetBg,
             title = { Text(if (isBn) "প্রোফাইল সম্পাদনা" else "Edit Profile") },
             text = {
@@ -748,11 +766,33 @@ fun ProfileScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditProfileDialog = false }) {
+                TextButton(onClick = ::attemptCloseEdit) {
                     Text(if (isBn) "বাতিল" else "Cancel")
                 }
             },
         )
+
+        if (showUnsavedProfileWarning) {
+            com.example.openshelf.ui.components.UnsavedChangesDialog(
+                warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.PROFILE_EDIT,
+                lang = lang,
+                onKeepEditing = { showUnsavedProfileWarning = false },
+                onDiscard = {
+                    showUnsavedProfileWarning = false
+                    showEditProfileDialog = false
+                },
+                onSaveAndLeave = if (nameInput.trim().length >= 2) {
+                    {
+                        showUnsavedProfileWarning = false
+                        onUpdateProfile(nameInput, usernameInput.ifBlank { null }, bioInput)
+                        celebration?.fireConfetti()
+                        showEditProfileDialog = false
+                    }
+                } else {
+                    null
+                },
+            )
+        }
     }
 
     if (showMiniAppCustomizer && session != null) {

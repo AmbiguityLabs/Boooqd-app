@@ -126,6 +126,11 @@ private const val PRISM_WARP_AGSL_SRC = """
     }
 """
 
+internal class PrismShaderHandle(
+    val shader: Any,
+    val brush: ShaderBrush,
+)
+
 private object PrismRuntimeShaderBridge {
     val supported: Boolean by lazy {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -138,9 +143,12 @@ private object PrismRuntimeShaderBridge {
         }
     }
 
-    fun createShaderOrNull(): Any? {
+    fun createShaderOrNull(): PrismShaderHandle? {
         if (!supported || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
-        return runCatching { RuntimeShader(PRISM_WARP_AGSL_SRC) }.getOrNull()
+        return runCatching {
+            val s = RuntimeShader(PRISM_WARP_AGSL_SRC)
+            PrismShaderHandle(shader = s, brush = ShaderBrush(s))
+        }.getOrNull()
     }
 }
 
@@ -181,6 +189,7 @@ fun Modifier.prismPointerWarp(
     val scope = rememberCoroutineScope()
     pointerInput(touchState, enabled) {
         awaitPointerEventScope {
+            var wasPressed = false
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val active = event.changes.firstOrNull { it.pressed }
@@ -191,12 +200,14 @@ fun Modifier.prismPointerWarp(
                         x = (active.position.x / w).coerceIn(0f, 1f),
                         y = (active.position.y / h).coerceIn(0f, 1f),
                     )
-                    scope.launch {
-                        if (touchState.pressEnergy.value < 0.9f) {
+                    if (!wasPressed) {
+                        wasPressed = true
+                        scope.launch {
                             touchState.pressEnergy.animateTo(1f, tween(110))
                         }
                     }
-                } else if (touchState.pressEnergy.value > 0.01f) {
+                } else if (wasPressed) {
+                    wasPressed = false
                     scope.launch {
                         touchState.pressEnergy.animateTo(0f, tween(280))
                     }
@@ -227,7 +238,7 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
     phaseRad: Float,
     touchState: PrismWarpTouchState,
     prismStrength: Float,
-    cachedShader: Any?,
+    cachedShader: PrismShaderHandle?,
 ) {
     val w = size.width
     val h = size.height
@@ -241,7 +252,7 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     ) {
         runCatching {
-            val shader = cachedShader as RuntimeShader
+            val shader = cachedShader.shader as RuntimeShader
             shader.setFloatUniform("uResolution", w, h)
             shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
             shader.setFloatUniform("uTime", phaseRad + energy * 0.9f)
@@ -249,7 +260,7 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
             shader.setFloatUniform("uEnergy", energy)
             shader.setFloatUniform("uPrismStrength", prismStrength)
             shader.setFloatUniform("uIsDark", if (glass.isDark) 1f else 0f)
-            drawRect(brush = ShaderBrush(shader))
+            drawRect(brush = cachedShader.brush)
             true
         }.getOrDefault(false)
     } else {
@@ -299,9 +310,21 @@ fun Modifier.boooqdPrismLensEffect(
     borderWidthDp: Float = 1.25f,
 ): Modifier = composed {
     val glass = LocalBoooqdGlass.current
-    val phase by rememberPrismWarpPhase(animated = animated)
+    val phaseState = rememberPrismWarpPhase(animated = animated)
     val touchState = remember { PrismWarpTouchState() }
     val shader = remember { PrismRuntimeShaderBridge.createShaderOrNull() }
+    val borderBrush = remember(glass.isDark) {
+        val topAlpha = if (glass.isDark) 0.72f else 0.96f
+        val midAlpha = if (glass.isDark) 0.14f else 0.24f
+        val bottomAlpha = if (glass.isDark) 0.52f else 0.72f
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = topAlpha),
+                Color(0xFFE0EEFF).copy(alpha = midAlpha),
+                Color.White.copy(alpha = bottomAlpha),
+            ),
+        )
+    }
 
     this
         .prismPointerWarp(touchState = touchState, enabled = animated)
@@ -310,24 +333,15 @@ fun Modifier.boooqdPrismLensEffect(
             drawPrismWarpGlassInterior(
                 glass = glass,
                 cornerRadiusPx = rPx,
-                phaseRad = phase,
+                phaseRad = phaseState.value,
                 touchState = touchState,
                 prismStrength = prismStrength,
                 cachedShader = shader,
             )
             if (borderWidthDp > 0f && prismStrength > 0.01f) {
                 val strokePx = borderWidthDp * density
-                val topAlpha = if (glass.isDark) 0.72f else 0.96f
-                val midAlpha = if (glass.isDark) 0.14f else 0.24f
-                val bottomAlpha = if (glass.isDark) 0.52f else 0.72f
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = topAlpha),
-                            Color(0xFFE0EEFF).copy(alpha = midAlpha),
-                            Color.White.copy(alpha = bottomAlpha),
-                        ),
-                    ),
+                    brush = borderBrush,
                     cornerRadius = CornerRadius(rPx, rPx),
                     style = Stroke(width = strokePx),
                 )
@@ -336,6 +350,6 @@ fun Modifier.boooqdPrismLensEffect(
 }
 
 @Composable
-internal fun rememberPrismShaderHandle(): Any? = remember {
+internal fun rememberPrismShaderHandle(): PrismShaderHandle? = remember {
     PrismRuntimeShaderBridge.createShaderOrNull()
 }

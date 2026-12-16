@@ -37,9 +37,34 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
+ * Precomputed lookup tables for M3ExpressiveLoadingIndicator (48 vertices x 4 silhouettes)
+ * so per-frame drawing performs zero sin/cos/pow calls and zero allocations.
+ */
+private object M3MorphLut {
+    const val STEPS = 48
+    val cosTable = FloatArray(STEPS) { i -> cos((2.0 * PI * i) / STEPS).toFloat() }
+    val sinTable = FloatArray(STEPS) { i -> sin((2.0 * PI * i) / STEPS).toFloat() }
+    val shapeRadii: Array<FloatArray> = Array(4) { shapeIdx ->
+        FloatArray(STEPS) { i ->
+            val angle = (2.0 * PI * i) / STEPS
+            when (shapeIdx) {
+                0 -> (1.0 + 0.14 * cos(8.0 * angle)).toFloat()
+                1 -> {
+                    val c = abs(cos(angle)).pow(3.4)
+                    val s = abs(sin(angle)).pow(3.4)
+                    ((1.0 / (c + s).pow(1.0 / 3.4)) * 0.92).toFloat()
+                }
+                2 -> (0.96 + 0.17 * cos(6.0 * angle)).toFloat()
+                else -> (0.94 + 0.19 * cos(4.0 * angle)).toFloat()
+            }
+        }
+    }
+}
+
+/**
  * Material 3 Expressive morphing-polygon Loading Indicator.
- * Smoothly transitions across scalloped, squircle, clover, and bloom silhouettes
- * with continuous orbital rotation and Material 3 color tokens.
+ * All animation states are read strictly inside Canvas draw scope (zero recompositions per frame)
+ * using precomputed silhouette LUTs.
  */
 @Composable
 fun M3ExpressiveLoadingIndicator(
@@ -50,7 +75,7 @@ fun M3ExpressiveLoadingIndicator(
     contained: Boolean = false,
 ) {
     val transition = rememberInfiniteTransition(label = "m3_expressive_loading")
-    val morphCycle by transition.animateFloat(
+    val morphCycleState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 4f,
         animationSpec = infiniteRepeatable(
@@ -59,7 +84,7 @@ fun M3ExpressiveLoadingIndicator(
         ),
         label = "m3_loading_morph",
     )
-    val rotationDeg by transition.animateFloat(
+    val rotationDegState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
@@ -68,7 +93,7 @@ fun M3ExpressiveLoadingIndicator(
         ),
         label = "m3_loading_rotation",
     )
-    val breathScale by transition.animateFloat(
+    val breathScaleState = transition.animateFloat(
         initialValue = 0.92f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
@@ -86,41 +111,25 @@ fun M3ExpressiveLoadingIndicator(
             val h = this.size.height
             val cx = w * 0.5f
             val cy = h * 0.5f
-            val baseRadius = (minOf(w, h) * 0.45f) * breathScale
+            val morphCycle = morphCycleState.value
+            val rotationDeg = rotationDegState.value
+            val baseRadius = (minOf(w, h) * 0.45f) * breathScaleState.value
 
             val stage = morphCycle.toInt().coerceIn(0, 3)
             val nextStage = (stage + 1) % 4
             val rawT = (morphCycle - stage).coerceIn(0f, 1f)
-            // Smooth emphasized settle on each M3 expressive silhouette
             val easedT = (0.5f - 0.5f * cos(PI * rawT)).toFloat()
 
-            fun sampleRadius(angle: Double, shapeIdx: Int): Float {
-                return when (shapeIdx) {
-                    // 0: 8-lobe scalloped flower
-                    0 -> (1.0 + 0.14 * cos(8.0 * angle)).toFloat()
-                    // 1: soft rounded squircle (superellipse n=3.4)
-                    1 -> {
-                        val c = abs(cos(angle)).pow(3.4)
-                        val s = abs(sin(angle)).pow(3.4)
-                        val r = 1.0 / (c + s).pow(1.0 / 3.4)
-                        (r * 0.92).toFloat()
-                    }
-                    // 2: 6-petal bloom
-                    2 -> (0.96 + 0.17 * cos(6.0 * angle)).toFloat()
-                    // 3: 4-lobe clover
-                    else -> (0.94 + 0.19 * cos(4.0 * angle)).toFloat()
-                }
-            }
+            val radii0 = M3MorphLut.shapeRadii[stage]
+            val radii1 = M3MorphLut.shapeRadii[nextStage]
+            val cosT = M3MorphLut.cosTable
+            val sinT = M3MorphLut.sinTable
 
             path.reset()
-            val steps = 72
-            for (i in 0 until steps) {
-                val theta = (2.0 * PI * i) / steps
-                val r0 = sampleRadius(theta, stage)
-                val r1 = sampleRadius(theta, nextStage)
-                val r = baseRadius * (r0 + (r1 - r0) * easedT)
-                val x = cx + (r * cos(theta)).toFloat()
-                val y = cy + (r * sin(theta)).toFloat()
+            for (i in 0 until M3MorphLut.STEPS) {
+                val r = baseRadius * (radii0[i] + (radii1[i] - radii0[i]) * easedT)
+                val x = cx + r * cosT[i]
+                val y = cy + r * sinT[i]
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close()
@@ -155,6 +164,7 @@ fun M3ExpressiveLoadingIndicator(
 /**
  * Material 3 Expressive Linear Progress Indicator with gentle wavy active stroke,
  * rounded caps, M3 track gap, and terminal stop dot.
+ * Runs the infinite wave transition ONLY when `wavy == true` and reads phase strictly in draw scope.
  */
 @Composable
 fun M3ExpressiveLinearProgress(
@@ -164,16 +174,20 @@ fun M3ExpressiveLinearProgress(
     trackColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.68f),
     wavy: Boolean = true,
 ) {
-    val transition = rememberInfiniteTransition(label = "m3_wavy_progress")
-    val wavePhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "m3_wave_phase",
-    )
+    val wavePhaseState = if (wavy) {
+        val transition = rememberInfiniteTransition(label = "m3_wavy_progress")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "m3_wave_phase",
+        )
+    } else {
+        null
+    }
     val wavePath = remember { Path() }
 
     Canvas(
@@ -212,7 +226,7 @@ fun M3ExpressiveLinearProgress(
         if (p > 0.005f) {
             val amplitude = if (wavy && p < 0.995f) (size.height * 0.22f) else 0f
             val wavelengthPx = 24.dp.toPx()
-            if (amplitude <= 0.2f) {
+            if (amplitude <= 0.2f || wavePhaseState == null) {
                 drawLine(
                     color = color,
                     start = Offset(startX, cy),
@@ -221,16 +235,18 @@ fun M3ExpressiveLinearProgress(
                     cap = StrokeCap.Round,
                 )
             } else {
+                val wavePhase = wavePhaseState.value
                 wavePath.reset()
-                val step = 3.dp.toPx().coerceAtLeast(2f)
+                val step = 4.dp.toPx().coerceAtLeast(3f)
+                val edgeFadeSpan = 8.dp.toPx()
+                val invWavelengthTwoPi = ((2.0 * PI) / wavelengthPx)
                 var x = startX
                 var first = true
                 while (x <= activeEndX) {
-                    val phaseAtX = ((x - startX) / wavelengthPx) * (2.0 * PI) - wavePhase
-                    // Smooth taper near the start & end caps
+                    val phaseAtX = (x - startX) * invWavelengthTwoPi - wavePhase
                     val edgeFade = minOf(
-                        ((x - startX) / 8.dp.toPx()).coerceIn(0f, 1f),
-                        ((activeEndX - x) / 8.dp.toPx()).coerceIn(0f, 1f),
+                        ((x - startX) / edgeFadeSpan).coerceIn(0f, 1f),
+                        ((activeEndX - x) / edgeFadeSpan).coerceIn(0f, 1f),
                     )
                     val y = cy + (sin(phaseAtX) * amplitude * edgeFade).toFloat()
                     if (first) {

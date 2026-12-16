@@ -79,6 +79,7 @@ fun NotebookNoteCard(
     onDeleteMark: () -> Unit,
     onSpeakText: (String) -> Unit,
     onCopyText: (String) -> Unit,
+    onDraftChanged: ((isDirty: Boolean, draftText: String) -> Unit)? = null,
 ) {
     val isBn = lang == AppLang.BN
     val rect = mark.rect ?: PageMarkRect(0.08f, 0.1f, 0.56f, 0.14f)
@@ -86,6 +87,11 @@ fun NotebookNoteCard(
     val topPx = (rect.y.coerceIn(0.01f, 0.90f) * containerHeightPx).roundToInt()
 
     var draftText by remember(mark.id, isEditing) { mutableStateOf(mark.text.orEmpty()) }
+    androidx.compose.runtime.LaunchedEffect(isEditing, draftText, mark.text) {
+        if (isEditing) {
+            onDraftChanged?.invoke(draftText.trim() != mark.text.orEmpty().trim(), draftText)
+        }
+    }
     val isSticky = mark.kind == PageMarkKind.STICKY
 
     val cardBg = if (isSticky) {
@@ -191,7 +197,9 @@ fun NotebookNoteCard(
                     IconButton(
                         onClick = {
                             if (isEditing) {
-                                onUpdateMark(mark.copy(text = draftText.trim()))
+                                val trimmed = draftText.trim()
+                                onUpdateMark(mark.copy(text = trimmed))
+                                onDraftChanged?.invoke(false, trimmed)
                                 onStopEdit()
                             } else {
                                 onStartEdit()

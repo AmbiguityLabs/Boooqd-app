@@ -948,9 +948,17 @@ fun PdfSignaturePadDialog(
     val glass = LocalBoooqdGlass.current
     val strokes = remember { mutableStateListOf<List<PageMarkPoint>>() }
     var currentPts by remember { mutableStateOf<List<PageMarkPoint>>(emptyList()) }
+    var showUnsavedWarning by remember { mutableStateOf(false) }
+    val reusablePath = remember { Path() }
+    val strokeStyle = remember { Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+
+    val hasUnsavedSignature = strokes.isNotEmpty() || currentPts.size >= 2
+    fun attemptDismiss() {
+        if (hasUnsavedSignature) showUnsavedWarning = true else onDismiss()
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::attemptDismiss,
         containerColor = glass.sheetBg,
         title = { Text(if (isBn) "স্বাক্ষর আঁকুন" else "Sign PDF Page") },
         text = {
@@ -988,18 +996,24 @@ fun PdfSignaturePadDialog(
                         },
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        (strokes + listOf(currentPts)).forEach { pts ->
+                        for (sIdx in 0 until strokes.size) {
+                            val pts = strokes[sIdx]
                             if (pts.size >= 2) {
-                                val p = Path().apply {
-                                    moveTo(pts[0].x * size.width, pts[0].y * size.height)
-                                    for (i in 1 until pts.size) lineTo(pts[i].x * size.width, pts[i].y * size.height)
+                                reusablePath.reset()
+                                reusablePath.moveTo(pts[0].x * size.width, pts[0].y * size.height)
+                                for (i in 1 until pts.size) {
+                                    reusablePath.lineTo(pts[i].x * size.width, pts[i].y * size.height)
                                 }
-                                drawPath(
-                                    path = p,
-                                    color = inkColor,
-                                    style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                )
+                                drawPath(path = reusablePath, color = inkColor, style = strokeStyle)
                             }
+                        }
+                        if (currentPts.size >= 2) {
+                            reusablePath.reset()
+                            reusablePath.moveTo(currentPts[0].x * size.width, currentPts[0].y * size.height)
+                            for (i in 1 until currentPts.size) {
+                                reusablePath.lineTo(currentPts[i].x * size.width, currentPts[i].y * size.height)
+                            }
+                            drawPath(path = reusablePath, color = inkColor, style = strokeStyle)
                         }
                     }
                 }
@@ -1021,8 +1035,30 @@ fun PdfSignaturePadDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(onClick = { strokes.clear() }) { Text(if (isBn) "মুছুন" else "Clear") }
-                TextButton(onClick = onDismiss) { Text(if (isBn) "বাতিল" else "Cancel") }
+                TextButton(onClick = ::attemptDismiss) { Text(if (isBn) "বাতিল" else "Cancel") }
             }
         },
     )
+
+    if (showUnsavedWarning) {
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.PDF_SIGNATURE,
+            lang = lang,
+            onKeepEditing = { showUnsavedWarning = false },
+            onDiscard = {
+                showUnsavedWarning = false
+                onDismiss()
+            },
+            onSaveAndLeave = if (strokes.isNotEmpty()) {
+                {
+                    showUnsavedWarning = false
+                    val flat = strokes.firstOrNull().orEmpty()
+                    if (flat.size >= 2) onConfirm(flat)
+                    onDismiss()
+                }
+            } else {
+                null
+            },
+        )
+    }
 }

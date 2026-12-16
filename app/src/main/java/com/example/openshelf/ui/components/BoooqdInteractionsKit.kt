@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,6 +89,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.SolidColor
@@ -145,17 +147,17 @@ fun Modifier.boooqd3DTilt(
     var targetRx by remember { mutableFloatStateOf(0f) }
     var targetRy by remember { mutableFloatStateOf(0f) }
 
-    val rx by animateFloatAsState(
+    val rxState = animateFloatAsState(
         targetValue = targetRx,
         animationSpec = if (isHeld) tween(durationMillis = 16) else BoooqdMotion.playfulSpring(),
         label = "tilt_rx",
     )
-    val ry by animateFloatAsState(
+    val ryState = animateFloatAsState(
         targetValue = targetRy,
         animationSpec = if (isHeld) tween(durationMillis = 16) else BoooqdMotion.playfulSpring(),
         label = "tilt_ry",
     )
-    val holdScale by animateFloatAsState(
+    val holdScaleState = animateFloatAsState(
         targetValue = if (isHeld) 1.02f else 1f,
         animationSpec = BoooqdMotion.entranceTween(140),
         label = "tilt_scale",
@@ -188,10 +190,11 @@ fun Modifier.boooqd3DTilt(
         }
     }.graphicsLayer {
         cameraDistance = 12f * density
-        rotationX = rx
-        rotationY = ry
-        scaleX = holdScale
-        scaleY = holdScale
+        rotationX = rxState.value
+        rotationY = ryState.value
+        val s = holdScaleState.value
+        scaleX = s
+        scaleY = s
     }
 }
 
@@ -294,32 +297,24 @@ fun BoooqdIconSwap(
     AnimatedContent(
         targetState = icon,
         transitionSpec = {
-            (fadeIn(BoooqdMotion.entranceTween(180)) + scaleIn(
-                initialScale = 0.78f,
-                animationSpec = BoooqdMotion.entranceTween(180),
+            (fadeIn(BoooqdMotion.entranceTween(160)) + scaleIn(
+                initialScale = 0.82f,
+                animationSpec = BoooqdMotion.entranceTween(160),
             )).togetherWith(
-                fadeOut(BoooqdMotion.exitTween(180)) + scaleOut(
-                    targetScale = 0.78f,
-                    animationSpec = BoooqdMotion.exitTween(180),
+                fadeOut(BoooqdMotion.exitTween(160)) + scaleOut(
+                    targetScale = 0.82f,
+                    animationSpec = BoooqdMotion.exitTween(160),
                 ),
             )
         },
-        label = "icon_swap_blur",
+        label = "icon_swap",
         modifier = modifier,
     ) { targetIcon ->
-        val transitionAlpha = transition.currentState != transition.targetState
-        val blurModifier = if (transitionAlpha && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            Modifier.blur(2.dp)
-        } else {
-            Modifier
-        }
         Icon(
             imageVector = targetIcon,
             contentDescription = contentDescription,
             tint = tint,
-            modifier = Modifier
-                .size(size)
-                .then(blurModifier),
+            modifier = Modifier.size(size),
         )
     }
 }
@@ -372,17 +367,21 @@ fun ConfettiBurstOverlay(
         }
     }
 
+    var isPlaying by remember(triggerKey) { mutableStateOf(true) }
     LaunchedEffect(triggerKey) {
+        isPlaying = true
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 1250, easing = BoooqdMotion.EaseOutCurve),
+            animationSpec = tween(durationMillis = 1100, easing = BoooqdMotion.EaseOutCurve),
         )
+        isPlaying = false
     }
 
-    val t = progress.value
-    if (t < 1f) {
+    if (isPlaying) {
         Canvas(modifier = modifier.fillMaxSize()) {
+            val t = progress.value
+            if (t >= 1f) return@Canvas
             val ox = size.width * originNormalized.x
             val oy = size.height * originNormalized.y
             val gravity = 980f
@@ -410,7 +409,7 @@ fun ConfettiBurstOverlay(
 }
 
 /**
- * #7 & Motion #8. Animated Success Check with ring pulse.
+ * #7 & Motion #8. Animated Success Check with ring pulse (reused Path & PathMeasure, zero per-frame allocations).
  */
 @Composable
 fun AnimatedSuccessCheck(
@@ -421,6 +420,9 @@ fun AnimatedSuccessCheck(
 ) {
     val drawProgress = remember { Animatable(0f) }
     val pulseScale = remember { Animatable(0.85f) }
+    val fullCheck = remember { Path() }
+    val trimmed = remember { Path() }
+    val measure = remember { PathMeasure() }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -428,15 +430,15 @@ fun AnimatedSuccessCheck(
             pulseScale.snapTo(0.85f)
             pulseScale.animateTo(
                 targetValue = BoooqdMotion.SuccessPulseScale,
-                animationSpec = tween(180, easing = BoooqdMotion.EaseOutCurve),
+                animationSpec = tween(160, easing = BoooqdMotion.EaseOutCurve),
             )
             drawProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(280, easing = BoooqdMotion.EaseOutCurve),
+                animationSpec = tween(250, easing = BoooqdMotion.EaseOutCurve),
             )
             pulseScale.animateTo(
                 targetValue = 1f,
-                animationSpec = BoooqdMotion.entranceTween(180),
+                animationSpec = BoooqdMotion.entranceTween(160),
             )
         }
     }
@@ -446,8 +448,9 @@ fun AnimatedSuccessCheck(
             modifier = modifier
                 .size(size)
                 .graphicsLayer {
-                    scaleX = pulseScale.value
-                    scaleY = pulseScale.value
+                    val s = pulseScale.value
+                    scaleX = s
+                    scaleY = s
                 },
         ) {
             val strokeW = this.size.minDimension * 0.09f
@@ -460,13 +463,12 @@ fun AnimatedSuccessCheck(
                 radius = this.size.minDimension * 0.48f,
                 style = Stroke(width = strokeW * 0.65f),
             )
-            val fullCheck = Path().apply {
-                moveTo(this@Canvas.size.width * 0.28f, this@Canvas.size.height * 0.52f)
-                lineTo(this@Canvas.size.width * 0.44f, this@Canvas.size.height * 0.68f)
-                lineTo(this@Canvas.size.width * 0.74f, this@Canvas.size.height * 0.34f)
-            }
-            val trimmed = Path()
-            val measure = PathMeasure().apply { setPath(fullCheck, false) }
+            fullCheck.reset()
+            fullCheck.moveTo(this@Canvas.size.width * 0.28f, this@Canvas.size.height * 0.52f)
+            fullCheck.lineTo(this@Canvas.size.width * 0.44f, this@Canvas.size.height * 0.68f)
+            fullCheck.lineTo(this@Canvas.size.width * 0.74f, this@Canvas.size.height * 0.34f)
+            trimmed.reset()
+            measure.setPath(fullCheck, false)
             measure.getSegment(0f, measure.length * drawProgress.value, trimmed, true)
             drawPath(
                 path = trimmed,
@@ -541,20 +543,18 @@ fun DissolvingSearchInput(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (dissolvingText.isNotEmpty() && dissolveProgress.value < 1f) {
-                val p = dissolveProgress.value
-                val blurDp = (p * 4f).dp
+            if (dissolvingText.isNotEmpty()) {
                 Text(
                     text = dissolvingText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = (1f - p).coerceIn(0f, 1f)),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    modifier = Modifier
-                        .graphicsLayer {
-                            translationY = -p * 6f
-                            scaleX = 1f + p * 0.04f
-                        }
-                        .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(blurDp) else Modifier),
+                    modifier = Modifier.graphicsLayer {
+                        val p = dissolveProgress.value
+                        alpha = (1f - p).coerceIn(0f, 1f)
+                        translationY = -p * 6f
+                        scaleX = 1f + p * 0.04f
+                    },
                 )
             }
             BasicTextField(
@@ -611,7 +611,7 @@ fun Modifier.boooqdOrganicShimmer(
     val base = baseColor ?: glass.cardSubtleBg
     val highlight = highlightColor ?: primary.copy(alpha = if (glass.isDark) 0.16f else 0.11f)
     val transition = rememberInfiniteTransition(label = "organic_shimmer")
-    val phase by transition.animateFloat(
+    val phaseState = transition.animateFloat(
         initialValue = -0.4f,
         targetValue = 1.4f,
         animationSpec = infiniteRepeatable(
@@ -620,7 +620,7 @@ fun Modifier.boooqdOrganicShimmer(
         ),
         label = "organic_shimmer_phase",
     )
-    val breath by transition.animateFloat(
+    val breathState = transition.animateFloat(
         initialValue = 0.72f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -632,6 +632,8 @@ fun Modifier.boooqdOrganicShimmer(
 
     drawWithContent {
         drawContent()
+        val phase = phaseState.value
+        val breath = breathState.value
         val w = size.width
         val h = size.height
         val xStart = w * phase - w * 0.35f
@@ -747,7 +749,7 @@ fun ShimmerSweepText(
     highlightColor: Color = MaterialTheme.colorScheme.primary,
 ) {
     val transition = rememberInfiniteTransition(label = "text_shimmer")
-    val shift by transition.animateFloat(
+    val shiftState = transition.animateFloat(
         initialValue = -0.3f,
         targetValue = 1.3f,
         animationSpec = infiniteRepeatable(
@@ -758,18 +760,27 @@ fun ShimmerSweepText(
     )
     Text(
         text = text,
-        style = style.copy(
-            brush = Brush.linearGradient(
-                0f to baseColor,
-                (shift - 0.18f).coerceIn(0f, 1f) to baseColor,
-                shift.coerceIn(0f, 1f) to highlightColor,
-                (shift + 0.18f).coerceIn(0f, 1f) to baseColor,
-                1f to baseColor,
-            ),
-        ),
+        style = style,
+        color = baseColor,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = modifier,
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val shift = shiftState.value
+                val w = size.width.coerceAtLeast(1f)
+                val band = w * 0.22f
+                val center = w * shift
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(baseColor, highlightColor, baseColor),
+                        startX = center - band,
+                        endX = center + band,
+                    ),
+                    blendMode = BlendMode.SrcAtop,
+                )
+            },
     )
 }
 
@@ -816,7 +827,7 @@ fun AvatarStackGroup(
             contentAlignment = Alignment.CenterStart,
         ) {
             shown.forEachIndexed { idx, author ->
-                val targetScale by animateFloatAsState(
+                val targetScaleState = animateFloatAsState(
                     targetValue = if (expanded) 1.08f else 1f,
                     animationSpec = BoooqdMotion.entranceTween(180),
                     label = "avatar_scale_$idx",
@@ -826,12 +837,13 @@ fun AvatarStackGroup(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
                     modifier = Modifier
-                        .offset(x = stepDp * idx)
+                        .offset { IntOffset((stepDp * idx).roundToPx(), 0) }
                         .size(28.dp)
                         .zIndex((shown.size - idx).toFloat())
                         .graphicsLayer {
-                            scaleX = targetScale
-                            scaleY = targetScale
+                            val s = targetScaleState.value
+                            scaleX = s
+                            scaleY = s
                         }
                         .then(
                             if (onAuthorClick != null) {
@@ -882,17 +894,22 @@ fun AnimatedLikePill(
     val ringProgress = remember { Animatable(1f) }
     var burstSeed by remember { mutableIntStateOf(0) }
 
+    var ringActive by remember { mutableStateOf(false) }
+
     LaunchedEffect(isActive) {
         if (isActive && burstSeed > 0) {
+            ringActive = true
             ringProgress.snapTo(0f)
-            ringProgress.animateTo(1f, tween(380, easing = BoooqdMotion.EaseOutCurve))
+            ringProgress.animateTo(1f, tween(340, easing = BoooqdMotion.EaseOutCurve))
+            ringActive = false
         }
     }
 
     Box(contentAlignment = Alignment.Center) {
-        if (ringProgress.value < 1f) {
-            val p = ringProgress.value
+        if (ringActive) {
             Canvas(modifier = Modifier.size(52.dp)) {
+                val p = ringProgress.value
+                if (p >= 1f) return@Canvas
                 val r = size.minDimension * (0.28f + p * 0.42f)
                 drawCircle(
                     color = activeColor.copy(alpha = (1f - p) * 0.5f),
@@ -949,14 +966,17 @@ fun AnimatedCheckToggle(
     val glass = LocalBoooqdGlass.current
     val primary = MaterialTheme.colorScheme.primary
     val interaction = remember { MutableInteractionSource() }
-    val checkProgress by animateFloatAsState(
+    val checkProgressState = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (checked) 220 else BoooqdMotion.exitDuration(220),
+            durationMillis = if (checked) 200 else BoooqdMotion.exitDuration(200),
             easing = BoooqdMotion.EaseOutCurve,
         ),
         label = "checkbox_draw",
     )
+    val checkPath = remember { Path() }
+    val trimmedCheckPath = remember { Path() }
+    val checkMeasure = remember { PathMeasure() }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -985,17 +1005,17 @@ fun AnimatedCheckToggle(
                         style = Stroke(width = 1.25.dp.toPx()),
                     )
                 }
+                val checkProgress = checkProgressState.value
                 if (checkProgress > 0.01f) {
-                    val path = Path().apply {
-                        moveTo(size.width * 0.24f, size.height * 0.52f)
-                        lineTo(size.width * 0.44f, size.height * 0.72f)
-                        lineTo(size.width * 0.78f, size.height * 0.30f)
-                    }
-                    val trimmed = Path()
-                    val pm = PathMeasure().apply { setPath(path, false) }
-                    pm.getSegment(0f, pm.length * checkProgress, trimmed, true)
+                    checkPath.reset()
+                    checkPath.moveTo(size.width * 0.24f, size.height * 0.52f)
+                    checkPath.lineTo(size.width * 0.44f, size.height * 0.72f)
+                    checkPath.lineTo(size.width * 0.78f, size.height * 0.30f)
+                    trimmedCheckPath.reset()
+                    checkMeasure.setPath(checkPath, false)
+                    checkMeasure.getSegment(0f, checkMeasure.length * checkProgress, trimmedCheckPath, true)
                     drawPath(
-                        path = trimmed,
+                        path = trimmedCheckPath,
                         color = Color.White,
                         style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
@@ -1011,7 +1031,7 @@ fun AnimatedCheckToggle(
 }
 
 /**
- * Motion #5: Stretch moving knobs 12% during switch toggle transition.
+ * Motion #5: Stretch moving knobs 12% during switch toggle transition (zero per-frame recomposition).
  */
 @Composable
 fun AnimatedStretchSwitch(
@@ -1022,15 +1042,11 @@ fun AnimatedStretchSwitch(
     val glass = LocalBoooqdGlass.current
     val primary = MaterialTheme.colorScheme.primary
     val interaction = remember { MutableInteractionSource() }
-    val thumbProgress by animateFloatAsState(
+    val thumbProgressState = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = BoooqdMotion.moveTween(200),
+        animationSpec = BoooqdMotion.moveTween(190),
         label = "stretch_switch_pos",
     )
-    // Peak 1.12x horizontal stretch mid-travel (when thumbProgress is near 0.5)
-    val midMotion = 1f - abs(thumbProgress * 2f - 1f)
-    val stretchX = 1f + (BoooqdMotion.KnobMovingStretchX - 1f) * midMotion
-    val squishY = 1f - (1f - BoooqdMotion.KnobMovingSquishY) * midMotion
 
     Box(
         contentAlignment = Alignment.CenterStart,
@@ -1048,11 +1064,13 @@ fun AnimatedStretchSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = (22.dp) * thumbProgress)
                 .size(22.dp)
                 .graphicsLayer {
-                    scaleX = stretchX
-                    scaleY = squishY
+                    val p = thumbProgressState.value
+                    val midMotion = 1f - abs(p * 2f - 1f)
+                    translationX = 22.dp.toPx() * p
+                    scaleX = 1f + (BoooqdMotion.KnobMovingStretchX - 1f) * midMotion
+                    scaleY = 1f - (1f - BoooqdMotion.KnobMovingSquishY) * midMotion
                 }
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
@@ -1073,7 +1091,7 @@ fun LearnMoreAccordionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val chevronRot by animateFloatAsState(
+    val chevronRotState = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = BoooqdMotion.moveTween(200),
         label = "learn_more_chevron",
@@ -1104,7 +1122,7 @@ fun LearnMoreAccordionCard(
                     contentDescription = if (expanded) "Collapse" else "Learn more",
                     modifier = Modifier
                         .size(20.dp)
-                        .rotate(chevronRot),
+                        .graphicsLayer { rotationZ = chevronRotState.value },
                 )
             }
             AnimatedVisibility(
@@ -1246,40 +1264,42 @@ fun GooeyPlusActionCluster(
 ) {
     val glass = LocalBoooqdGlass.current
     val primary = MaterialTheme.colorScheme.primary
-    val expandFraction by animateFloatAsState(
+    val expandFractionState = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = if (expanded) BoooqdMotion.playfulSpring() else BoooqdMotion.exitTween(220),
+        animationSpec = if (expanded) BoooqdMotion.playfulSpring() else BoooqdMotion.exitTween(200),
         label = "gooey_expand",
     )
-    val plusRot by animateFloatAsState(
+    val plusRotState = animateFloatAsState(
         targetValue = if (expanded) 45f else 0f,
-        animationSpec = BoooqdMotion.moveTween(200),
+        animationSpec = BoooqdMotion.moveTween(190),
         label = "gooey_plus_rot",
     )
+    val showBridge by remember { derivedStateOf { expandFractionState.value > 0.05f } }
+    val bridgePath = remember { Path() }
 
     Box(
         contentAlignment = Alignment.BottomEnd,
         modifier = modifier,
     ) {
         // Liquid metaball tether bridge drawn behind stacked pills during expansion
-        if (expandFraction > 0.05f && actions.isNotEmpty()) {
+        if (showBridge && actions.isNotEmpty()) {
             Canvas(
                 modifier = Modifier
                     .width(56.dp)
                     .height((56 + actions.size * 52).dp)
                     .align(Alignment.BottomEnd),
             ) {
+                val expandFraction = expandFractionState.value
                 val centerX = size.width - 28.dp.toPx()
                 val bottomY = size.height - 28.dp.toPx()
                 val topY = bottomY - (expandFraction * (actions.size * 48.dp.toPx()))
                 val waist = 10.dp.toPx() * (1f - expandFraction * 0.45f)
-                val bridgePath = Path().apply {
-                    moveTo(centerX - 16.dp.toPx(), bottomY)
-                    quadraticTo(centerX - waist, (bottomY + topY) * 0.5f, centerX - 10.dp.toPx(), topY)
-                    lineTo(centerX + 10.dp.toPx(), topY)
-                    quadraticTo(centerX + waist, (bottomY + topY) * 0.5f, centerX + 16.dp.toPx(), bottomY)
-                    close()
-                }
+                bridgePath.reset()
+                bridgePath.moveTo(centerX - 16.dp.toPx(), bottomY)
+                bridgePath.quadraticTo(centerX - waist, (bottomY + topY) * 0.5f, centerX - 10.dp.toPx(), topY)
+                bridgePath.lineTo(centerX + 10.dp.toPx(), topY)
+                bridgePath.quadraticTo(centerX + waist, (bottomY + topY) * 0.5f, centerX + 16.dp.toPx(), bottomY)
+                bridgePath.close()
                 drawPath(
                     path = bridgePath,
                     color = primary.copy(alpha = 0.24f * (1f - expandFraction * 0.35f)),
@@ -1363,7 +1383,7 @@ fun GooeyPlusActionCluster(
                         contentDescription = if (expanded) "Close actions" else "Quick actions",
                         modifier = Modifier
                             .size(24.dp)
-                            .rotate(plusRot),
+                            .graphicsLayer { rotationZ = plusRotState.value },
                     )
                 }
             }

@@ -179,6 +179,23 @@ fun TeacherNotebookSheet(
     var strokeLevel by remember { mutableIntStateOf(1) }
     var activeShapeMenuOpen by remember { mutableStateOf(false) }
     var editingMarkId by remember { mutableStateOf<String?>(null) }
+    var inlineEditDirty by remember { mutableStateOf(false) }
+    var inlineEditDraft by remember { mutableStateOf("") }
+    var pendingInlineExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun clearInlineEditState() {
+        editingMarkId = null
+        inlineEditDirty = false
+        inlineEditDraft = ""
+    }
+
+    fun attemptExitInlineEdit(afterAction: () -> Unit) {
+        if (editingMarkId != null && inlineEditDirty) {
+            pendingInlineExitAction = afterAction
+        } else {
+            afterAction()
+        }
+    }
 
     var showColorPicker by remember { mutableStateOf(false) }
     var showCustomizer by remember { mutableStateOf(false) }
@@ -281,9 +298,9 @@ fun TeacherNotebookSheet(
             showColorPicker -> showColorPicker = false
             showCustomizer -> showCustomizer = false
             showComposer -> showComposer = false
-            editingMarkId != null -> editingMarkId = null
+            editingMarkId != null -> attemptExitInlineEdit { clearInlineEditState() }
             isFullPage -> isFullPage = false
-            else -> onClose()
+            else -> attemptExitInlineEdit(onClose)
         }
     }
 
@@ -431,7 +448,7 @@ fun TeacherNotebookSheet(
                         )
                     }
                     IconButton(
-                        onClick = onClose,
+                        onClick = { attemptExitInlineEdit(onClose) },
                         modifier = Modifier.minimumInteractiveComponentSize().testTag("notebook_close_button"),
                     ) {
                         Icon(Icons.Outlined.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close notebook")
@@ -454,7 +471,14 @@ fun TeacherNotebookSheet(
                 ).forEachIndexed { idx, title ->
                     FilterChip(
                         selected = activeTab == idx,
-                        onClick = { activeTab = idx },
+                        onClick = {
+                            if (activeTab != idx) {
+                                attemptExitInlineEdit {
+                                    clearInlineEditState()
+                                    activeTab = idx
+                                }
+                            }
+                        },
                         label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f).testTag("notebook_tab_$idx"),
                     )
@@ -503,14 +527,24 @@ fun TeacherNotebookSheet(
                                     onUpdateMark = onUpdateMark,
                                     onEraseStep = { p0, p1, r -> onEraseStep(pageIdx, p0, p1, r) },
                                     onDeleteMark = onDeleteMark,
-                                    onStartEdit = { editingMarkId = it },
-                                    onStopEdit = { editingMarkId = null },
+                                    onStartEdit = { nextId ->
+                                        attemptExitInlineEdit {
+                                            inlineEditDirty = false
+                                            inlineEditDraft = ""
+                                            editingMarkId = nextId
+                                        }
+                                    },
+                                    onStopEdit = { attemptExitInlineEdit { clearInlineEditState() } },
                                     onSpeakText = ::speak,
                                     onCopyText = { txt ->
                                         clipboard.setText(AnnotatedString(txt))
                                         Toast.makeText(context, if (isBn) "কপি হয়েছে" else "Copied", Toast.LENGTH_SHORT).show()
                                     },
                                     onVisiblePageCue = { activeSheetPage = pageIdx },
+                                    onNoteDraftChanged = { dirty, draft ->
+                                        inlineEditDirty = dirty
+                                        inlineEditDraft = draft
+                                    },
                                 )
                             }
                             item(key = "add_extra_sheet") {
@@ -949,6 +983,30 @@ fun TeacherNotebookSheet(
             lang = lang,
             onConfirm = { onClearSheet(activeSheetPage) },
             onDismiss = { showClearDialog = false },
+        )
+    }
+
+    pendingInlineExitAction?.let { proceed ->
+        val editingMark = editingMarkId?.let { id -> notebookMarks.firstOrNull { it.id == id } }
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.INLINE_NOTE_EDIT,
+            lang = lang,
+            onKeepEditing = { pendingInlineExitAction = null },
+            onDiscard = {
+                pendingInlineExitAction = null
+                clearInlineEditState()
+                proceed()
+            },
+            onSaveAndLeave = if (editingMark != null) {
+                {
+                    onUpdateMark(editingMark.copy(text = inlineEditDraft.trim()))
+                    pendingInlineExitAction = null
+                    clearInlineEditState()
+                    proceed()
+                }
+            } else {
+                null
+            },
         )
     }
 }

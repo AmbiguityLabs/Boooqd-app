@@ -307,17 +307,30 @@ internal fun AccountSettingsBranch(
     }
 
     if (showEditDialog && session != null) {
-        var nameInput by remember(profile?.displayName, session.displayName) {
-            mutableStateOf(profile?.displayName ?: session.displayName)
+        val initialName = remember(profile?.displayName, session.displayName) {
+            profile?.displayName ?: session.displayName
         }
-        var usernameInput by remember(profile?.username) {
-            mutableStateOf(profile?.username.orEmpty())
+        val initialUsername = remember(profile?.username) { profile?.username.orEmpty() }
+        val initialBio = remember(profile?.bio) { profile?.bio.orEmpty() }
+        var nameInput by remember(initialName) { mutableStateOf(initialName) }
+        var usernameInput by remember(initialUsername) { mutableStateOf(initialUsername) }
+        var bioInput by remember(initialBio) { mutableStateOf(initialBio) }
+        var showUnsavedProfileWarning by remember { mutableStateOf(false) }
+
+        val hasUnsavedProfileEdits = nameInput.trim() != initialName.trim() ||
+            usernameInput.trim() != initialUsername.trim() ||
+            bioInput.trim() != initialBio.trim()
+
+        fun attemptCloseEdit() {
+            if (hasUnsavedProfileEdits) {
+                showUnsavedProfileWarning = true
+            } else {
+                showEditDialog = false
+            }
         }
-        var bioInput by remember(profile?.bio) {
-            mutableStateOf(profile?.bio.orEmpty())
-        }
+
         AlertDialog(
-            onDismissRequest = { showEditDialog = false },
+            onDismissRequest = ::attemptCloseEdit,
             containerColor = glass.sheetBg,
             title = { Text(if (isBn) "প্রোফাইল আপডেট করুন" else "Edit Profile") },
             text = {
@@ -361,11 +374,32 @@ internal fun AccountSettingsBranch(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) {
+                TextButton(onClick = ::attemptCloseEdit) {
                     Text(if (isBn) "বাতিল" else "Cancel")
                 }
             },
         )
+
+        if (showUnsavedProfileWarning) {
+            com.example.openshelf.ui.components.UnsavedChangesDialog(
+                warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.PROFILE_EDIT,
+                lang = if (isBn) AppLang.BN else AppLang.EN,
+                onKeepEditing = { showUnsavedProfileWarning = false },
+                onDiscard = {
+                    showUnsavedProfileWarning = false
+                    showEditDialog = false
+                },
+                onSaveAndLeave = {
+                    showUnsavedProfileWarning = false
+                    onUpdateProfile(
+                        nameInput.trim().ifBlank { session.displayName },
+                        usernameInput.trim().ifBlank { null },
+                        bioInput.trim().ifBlank { null },
+                    )
+                    showEditDialog = false
+                },
+            )
+        }
     }
 }
 

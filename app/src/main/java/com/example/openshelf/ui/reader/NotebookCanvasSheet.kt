@@ -83,6 +83,7 @@ fun NotebookCanvasSheet(
     onSpeakText: (String) -> Unit,
     onCopyText: (String) -> Unit,
     onVisiblePageCue: () -> Unit,
+    onNoteDraftChanged: ((isDirty: Boolean, draftText: String) -> Unit)? = null,
 ) {
     val isBn = lang == AppLang.BN
     val scope = rememberCoroutineScope()
@@ -490,6 +491,7 @@ fun NotebookCanvasSheet(
                         onDeleteMark = { onDeleteMark(noteMark.id) },
                         onSpeakText = onSpeakText,
                         onCopyText = onCopyText,
+                        onDraftChanged = onNoteDraftChanged,
                     )
                 }
         }

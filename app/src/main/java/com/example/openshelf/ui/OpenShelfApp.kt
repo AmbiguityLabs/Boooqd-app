@@ -13,7 +13,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -79,6 +78,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,9 +89,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -338,6 +338,24 @@ fun OpenShelfApp(
         }
     }
 
+    var hasUnsavedUploadDraft by remember { mutableStateOf(false) }
+    var discardUploadDraftToken by remember { mutableIntStateOf(0) }
+    var pendingUploadExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    var bookDetailHasUnsavedReview by remember { mutableStateOf(false) }
+    var bookDetailBackAttemptToken by remember { mutableIntStateOf(0) }
+
+    fun guardedLeaveUpload(targetTab: OpenShelfTab? = null, action: () -> Unit) {
+        val leavingUpload = state.activeTab == OpenShelfTab.UPLOAD &&
+            hasUnsavedUploadDraft &&
+            targetTab != OpenShelfTab.UPLOAD
+        if (leavingUpload) {
+            pendingUploadExitAction = action
+        } else {
+            action()
+        }
+    }
+
     BackHandler(enabled = drawerOpen) {
         drawerOpen = false
     }
@@ -365,7 +383,7 @@ fun OpenShelfApp(
             !state.showNotificationsDialog &&
             !state.showUpdateDialog,
     ) {
-        viewModel.selectTab(OpenShelfTab.HOME)
+        guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
     }
 
     val resumeReadingAction: (ReadingProgress) -> Unit = { prog ->
@@ -409,32 +427,23 @@ fun OpenShelfApp(
                 val unreadNotifs = remember(state.notifications) { state.notifications.count { !it.isRead } }
                 val isBn = state.prefs.lang == AppLang.BN
 
-                // Smoothly blur & recess the underlying stage ONLY for root overlays that render outside this stage
-                // (never blur for hubMenuOpen because BoooqdUpgradedBottomBar & its Hub popover live inside the stage!)
-                val shouldBlurStage = drawerOpen ||
-                    state.showMoodModal ||
-                    state.showThemeDialog ||
-                    state.showNotificationsDialog ||
-                    state.showAuthDialog ||
-                    state.showUpdateDialog
-                val backdropBlurDp by animateDpAsState(
-                    targetValue = if (shouldBlurStage) 8.dp else 0.dp,
-                    animationSpec = BoooqdMotion.silkyEnterTween(280),
-                    label = "backdrop_blur_dp",
-                )
-                val backdropScale by animateFloatAsState(
+                // GPU-friendly stage recess & dim scrim (deferred into graphicsLayer/drawBehind to avoid
+                // full-tree recompositions and expensive full-screen RenderEffect blurs)
+                val backdropScaleState = animateFloatAsState(
                     targetValue = if (drawerOpen) 0.975f else 1f,
-                    animationSpec = BoooqdMotion.silkyEnterTween(320),
+                    animationSpec = BoooqdMotion.silkyEnterTween(260),
                     label = "backdrop_recess_scale",
                 )
-                val dimAlpha by animateFloatAsState(
-                    targetValue = when {
-                        drawerOpen -> if (glass.isDark) 0.28f else 0.16f
-                        else -> 0f
+                val dimAlphaState = animateFloatAsState(
+                    targetValue = if (drawerOpen) {
+                        if (glass.isDark) 0.28f else 0.16f
+                    } else {
+                        0f
                     },
-                    animationSpec = BoooqdMotion.silkyEnterTween(280),
+                    animationSpec = BoooqdMotion.silkyEnterTween(240),
                     label = "backdrop_dim_alpha",
                 )
+                val showDimScrim by remember { derivedStateOf { dimAlphaState.value > 0.005f } }
 
                 val quickContinueReading: () -> Unit = {
                     val latest = state.readingProgress.firstOrNull()
@@ -485,21 +494,15 @@ fun OpenShelfApp(
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Main stage container (no SharedTransitionLayout so covers stay strictly inside their own screens)
+                    // Main stage container (reads animated scale strictly in graphicsLayer phase)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = backdropScale
-                                scaleY = backdropScale
-                            }
-                            .then(
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurDp > 0.5.dp) {
-                                    Modifier.blur(backdropBlurDp)
-                                } else {
-                                    Modifier
-                                },
-                            ),
+                                val s = backdropScaleState.value
+                                scaleX = s
+                                scaleY = s
+                            },
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -521,7 +524,7 @@ fun OpenShelfApp(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .clickable { viewModel.selectTab(OpenShelfTab.HOME) },
+                                            .clickable { guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) } },
                                     ) {
                                         BoooqdBrandLogo(modifier = Modifier.size(30.dp))
                                     }
@@ -540,7 +543,7 @@ fun OpenShelfApp(
                                         val label = if (isBn) item.labelBn else item.labelEn
                                         NavigationRailItem(
                                             selected = selected,
-                                            onClick = { viewModel.selectTab(item.tab) },
+                                            onClick = { guardedLeaveUpload(item.tab) { viewModel.selectTab(item.tab) } },
                                             icon = {
                                                 BoooqdIconSwap(
                                                     icon = if (selected) item.selectedIcon else item.unselectedIcon,
@@ -556,7 +559,7 @@ fun OpenShelfApp(
                                     val settingsSel = state.activeTab == OpenShelfTab.SETTINGS
                                     NavigationRailItem(
                                         selected = settingsSel,
-                                        onClick = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                                         icon = {
                                             BoooqdIconSwap(
                                                 icon = Icons.Rounded.Settings,
@@ -571,7 +574,7 @@ fun OpenShelfApp(
                                     val hubSel = state.activeTab == OpenShelfTab.HUB
                                     NavigationRailItem(
                                         selected = hubSel,
-                                        onClick = { viewModel.selectHubSection(3) },
+                                        onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(3) } },
                                         icon = {
                                             BoooqdIconSwap(
                                                 icon = Icons.Rounded.GridView,
@@ -587,7 +590,7 @@ fun OpenShelfApp(
                                         val adminSel = state.activeTab == OpenShelfTab.ADMIN
                                         NavigationRailItem(
                                             selected = adminSel,
-                                            onClick = { viewModel.selectTab(OpenShelfTab.ADMIN) },
+                                            onClick = { guardedLeaveUpload(OpenShelfTab.ADMIN) { viewModel.selectTab(OpenShelfTab.ADMIN) } },
                                             icon = {
                                                 BoooqdIconSwap(
                                                     icon = Icons.Rounded.AdminPanelSettings,
@@ -622,7 +625,7 @@ fun OpenShelfApp(
                                         onOpenDrawer = {
                                             drawerOpen = true
                                         },
-                                        onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
+                                        onBrandClick = { guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) } },
                                         onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
                                         onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
                                         onSearchSubmit = { q ->
@@ -642,6 +645,9 @@ fun OpenShelfApp(
                                             isOnMainCapsuleTab = isOnMainCapsuleTab,
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
+                                            hasUnsavedUploadDraft = hasUnsavedUploadDraft,
+                                            discardUploadDraftToken = discardUploadDraftToken,
+                                            onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
                                             onResumeReading = resumeReadingAction,
                                             onExportBook = { book ->
                                                 viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
@@ -704,7 +710,7 @@ fun OpenShelfApp(
                                         },
                                         onBrandClick = {
                                             hubMenuOpen = false
-                                            viewModel.selectTab(OpenShelfTab.HOME)
+                                            guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
                                         },
                                         onSetSearchOpen = { open ->
                                             hubMenuOpen = false
@@ -779,6 +785,9 @@ fun OpenShelfApp(
                                             isOnMainCapsuleTab = isOnMainCapsuleTab,
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
+                                            hasUnsavedUploadDraft = hasUnsavedUploadDraft,
+                                            discardUploadDraftToken = discardUploadDraftToken,
+                                            onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
                                             onResumeReading = resumeReadingAction,
                                             onExportBook = { book ->
                                                 viewModel.downloadBookForOfflineOrExport(book, launchPdfExport)
@@ -866,31 +875,31 @@ fun OpenShelfApp(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
                                                     icon = Icons.Rounded.Explore,
-                                                    onClick = { viewModel.openCatalogBrowse() },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "সেটিংস" else "Settings",
                                                     icon = Icons.Rounded.Settings,
-                                                    onClick = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                                                 ),
                                             )
                                             OpenShelfTab.LIBRARY -> listOf(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "বুকলিস্ট" else "Booklists",
                                                     icon = Icons.Rounded.CollectionsBookmark,
-                                                    onClick = { viewModel.selectHubSection(1) },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(1) } },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
                                                     icon = Icons.Rounded.Explore,
-                                                    onClick = { viewModel.openCatalogBrowse() },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
                                                 ),
                                             )
                                             OpenShelfTab.PROFILE -> listOf(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "সেটিংস" else "Settings",
                                                     icon = Icons.Rounded.Settings,
-                                                    onClick = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "নোটিফিকেশন" else "Notifications",
@@ -903,7 +912,7 @@ fun OpenShelfApp(
                                     },
                                     onSelectMainTab = { tab ->
                                         hubMenuOpen = false
-                                        viewModel.selectTab(tab)
+                                        guardedLeaveUpload(tab) { viewModel.selectTab(tab) }
                                     },
                                     onToggleHubMenu = {
                                         if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
@@ -912,8 +921,12 @@ fun OpenShelfApp(
                                     onHubAction = { action ->
                                         hubMenuOpen = false
                                         when (action) {
-                                            is HubDestinationAction.Section -> viewModel.selectHubSection(action.index)
-                                            is HubDestinationAction.Tab -> viewModel.selectTab(action.tab)
+                                            is HubDestinationAction.Section -> guardedLeaveUpload(OpenShelfTab.HUB) {
+                                                viewModel.selectHubSection(action.index)
+                                            }
+                                            is HubDestinationAction.Tab -> guardedLeaveUpload(action.tab) {
+                                                viewModel.selectTab(action.tab)
+                                            }
                                         }
                                     },
                                     modifier = Modifier
@@ -997,7 +1010,15 @@ fun OpenShelfApp(
                         state.selectedBook?.let { selectedBook ->
                             val isCached = state.cachedPdfIds.contains(selectedBook.id) ||
                                 !selectedBook.localFilePath.isNullOrBlank()
-                            EdgeSwipeBackWrapper(onBack = { viewModel.closeBookDetail() }) {
+                            EdgeSwipeBackWrapper(
+                                onBack = {
+                                    if (bookDetailHasUnsavedReview) {
+                                        bookDetailBackAttemptToken++
+                                    } else {
+                                        viewModel.closeBookDetail()
+                                    }
+                                },
+                            ) {
                                 BookDetailScreen(
                                     book = selectedBook,
                                     isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
@@ -1040,6 +1061,8 @@ fun OpenShelfApp(
                                         viewModel.closeBookDetail()
                                         viewModel.openBrowseWithQuery(tag)
                                     },
+                                    backAttemptToken = bookDetailBackAttemptToken,
+                                    onHasUnsavedReviewChanged = { bookDetailHasUnsavedReview = it },
                                 )
                             }
                         }
@@ -1143,11 +1166,14 @@ fun OpenShelfApp(
                         }
                     }
 
-                    if (dimAlpha > 0.005f) {
+                    if (showDimScrim) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = dimAlpha))
+                                .drawBehind {
+                                    val a = dimAlphaState.value
+                                    if (a > 0.002f) drawRect(Color.Black.copy(alpha = a))
+                                }
                                 .zIndex(55f),
                         )
                     }
@@ -1164,8 +1190,8 @@ fun OpenShelfApp(
                         feedPrefs = state.prefs.feedPrefs,
                         hasContinueReading = state.readingProgress.isNotEmpty(),
                         onDismiss = { drawerOpen = false },
-                        onSelectTab = { tab -> viewModel.selectTab(tab) },
-                        onSelectHubSection = { idx -> viewModel.selectHubSection(idx) },
+                        onSelectTab = { tab -> guardedLeaveUpload(tab) { viewModel.selectTab(tab) } },
+                        onSelectHubSection = { idx -> guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(idx) } },
                         onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
                         onOpenMood = { viewModel.setMoodModalOpen(true) },
                         onOpenNotifications = { viewModel.setNotificationsOpen(true) },
@@ -1173,7 +1199,7 @@ fun OpenShelfApp(
                         onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
                         onOpenThemes = { viewModel.setThemeDialogOpen(true) },
-                        onCustomizeMenu = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+                        onCustomizeMenu = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                     )
 
                     // Modals
@@ -1252,6 +1278,20 @@ fun OpenShelfApp(
                         }
                     }
 
+                    pendingUploadExitAction?.let { proceed ->
+                        com.example.openshelf.ui.components.UnsavedChangesDialog(
+                            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.UPLOAD_DRAFT,
+                            lang = state.prefs.lang,
+                            onKeepEditing = { pendingUploadExitAction = null },
+                            onDiscard = {
+                                pendingUploadExitAction = null
+                                discardUploadDraftToken++
+                                hasUnsavedUploadDraft = false
+                                proceed()
+                            },
+                        )
+                    }
+
                     // Interaction #17: Floating Liquid-Glass Toast Open/Close Banner
                     BoooqdGlassToastHost(
                         message = activeToastMessage,
@@ -1288,6 +1328,9 @@ private fun TabHostContainer(
     isOnMainCapsuleTab: Boolean,
     mainTabs: List<CapsuleTabItemSpec>,
     pagerState: androidx.compose.foundation.pager.PagerState,
+    hasUnsavedUploadDraft: Boolean,
+    discardUploadDraftToken: Int,
+    onUnsavedUploadDraftChanged: (Boolean) -> Unit,
     onResumeReading: (ReadingProgress) -> Unit,
     onExportBook: (Book) -> Unit,
 ) {
@@ -1301,10 +1344,11 @@ private fun TabHostContainer(
             .clipToBounds(),
     ) { (usePager, nonMainTab) ->
         if (usePager) {
-            // Tab Idea #6: Swipe horizontally across main tabs
+            // Tab Idea #6: Swipe horizontally across main tabs (lock swipe while an upload draft is unsaved)
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
+                userScrollEnabled = !(state.activeTab == OpenShelfTab.UPLOAD && hasUnsavedUploadDraft),
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds(),
@@ -1319,6 +1363,8 @@ private fun TabHostContainer(
                         targetTab = tabAtPage,
                         state = state,
                         viewModel = viewModel,
+                        discardUploadDraftToken = discardUploadDraftToken,
+                        onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
                         onResumeReading = onResumeReading,
                         onExportBook = onExportBook,
                     )
@@ -1334,6 +1380,8 @@ private fun TabHostContainer(
                     targetTab = nonMainTab ?: state.activeTab,
                     state = state,
                     viewModel = viewModel,
+                    discardUploadDraftToken = discardUploadDraftToken,
+                    onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
                     onResumeReading = onResumeReading,
                     onExportBook = onExportBook,
                 )
@@ -1347,6 +1395,8 @@ private fun SingleTabContent(
     targetTab: OpenShelfTab,
     state: OpenShelfUiState,
     viewModel: OpenShelfViewModel,
+    discardUploadDraftToken: Int,
+    onUnsavedUploadDraftChanged: (Boolean) -> Unit,
     onResumeReading: (ReadingProgress) -> Unit,
     onExportBook: (Book) -> Unit,
 ) {
@@ -1425,6 +1475,8 @@ private fun SingleTabContent(
                     onSuccess = onDone,
                 )
             },
+            discardDraftToken = discardUploadDraftToken,
+            onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
         )
 
         OpenShelfTab.LIBRARY -> LibraryScreen(

@@ -105,6 +105,7 @@ fun PdfPageSlot(
     onStartEditMark: (String) -> Unit,
     onStopEditMark: () -> Unit,
     onSpeakText: (String) -> Unit,
+    onNoteDraftChanged: ((isDirty: Boolean, draftText: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isBn = lang == AppLang.BN
@@ -599,6 +600,7 @@ fun PdfPageSlot(
                         onDeleteMark = { onDeleteMark(noteMark.id) },
                         onSpeakText = onSpeakText,
                         onCopyText = { txt -> clipboard.setText(AnnotatedString(txt)) },
+                        onDraftChanged = onNoteDraftChanged,
                     )
                 }
 

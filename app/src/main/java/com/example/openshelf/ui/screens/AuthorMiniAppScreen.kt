@@ -860,8 +860,41 @@ fun AuthorMiniAppCustomizerDialog(
         mutableStateListOf<String>().apply { addAll(initialPrefs.top10BookIds.take(10)) }
     }
 
+    val initialOrder = remember(initialPrefs) {
+        buildList {
+            addAll(initialPrefs.sectionOrder)
+            ShowcaseSection.entries.forEach { if (!contains(it)) add(it) }
+        }
+    }
+    val initialTagline = remember(initialPrefs) { initialPrefs.customTagline.trim() }
+    val initialTopIds = remember(initialPrefs) { initialPrefs.top10BookIds.take(10) }
+    var showUnsavedWarning by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = tagline.trim() != initialTagline ||
+        sectionOrder.toList() != initialOrder ||
+        selectedTopIds.toList() != initialTopIds
+
+    fun saveAndClose() {
+        celebration?.fireConfetti()
+        onSave(
+            AuthorShowcasePrefs(
+                sectionOrder = sectionOrder.toList(),
+                top10BookIds = selectedTopIds.toList().take(10),
+                customTagline = tagline.trim(),
+            ),
+        )
+    }
+
+    fun attemptClose() {
+        if (hasUnsavedChanges) {
+            showUnsavedWarning = true
+        } else {
+            onDismiss()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::attemptClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
@@ -878,7 +911,7 @@ fun AuthorMiniAppCustomizerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = ::attemptClose) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close")
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -1082,5 +1115,21 @@ fun AuthorMiniAppCustomizerDialog(
                 }
             }
         }
+    }
+
+    if (showUnsavedWarning) {
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.AUTHOR_SHOWCASE,
+            lang = lang,
+            onKeepEditing = { showUnsavedWarning = false },
+            onDiscard = {
+                showUnsavedWarning = false
+                onDismiss()
+            },
+            onSaveAndLeave = {
+                showUnsavedWarning = false
+                saveAndClose()
+            },
+        )
     }
 }

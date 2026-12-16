@@ -909,9 +909,23 @@ private fun CreateBookRequestDialog(
     var note by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf<Int?>(null) }
     var shakeTrigger by remember { mutableIntStateOf(0) }
+    var showUnsavedWarning by remember { mutableStateOf(false) }
+
+    val hasUnsavedDraft = title.isNotBlank() ||
+        author.isNotBlank() ||
+        note.isNotBlank() ||
+        selectedCategoryId != null
+
+    fun attemptClose() {
+        if (hasUnsavedDraft) {
+            showUnsavedWarning = true
+        } else {
+            onDismiss()
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::attemptClose,
         containerColor = glass.sheetBg,
         title = { Text(if (isBn) "নতুন বইয়ের অনুরোধ" else "Request a Book") },
         text = {
@@ -983,9 +997,29 @@ private fun CreateBookRequestDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = ::attemptClose) {
                 Text(if (isBn) "বাতিল" else "Cancel")
             }
         },
     )
+
+    if (showUnsavedWarning) {
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.BOOK_REQUEST,
+            lang = if (isBn) AppLang.BN else AppLang.EN,
+            onKeepEditing = { showUnsavedWarning = false },
+            onDiscard = {
+                showUnsavedWarning = false
+                onDismiss()
+            },
+            onSaveAndLeave = if (title.isNotBlank() && author.isNotBlank()) {
+                {
+                    showUnsavedWarning = false
+                    onSubmit(title, author, selectedCategoryId, note.ifBlank { null })
+                }
+            } else {
+                null
+            },
+        )
+    }
 }

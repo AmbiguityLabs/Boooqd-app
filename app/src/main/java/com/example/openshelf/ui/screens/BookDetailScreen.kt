@@ -163,8 +163,9 @@ fun BookDetailScreen(
     onResumeDownload: (Book) -> Unit = {},
     onDeleteDownload: (Book) -> Unit = {},
     onSelectHashtag: (String) -> Unit = {},
+    backAttemptToken: Int = 0,
+    onHasUnsavedReviewChanged: (Boolean) -> Unit = {},
 ) {
-    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val isBn = lang == AppLang.BN
 
@@ -172,6 +173,7 @@ fun BookDetailScreen(
     val celebration = LocalBoooqdCelebration.current
     var showAddToColDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showUnsavedReviewWarning by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var detailsExpanded by remember { mutableStateOf(false) }
     val cleanDescription = remember(book.description) {
@@ -181,6 +183,27 @@ fun BookDetailScreen(
     var reviewBody by remember { mutableStateOf("") }
     var reviewErrorShake by remember { mutableIntStateOf(0) }
     var reviewSubmittedCheck by remember { mutableStateOf(false) }
+    var lastHandledBackAttempt by remember { mutableIntStateOf(backAttemptToken) }
+
+    val hasUnsavedReview = reviewBody.isNotBlank()
+    fun attemptBack() {
+        if (hasUnsavedReview) showUnsavedReviewWarning = true else onBack()
+    }
+
+    BackHandler(onBack = ::attemptBack)
+
+    LaunchedEffect(hasUnsavedReview) {
+        onHasUnsavedReviewChanged(hasUnsavedReview)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onHasUnsavedReviewChanged(false) }
+    }
+    LaunchedEffect(backAttemptToken) {
+        if (backAttemptToken > lastHandledBackAttempt) {
+            lastHandledBackAttempt = backAttemptToken
+            attemptBack()
+        }
+    }
 
     LaunchedEffect(reviewSubmittedCheck) {
         if (reviewSubmittedCheck) {
@@ -213,7 +236,7 @@ fun BookDetailScreen(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
-                            .clickable(onClick = onBack)
+                            .clickable(onClick = ::attemptBack)
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                             .testTag("detail_back_button"),
                     ) {
@@ -916,9 +939,13 @@ fun BookDetailScreen(
         )
         var selectedReason by remember { mutableStateOf(reasons[0].first) }
         var details by remember { mutableStateOf("") }
+        var showReportUnsavedWarning by remember { mutableStateOf(false) }
+        fun attemptDismissReport() {
+            if (details.isNotBlank()) showReportUnsavedWarning = true else showReportDialog = false
+        }
 
         AlertDialog(
-            onDismissRequest = { showReportDialog = false },
+            onDismissRequest = ::attemptDismissReport,
             containerColor = glass.sheetBg,
             title = { Text(if (isBn) "বইটি রিপোর্ট করুন" else "Report this Book") },
             text = {
@@ -958,9 +985,49 @@ fun BookDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showReportDialog = false }) {
+                TextButton(onClick = ::attemptDismissReport) {
                     Text(if (isBn) "বাতিল" else "Cancel")
                 }
+            },
+        )
+
+        if (showReportUnsavedWarning) {
+            com.example.openshelf.ui.components.UnsavedChangesDialog(
+                warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.BOOK_REPORT,
+                lang = lang,
+                onKeepEditing = { showReportUnsavedWarning = false },
+                onDiscard = {
+                    showReportUnsavedWarning = false
+                    showReportDialog = false
+                },
+                onSaveAndLeave = {
+                    showReportUnsavedWarning = false
+                    onReportBook(book.id, selectedReason, details)
+                    showReportDialog = false
+                },
+            )
+        }
+    }
+
+    if (showUnsavedReviewWarning) {
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.BOOK_REVIEW,
+            lang = lang,
+            onKeepEditing = { showUnsavedReviewWarning = false },
+            onDiscard = {
+                showUnsavedReviewWarning = false
+                reviewBody = ""
+                onBack()
+            },
+            onSaveAndLeave = if (reviewBody.isNotBlank()) {
+                {
+                    showUnsavedReviewWarning = false
+                    onSubmitReview(reviewRating, reviewBody.trim())
+                    reviewBody = ""
+                    onBack()
+                }
+            } else {
+                null
             },
         )
     }

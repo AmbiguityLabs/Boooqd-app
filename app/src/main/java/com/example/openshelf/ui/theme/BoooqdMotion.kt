@@ -303,47 +303,53 @@ object BoooqdSharedKeys {
 }
 
 /**
- * 4. Press-to-0.97 scale feedback modifier (zero tween lag on press, clean ease-out release).
+ * 4. Press-to-0.97 scale feedback modifier (deferred strictly to graphicsLayer draw phase — zero recomposition per frame).
  */
 fun Modifier.boooqdPressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = BoooqdMotion.PressScaleFactor,
 ): Modifier = composed {
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
         animationSpec = tween(
-            durationMillis = if (isPressed) 90 else 160,
+            durationMillis = if (isPressed) 85 else 150,
             easing = BoooqdMotion.EaseOutCurve,
         ),
         label = "boooqd_press_scale",
     )
     graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
     }
 }
 
 /**
- * 3 & 6. Smooth 30ms staggered row / detail settle entrance (`EaseOutCurve`).
+ * 3 & 6. Smooth staggered row / detail settle entrance (`EaseOutCurve`).
+ * Reads progress strictly inside `graphicsLayer` (zero per-frame recomposition) and skips
+ * stagger past the initial visible viewport (index >= 6) so fast scrolling stays locked at 120fps.
  */
 fun Modifier.boooqdStaggeredEntrance(
     index: Int,
     stepMs: Int = BoooqdMotion.StaggerRowStepMs,
-    initialOffsetYPx: Float = 18f,
-): Modifier = composed {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        val delay = index.coerceIn(0, 10) * stepMs
-        if (delay > 0) kotlinx.coroutines.delay(delay.toLong())
-        progress.animateTo(
-            targetValue = 1f,
-            animationSpec = BoooqdMotion.entranceTween(durationMillis = 240),
-        )
-    }
-    val p = progress.value
-    graphicsLayer {
-        alpha = p
-        translationY = (1f - p) * initialOffsetYPx
+    initialOffsetYPx: Float = 14f,
+): Modifier {
+    if (index >= 6) return this
+    return composed {
+        val progress = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            val delay = index.coerceIn(0, 5) * stepMs.coerceAtMost(24)
+            if (delay > 0) kotlinx.coroutines.delay(delay.toLong())
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = BoooqdMotion.entranceTween(durationMillis = 190),
+            )
+        }
+        graphicsLayer {
+            val p = progress.value
+            alpha = p
+            translationY = (1f - p) * initialOffsetYPx
+        }
     }
 }

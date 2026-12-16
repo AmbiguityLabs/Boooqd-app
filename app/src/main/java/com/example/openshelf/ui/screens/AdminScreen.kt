@@ -441,8 +441,17 @@ fun AdminScreen(
     }
 
     rejectTargetBook?.let { book ->
+        var showUnsavedRejectWarning by remember(book.id) { mutableStateOf(false) }
+        fun attemptCloseReject() {
+            if (rejectReason.trim().isNotEmpty()) {
+                showUnsavedRejectWarning = true
+            } else {
+                rejectTargetBook = null
+            }
+        }
+
         AlertDialog(
-            onDismissRequest = { rejectTargetBook = null },
+            onDismissRequest = ::attemptCloseReject,
             containerColor = glass.sheetBg,
             title = { Text(if (isBn) "বই বাতিলের কারণ" else "Reject Book") },
             text = {
@@ -461,6 +470,7 @@ fun AdminScreen(
                 Button(
                     onClick = {
                         onRejectBook(book.id, rejectReason.ifBlank { "Does not meet guidelines" })
+                        rejectReason = ""
                         rejectTargetBook = null
                     },
                     shape = CircleShape,
@@ -469,11 +479,30 @@ fun AdminScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { rejectTargetBook = null }) {
+                TextButton(onClick = ::attemptCloseReject) {
                     Text(if (isBn) "বন্ধ করুন" else "Cancel")
                 }
             },
         )
+
+        if (showUnsavedRejectWarning) {
+            com.example.openshelf.ui.components.UnsavedChangesDialog(
+                warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.ADMIN_REJECT_NOTE,
+                lang = lang,
+                onKeepEditing = { showUnsavedRejectWarning = false },
+                onDiscard = {
+                    showUnsavedRejectWarning = false
+                    rejectReason = ""
+                    rejectTargetBook = null
+                },
+                onSaveAndLeave = {
+                    showUnsavedRejectWarning = false
+                    onRejectBook(book.id, rejectReason.ifBlank { "Does not meet guidelines" })
+                    rejectReason = ""
+                    rejectTargetBook = null
+                },
+            )
+        }
     }
 
     deleteTargetBook?.let { book ->

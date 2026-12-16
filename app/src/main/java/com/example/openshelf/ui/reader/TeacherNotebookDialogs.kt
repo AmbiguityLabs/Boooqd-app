@@ -259,9 +259,15 @@ fun NotebookNoteComposerDialog(
     var isSticky by remember { mutableStateOf(true) }
     var keyCard by remember { mutableStateOf(false) }
     var selectedTint by remember { mutableLongStateOf(0xFFFEF3C7) }
+    var showUnsavedWarning by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = text.trim() != initialText.trim() && text.isNotBlank()
+    fun attemptDismiss() {
+        if (hasUnsavedChanges) showUnsavedWarning = true else onDismiss()
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::attemptDismiss,
         containerColor = glass.sheetBg,
         title = {
             Row(
@@ -409,11 +415,31 @@ fun NotebookNoteComposerDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = ::attemptDismiss) {
                 Text(if (isBn) "বাতিল" else "Cancel")
             }
         },
     )
+
+    if (showUnsavedWarning) {
+        com.example.openshelf.ui.components.UnsavedChangesDialog(
+            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.NOTE_COMPOSER,
+            lang = lang,
+            onKeepEditing = { showUnsavedWarning = false },
+            onDiscard = {
+                showUnsavedWarning = false
+                onDismiss()
+            },
+            onSaveAndLeave = if (text.isNotBlank()) {
+                {
+                    showUnsavedWarning = false
+                    onConfirm(text.trim(), isSticky, selectedTint, keyCard)
+                }
+            } else {
+                null
+            },
+        )
+    }
 }
 
 @Composable

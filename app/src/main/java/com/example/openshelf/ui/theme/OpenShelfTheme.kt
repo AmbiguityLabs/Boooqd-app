@@ -211,7 +211,7 @@ fun BoooqdGlassSurface(
     val glassContent: @Composable () -> Unit = if (usePrism) {
         @Composable {
             val touchState = remember { PrismWarpTouchState() }
-            val phase by rememberPrismWarpPhase(animated = prismAnimated)
+            val phaseState = rememberPrismWarpPhase(animated = prismAnimated)
             val shader = rememberPrismShaderHandle()
             Box(
                 propagateMinConstraints = true,
@@ -221,7 +221,7 @@ fun BoooqdGlassSurface(
                         drawPrismWarpGlassInterior(
                             glass = glass,
                             cornerRadiusPx = size.height * 0.5f,
-                            phaseRad = phase,
+                            phaseRad = phaseState.value,
                             touchState = touchState,
                             prismStrength = prismStrength,
                             cachedShader = shader,
@@ -265,7 +265,7 @@ fun BoooqdAtmosphericBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val solidBackground by animateColorAsState(
+    val solidBackgroundState = animateColorAsState(
         targetValue = MaterialTheme.colorScheme.background,
         animationSpec = BoooqdMotion.silkyEnterTween(240),
         label = "backdrop_solid_bg",
@@ -274,7 +274,7 @@ fun BoooqdAtmosphericBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(solidBackground),
+            .drawBehind { drawRect(solidBackgroundState.value) },
     ) {
         CompositionLocalProvider(
             LocalContentColor provides MaterialTheme.colorScheme.onBackground,
