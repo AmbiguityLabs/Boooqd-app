@@ -3,6 +3,7 @@ package com.example.openshelf.ui.theme
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -165,6 +166,25 @@ object BoooqdMotion {
                 ),
             ),
         )
+
+    /**
+     * Pure one-way silky fade-out / fade-in dissolve for homepage hero books (no tilt, no scale, no shifting).
+     */
+    fun heroButterDissolve(): ContentTransform = ContentTransform(
+        targetContentEnter = fadeIn(
+            animationSpec = tween(
+                durationMillis = 520,
+                easing = SilkyDecelCurve,
+            ),
+        ),
+        initialContentExit = fadeOut(
+            animationSpec = tween(
+                durationMillis = 420,
+                easing = EaseInOutCurve,
+            ),
+        ),
+        sizeTransform = SizeTransform(clip = false),
+    )
 
     // 2, 10, 11, 12, 15. Trigger-anchored popover/dropdown morph (slow silky glide, zero abrupt pop)
     fun dropdownEnter(origin: TransformOrigin = TransformOrigin(1f, 1f)): EnterTransition =

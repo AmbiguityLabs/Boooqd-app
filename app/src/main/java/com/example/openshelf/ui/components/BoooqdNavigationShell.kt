@@ -76,7 +76,6 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
@@ -152,6 +151,8 @@ import com.example.openshelf.model.MenuShortcutId
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.geometry.Offset
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
@@ -162,6 +163,7 @@ import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -177,6 +179,17 @@ class BoooqdScrollCollapseState {
     var collapseFraction by mutableFloatStateOf(0f)
     var collapsedTitle by mutableStateOf("")
 
+    var isActivelyScrolling by mutableStateOf(false)
+        private set
+    var scrollPulseToken by mutableIntStateOf(0)
+        private set
+    var isBottomNavHoldRevealed by mutableStateOf(false)
+        private set
+    var isBottomNavForceRevealed by mutableStateOf(false)
+        private set
+
+    private var accumulatedScrollPx = 0f
+
     fun reportScroll(tab: OpenShelfTab, title: String, fraction: Float) {
         if (activeTab == tab) {
             collapsedTitle = title
@@ -184,10 +197,41 @@ class BoooqdScrollCollapseState {
         }
     }
 
+    fun onVerticalScrollDelta(deltaY: Float) {
+        val mag = abs(deltaY)
+        if (mag < 0.5f) return
+        accumulatedScrollPx += mag
+        if (accumulatedScrollPx >= 6f) {
+            isBottomNavHoldRevealed = false
+            isBottomNavForceRevealed = false
+            isActivelyScrolling = true
+            scrollPulseToken++
+        }
+    }
+
+    fun onVerticalScrollStopped() {
+        accumulatedScrollPx = 0f
+        isActivelyScrolling = false
+    }
+
+    fun revealBottomNav(fromHold: Boolean = false) {
+        accumulatedScrollPx = 0f
+        isActivelyScrolling = false
+        if (fromHold) {
+            isBottomNavHoldRevealed = true
+        } else {
+            isBottomNavForceRevealed = true
+        }
+    }
+
     fun onTabChanged(tab: OpenShelfTab, title: String) {
         activeTab = tab
         collapsedTitle = title
         collapseFraction = 0f
+        accumulatedScrollPx = 0f
+        isActivelyScrolling = false
+        isBottomNavHoldRevealed = false
+        isBottomNavForceRevealed = false
     }
 }
 
@@ -348,7 +392,6 @@ fun CollapsingLiquidHeader(
     isSearchOpen: Boolean,
     searchQuery: String,
     onOpenDrawer: () -> Unit,
-    onOpenMoreMenu: () -> Unit = {},
     onBrandClick: () -> Unit,
     onSetSearchOpen: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -419,13 +462,6 @@ fun CollapsingLiquidHeader(
                         .weight(1f)
                         .height(46.dp),
                 )
-                Spacer(Modifier.width(6.dp))
-                HeaderThreeDotsOrb(
-                    isBn = isBn,
-                    orbSize = orbSize,
-                    iconSize = if (fraction > 0.5f) 18.dp else 20.dp,
-                    onClick = onOpenMoreMenu,
-                )
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -473,13 +509,6 @@ fun CollapsingLiquidHeader(
                             .width(360.dp)
                             .height(46.dp),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    HeaderThreeDotsOrb(
-                        isBn = isBn,
-                        orbSize = orbSize,
-                        iconSize = if (fraction > 0.5f) 18.dp else 20.dp,
-                        onClick = onOpenMoreMenu,
-                    )
                 } else {
                     val searchInteraction = remember { MutableInteractionSource() }
                     BoooqdGlassSurface(
@@ -502,45 +531,8 @@ fun CollapsingLiquidHeader(
                             )
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    HeaderThreeDotsOrb(
-                        isBn = isBn,
-                        orbSize = orbSize,
-                        iconSize = if (fraction > 0.5f) 18.dp else 20.dp,
-                        onClick = onOpenMoreMenu,
-                    )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun HeaderThreeDotsOrb(
-    isBn: Boolean,
-    orbSize: androidx.compose.ui.unit.Dp,
-    iconSize: androidx.compose.ui.unit.Dp,
-    onClick: () -> Unit,
-) {
-    val moreInteraction = remember { MutableInteractionSource() }
-    BoooqdGlassSurface(
-        onClick = onClick,
-        shape = CircleShape,
-        tone = BoooqdGlassTone.ORB,
-        shadowElevation = 4.dp,
-        modifier = Modifier
-            .boooqdPressScale(moreInteraction)
-            .size(orbSize)
-            .minimumInteractiveComponentSize()
-            .testTag("header_more_button"),
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = if (isBn) "দ্রুত সেটিংস ও শর্টকাট" else "Quick settings & shortcuts",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(iconSize),
-            )
         }
     }
 }
@@ -1133,471 +1125,6 @@ fun BoooqdSlideOverDrawer(
     }
 }
 
-/**
- * Full Settings Catalog Sheet triggered from the Top Three-Dots (`header_more_button`),
- * featuring slow silky blur-backed descent and live sync with user-configured Settings shortcuts.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun TopThreeDotsSettingsSheet(
-    visible: Boolean,
-    state: OpenShelfUiState,
-    onDismiss: () -> Unit,
-    onOpenFullSettings: () -> Unit,
-    onSelectTheme: (AppThemeSetting) -> Unit,
-    onSelectPalette: (BrandPalette) -> Unit,
-    onSelectLangSetting: (AppLangSetting) -> Unit,
-    onSelectReaderTheme: (ReaderTheme) -> Unit,
-    onToggleReaderInvertDark: (Boolean) -> Unit,
-    onToggleHomeAnnouncements: (Boolean) -> Unit,
-    onClearPdfCache: () -> Unit,
-    onCheckForUpdate: () -> Unit,
-    onSelectTab: (OpenShelfTab) -> Unit,
-    onSelectHubSection: (Int) -> Unit,
-    onOpenThumbSearch: () -> Unit,
-    onOpenMood: () -> Unit,
-    onOpenNotifications: () -> Unit,
-    onQuickContinueReading: () -> Unit,
-    onToggleDarkLight: () -> Unit,
-) {
-    val glass = LocalBoooqdGlass.current
-    val lang = state.prefs.lang
-    val isBn = lang == AppLang.BN
-    val bnDigits = state.useBnDigits
-    val hasContinue = state.readingProgress.isNotEmpty()
-    val shortcuts = remember(state.prefs.feedPrefs.visibleMenuShortcuts, hasContinue) {
-        state.prefs.feedPrefs.visibleMenuShortcuts.filter {
-            it != MenuShortcutId.CONTINUE_READING || hasContinue
-        }
-    }
-
-    fun runShortcut(id: MenuShortcutId) {
-        onDismiss()
-        when (id) {
-            MenuShortcutId.HOME -> onSelectTab(OpenShelfTab.HOME)
-            MenuShortcutId.BROWSE -> onSelectTab(OpenShelfTab.BROWSE)
-            MenuShortcutId.UPLOAD -> onSelectTab(OpenShelfTab.UPLOAD)
-            MenuShortcutId.LIBRARY -> onSelectTab(OpenShelfTab.LIBRARY)
-            MenuShortcutId.SEARCH -> onOpenThumbSearch()
-            MenuShortcutId.EXPLORE_ALL -> onSelectHubSection(3)
-            MenuShortcutId.BOOKLISTS -> onSelectHubSection(1)
-            MenuShortcutId.REQUESTS -> onSelectHubSection(0)
-            MenuShortcutId.AUTHORS -> onSelectHubSection(2)
-            MenuShortcutId.PROFILE -> onSelectTab(OpenShelfTab.PROFILE)
-            MenuShortcutId.SETTINGS -> onOpenFullSettings()
-            MenuShortcutId.MOOD -> onOpenMood()
-            MenuShortcutId.NOTIFICATIONS -> onOpenNotifications()
-            MenuShortcutId.CONTINUE_READING -> onQuickContinueReading()
-            MenuShortcutId.TOGGLE_THEME -> onToggleDarkLight()
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize().zIndex(75f)) {
-        AnimatedVisibility(
-            visible = visible,
-            enter = fadeIn(BoooqdMotion.silkyEnterTween(360)),
-            exit = fadeOut(BoooqdMotion.silkyExitTween(360)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.24f else 0.14f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    ),
-            )
-        }
-
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(
-                initialOffsetY = { -(it * 0.16f).toInt() },
-                animationSpec = BoooqdMotion.silkyEnterTween(BoooqdMotion.SheetEnterMs),
-            ) + scaleIn(
-                initialScale = 0.94f,
-                transformOrigin = TransformOrigin(0.94f, 0f),
-                animationSpec = BoooqdMotion.silkyEnterTween(BoooqdMotion.SheetEnterMs),
-            ) + fadeIn(BoooqdMotion.silkyEnterTween(360)),
-            exit = slideOutVertically(
-                targetOffsetY = { -(it * 0.12f).toInt() },
-                animationSpec = BoooqdMotion.silkyExitTween(BoooqdMotion.SheetEnterMs),
-            ) + scaleOut(
-                targetScale = 0.95f,
-                transformOrigin = TransformOrigin(0.94f, 0f),
-                animationSpec = BoooqdMotion.silkyExitTween(BoooqdMotion.SheetEnterMs),
-            ) + fadeOut(BoooqdMotion.silkyExitTween(320)),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 10.dp, start = 14.dp, end = 14.dp, bottom = 24.dp),
-        ) {
-            BoooqdGlassSurface(
-                shape = RoundedCornerShape(28.dp),
-                tone = BoooqdGlassTone.SHEET,
-                shadowElevation = 24.dp,
-                modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .fillMaxWidth()
-                    .heightIn(max = 640.dp)
-                    .testTag("top_three_dots_settings_sheet"),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Tune,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                            Column {
-                                Text(
-                                    text = if (isBn) "কুইক সেটিংস ও মেনু" else "Settings & Shortcuts",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = if (isBn) "তাৎক্ষণিক কন্ট্রোল ও কাস্টম শর্টকাট" else "Instant controls & custom menu catalog",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("more_menu_close_button"),
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_close))
-                        }
-                    }
-
-                    // Theme + Palette Section
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.SUBTLE,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
-                                Text(
-                                    text = if (isBn) "থিম ও কালার" else "Appearance & Palette",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                AppThemeSetting.entries.forEach { mode ->
-                                    val label = when (mode) {
-                                        AppThemeSetting.SYSTEM -> if (isBn) "সিস্টেম" else "System"
-                                        AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "White"
-                                        AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "Black"
-                                    }
-                                    FilterChip(
-                                        selected = state.prefs.themeSetting == mode,
-                                        onClick = { onSelectTheme(mode) },
-                                        border = null,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = glass.orbBg,
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        ),
-                                        label = { Text(label) },
-                                    )
-                                }
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                val swatches = listOf(
-                                    BrandPalette.EVERGREEN to Color(0xFF0F5E54),
-                                    BrandPalette.COBALT to Color(0xFF0369A1),
-                                    BrandPalette.INDIGO to Color(0xFF364FC7),
-                                    BrandPalette.PLUM to Color(0xFF6D28D9),
-                                    BrandPalette.CRIMSON to Color(0xFF9F1239),
-                                    BrandPalette.AMBER to Color(0xFFB45309),
-                                    BrandPalette.ROSE to Color(0xFFBE185D),
-                                    BrandPalette.EMERALD to Color(0xFF15803D),
-                                )
-                                swatches.forEach { (pal, swatchColor) ->
-                                    val selected = state.prefs.palette == pal
-                                    Surface(
-                                        onClick = { onSelectPalette(pal) },
-                                        shape = CircleShape,
-                                        color = swatchColor,
-                                        border = if (selected) BorderStroke(2.5.dp, Color.White) else null,
-                                        modifier = Modifier.size(28.dp),
-                                    ) {}
-                                }
-                            }
-                        }
-                    }
-
-                    // Language + Reader Paper Quick Controls
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(18.dp),
-                        tone = BoooqdGlassTone.SUBTLE,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
-                                Text(
-                                    text = if (isBn) "ভাষা ও রিডার পেপার" else "Language & Reader Paper",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(
-                                    AppLangSetting.SYSTEM to (if (isBn) "সিস্টেম" else "System"),
-                                    AppLangSetting.EN to "English",
-                                    AppLangSetting.BN to "বাংলা",
-                                ).forEach { (setting, label) ->
-                                    FilterChip(
-                                        selected = state.prefs.langSetting == setting,
-                                        onClick = { onSelectLangSetting(setting) },
-                                        border = null,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = glass.orbBg,
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        ),
-                                        label = { Text(label) },
-                                    )
-                                }
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                ReaderTheme.entries.forEach { theme ->
-                                    val label = when (theme) {
-                                        ReaderTheme.PAPER -> if (isBn) "কাগজ" else "Paper"
-                                        ReaderTheme.SEPIA -> if (isBn) "সেপিয়া" else "Sepia"
-                                        ReaderTheme.SLATE -> if (isBn) "স্লেট" else "Slate"
-                                        ReaderTheme.DARK -> if (isBn) "ডার্ক" else "Dark"
-                                    }
-                                    FilterChip(
-                                        selected = state.prefs.readerTheme == theme,
-                                        onClick = { onSelectReaderTheme(theme) },
-                                        border = null,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = glass.orbBg,
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        ),
-                                        label = { Text(label) },
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (isBn) "স্মার্ট ডার্ক পেজ ইনভার্সন" else "Smart Dark Page Inversion",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                AnimatedStretchSwitch(
-                                    checked = state.prefs.readerInvertDark,
-                                    onCheckedChange = onToggleReaderInvertDark,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = if (isBn) "হোমে ঘোষণা ব্যানার" else "Home Announcement Banner",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                AnimatedStretchSwitch(
-                                    checked = state.prefs.feedPrefs.showHomeAnnouncements,
-                                    onCheckedChange = onToggleHomeAnnouncements,
-                                )
-                            }
-                        }
-                    }
-
-                    // User-configured Shortcuts
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = if (isBn) "আপনার মেনু শর্টকাটসমূহ" else "YOUR CONFIGURED SHORTCUTS",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            shortcuts.forEach { shortcutId ->
-                                val icon = if (shortcutId == MenuShortcutId.TOGGLE_THEME && glass.isDark) {
-                                    Icons.Rounded.LightMode
-                                } else {
-                                    iconForShortcut(shortcutId)
-                                }
-                                Surface(
-                                    onClick = { runShortcut(shortcutId) },
-                                    shape = CircleShape,
-                                    color = glass.orbBg,
-                                    modifier = Modifier.testTag("more_menu_shortcut_${shortcutId.name.lowercase()}"),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = shortcutId.localizedLabel(isBn),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Storage & Updates quick row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Surface(
-                            onClick = { if (state.cachedPdfCount > 0) onClearPdfCache() },
-                            shape = RoundedCornerShape(14.dp),
-                            color = glass.orbBg,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (state.cachedPdfCount > 0) Icons.Rounded.DeleteSweep else Icons.Rounded.Storage,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Text(
-                                    text = if (state.cachedPdfCount > 0) {
-                                        if (isBn) "${Formatters.number(state.cachedPdfCount, bnDigits)} ক্যাশ মুছুন" else "Clear ${state.cachedPdfCount} PDFs"
-                                    } else {
-                                        if (isBn) "ক্যাশ খালি" else "Cache clean"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        if (AppUpdateChecker.isConfigured()) {
-                            val hasUpdate = state.appUpdateInfo?.isUpdateAvailable == true
-                            Surface(
-                                onClick = onCheckForUpdate,
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (hasUpdate) MaterialTheme.colorScheme.primaryContainer else glass.orbBg,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SystemUpdate,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                    Text(
-                                        text = when {
-                                            state.isCheckingUpdate -> if (isBn) "যাচাই..." else "Checking..."
-                                            hasUpdate -> {
-                                                val v = state.appUpdateInfo?.latestVersionName.orEmpty()
-                                                if (isBn) "আপডেট v$v" else "Update v$v"
-                                            }
-                                            else -> if (isBn) "আপডেট দেখুন" else "Updates"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (hasUpdate) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (hasUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            onOpenFullSettings()
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("more_menu_open_settings_button"),
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isBn) "সম্পূর্ণ সেটিংস ও ফিড স্টুডিও খুলুন" else "Open Full Settings & Feed Studio")
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun DrawerMenuSectionLabel(text: String) {
     Text(
@@ -1693,9 +1220,12 @@ fun BoooqdUpgradedBottomBar(
     onToggleHubMenu: () -> Unit,
     onHubAction: (HubDestinationAction) -> Unit,
     modifier: Modifier = Modifier,
+    isScrollingHidden: Boolean = false,
+    onHoldReveal: () -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val activeMainIdx = mainTabs.indexOfFirst { it.tab == activeTab }
     val isHubDestination = activeMainIdx < 0
     val isHubActive = isHubDestination || hubMenuOpen
@@ -1716,7 +1246,6 @@ fun BoooqdUpgradedBottomBar(
     var clickBurstActive by remember { mutableStateOf(false) }
     var warpBurstToken by remember { mutableIntStateOf(0) }
     var longPressedTabIdx by remember { mutableStateOf<Int?>(null) }
-    var manualUnfoldedAtScroll by remember(activeTab) { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(tapPopToken) {
         if (tapPopToken > 0) {
@@ -1734,23 +1263,22 @@ fun BoooqdUpgradedBottomBar(
         }
     }
 
-    val cleanCollapse = collapseFraction.coerceIn(0f, 1f)
-    if (cleanCollapse < 0.16f && manualUnfoldedAtScroll != null) {
-        manualUnfoldedAtScroll = null
-    } else {
-        val anchor = manualUnfoldedAtScroll
-        if (anchor != null && cleanCollapse > anchor + 0.14f) {
-            manualUnfoldedAtScroll = null
-        }
-    }
+    val shouldShowBar = !isScrollingHidden ||
+        hubMenuOpen ||
+        isScrubbing ||
+        isPointerDown ||
+        tapPopActive ||
+        longPressedTabIdx != null
 
-    val isFolded = cleanCollapse > 0.34f &&
-        manualUnfoldedAtScroll == null &&
-        !hubMenuOpen &&
-        !isScrubbing &&
-        !isPointerDown &&
-        !tapPopActive &&
-        longPressedTabIdx == null
+    val navVisibility by animateFloatAsState(
+        targetValue = if (shouldShowBar) 1f else 0f,
+        animationSpec = if (shouldShowBar) {
+            BoooqdMotion.silkyEnterTween(210)
+        } else {
+            tween(durationMillis = 140, easing = BoooqdMotion.EmphasizedAccelerateEasing)
+        },
+        label = "bottom_nav_scroll_visibility",
+    )
 
     val visualSlot = if (isScrubbing) scrubSlot else activeMainIdx
     val tabCount = mainTabs.size.coerceAtLeast(1)
@@ -1759,164 +1287,157 @@ fun BoooqdUpgradedBottomBar(
     val isLensPopped = isPointerDown || isScrubbing || tapPopActive
     val isWarpActive = isLensPopped || clickBurstActive
 
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier,
-    ) {
-        // Tab Idea #7: Long-press Shortcut Popover anchored directly above the held tab slot
-        val shortcutIdx = longPressedTabIdx
-        val shortcutItems = if (shortcutIdx != null && shortcutIdx in mainTabs.indices) {
-            shortcutsForTab(mainTabs[shortcutIdx].tab)
-        } else {
-            emptyList()
-        }
-        val anchorOriginX = if (shortcutIdx != null) ((shortcutIdx + 0.5f) / tabCount.toFloat()).coerceIn(0.12f, 0.88f) else 0.5f
-
-        Box(modifier = Modifier.fillMaxWidth()) {
-            MorphingGlassDropdown(
-                visible = shortcutIdx != null && shortcutItems.isNotEmpty(),
-                origin = TransformOrigin(anchorOriginX, 1f),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 8.dp, bottom = 2.dp)
-                    .widthIn(min = 210.dp, max = 260.dp),
-            ) {
-                shortcutItems.forEach { shortcut ->
-                    val itemInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .boooqdPressScale(itemInteraction)
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(interactionSource = itemInteraction, indication = null) {
-                                longPressedTabIdx = null
-                                shortcut.onClick()
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Icon(
-                            imageVector = shortcut.icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = shortcut.label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-
-            // Hub Popover Menu (#16 MorphingGlassDropdown, 200ms enter / 160ms exit, origin at orb)
-            MorphingGlassDropdown(
-                visible = hubMenuOpen,
-                origin = TransformOrigin(1f, 1f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(bottom = 2.dp)
-                    .widthIn(min = 196.dp),
-            ) {
-                hubItems.forEach { item ->
-                    val selected = when (val a = item.action) {
-                        is HubDestinationAction.Section -> activeTab == OpenShelfTab.HUB && activeHubSection == a.index
-                        is HubDestinationAction.Tab -> activeTab == a.tab
-                    }
-                    val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
-                    val rowInteraction = remember { MutableInteractionSource() }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .boooqdPressScale(rowInteraction)
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) glass.lensBg else Color.Transparent)
-                            .clickable(interactionSource = rowInteraction, indication = null) {
-                                onHubAction(item.action)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 11.dp)
-                            .testTag(item.tag),
-                    ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = null,
-                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Morph smoothly between full Prism Warp Capsule + Hub Orb and a compact 3-Dot Pill on scroll
-        AnimatedContent(
-            targetState = isFolded,
-            transitionSpec = {
-                (fadeIn(BoooqdMotion.entranceTween(200)) + scaleIn(
-                    initialScale = 0.86f,
-                    animationSpec = BoooqdMotion.spatialSpring(),
-                )) togetherWith (fadeOut(BoooqdMotion.exitTween(150)) + scaleOut(
-                    targetScale = 0.86f,
-                    animationSpec = tween(160),
-                )) using SizeTransform(clip = false)
-            },
-            label = "bottom_bar_fold_morph",
-            modifier = Modifier.fillMaxWidth(),
-        ) { folded ->
-            if (folded) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    val foldInteraction = remember { MutableInteractionSource() }
-                    val foldPressed by foldInteraction.collectIsPressedAsState()
-                    val foldPrismStrength by animateFloatAsState(
-                        targetValue = if (foldPressed) 1.0f else 0f,
-                        animationSpec = BoooqdMotion.effectsSpring(),
-                        label = "fold_dots_prism_strength",
+    Box(
+        contentAlignment = Alignment.BottomCenter,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 64.dp)
+            .pointerInput(shouldShowBar) {
+                if (shouldShowBar) return@pointerInput
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
                     )
-                    BoooqdGlassSurface(
-                        onClick = { manualUnfoldedAtScroll = cleanCollapse },
-                        shape = CircleShape,
-                        tone = BoooqdGlassTone.BAR,
-                        borderWidth = 1.dp,
-                        prismStrength = foldPrismStrength,
-                        prismAnimated = foldPressed,
-                        modifier = Modifier
-                            .boooqdPressScale(foldInteraction)
-                            .height(50.dp)
-                            .widthIn(min = 66.dp)
-                            .minimumInteractiveComponentSize()
-                            .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                            .testTag("bottom_nav_folded_dots"),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 18.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreHoriz,
-                                contentDescription = if (lang == AppLang.BN) "নেভিগেশন খুলুন" else "Open navigation",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(26.dp),
-                            )
+                    val downPos = down.position
+                    val downId = down.id
+                    val completedWithoutTimeout = withTimeoutOrNull(170L) {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == downId }
+                            if (change == null || !change.pressed) {
+                                return@withTimeoutOrNull true
+                            }
+                            val dx = change.position.x - downPos.x
+                            val dy = change.position.y - downPos.y
+                            if ((dx * dx + dy * dy) > touchSlop * touchSlop) {
+                                return@withTimeoutOrNull true
+                            }
+                        }
+                        @Suppress("UNREACHABLE_CODE")
+                        true
+                    }
+                    if (completedWithoutTimeout == null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onHoldReveal()
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.none { it.pressed }) break
                         }
                     }
                 }
-            } else {
+            },
+    ) {
+        if (navVisibility > 0.01f || shouldShowBar) {
+            val slipTranslationPx = (1f - navVisibility) * with(density) { 44.dp.toPx() }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = navVisibility
+                        translationY = slipTranslationPx
+                    },
+            ) {
+                // Tab Idea #7: Long-press Shortcut Popover anchored directly above the held tab slot
+                val shortcutIdx = longPressedTabIdx
+                val shortcutItems = if (shortcutIdx != null && shortcutIdx in mainTabs.indices) {
+                    shortcutsForTab(mainTabs[shortcutIdx].tab)
+                } else {
+                    emptyList()
+                }
+                val anchorOriginX = if (shortcutIdx != null) ((shortcutIdx + 0.5f) / tabCount.toFloat()).coerceIn(0.12f, 0.88f) else 0.5f
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    MorphingGlassDropdown(
+                        visible = shortcutIdx != null && shortcutItems.isNotEmpty(),
+                        origin = TransformOrigin(anchorOriginX, 1f),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 8.dp, bottom = 2.dp)
+                            .widthIn(min = 210.dp, max = 260.dp),
+                    ) {
+                        shortcutItems.forEach { shortcut ->
+                            val itemInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .boooqdPressScale(itemInteraction)
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(interactionSource = itemInteraction, indication = null) {
+                                        longPressedTabIdx = null
+                                        shortcut.onClick()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = shortcut.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = shortcut.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+
+                    // Hub Popover Menu (#16 MorphingGlassDropdown, 200ms enter / 160ms exit, origin at orb)
+                    MorphingGlassDropdown(
+                        visible = hubMenuOpen,
+                        origin = TransformOrigin(1f, 1f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = 2.dp)
+                            .widthIn(min = 196.dp),
+                    ) {
+                        hubItems.forEach { item ->
+                            val selected = when (val a = item.action) {
+                                is HubDestinationAction.Section -> activeTab == OpenShelfTab.HUB && activeHubSection == a.index
+                                is HubDestinationAction.Tab -> activeTab == a.tab
+                            }
+                            val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
+                            val rowInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .boooqdPressScale(rowInteraction)
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) glass.lensBg else Color.Transparent)
+                                    .clickable(interactionSource = rowInteraction, indication = null) {
+                                        onHubAction(item.action)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                                    .testTag(item.tag),
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Bottom Row: [ 5-Tab Clean Liquid-Glass Capsule + Pop-Up Optical Loupe ] + [ Detached Hub Orb (62.dp) ]
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

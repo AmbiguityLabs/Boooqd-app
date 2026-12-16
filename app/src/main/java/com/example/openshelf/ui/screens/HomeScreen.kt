@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -549,10 +550,15 @@ private fun CenteredPosterDeckHero(
             ) {
                 posters.forEachIndexed { idx, _ ->
                     val isActive = idx == activeIndex
+                    val pillWidth by animateDpAsState(
+                        targetValue = if (isActive) 28.dp else 6.dp,
+                        animationSpec = BoooqdMotion.silkyEnterTween(360),
+                        label = "hero_dot_width_$idx",
+                    )
                     Box(
                         modifier = Modifier
                             .height(6.dp)
-                            .width(if (isActive) 28.dp else 6.dp)
+                            .width(pillWidth)
                             .clip(CircleShape)
                             .background(
                                 if (isActive) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)

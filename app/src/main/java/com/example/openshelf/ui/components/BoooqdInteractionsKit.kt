@@ -3,6 +3,7 @@ package com.example.openshelf.ui.components
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -1371,7 +1372,7 @@ fun GooeyPlusActionCluster(
 }
 
 /**
- * #9. Card Stack Interaction + Rubber-band past bounds + 3D Tilt + Zero tween while held.
+ * Upright Hero Poster Deck with pure one-way buttery fade transition (no head/3D tilt).
  */
 @Composable
 fun InteractiveBookCardStack(
@@ -1388,144 +1389,129 @@ fun InteractiveBookCardStack(
     val bgColor = MaterialTheme.colorScheme.background
     val density = LocalDensity.current.density
 
-    var isHeld by remember { mutableStateOf(false) }
-    var dragX by remember { mutableFloatStateOf(0f) }
-
-    val settledDragX by animateFloatAsState(
-        targetValue = dragX,
-        animationSpec = if (isHeld) tween(16) else BoooqdMotion.playfulSpring(),
-        label = "card_stack_drag_x",
-    )
-    val effectiveDragX = if (isHeld) dragX else settledDragX
+    var swipeDeltaX by remember { mutableFloatStateOf(0f) }
 
     val total = books.size
-    val activeBook = books[activeIndex.coerceIn(0, books.lastIndex)]
+    val safeActiveIndex = activeIndex.coerceIn(0, books.lastIndex)
+    val activeBook = books[safeActiveIndex]
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(312.dp)
-            .pointerInput(total, activeIndex) {
+            .pointerInput(total, safeActiveIndex) {
                 detectHorizontalDragGestures(
-                    onDragStart = {
-                        isHeld = true
-                        dragX = 0f
-                    },
+                    onDragStart = { swipeDeltaX = 0f },
                     onHorizontalDrag = { _, dragAmount ->
-                        val raw = dragX + dragAmount
-                        dragX = BoooqdMotion.rubberBandOffset(
-                            overscrollPx = raw,
-                            maxPullPx = 220f,
-                            resistance = 0.85f,
-                        )
+                        swipeDeltaX += dragAmount
                     },
                     onDragEnd = {
-                        isHeld = false
                         when {
-                            dragX <= -54f && total > 1 -> onChangeIndex(activeIndex + 1)
-                            dragX >= 54f && total > 1 -> onChangeIndex(activeIndex - 1)
+                            swipeDeltaX <= -54f && total > 1 -> onChangeIndex(safeActiveIndex + 1)
+                            swipeDeltaX >= 54f && total > 1 -> onChangeIndex(safeActiveIndex - 1)
                         }
-                        dragX = 0f
+                        swipeDeltaX = 0f
                     },
-                    onDragCancel = {
-                        isHeld = false
-                        dragX = 0f
-                    },
+                    onDragCancel = { swipeDeltaX = 0f },
                 )
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (!activeBook.coverUrl.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = activeBook.coverUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(18.dp)
-                    .graphicsLayer { alpha = if (glass.isDark) 0.18f else 0.12f },
-            )
+        Crossfade(
+            targetState = activeBook.coverUrl,
+            animationSpec = tween(durationMillis = 620, easing = BoooqdMotion.SilkyDecelCurve),
+            label = "hero_ambient_crossfade",
+            modifier = Modifier.fillMaxSize(),
+        ) { coverUrl ->
+            if (!coverUrl.isNullOrBlank()) {
+                SubcomposeAsyncImage(
+                    model = coverUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blur(18.dp)
+                        .graphicsLayer { alpha = if (glass.isDark) 0.16f else 0.10f },
+                )
+            }
         }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to bgColor.copy(alpha = 0.16f),
-                        0.45f to Color.Transparent,
-                        1f to bgColor.copy(alpha = 0.28f),
+                        0f to bgColor,
+                        0.18f to bgColor.copy(alpha = 0.24f),
+                        0.50f to Color.Transparent,
+                        0.84f to bgColor.copy(alpha = 0.30f),
+                        1f to bgColor,
                     ),
                 ),
         )
 
-        val dragProgress = (abs(effectiveDragX) / 140f).coerceIn(0f, 1f)
-
-        books.forEachIndexed { idx, posterBook ->
-            var rel = idx - activeIndex
-            if (total > 2) {
-                if (rel > total / 2) rel -= total
-                if (rel < -total / 2) rel += total
-            }
-            val absRel = abs(rel)
-            if (absRel <= 2) {
-                val isCenter = rel == 0
-                val baseScale = when (absRel) {
-                    0 -> 1.0f
-                    1 -> 0.82f + dragProgress * 0.06f
-                    else -> 0.66f + dragProgress * 0.04f
-                }
-                val baseAlpha = when (absRel) {
-                    0 -> 1.0f
-                    1 -> 0.86f
-                    else -> 0.46f
-                }
-                val animScale by animateFloatAsState(
-                    targetValue = baseScale,
-                    animationSpec = if (isHeld) tween(16) else BoooqdMotion.moveTween(260),
-                    label = "stack_scale_$idx",
-                )
-                val animAlpha by animateFloatAsState(
-                    targetValue = baseAlpha,
-                    animationSpec = BoooqdMotion.entranceTween(220),
-                    label = "stack_alpha_$idx",
-                )
-                val animTx by animateFloatAsState(
-                    targetValue = rel * 124f,
-                    animationSpec = if (isHeld) tween(16) else BoooqdMotion.playfulSpring(),
-                    label = "stack_tx_$idx",
-                )
-
-                val centerDragFollow = if (isCenter) effectiveDragX else effectiveDragX * 0.22f
-                val cardTiltY = if (isCenter) (effectiveDragX / 16f).coerceIn(-14f, 14f) else rel * -8f
-                val cardTiltZ = if (isCenter) (effectiveDragX / 34f).coerceIn(-6f, 6f) else rel * 4.5f
-
-                Box(
-                    modifier = Modifier
-                        .zIndex(if (isCenter) 30f else if (absRel == 1) 20f else 10f)
-                        .graphicsLayer {
-                            cameraDistance = 14f * density
-                            translationX = animTx * density + centerDragFollow
-                            translationY = if (isCenter) abs(effectiveDragX) * 0.06f else absRel * 10f
-                            scaleX = animScale
-                            scaleY = animScale
-                            rotationY = cardTiltY
-                            rotationZ = cardTiltZ
-                            alpha = animAlpha
+        AnimatedContent(
+            targetState = safeActiveIndex,
+            transitionSpec = { BoooqdMotion.heroButterDissolve() },
+            contentAlignment = Alignment.Center,
+            label = "hero_butter_fade_deck",
+            modifier = Modifier.fillMaxSize(),
+        ) { stateIdx ->
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                books.forEachIndexed { idx, posterBook ->
+                    var rel = idx - stateIdx
+                    if (total > 2) {
+                        if (rel > total / 2) rel -= total
+                        if (rel < -total / 2) rel += total
+                    }
+                    val absRel = abs(rel)
+                    if (absRel <= 2) {
+                        val isCenter = rel == 0
+                        val isCurrentDeck = stateIdx == safeActiveIndex
+                        val baseScale = when (absRel) {
+                            0 -> 1.0f
+                            1 -> 0.82f
+                            else -> 0.66f
                         }
-                        .width(184.dp)
-                        .then(if (isCenter) Modifier.boooqd3DTilt(maxAngleDeg = 8f) else Modifier)
-                        .clickable {
-                            if (isCenter) onSelectBook(posterBook) else onChangeIndex(idx)
+                        val baseAlpha = when (absRel) {
+                            0 -> 1.0f
+                            1 -> 0.84f
+                            else -> 0.44f
                         }
-                        .testTag(if (isCenter) "hero_center_poster" else "hero_side_poster_$idx"),
-                ) {
-                    BookCoverVisual(
-                        book = posterBook,
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 12.dp,
-                        rankBadge = rankById[posterBook.id],
-                        useBnDigits = useBnDigits,
-                    )
+
+                        Box(
+                            modifier = Modifier
+                                .zIndex(if (isCenter) 30f else if (absRel == 1) 20f else 10f)
+                                .graphicsLayer {
+                                    translationX = rel * 124f * density
+                                    translationY = if (isCenter) 0f else absRel * 10f
+                                    scaleX = baseScale
+                                    scaleY = baseScale
+                                    alpha = baseAlpha
+                                }
+                                .width(184.dp)
+                                .clickable {
+                                    if (isCenter) onSelectBook(posterBook) else onChangeIndex(idx)
+                                }
+                                .testTag(
+                                    when {
+                                        isCenter && isCurrentDeck -> "hero_center_poster"
+                                        isCurrentDeck -> "hero_side_poster_$idx"
+                                        else -> "hero_exiting_poster_${stateIdx}_$idx"
+                                    },
+                                ),
+                        ) {
+                            BookCoverVisual(
+                                book = posterBook,
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 12.dp,
+                                rankBadge = rankById[posterBook.id],
+                                useBnDigits = useBnDigits,
+                            )
+                        }
+                    }
                 }
             }
         }

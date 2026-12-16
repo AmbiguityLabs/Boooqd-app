@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
@@ -91,7 +90,6 @@ import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
 private enum class SettingsBranch {
     ACCOUNT,
-    APPEARANCE,
     READER,
     FEEDS,
     LANGUAGE,
@@ -173,13 +171,6 @@ fun SettingsScreen(
         activeBranch = null
     }
 
-    // Live summaries for every top-level tree branch
-    val themeSummary = when (state.prefs.themeSetting) {
-        AppThemeSetting.SYSTEM -> if (isBn) "সিস্টেম" else "System"
-        AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "Light"
-        AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "Dark"
-    }
-    val paletteSummary = state.prefs.palette.name.lowercase().replaceFirstChar { it.uppercase() }
     val invertSummary = when (state.prefs.readerInvertMode) {
         PdfInvertMode.OFF -> if (isBn) "ইনভার্সন বন্ধ" else "Inversion Off"
         PdfInvertMode.SMART -> if (isBn) "স্মার্ট ডার্ক" else "Smart Dark"
@@ -216,15 +207,6 @@ fun SettingsScreen(
     }
 
     val personalizationBranches = listOf(
-        SettingsBranchSpec(
-            branch = SettingsBranch.APPEARANCE,
-            titleEn = "Appearance & Theme",
-            titleBn = "থিম ও কালার",
-            subtitle = "$themeSummary · $paletteSummary",
-            icon = Icons.Rounded.Palette,
-            iconBg = Color(0xFF7C3AED),
-            keywords = listOf("theme", "dark", "light", "oled", "palette", "color", "mood", "tone", "থিম", "ডার্ক", "কালার", "মুড"),
-        ),
         SettingsBranchSpec(
             branch = SettingsBranch.FEEDS,
             titleEn = "Feeds & Navigation",
@@ -289,6 +271,18 @@ fun SettingsScreen(
 
     val allBranches = personalizationBranches + readingAndStorageBranches + accountAndAppBranches
     val qNorm = settingsQuery.trim().lowercase()
+    val themeKeywords = remember {
+        listOf(
+            "theme", "appearance", "dark", "light", "oled", "palette",
+            "color", "accent", "mood", "tone", "tinted", "vivid",
+            "থিম", "ডার্ক", "কালার", "মুড", "আভা",
+        )
+    }
+    val matchesInlineTheme = remember(qNorm, themeKeywords) {
+        qNorm.isNotEmpty() && themeKeywords.any { kw ->
+            kw.contains(qNorm) || (qNorm.length >= 3 && qNorm.contains(kw))
+        }
+    }
     val filteredMatches = remember(qNorm, allBranches) {
         if (qNorm.isEmpty()) emptyList()
         else allBranches.filter { spec ->
@@ -379,7 +373,7 @@ fun SettingsScreen(
 
                 if (qNorm.isNotEmpty()) {
                     item(key = "settings_search_results") {
-                        if (filteredMatches.isEmpty()) {
+                        if (!matchesInlineTheme && filteredMatches.isEmpty()) {
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -393,11 +387,25 @@ fun SettingsScreen(
                                 )
                             }
                         } else {
-                            SettingsBranchGroupCard(
-                                specs = filteredMatches,
-                                isBn = isBn,
-                                onSelectBranch = { activeBranch = it },
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (matchesInlineTheme) {
+                                    AppearanceSettingsBranch(
+                                        state = state,
+                                        isBn = isBn,
+                                        onOpenMoodModal = onOpenMoodModal,
+                                        onSelectTheme = onSelectTheme,
+                                        onSelectPalette = onSelectPalette,
+                                        onSelectColorTone = onSelectColorTone,
+                                    )
+                                }
+                                if (filteredMatches.isNotEmpty()) {
+                                    SettingsBranchGroupCard(
+                                        specs = filteredMatches,
+                                        isBn = isBn,
+                                        onSelectBranch = { activeBranch = it },
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -473,10 +481,21 @@ fun SettingsScreen(
                         }
                     }
 
-                    // Group 1: Personalization
+                    // Group 1: Direct Theme & Palette + Personalization
                     item(key = "settings_group_personalization") {
-                        SettingsGroupSectionLabel(if (isBn) "ব্যক্তিগতকরণ" else "PERSONALIZATION")
+                        SettingsGroupSectionLabel(if (isBn) "থিম ও ব্যক্তিগতকরণ" else "THEME & PERSONALIZATION")
                         Spacer(Modifier.height(6.dp))
+                        Box(modifier = Modifier.testTag("settings_inline_theme")) {
+                            AppearanceSettingsBranch(
+                                state = state,
+                                isBn = isBn,
+                                onOpenMoodModal = onOpenMoodModal,
+                                onSelectTheme = onSelectTheme,
+                                onSelectPalette = onSelectPalette,
+                                onSelectColorTone = onSelectColorTone,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
                         SettingsBranchGroupCard(
                             specs = personalizationBranches,
                             isBn = isBn,
@@ -604,14 +623,6 @@ fun SettingsScreen(
                                 onSignOut = onSignOut,
                                 onUpdateProfile = onUpdateProfile,
                                 onOpenAdmin = onOpenAdmin,
-                            )
-                            SettingsBranch.APPEARANCE -> AppearanceSettingsBranch(
-                                state = state,
-                                isBn = isBn,
-                                onOpenMoodModal = onOpenMoodModal,
-                                onSelectTheme = onSelectTheme,
-                                onSelectPalette = onSelectPalette,
-                                onSelectColorTone = onSelectColorTone,
                             )
                             SettingsBranch.READER -> ReaderSettingsBranch(
                                 state = state,

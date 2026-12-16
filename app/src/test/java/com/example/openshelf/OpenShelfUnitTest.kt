@@ -943,4 +943,42 @@ class OpenShelfUnitTest {
             }
         }
     }
+
+    @Test
+    fun bottomNav_scrollHideStopRevealDoubleTapAndHoldReveal() {
+        val state = com.example.openshelf.ui.components.BoooqdScrollCollapseState()
+        assertFalse(state.isActivelyScrolling)
+        assertFalse(state.isBottomNavHoldRevealed)
+        assertFalse(state.isBottomNavForceRevealed)
+
+        // Small jitter below threshold does not slip bottom nav invisible
+        state.onVerticalScrollDelta(2.5f)
+        assertFalse(state.isActivelyScrolling)
+
+        // Real vertical scroll slips bottom nav invisible
+        state.onVerticalScrollDelta(14f)
+        assertTrue(state.isActivelyScrolling)
+        assertTrue(state.scrollPulseToken > 0)
+
+        // Stopping scroll reveals bottom nav immediately
+        state.onVerticalScrollStopped()
+        assertFalse(state.isActivelyScrolling)
+
+        // Hold on bottom nav spot cancels scroll hide and keeps nav available
+        state.onVerticalScrollDelta(12f)
+        assertTrue(state.isActivelyScrolling)
+        state.revealBottomNav(fromHold = true)
+        assertFalse(state.isActivelyScrolling)
+        assertTrue(state.isBottomNavHoldRevealed)
+
+        // Subsequent scroll re-engages slip-invisible hiding
+        state.onVerticalScrollDelta(10f)
+        assertTrue(state.isActivelyScrolling)
+        assertFalse(state.isBottomNavHoldRevealed)
+
+        // Double tap reveals bottom nav immediately
+        state.revealBottomNav(fromHold = false)
+        assertFalse(state.isActivelyScrolling)
+        assertTrue(state.isBottomNavForceRevealed)
+    }
 }

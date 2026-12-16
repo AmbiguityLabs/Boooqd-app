@@ -85,12 +85,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -98,6 +106,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
@@ -138,7 +147,6 @@ import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
-import com.example.openshelf.ui.components.TopThreeDotsSettingsSheet
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
@@ -252,7 +260,6 @@ fun OpenShelfApp(
 
     var hubMenuOpen by remember { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
-    var topMoreMenuOpen by remember { mutableStateOf(false) }
     var activeToastMessage by remember { mutableStateOf<String?>(null) }
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
@@ -267,6 +274,33 @@ fun OpenShelfApp(
 
     LaunchedEffect(state.activeTab, state.prefs.lang) {
         scrollCollapseState.onTabChanged(state.activeTab, titleForTab(state.activeTab, state.prefs.lang))
+    }
+
+    LaunchedEffect(scrollCollapseState.scrollPulseToken) {
+        if (scrollCollapseState.scrollPulseToken > 0) {
+            kotlinx.coroutines.delay(130L)
+            scrollCollapseState.onVerticalScrollStopped()
+        }
+    }
+
+    val stageScrollConnection = remember(scrollCollapseState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (kotlin.math.abs(consumed.y) > 0.5f) {
+                    scrollCollapseState.onVerticalScrollDelta(consumed.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                scrollCollapseState.onVerticalScrollStopped()
+                return Velocity.Zero
+            }
+        }
     }
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
@@ -303,21 +337,17 @@ fun OpenShelfApp(
         }
     }
 
-    BackHandler(enabled = topMoreMenuOpen) {
-        topMoreMenuOpen = false
-    }
-    BackHandler(enabled = !topMoreMenuOpen && drawerOpen) {
+    BackHandler(enabled = drawerOpen) {
         drawerOpen = false
     }
-    BackHandler(enabled = !topMoreMenuOpen && !drawerOpen && state.showSpotlightSearch) {
+    BackHandler(enabled = !drawerOpen && state.showSpotlightSearch) {
         viewModel.setSpotlightOpen(false)
     }
-    BackHandler(enabled = !topMoreMenuOpen && !drawerOpen && !state.showSpotlightSearch && hubMenuOpen) {
+    BackHandler(enabled = !drawerOpen && !state.showSpotlightSearch && hubMenuOpen) {
         hubMenuOpen = false
     }
     BackHandler(
-        enabled = !topMoreMenuOpen &&
-            !drawerOpen &&
+        enabled = !drawerOpen &&
             !hubMenuOpen &&
             state.activeTab != OpenShelfTab.HOME &&
             state.activeAuthorMiniApp == null &&
@@ -381,7 +411,6 @@ fun OpenShelfApp(
                 // Smoothly blur & recess the underlying stage ONLY for root overlays that render outside this stage
                 // (never blur for hubMenuOpen because BoooqdUpgradedBottomBar & its Hub popover live inside the stage!)
                 val shouldBlurStage = drawerOpen ||
-                    topMoreMenuOpen ||
                     state.showMoodModal ||
                     state.showThemeDialog ||
                     state.showNotificationsDialog ||
@@ -393,13 +422,13 @@ fun OpenShelfApp(
                     label = "backdrop_blur_dp",
                 )
                 val backdropScale by animateFloatAsState(
-                    targetValue = if (drawerOpen || topMoreMenuOpen) 0.975f else 1f,
+                    targetValue = if (drawerOpen) 0.975f else 1f,
                     animationSpec = BoooqdMotion.silkyEnterTween(320),
                     label = "backdrop_recess_scale",
                 )
                 val dimAlpha by animateFloatAsState(
                     targetValue = when {
-                        drawerOpen || topMoreMenuOpen -> if (glass.isDark) 0.28f else 0.16f
+                        drawerOpen -> if (glass.isDark) 0.28f else 0.16f
                         else -> 0f
                     },
                     animationSpec = BoooqdMotion.silkyEnterTween(280),
@@ -590,14 +619,7 @@ fun OpenShelfApp(
                                         isSearchOpen = state.showSpotlightSearch,
                                         searchQuery = state.spotlightQuery,
                                         onOpenDrawer = {
-                                            topMoreMenuOpen = false
                                             drawerOpen = true
-                                        },
-                                        onOpenMoreMenu = {
-                                            drawerOpen = false
-                                            hubMenuOpen = false
-                                            viewModel.setSpotlightOpen(false)
-                                            topMoreMenuOpen = !topMoreMenuOpen
                                         },
                                         onBrandClick = { viewModel.selectTab(OpenShelfTab.HOME) },
                                         onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
@@ -667,14 +689,7 @@ fun OpenShelfApp(
                                         searchQuery = state.spotlightQuery,
                                         onOpenDrawer = {
                                             hubMenuOpen = false
-                                            topMoreMenuOpen = false
                                             drawerOpen = true
-                                        },
-                                        onOpenMoreMenu = {
-                                            hubMenuOpen = false
-                                            drawerOpen = false
-                                            viewModel.setSpotlightOpen(false)
-                                            topMoreMenuOpen = !topMoreMenuOpen
                                         },
                                         onBrandClick = {
                                             hubMenuOpen = false
@@ -693,7 +708,51 @@ fun OpenShelfApp(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .fillMaxWidth(),
+                                            .fillMaxWidth()
+                                            .nestedScroll(stageScrollConnection)
+                                            .pointerInput(scrollCollapseState) {
+                                                val touchSlop = viewConfiguration.touchSlop
+                                                var lastTapUpAtMs = 0L
+                                                var lastTapPos = Offset.Zero
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(
+                                                        requireUnconsumed = false,
+                                                        pass = PointerEventPass.Initial,
+                                                    )
+                                                    val downTime = System.currentTimeMillis()
+                                                    val downPos = down.position
+                                                    val downId = down.id
+                                                    var movedTooFar = false
+                                                    var upPos = downPos
+                                                    while (true) {
+                                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                                        if (ev.changes.size > 1) movedTooFar = true
+                                                        val c = ev.changes.firstOrNull { it.id == downId }
+                                                        if (c == null || !c.pressed) {
+                                                            if (c != null) upPos = c.position
+                                                            break
+                                                        }
+                                                        if ((c.position - downPos).getDistance() > touchSlop) {
+                                                            movedTooFar = true
+                                                        }
+                                                    }
+                                                    val upTime = System.currentTimeMillis()
+                                                    if (!movedTooFar && (upTime - downTime) <= 260L) {
+                                                        if (lastTapUpAtMs > 0L &&
+                                                            (upTime - lastTapUpAtMs) <= 340L &&
+                                                            (upPos - lastTapPos).getDistance() <= touchSlop * 3f
+                                                        ) {
+                                                            scrollCollapseState.revealBottomNav(fromHold = false)
+                                                            lastTapUpAtMs = 0L
+                                                        } else {
+                                                            lastTapUpAtMs = upTime
+                                                            lastTapPos = upPos
+                                                        }
+                                                    } else {
+                                                        lastTapUpAtMs = 0L
+                                                    }
+                                                }
+                                            },
                                     ) {
                                         TabHostContainer(
                                             state = state,
@@ -748,6 +807,10 @@ fun OpenShelfApp(
                                     activeHubSection = state.activeHubSection,
                                     pagerSlotFraction = livePagerSlotFraction,
                                     collapseFraction = scrollCollapseState.collapseFraction,
+                                    isScrollingHidden = scrollCollapseState.isActivelyScrolling &&
+                                        !scrollCollapseState.isBottomNavHoldRevealed &&
+                                        !scrollCollapseState.isBottomNavForceRevealed,
+                                    onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
                                     avatarUrl = state.userProfile?.avatarUrl,
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
@@ -1079,31 +1142,6 @@ fun OpenShelfApp(
                         onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
                         onCustomizeMenu = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
-                    )
-
-                    TopThreeDotsSettingsSheet(
-                        visible = topMoreMenuOpen,
-                        state = state,
-                        onDismiss = { topMoreMenuOpen = false },
-                        onOpenFullSettings = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
-                        onSelectTheme = { viewModel.setTheme(it) },
-                        onSelectPalette = { viewModel.setPalette(it) },
-                        onSelectLangSetting = { viewModel.setLangSetting(it) },
-                        onSelectReaderTheme = { viewModel.setReaderTheme(it) },
-                        onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
-                        onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
-                        onClearPdfCache = { viewModel.clearPdfCache() },
-                        onCheckForUpdate = {
-                            topMoreMenuOpen = false
-                            viewModel.openUpdateDialog()
-                        },
-                        onSelectTab = { tab -> viewModel.selectTab(tab) },
-                        onSelectHubSection = { idx -> viewModel.selectHubSection(idx) },
-                        onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
-                        onOpenMood = { viewModel.setMoodModalOpen(true) },
-                        onOpenNotifications = { viewModel.setNotificationsOpen(true) },
-                        onQuickContinueReading = quickContinueReading,
-                        onToggleDarkLight = toggleDarkLight,
                     )
 
                     // Modals
