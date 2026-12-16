@@ -17,4 +17,8 @@
     <string name="cd_back">Navigate back</string>
     <string name="cd_close">Close</string>
     <string name="cd_close_dialog">Close</string>
+    <string name="chooser_view_pdf">View in boooqd</string>
+    <string name="chooser_upload_pdf">Upload to Library</string>
+    <string name="upload_notif_channel_name">Book Uploads</string>
+    <string name="upload_notif_channel_desc">Shows live progress while uploading PDFs to boooqd</string>
 </resources>

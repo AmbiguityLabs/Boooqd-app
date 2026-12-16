@@ -1,5 +1,6 @@
 package com.example.openshelf.data
 
+import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.model.Announcement
 import com.example.openshelf.model.AppNotification
 import com.example.openshelf.model.Book
@@ -8,6 +9,7 @@ import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.QuotaBucket
@@ -17,6 +19,7 @@ import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
@@ -396,6 +399,192 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             )
         }
         out
+    }
+
+    suspend fun fetchTags(limit: Int = 80): List<BookTag> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/tags".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "id,slug,name,kind")
+                .addQueryParameter("order", "id.desc")
+                .addQueryParameter("limit", limit.coerceIn(1, 150).toString())
+                .build().toString()
+            val arr = executeSupabaseGetArray(url)
+            val out = ArrayList<BookTag>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                val slug = o.optString("slug").trim()
+                if (name.isNotEmpty() && slug.isNotEmpty()) {
+                    out.add(
+                        BookTag(
+                            id = o.optLong("id", 0L),
+                            slug = slug,
+                            name = name,
+                            kind = o.optString("kind", "general"),
+                        ),
+                    )
+                }
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Best-effort registration of a user-defined niche into `public.categories`.
+     * Returns the persisted [Category] (with real DB `id`) if RLS allows insert or if it already exists,
+     * or `null` gracefully without failing the upload if RLS restricts category creation.
+     */
+    suspend fun ensureOrCreateCategory(
+        rawName: String,
+        accessToken: String,
+    ): Category? = withContext(Dispatchers.IO) {
+        val cleanName = HashtagUtils.normalizeNicheName(rawName)
+        if (cleanName.isBlank()) return@withContext null
+        val slug = HashtagUtils.toSafeAsciiSlug(cleanName, prefix = "niche")
+
+        runCatching {
+            val lookupUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/categories".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "id,name,slug,description,sort_order")
+                .addQueryParameter("or", "(slug.eq.$slug,name.ilike.$cleanName)")
+                .addQueryParameter("limit", "1")
+                .build().toString()
+            val existing = executeSupabaseGetArray(lookupUrl)
+            if (existing.length() > 0) {
+                val o = existing.getJSONObject(0)
+                return@withContext Category(
+                    id = o.optInt("id"),
+                    name = o.optString("name", cleanName),
+                    slug = o.optString("slug", slug),
+                    description = o.optNullableString("description"),
+                    sortOrder = o.optInt("sort_order", 0),
+                )
+            }
+        }
+
+        runCatching {
+            val payload = JSONObject().apply {
+                put("name", cleanName)
+                put("slug", slug)
+                put("kind", "topic")
+                put("is_active", true)
+            }
+            val insertUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/categories".toHttpUrl().newBuilder()
+                .addQueryParameter("on_conflict", "slug")
+                .build().toString()
+            val req = Request.Builder()
+                .url(insertUrl)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .header("Prefer", "resolution=merge-duplicates,return=representation")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                val arr = JSONArray(body)
+                if (arr.length() > 0) {
+                    val o = arr.getJSONObject(0)
+                    Category(
+                        id = o.optInt("id"),
+                        name = o.optString("name", cleanName),
+                        slug = o.optString("slug", slug),
+                        description = o.optNullableString("description"),
+                        sortOrder = o.optInt("sort_order", 0),
+                    )
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Best-effort upsert of user hashtags into `public.tags` (using Postgres-safe ASCII slugs)
+     * and linking rows in `public.book_tags`. Silently skips if RLS restricts writes so upload never fails.
+     */
+    suspend fun attachTagsToBook(
+        bookId: String,
+        rawHashtags: List<String>,
+        accessToken: String,
+    ): List<BookTag> = withContext(Dispatchers.IO) {
+        if (bookId.isBlank() || rawHashtags.isEmpty()) return@withContext emptyList()
+        val normalized = rawHashtags
+            .map(HashtagUtils::normalizeTagName)
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .take(15)
+        if (normalized.isEmpty()) return@withContext emptyList()
+
+        val attached = mutableListOf<BookTag>()
+        for (tagName in normalized) {
+            val slug = HashtagUtils.toSafeAsciiSlug(tagName, prefix = "tag")
+            val tag = runCatching {
+                val payload = JSONObject().apply {
+                    put("slug", slug)
+                    put("name", tagName.take(60))
+                    put("kind", "topic")
+                }
+                val upsertUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/tags".toHttpUrl().newBuilder()
+                    .addQueryParameter("on_conflict", "slug")
+                    .build().toString()
+                val req = Request.Builder()
+                    .url(upsertUrl)
+                    .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                    .header("Authorization", "Bearer $accessToken")
+                    .header("Prefer", "resolution=merge-duplicates,return=representation")
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val arr = JSONArray(resp.body?.string().orEmpty())
+                    if (arr.length() > 0) {
+                        val o = arr.getJSONObject(0)
+                        BookTag(
+                            id = o.optLong("id", 0L),
+                            slug = o.optString("slug", slug),
+                            name = o.optString("name", tagName),
+                            kind = o.optString("kind", "topic"),
+                        )
+                    } else null
+                }
+            }.getOrNull() ?: runCatching {
+                val lookupUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/tags".toHttpUrl().newBuilder()
+                    .addQueryParameter("select", "id,slug,name,kind")
+                    .addQueryParameter("slug", "eq.$slug")
+                    .addQueryParameter("limit", "1")
+                    .build().toString()
+                val arr = executeSupabaseGetArray(lookupUrl)
+                if (arr.length() > 0) {
+                    val o = arr.getJSONObject(0)
+                    BookTag(
+                        id = o.optLong("id", 0L),
+                        slug = o.optString("slug", slug),
+                        name = o.optString("name", tagName),
+                        kind = o.optString("kind", "topic"),
+                    )
+                } else null
+            }.getOrNull()
+
+            if (tag != null && tag.id > 0L) {
+                runCatching {
+                    val linkPayload = JSONObject().apply {
+                        put("book_id", bookId)
+                        put("tag_id", tag.id)
+                    }
+                    val linkReq = Request.Builder()
+                        .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_tags")
+                        .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                        .header("Authorization", "Bearer $accessToken")
+                        .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                        .post(linkPayload.toString().toRequestBody(jsonMediaType))
+                        .build()
+                    client.newCall(linkReq).execute().use { r ->
+                        if (r.isSuccessful) attached.add(tag)
+                    }
+                }
+            }
+        }
+        attached
     }
 
     suspend fun fetchPublicCollections(allBooksById: Map<String, Book>): List<BookCollection> =
@@ -1656,18 +1845,42 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         editionLabel: String?,
         isPrivate: Boolean,
         accessToken: String,
+        hashtags: List<String> = emptyList(),
+        precomputedSha256: String? = null,
+        precomputedHeadHex: String? = null,
+        getFreshAccessToken: (suspend () -> String)? = null,
         onProgress: (Float) -> Unit,
     ): String = withContext(Dispatchers.IO) {
-        onProgress(0.08f)
-        val probe = com.example.openshelf.core.BoooqdNativeCore.probeAndHashPdfFile(pdfFile)
-        if (!probe.isValidHeader) {
-            throw OpenShelfApiException(400, "Invalid PDF file header")
+        onProgress(0.06f)
+        val sha256: String
+        val headHex: String
+        if (!precomputedSha256.isNullOrBlank() && precomputedSha256.length == 64 && !precomputedHeadHex.isNullOrBlank()) {
+            sha256 = precomputedSha256
+            headHex = precomputedHeadHex
+        } else {
+            val probe = com.example.openshelf.core.BoooqdNativeCore.probeAndHashPdfFile(pdfFile)
+            if (!probe.isValidHeader) {
+                throw OpenShelfApiException(400, "Invalid PDF file header")
+            }
+            if (probe.isEncrypted) {
+                throw OpenShelfApiException(400, "Password-protected PDFs cannot be uploaded")
+            }
+            sha256 = probe.sha256Hex.ifBlank { computeFileSha256Hex(pdfFile) }
+            headHex = probe.headHex.ifBlank { readFileHeadHex(pdfFile, 16) }
         }
-        if (probe.isEncrypted) {
-            throw OpenShelfApiException(400, "Password-protected PDFs cannot be uploaded")
+        onProgress(0.14f)
+
+        val initToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: accessToken
+        val cleanCategory = HashtagUtils.normalizeNicheName(category)
+        val resolvedCategoryId = if (categoryId != null && categoryId > 0) {
+            categoryId
+        } else if (cleanCategory.isNotBlank()) {
+            ensureOrCreateCategory(cleanCategory, initToken)?.id?.takeIf { it > 0 }
+        } else {
+            null
         }
-        val sha256 = probe.sha256Hex.ifBlank { computeFileSha256Hex(pdfFile) }
-        val headHex = probe.headHex.ifBlank { readFileHeadHex(pdfFile, 16) }
+        val finalDescription = HashtagUtils.composeDescriptionWithHashtags(description, hashtags)
+        val safeAuthor = author.trim().ifBlank { "Unknown" }
         onProgress(0.18f)
 
         val initPayload = JSONObject().apply {
@@ -1677,11 +1890,11 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             put("head", headHex)
             put("rights_confirmed", true)
             put("title", title.trim())
-            put("author", author.trim())
-            put("category", category.trim())
-            if (categoryId != null) put("category_id", categoryId)
+            put("author", safeAuthor)
+            put("category", cleanCategory.ifBlank { "General" })
+            if (resolvedCategoryId != null) put("category_id", resolvedCategoryId)
             put("language", language)
-            if (description.isNotBlank()) put("description", description.trim())
+            if (finalDescription.isNotBlank()) put("description", finalDescription)
             if (publishedYear != null) put("published_year", publishedYear)
             if (!editionLabel.isNullOrBlank()) put("edition_label", editionLabel.trim())
             put("is_private", isPrivate)
@@ -1690,7 +1903,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
 
         val initReq = Request.Builder()
             .url("${OpenShelfConfig.WORKER_BASE_URL}/upload/init")
-            .header("Authorization", "Bearer $accessToken")
+            .header("Authorization", "Bearer $initToken")
             .post(initPayload.toString().toRequestBody(jsonMediaType))
             .build()
 
@@ -1708,6 +1921,47 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         val etags = mutableListOf<String>()
         onProgress(0.24f)
 
+        suspend fun executePutWithRetry(
+            label: String,
+            buildRequest: () -> Request,
+        ): Result<String?> {
+            val backoffMs = longArrayOf(1500L, 3500L, 7000L)
+            var lastCode = 500
+            var lastMsg = "$label transfer failed"
+            for (attempt in 0..backoffMs.size) {
+                currentCoroutineContext().ensureActive()
+                val attemptRes = runCatching {
+                    largeTransferClient.newCall(buildRequest()).execute().use { r ->
+                        if (r.isSuccessful) {
+                            true to r.header("ETag")?.trim('"')
+                        } else {
+                            lastCode = r.code
+                            lastMsg = parseErrorBody(r.body?.string(), "$label transfer failed (${r.code})")
+                            false to null
+                        }
+                    }
+                }
+                if (attemptRes.isSuccess) {
+                    val (ok, etag) = attemptRes.getOrThrow()
+                    if (ok) return Result.success(etag)
+                    val retryableHttp = lastCode == 408 || lastCode == 429 || lastCode >= 500
+                    if (!retryableHttp || attempt >= backoffMs.size) {
+                        return Result.failure(OpenShelfApiException(lastCode, lastMsg))
+                    }
+                } else {
+                    val err = attemptRes.exceptionOrNull()
+                    if (err is CancellationException) throw err
+                    lastCode = 503
+                    lastMsg = err?.message ?: "$label transfer interrupted"
+                    if (attempt >= backoffMs.size) {
+                        return Result.failure(OpenShelfApiException(lastCode, lastMsg))
+                    }
+                }
+                delay(backoffMs[attempt])
+            }
+            return Result.failure(OpenShelfApiException(lastCode, lastMsg))
+        }
+
         if (mode != "dedup" && plan != null) {
             val pdfMediaType = "application/pdf".toMediaType()
             val partsArray = plan.optJSONArray("parts")
@@ -1715,6 +1969,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 val totalFileBytes = pdfFile.length().coerceAtLeast(1L)
                 var completedBytes = 0L
                 for (idx in 0 until partsArray.length()) {
+                    currentCoroutineContext().ensureActive()
                     val partObj = partsArray.optJSONObject(idx) ?: continue
                     val partUrl = partObj.optString("url")
                         .ifBlank { partObj.optString("uploadUrl") }
@@ -1732,53 +1987,35 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                     }
                     if (partUrl.isBlank() || partLen <= 0L) continue
 
-                    val partBody = SliceProgressRequestBody(pdfFile, start, partLen, pdfMediaType) { written, _ ->
-                        val frac = ((completedBytes + written).toFloat() / totalFileBytes.toFloat()).coerceIn(0f, 1f)
-                        onProgress(0.24f + frac * 0.62f)
-                    }
-                    var partFailCode = 500
-                    var partFailMsg: String? = null
-                    val directOk = runCatching {
-                        val req = Request.Builder().url(partUrl).put(partBody).build()
-                        largeTransferClient.newCall(req).execute().use { r ->
-                            if (r.isSuccessful) {
-                                r.header("ETag")?.let { etags.add(it.trim('"')) }
-                                true
-                            } else {
-                                partFailCode = r.code
-                                partFailMsg = parseErrorBody(r.body?.string(), "Part ${idx + 1} transfer failed (${r.code})")
-                                false
-                            }
-                        }
-                    }.getOrElse { err ->
-                        partFailMsg = err.message ?: "Direct part ${idx + 1} upload failed"
-                        false
-                    }
-
-                    if (!directOk && partCanProxy && partProxySig.isNotBlank() && partLen <= 95L * 1024L * 1024L) {
-                        val encUrl = URLEncoder.encode(partUrl, "UTF-8")
-                        val encSig = URLEncoder.encode(partProxySig, "UTF-8")
-                        val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$partProxyExp"
-                        val proxyPartBody = SliceProgressRequestBody(pdfFile, start, partLen, pdfMediaType) { written, _ ->
+                    val directRes = executePutWithRetry("Part ${idx + 1}") {
+                        val partBody = SliceProgressRequestBody(pdfFile, start, partLen, pdfMediaType) { written, _ ->
                             val frac = ((completedBytes + written).toFloat() / totalFileBytes.toFloat()).coerceIn(0f, 1f)
                             onProgress(0.24f + frac * 0.62f)
                         }
-                        val proxyReq = Request.Builder()
-                            .url(proxyUrl)
-                            .header("Authorization", "Bearer $accessToken")
-                            .put(proxyPartBody)
-                            .build()
-                        largeTransferClient.newCall(proxyReq).execute().use { r ->
-                            if (!r.isSuccessful) {
-                                throw OpenShelfApiException(
-                                    r.code,
-                                    parseErrorBody(r.body?.string(), "Part ${idx + 1} transfer failed (${r.code})"),
-                                )
+                        Request.Builder().url(partUrl).put(partBody).build()
+                    }
+
+                    if (directRes.isSuccess) {
+                        directRes.getOrNull()?.let { etags.add(it) }
+                    } else if (partCanProxy && partProxySig.isNotBlank() && partLen <= 95L * 1024L * 1024L) {
+                        val encUrl = URLEncoder.encode(partUrl, "UTF-8")
+                        val encSig = URLEncoder.encode(partProxySig, "UTF-8")
+                        val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$partProxyExp"
+                        val proxyToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: initToken
+                        val proxyRes = executePutWithRetry("Part ${idx + 1} (proxy)") {
+                            val proxyPartBody = SliceProgressRequestBody(pdfFile, start, partLen, pdfMediaType) { written, _ ->
+                                val frac = ((completedBytes + written).toFloat() / totalFileBytes.toFloat()).coerceIn(0f, 1f)
+                                onProgress(0.24f + frac * 0.62f)
                             }
-                            r.header("ETag")?.let { etags.add(it.trim('"')) }
+                            Request.Builder()
+                                .url(proxyUrl)
+                                .header("Authorization", "Bearer $proxyToken")
+                                .put(proxyPartBody)
+                                .build()
                         }
-                    } else if (!directOk) {
-                        throw OpenShelfApiException(partFailCode, partFailMsg ?: "Could not transfer PDF part ${idx + 1}")
+                        proxyRes.getOrThrow()?.let { etags.add(it) }
+                    } else {
+                        throw (directRes.exceptionOrNull() ?: OpenShelfApiException(500, "Could not transfer PDF part ${idx + 1}"))
                     }
                     completedBytes += partLen
                 }
@@ -1794,70 +2031,51 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                     throw OpenShelfApiException(500, "Server did not return an upload URL for this file")
                 }
 
-                val putBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
-                    val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                    onProgress(0.24f + frac * 0.62f)
-                }
-                val directReq = Request.Builder().url(directUrl).put(putBody).build()
-                var directFailCode = 500
-                var directFailMsg: String? = null
-                val directOk = runCatching {
-                    largeTransferClient.newCall(directReq).execute().use { r ->
-                        if (r.isSuccessful) {
-                            r.header("ETag")?.let { etags.add(it.trim('"')) }
-                            true
-                        } else {
-                            directFailCode = r.code
-                            directFailMsg = parseErrorBody(r.body?.string(), "Direct PDF upload failed (${r.code})")
-                            false
-                        }
+                val directRes = executePutWithRetry("Direct PDF") {
+                    val putBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
+                        val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        onProgress(0.24f + frac * 0.62f)
                     }
-                }.getOrElse { err ->
-                    directFailMsg = err.message ?: "Direct PDF transfer failed"
-                    false
+                    Request.Builder().url(directUrl).put(putBody).build()
                 }
 
-                if (!directOk && canProxy && proxySig.isNotBlank()) {
+                if (directRes.isSuccess) {
+                    directRes.getOrNull()?.let { etags.add(it) }
+                } else if (canProxy && proxySig.isNotBlank()) {
                     if (pdfFile.length() > 95L * 1024L * 1024L) {
                         throw OpenShelfApiException(413, "File exceeds 95 MB Cloudflare proxy limit when direct upload is blocked")
                     }
                     val encUrl = URLEncoder.encode(directUrl, "UTF-8")
                     val encSig = URLEncoder.encode(proxySig, "UTF-8")
                     val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$proxyExp"
-                    val proxyBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
-                        val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                        onProgress(0.24f + frac * 0.62f)
-                    }
-                    val proxyReq = Request.Builder()
-                        .url(proxyUrl)
-                        .header("Authorization", "Bearer $accessToken")
-                        .put(proxyBody)
-                        .build()
-                    largeTransferClient.newCall(proxyReq).execute().use { r ->
-                        if (!r.isSuccessful) {
-                            val msg = if (r.code == 413) {
-                                "File exceeds 95 MB Cloudflare proxy limit (HTTP 413)"
-                            } else {
-                                parseErrorBody(r.body?.string(), "PDF binary transfer failed (${r.code})")
-                            }
-                            throw OpenShelfApiException(r.code, msg)
+                    val proxyToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: initToken
+                    val proxyRes = executePutWithRetry("Proxy PDF") {
+                        val proxyBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
+                            val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                            onProgress(0.24f + frac * 0.62f)
                         }
-                        r.header("ETag")?.let { etags.add(it.trim('"')) }
+                        Request.Builder()
+                            .url(proxyUrl)
+                            .header("Authorization", "Bearer $proxyToken")
+                            .put(proxyBody)
+                            .build()
                     }
-                } else if (!directOk) {
-                    throw OpenShelfApiException(directFailCode, directFailMsg ?: "Could not transfer PDF to storage")
+                    proxyRes.getOrThrow()?.let { etags.add(it) }
+                } else {
+                    throw (directRes.exceptionOrNull() ?: OpenShelfApiException(500, "Could not transfer PDF to storage"))
                 }
             }
         }
         onProgress(0.86f)
 
+        val completeToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: initToken
         val completePayload = JSONObject().apply {
             put("token", uploadToken)
             put("etags", JSONArray(etags))
         }
         val completeReq = Request.Builder()
             .url("${OpenShelfConfig.WORKER_BASE_URL}/upload/complete")
-            .header("Authorization", "Bearer $accessToken")
+            .header("Authorization", "Bearer $completeToken")
             .post(completePayload.toString().toRequestBody(jsonMediaType))
             .build()
 
@@ -1872,7 +2090,12 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         onProgress(0.90f)
 
         if (coverFile != null && coverFile.exists() && bookId.isNotBlank()) {
-            runCatching { uploadBookCoverImage(bookId, coverFile, accessToken) }
+            runCatching { uploadBookCoverImage(bookId, coverFile, completeToken) }
+        }
+        onProgress(0.95f)
+
+        if (hashtags.isNotEmpty() && bookId.isNotBlank()) {
+            runCatching { attachTagsToBook(bookId, hashtags, completeToken) }
         }
         onProgress(1f)
         bookId

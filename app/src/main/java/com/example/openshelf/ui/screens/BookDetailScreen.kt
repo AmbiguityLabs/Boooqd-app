@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -161,6 +162,7 @@ fun BookDetailScreen(
     onPauseDownload: (Book) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
     onDeleteDownload: (Book) -> Unit = {},
+    onSelectHashtag: (String) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -172,6 +174,9 @@ fun BookDetailScreen(
     var showReportDialog by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var detailsExpanded by remember { mutableStateOf(false) }
+    val cleanDescription = remember(book.description) {
+        HashtagUtils.stripTrailingHashtagBlock(book.description)
+    }
     var reviewRating by remember { mutableIntStateOf(5) }
     var reviewBody by remember { mutableStateOf("") }
     var reviewErrorShake by remember { mutableIntStateOf(0) }
@@ -384,17 +389,34 @@ fun BookDetailScreen(
                 }
             }
 
-            // #Tags Strip
+            // #Tags Strip (user-defined #hashtags + niche/language badges)
             item(key = "tags_strip") {
-                val tags = remember(book) {
-                    listOfNotNull(
-                        book.category.takeIf { it.isNotBlank() }?.let { "#${it.replace(' ', '_')}" },
-                        "#${Formatters.langLabel(book.language, lang)}",
-                        book.editionLabel?.takeIf { it.isNotBlank() }?.let { "#${it.replace(' ', '_')}" },
-                        if (isCachedOffline) (if (isBn) "#অফলাইন_প্রস্তুত" else "#OfflineReady") else null,
-                    )
+                val parsedUserHashtags = remember(book.description) {
+                    HashtagUtils.extractHashtags(book.description)
                 }
-                if (tags.isNotEmpty()) {
+                val tagItems = remember(book, parsedUserHashtags, isCachedOffline, lang) {
+                    val out = mutableListOf<Triple<String, String?, Boolean>>()
+                    val seen = HashSet<String>()
+                    fun addChip(display: String, searchTarget: String?, isUserHashtag: Boolean) {
+                        val key = display.lowercase()
+                        if (seen.add(key)) out.add(Triple(display, searchTarget, isUserHashtag))
+                    }
+                    parsedUserHashtags.forEach { tag ->
+                        addChip("#$tag", tag, true)
+                    }
+                    book.category.takeIf { it.isNotBlank() }?.let {
+                        addChip("#${it.replace(' ', '_')}", it, false)
+                    }
+                    addChip("#${Formatters.langLabel(book.language, lang)}", null, false)
+                    book.editionLabel?.takeIf { it.isNotBlank() }?.let {
+                        addChip("#${it.replace(' ', '_')}", null, false)
+                    }
+                    if (isCachedOffline) {
+                        addChip(if (isBn) "#অফলাইন_প্রস্তুত" else "#OfflineReady", null, false)
+                    }
+                    out
+                }
+                if (tagItems.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -402,15 +424,32 @@ fun BookDetailScreen(
                             .padding(horizontal = 18.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        tags.forEach { tag ->
+                        tagItems.forEach { (label, target, isUserHashtag) ->
+                            val isClickable = target != null
                             BoooqdGlassSurface(
+                                onClick = if (isClickable) {
+                                    {
+                                        if (isUserHashtag) onSelectHashtag(target!!)
+                                        else onSelectCategory(target!!)
+                                    }
+                                } else {
+                                    null
+                                },
                                 shape = CircleShape,
                                 tone = BoooqdGlassTone.PILL,
+                                modifier = if (isClickable) {
+                                    Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("detail_tag_chip_$label")
+                                } else {
+                                    Modifier
+                                },
                             ) {
                                 Text(
-                                    text = tag,
+                                    text = label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isUserHashtag) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
@@ -612,7 +651,7 @@ fun BookDetailScreen(
             }
 
             // Learn More Synopsis / Description + Technical Archive Specs (#19)
-            if (!book.description.isNullOrBlank()) {
+            if (cleanDescription.isNotBlank()) {
                 item(key = "desc") {
                     Box(
                         modifier = Modifier
@@ -625,7 +664,7 @@ fun BookDetailScreen(
                             onToggle = { descriptionExpanded = !descriptionExpanded },
                         ) {
                             Text(
-                                text = book.description,
+                                text = cleanDescription,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

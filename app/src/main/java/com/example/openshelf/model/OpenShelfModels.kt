@@ -275,6 +275,13 @@ data class Category(
     val sortOrder: Int = 0,
 )
 
+data class BookTag(
+    val id: Long = 0L,
+    val slug: String,
+    val name: String,
+    val kind: String = "general",
+)
+
 data class BookCollection(
     val id: String,
     val name: String,

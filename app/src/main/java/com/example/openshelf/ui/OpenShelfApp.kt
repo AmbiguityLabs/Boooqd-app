@@ -1036,6 +1036,10 @@ fun OpenShelfApp(
                                     onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
                                     onResumeDownload = { book -> viewModel.startOrResumeBookDownload(book) },
                                     onDeleteDownload = { book -> viewModel.deleteBookDownload(book.id) },
+                                    onSelectHashtag = { tag ->
+                                        viewModel.closeBookDetail()
+                                        viewModel.openBrowseWithQuery(tag)
+                                    },
                                 )
                             }
                         }
@@ -1132,6 +1136,7 @@ fun OpenShelfApp(
                                 onAddExtraNotebookPage = { viewModel.addNotebookExtraPage() },
                                 onOpenPdfDescriptor = { s -> viewModel.openPdfDescriptorForSession(s) },
                                 onClose = { viewModel.closeReader() },
+                                onUploadLocalPdf = { file, title -> viewModel.sendLocalPdfToUpload(file, title) },
                             )
                         }
                     }
@@ -1382,16 +1387,43 @@ private fun SingleTabContent(
         OpenShelfTab.UPLOAD -> UploadScreen(
             session = state.prefs.session,
             categories = state.categories,
+            availableTags = state.availableTags,
             quota = state.userQuota,
             lang = state.prefs.lang,
             useBnDigits = state.useBnDigits,
             isUploading = state.isUploadingBook,
             uploadProgress = state.uploadProgress,
             uploadError = state.uploadError,
+            activeUploadTitle = state.activeUploadTitle,
+            activeUploadAuthor = state.activeUploadAuthor,
+            activeUploadBytes = state.activeUploadBytes,
+            activeUploadPages = state.activeUploadPages,
+            uploadSuccessToken = state.uploadSuccessToken,
+            pendingUploadSource = state.pendingUploadSource,
+            onConsumePendingUploadSource = { token -> viewModel.consumePendingUploadSource(token) },
             onClearUploadError = { viewModel.clearUploadError() },
+            onCancelUpload = { viewModel.cancelActiveUpload() },
             onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone ->
-                viewModel.uploadBook(pdf, cover, title, author, cat, catId, langCode, desc, year, edition, priv, onDone)
+            onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, onDone ->
+                viewModel.uploadBook(
+                    pdfFile = pdf,
+                    coverFile = cover,
+                    title = title,
+                    author = author,
+                    category = cat,
+                    categoryId = catId,
+                    language = langCode,
+                    description = desc,
+                    publishedYear = year,
+                    editionLabel = edition,
+                    isPrivate = priv,
+                    hashtags = hashtags,
+                    precomputedSha256 = sha256,
+                    precomputedHeadHex = headHex,
+                    ownedByStaging = ownedByStaging,
+                    pageCount = pageCount,
+                    onSuccess = onDone,
+                )
             },
         )
 

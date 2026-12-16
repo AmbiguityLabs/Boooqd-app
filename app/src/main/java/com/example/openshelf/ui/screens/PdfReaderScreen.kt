@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Architecture
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Draw
@@ -218,6 +219,7 @@ fun PdfReaderScreen(
     onAddExtraNotebookPage: () -> Unit,
     onOpenPdfDescriptor: suspend (ActiveReaderSession) -> OpenedPdfDescriptor,
     onClose: () -> Unit,
+    onUploadLocalPdf: ((File, String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -817,6 +819,19 @@ fun PdfReaderScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        val localUploadFile = session.localPdfFile
+                        if (session.book.id.startsWith("local_") && localUploadFile != null && onUploadLocalPdf != null) {
+                            IconButton(
+                                onClick = { onUploadLocalPdf(localUploadFile, session.book.title) },
+                                modifier = Modifier.testTag("reader_upload_local_pdf_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudUpload,
+                                    contentDescription = if (isBn) "লাইব্রেরিতে আপলোড করুন" else "Upload to Library",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
                         }
                         IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.testTag("reader_search_button")) {
                             Icon(Icons.Outlined.Search, contentDescription = if (isBn) "খুঁজুন" else "Search PDF")

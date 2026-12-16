@@ -7,16 +7,25 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.example.PdfIntentBus
+import com.example.PdfLaunchAction
 import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
 import com.example.openshelf.core.BoooqdNativeCore
+import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.core.PdfGateRangeStreamSource
 import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.data.AuthRefreshResult
 import com.example.openshelf.data.BatteryAwarePolicy
+import com.example.openshelf.data.BookUploadWorker
 import com.example.openshelf.data.HumanMessages
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfApiClient
@@ -38,6 +47,7 @@ import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.BooklistCandidateSource
 import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.BrandPalette
@@ -108,6 +118,11 @@ data class ActiveReaderSession(
         get() = localPdfFile == null
 }
 
+sealed class PendingUploadSource(val token: Long = System.nanoTime()) {
+    data class SharedUri(val uri: Uri, val displayName: String? = null) : PendingUploadSource()
+    data class LocalFile(val file: File, val displayName: String) : PendingUploadSource()
+}
+
 data class OpenShelfUiState(
     val prefs: ShelfPrefs = ShelfPrefs(),
     val activeTab: OpenShelfTab = OpenShelfTab.HOME,
@@ -123,6 +138,7 @@ data class OpenShelfUiState(
     val homeFeedError: String? = null,
     val allCachedBooks: List<Book> = emptyList(),
     val categories: List<Category> = emptyList(),
+    val availableTags: List<BookTag> = emptyList(),
     val publicCollections: List<BookCollection> = emptyList(),
     val localCollections: List<BookCollection> = emptyList(),
     val authors: List<AuthorSummary> = emptyList(),
@@ -198,6 +214,12 @@ data class OpenShelfUiState(
     val isUploadingBook: Boolean = false,
     val uploadProgress: Float = 0f,
     val uploadError: String? = null,
+    val activeUploadTitle: String? = null,
+    val activeUploadAuthor: String? = null,
+    val activeUploadBytes: Long = 0L,
+    val activeUploadPages: Int = 0,
+    val uploadSuccessToken: Int = 0,
+    val pendingUploadSource: PendingUploadSource? = null,
     val adminPendingBooks: List<Book> = emptyList(),
     val adminReports: List<BookReport> = emptyList(),
     val isLoadingAdmin: Boolean = false,
@@ -258,6 +280,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private val systemLanguageFlow = MutableStateFlow(Locale.getDefault().language)
     private val markUndoStack = ArrayDeque<List<PageMark>>()
     private val markRedoStack = ArrayDeque<List<PageMark>>()
+    private var activeUploadWorkId: UUID? = null
+    private var handledUploadWorkId: UUID? = null
+    private var pendingUploadSuccessCallback: (() -> Unit)? = null
 
     private fun currentUserId(): String? = _uiState.value.prefs.session?.userId?.takeIf { it.isNotBlank() }
 
@@ -485,12 +510,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         viewModelScope.launch {
-            PdfIntentBus.pendingUri.collect { uri ->
-                if (uri != null) {
+            PdfIntentBus.pendingRequest.collect { req ->
+                if (req != null) {
                     PdfIntentBus.clear()
-                    openLocalPdfFromUri(uri)
+                    when (req.action) {
+                        PdfLaunchAction.VIEW -> openLocalPdfFromUri(req.uri)
+                        PdfLaunchAction.UPLOAD -> receiveSharedPdfForUpload(req.uri, req.displayName)
+                    }
                 }
             }
+        }
+        viewModelScope.launch {
+            WorkManager.getInstance(getApplication())
+                .getWorkInfosForUniqueWorkFlow(BookUploadWorker.UNIQUE_WORK_NAME)
+                .collect { infos ->
+                    val info = infos.firstOrNull() ?: return@collect
+                    handleUploadWorkInfo(info)
+                }
         }
         viewModelScope.launch {
             runCatching {
@@ -683,6 +719,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val trendingDef = async { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }
                     val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrDefault(emptyList()) }
                     val catsDef = async { runCatching { api.fetchCategories() }.getOrDefault(emptyList()) }
+                    val tagsDef = async { runCatching { api.fetchTags(80) }.getOrDefault(emptyList()) }
                     val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrDefault(emptyList()) }
                     val announcementDef = async { runCatching { api.fetchActiveAnnouncement() }.getOrNull() }
                     val topUsersDef = async { runCatching { api.fetchTopUsers(20) }.getOrDefault(_uiState.value.topUsers) }
@@ -690,13 +727,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val trending = trendingDef.await()
                     val newest = newestDef.await()
                     val cats = catsDef.await()
+                    val fetchedTags = tagsDef.await()
                     val reqs = reqsDef.await()
                     val announcement = announcementDef.await()
                     val topUsers = topUsersDef.await()
 
                     val mergedMap = LinkedHashMap<String, Book>()
-                    (trending + newest + _uiState.value.bookmarks).forEach { mergedMap[it.id] = it }
+                    (trending + newest + _uiState.value.bookmarks + _uiState.value.myUploads).forEach { mergedMap[it.id] = it }
                     val mergedList = mergedMap.values.toList()
+                    val mergedCategories = mergeDynamicCategories(cats, mergedList, _uiState.value.categories)
+                    val mergedTags = mergeDynamicTags(fetchedTags, mergedList, _uiState.value.availableTags)
 
                     // Rebuild ultra-fast Rust/Native inverted trigram search index
                     BoooqdNativeCore.rebuildSearchIndex(mergedList)
@@ -709,7 +749,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             LocalShelfStore.HomeCatalogSnapshot(
                                 trending = trending,
                                 newest = newest,
-                                categories = cats,
+                                categories = mergedCategories,
                                 collections = cols,
                                 requests = reqs,
                             )
@@ -731,7 +771,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             hasMoreHomeFeed = initialFeedChunk.size >= 8,
                             homeFeedError = null,
                             allCachedBooks = mergedList,
-                            categories = cats,
+                            categories = mergedCategories,
+                            availableTags = mergedTags,
                             publicCollections = cols,
                             authors = authors,
                             topUsers = topUsers,
@@ -3085,6 +3126,60 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(uploadError = null) }
     }
 
+    fun receiveSharedPdfForUpload(uri: Uri, displayName: String? = null) {
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.UPLOAD,
+                activeReader = null,
+                selectedBook = null,
+                selectedCollection = null,
+                showSpotlightSearch = false,
+                uploadError = null,
+                pendingUploadSource = PendingUploadSource.SharedUri(uri, displayName),
+            )
+        }
+    }
+
+    fun sendLocalPdfToUpload(file: File, displayName: String) {
+        closeReader()
+        _uiState.update {
+            it.copy(
+                activeTab = OpenShelfTab.UPLOAD,
+                selectedBook = null,
+                selectedCollection = null,
+                uploadError = null,
+                pendingUploadSource = PendingUploadSource.LocalFile(file, displayName),
+            )
+        }
+    }
+
+    fun consumePendingUploadSource(token: Long) {
+        _uiState.update { state ->
+            if (state.pendingUploadSource?.token == token) {
+                state.copy(pendingUploadSource = null)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun cancelActiveUpload() {
+        WorkManager.getInstance(getApplication()).cancelUniqueWork(BookUploadWorker.UNIQUE_WORK_NAME)
+        pendingUploadSuccessCallback = null
+        val isBn = _uiState.value.prefs.lang == AppLang.BN
+        _uiState.update {
+            it.copy(
+                isUploadingBook = false,
+                uploadProgress = 0f,
+                activeUploadTitle = null,
+                activeUploadAuthor = null,
+                activeUploadBytes = 0L,
+                activeUploadPages = 0,
+                snackbarMessage = if (isBn) "আপলোড বাতিল করা হয়েছে" else "Upload cancelled",
+            )
+        }
+    }
+
     fun uploadBook(
         pdfFile: File,
         coverFile: File?,
@@ -3097,74 +3192,254 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         publishedYear: Int?,
         editionLabel: String?,
         isPrivate: Boolean,
+        hashtags: List<String> = emptyList(),
+        precomputedSha256: String? = null,
+        precomputedHeadHex: String? = null,
+        ownedByStaging: Boolean = true,
+        pageCount: Int = 0,
         onSuccess: () -> Unit,
     ) {
         if (_uiState.value.prefs.session == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
-        viewModelScope.launch {
-            val isBn = _uiState.value.prefs.lang == AppLang.BN
-            _uiState.update { it.copy(isUploadingBook = true, uploadProgress = 0.05f, uploadError = null) }
-            try {
-                val usedSession = withFreshAuth { fresh ->
-                    api.uploadBookToLibrary(
-                        pdfFile = pdfFile,
-                        coverFile = coverFile,
-                        title = title,
-                        author = author,
-                        category = category,
-                        categoryId = categoryId,
-                        language = language,
-                        description = description,
-                        publishedYear = publishedYear,
-                        editionLabel = editionLabel,
-                        isPrivate = isPrivate,
-                        accessToken = fresh.accessToken,
-                    ) { prog ->
-                        _uiState.update { it.copy(uploadProgress = prog) }
-                    }
-                    fresh
+
+        val cleanCategory = HashtagUtils.normalizeNicheName(category)
+        val cleanTags = hashtags
+            .map(HashtagUtils::normalizeTagName)
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        val isBn = _uiState.value.prefs.lang == AppLang.BN
+
+        // Immediately surface any newly typed niche & hashtags in app suggestions/feed
+        if (cleanCategory.isNotBlank() || cleanTags.isNotEmpty()) {
+            _uiState.update { state ->
+                val updatedCats = if (cleanCategory.isNotBlank() &&
+                    state.categories.none { it.name.equals(cleanCategory, ignoreCase = true) }
+                ) {
+                    val slug = HashtagUtils.toSafeAsciiSlug(cleanCategory, prefix = "niche")
+                    val localId = -(kotlin.math.abs(slug.hashCode()).coerceAtLeast(1))
+                    state.categories + Category(id = localId, name = cleanCategory, slug = slug)
+                } else {
+                    state.categories
                 }
+                val existingTagLow = state.availableTags.map { it.name.lowercase() }.toSet()
+                val extraTags = cleanTags
+                    .filterNot { it.lowercase() in existingTagLow }
+                    .map { t -> BookTag(id = 0L, slug = HashtagUtils.toSafeAsciiSlug(t, prefix = "tag"), name = t) }
+                state.copy(
+                    categories = updatedCats,
+                    availableTags = (extraTags + state.availableTags).distinctBy { it.name.lowercase() }.take(120),
+                )
+            }
+        }
+
+        pendingUploadSuccessCallback = onSuccess
+
+        val inputData = BookUploadWorker.buildInputData(
+            pdfFile = pdfFile,
+            coverFile = coverFile,
+            title = title.trim(),
+            author = author.trim(),
+            category = cleanCategory.ifBlank { "General" },
+            categoryId = categoryId?.takeIf { it > 0 },
+            language = language,
+            description = description.trim(),
+            hashtags = cleanTags,
+            publishedYear = publishedYear,
+            editionLabel = editionLabel?.trim()?.ifBlank { null },
+            isPrivate = isPrivate,
+            precomputedSha256 = precomputedSha256,
+            precomputedHeadHex = precomputedHeadHex,
+            ownedByStaging = ownedByStaging,
+            isBn = isBn,
+            pageCount = pageCount,
+        )
+
+        val request = OneTimeWorkRequestBuilder<BookUploadWorker>()
+            .setInputData(inputData)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+
+        activeUploadWorkId = request.id
+        _uiState.update {
+            it.copy(
+                isUploadingBook = true,
+                uploadProgress = 0.05f,
+                uploadError = null,
+                activeUploadTitle = title.trim(),
+                activeUploadAuthor = author.trim(),
+                activeUploadBytes = pdfFile.length(),
+                activeUploadPages = pageCount,
+            )
+        }
+
+        WorkManager.getInstance(getApplication()).enqueueUniqueWork(
+            BookUploadWorker.UNIQUE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
+    private fun handleUploadWorkInfo(info: WorkInfo) {
+        val isBn = _uiState.value.prefs.lang == AppLang.BN
+        when (info.state) {
+            WorkInfo.State.ENQUEUED,
+            WorkInfo.State.RUNNING,
+            WorkInfo.State.BLOCKED,
+            -> {
+                activeUploadWorkId = info.id
+                val prog = info.progress.getFloat(BookUploadWorker.KEY_PROGRESS, _uiState.value.uploadProgress)
+                    .coerceIn(0.05f, 0.99f)
+                val title = info.progress.getString(BookUploadWorker.KEY_TITLE)?.takeIf { it.isNotBlank() }
+                    ?: _uiState.value.activeUploadTitle
+                val author = info.progress.getString(BookUploadWorker.KEY_AUTHOR)
+                    ?: _uiState.value.activeUploadAuthor
+                val bytes = info.progress.getLong(BookUploadWorker.KEY_BYTES_TOTAL, _uiState.value.activeUploadBytes)
+                val pages = info.progress.getInt(BookUploadWorker.KEY_PAGE_COUNT, _uiState.value.activeUploadPages)
+                _uiState.update {
+                    it.copy(
+                        isUploadingBook = true,
+                        uploadProgress = prog,
+                        uploadError = null,
+                        activeUploadTitle = title,
+                        activeUploadAuthor = author,
+                        activeUploadBytes = bytes,
+                        activeUploadPages = pages,
+                    )
+                }
+            }
+
+            WorkInfo.State.SUCCEEDED -> {
+                if (handledUploadWorkId == info.id) return
+                val isOurActiveWork = activeUploadWorkId == info.id || _uiState.value.isUploadingBook
+                handledUploadWorkId = info.id
+                if (!isOurActiveWork) return
+                activeUploadWorkId = null
+                val cb = pendingUploadSuccessCallback
+                pendingUploadSuccessCallback = null
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
                         uploadError = null,
+                        activeUploadTitle = null,
+                        activeUploadAuthor = null,
+                        activeUploadBytes = 0L,
+                        activeUploadPages = 0,
+                        uploadSuccessToken = it.uploadSuccessToken + 1,
                         snackbarMessage = if (isBn) "বইটি সফলভাবে জমা হয়েছে!" else "Book submitted successfully!",
                     )
                 }
-                onSuccess()
-                loadAccountData(usedSession)
+                cb?.invoke()
+                _uiState.value.prefs.session?.let { loadAccountData(it) }
                 refreshHome()
-            } catch (e: SessionExpiredException) {
-                val msg = e.message ?: if (isBn) "সেশনের মেয়াদ শেষ হয়েছে, অনুগ্রহ করে আবার সাইন ইন করুন।" else "Session expired. Please sign in again."
+            }
+
+            WorkInfo.State.FAILED -> {
+                if (handledUploadWorkId == info.id) return
+                val isOurActiveWork = activeUploadWorkId == info.id || _uiState.value.isUploadingBook
+                handledUploadWorkId = info.id
+                if (!isOurActiveWork) return
+                activeUploadWorkId = null
+                pendingUploadSuccessCallback = null
+                val msg = info.outputData.getString(BookUploadWorker.KEY_ERROR)?.takeIf { it.isNotBlank() }
+                    ?: if (isBn) "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।" else "Couldn't upload your book right now. Please try again."
+                val expired = info.outputData.getBoolean(BookUploadWorker.KEY_SESSION_EXPIRED, false)
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
                         uploadError = msg,
-                        showAuthDialog = true,
-                        snackbarMessage = msg,
-                    )
-                }
-            } catch (e: Exception) {
-                val lang = _uiState.value.prefs.lang
-                val msg = HumanMessages.fromThrowable(
-                    e, lang,
-                    fallbackEn = "Couldn't upload your book right now. Please try again.",
-                    fallbackBn = "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।",
-                )
-                _uiState.update {
-                    it.copy(
-                        isUploadingBook = false,
-                        uploadProgress = 0f,
-                        uploadError = msg,
+                        showAuthDialog = it.showAuthDialog || expired,
                         snackbarMessage = msg,
                     )
                 }
             }
+
+            WorkInfo.State.CANCELLED -> {
+                if (handledUploadWorkId == info.id) return
+                val isOurActiveWork = activeUploadWorkId == info.id || _uiState.value.isUploadingBook
+                handledUploadWorkId = info.id
+                if (!isOurActiveWork) return
+                activeUploadWorkId = null
+                pendingUploadSuccessCallback = null
+                _uiState.update {
+                    it.copy(
+                        isUploadingBook = false,
+                        uploadProgress = 0f,
+                        activeUploadTitle = null,
+                        activeUploadAuthor = null,
+                        activeUploadBytes = 0L,
+                        activeUploadPages = 0,
+                    )
+                }
+            }
         }
+    }
+
+    private fun mergeDynamicCategories(
+        dbCategories: List<Category>,
+        books: List<Book>,
+        existing: List<Category>,
+    ): List<Category> {
+        val byLower = LinkedHashMap<String, Category>()
+        dbCategories.forEach { cat ->
+            val key = cat.name.trim().lowercase()
+            if (key.isNotEmpty()) byLower[key] = cat
+        }
+        // Preserve any real or user-created categories from books & previous state
+        books.forEach { b ->
+            val clean = HashtagUtils.normalizeNicheName(b.category)
+            val key = clean.lowercase()
+            if (key.isNotEmpty() && key != "local" && key !in byLower) {
+                val slug = HashtagUtils.toSafeAsciiSlug(clean, prefix = "niche")
+                val syntheticId = -(kotlin.math.abs(slug.hashCode()).coerceAtLeast(1))
+                byLower[key] = Category(id = syntheticId, name = clean, slug = slug)
+            }
+        }
+        existing.forEach { cat ->
+            val key = cat.name.trim().lowercase()
+            if (key.isNotEmpty() && key !in byLower) {
+                byLower[key] = cat
+            }
+        }
+        return byLower.values.toList()
+    }
+
+    private fun mergeDynamicTags(
+        dbTags: List<BookTag>,
+        books: List<Book>,
+        existing: List<BookTag>,
+    ): List<BookTag> {
+        val byLower = LinkedHashMap<String, BookTag>()
+        dbTags.forEach { t ->
+            val key = t.name.trim().lowercase()
+            if (key.isNotEmpty()) byLower[key] = t
+        }
+        books.forEach { b ->
+            HashtagUtils.extractHashtags(b.description).forEach { tagName ->
+                val key = tagName.lowercase()
+                if (key.isNotEmpty() && key !in byLower) {
+                    byLower[key] = BookTag(
+                        id = 0L,
+                        slug = HashtagUtils.toSafeAsciiSlug(tagName, prefix = "tag"),
+                        name = tagName,
+                    )
+                }
+            }
+        }
+        existing.forEach { t ->
+            val key = t.name.trim().lowercase()
+            if (key.isNotEmpty() && key !in byLower) {
+                byLower[key] = t
+            }
+        }
+        return byLower.values.take(120)
     }
 
     fun toggleBookVisibility(bookId: String, isPrivate: Boolean) {

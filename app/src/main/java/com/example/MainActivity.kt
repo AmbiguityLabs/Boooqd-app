@@ -21,31 +21,65 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+enum class PdfLaunchAction {
+    VIEW,
+    UPLOAD,
+}
+
+data class PdfLaunchRequest(
+    val uri: Uri,
+    val action: PdfLaunchAction,
+    val displayName: String? = null,
+    val requestId: Long = System.nanoTime(),
+)
+
 object PdfIntentBus {
-    private val _pendingUri = MutableStateFlow<Uri?>(null)
-    val pendingUri: StateFlow<Uri?> = _pendingUri.asStateFlow()
+    private val _pendingRequest = MutableStateFlow<PdfLaunchRequest?>(null)
+    val pendingRequest: StateFlow<PdfLaunchRequest?> = _pendingRequest.asStateFlow()
 
     fun emitFromIntent(intent: Intent?) {
         if (intent == null) return
         val uri: Uri? = when (intent.action) {
+            MainActivity.ACTION_OPEN_SHARED_PDF -> intent.data
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             else -> null
         }
         if (uri != null) {
             val scheme = uri.scheme?.lowercase().orEmpty()
             if (scheme == "content" || scheme == "file") {
-                _pendingUri.value = uri
+                val actionExtra = intent.getStringExtra(MainActivity.EXTRA_PDF_ACTION)
+                val resolvedAction = when {
+                    actionExtra == PdfLaunchAction.UPLOAD.name -> PdfLaunchAction.UPLOAD
+                    actionExtra == PdfLaunchAction.VIEW.name -> PdfLaunchAction.VIEW
+                    intent.action == Intent.ACTION_SEND -> PdfLaunchAction.UPLOAD
+                    else -> PdfLaunchAction.VIEW
+                }
+                val displayName = intent.getStringExtra(MainActivity.EXTRA_PDF_DISPLAY_NAME)
+                _pendingRequest.value = PdfLaunchRequest(
+                    uri = uri,
+                    action = resolvedAction,
+                    displayName = displayName,
+                )
             }
         }
     }
 
     fun clear() {
-        _pendingUri.value = null
+        _pendingRequest.value = null
     }
 }
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        const val ACTION_OPEN_SHARED_PDF = "com.boooqd.app.ACTION_OPEN_SHARED_PDF"
+        const val EXTRA_PDF_ACTION = "extra_pdf_action"
+        const val EXTRA_PDF_DISPLAY_NAME = "extra_pdf_display_name"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PdfIntentBus.emitFromIntent(intent)
