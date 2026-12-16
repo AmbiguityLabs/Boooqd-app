@@ -10,14 +10,24 @@
 -keep class com.example.openshelf.core.BoooqdNativeCore { *; }
 -keep class com.example.openshelf.core.PdfProbeReport { *; }
 
-# Keep Application, Activities, and WorkManager Worker entry points
+# Keep Application, Activities, ViewModels, and WorkManager Worker entry points
 -keep class com.example.BoooqdApplication { *; }
 -keep class com.example.MainActivity { *; }
 -keep class com.example.PdfShareChooserActivity { *; }
+-keep class * extends androidx.lifecycle.ViewModel {
+    public <init>(...);
+}
+-keep class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
+    public <init>(android.app.Application, ...);
+}
+-keep class com.example.openshelf.ui.viewmodel.** { *; }
 -keep class com.example.openshelf.data.BookUploadWorker { *; }
+-keep class com.example.openshelf.data.CatalogBackgroundSyncWorker { *; }
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+-keep class androidx.datastore.** { *; }
 
 # Keep Credential Manager & Google Identity Services reflective classes
 -keep class androidx.credentials.** { *; }

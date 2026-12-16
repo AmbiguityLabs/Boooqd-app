@@ -66,18 +66,19 @@ internal fun computeBoooqdMotionPolicy(context: Context): BoooqdMotionPolicy {
 @Composable
 fun rememberBoooqdMotionPolicy(): BoooqdMotionPolicy {
     val context = LocalContext.current
-    var policy by remember(context) { mutableStateOf(computeBoooqdMotionPolicy(context)) }
+    val appContext = remember(context) { context.applicationContext ?: context }
+    var policy by remember(appContext) { mutableStateOf(computeBoooqdMotionPolicy(appContext)) }
 
-    DisposableEffect(context) {
+    DisposableEffect(appContext) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                policy = computeBoooqdMotionPolicy(context)
+                policy = computeBoooqdMotionPolicy(appContext)
             }
         }
         val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         val registered = runCatching {
             ContextCompat.registerReceiver(
-                context,
+                appContext,
                 receiver,
                 filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -87,7 +88,7 @@ fun rememberBoooqdMotionPolicy(): BoooqdMotionPolicy {
 
         onDispose {
             if (registered) {
-                runCatching { context.unregisterReceiver(receiver) }
+                runCatching { appContext.unregisterReceiver(receiver) }
             }
         }
     }

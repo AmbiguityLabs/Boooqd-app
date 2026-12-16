@@ -34,8 +34,10 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -366,9 +368,16 @@ private class BoooqdPressScaleNode(
         }
     }
 
+    private fun readMotionPolicy(): BoooqdMotionPolicy =
+        if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
+
     private fun startCollecting() {
         collectJob?.cancel()
-        collectJob = coroutineScope.launch {
+        collectJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
             var pressedCount = 0
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
@@ -379,17 +388,23 @@ private class BoooqdPressScaleNode(
                 }
                 val pressed = pressedCount > 0
                 val target = if (pressed) pressedScale else 1f
-                val policy = currentValueOf(LocalBoooqdMotionPolicy)
+                val policy = readMotionPolicy()
                 animJob?.cancel()
-                animJob = coroutineScope.launch {
-                    if (policy.reducedMotion) {
-                        scaleAnim.snapTo(target)
-                    } else {
-                        val ms = policy.scaleDuration(if (pressed) 85 else 150)
-                        scaleAnim.animateTo(
-                            targetValue = target,
-                            animationSpec = tween(durationMillis = ms, easing = BoooqdMotion.EaseOutCurve),
-                        )
+                animJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                    try {
+                        if (policy.reducedMotion) {
+                            scaleAnim.snapTo(target)
+                        } else {
+                            val ms = policy.scaleDuration(if (pressed) 85 else 150)
+                            scaleAnim.animateTo(
+                                targetValue = target,
+                                animationSpec = tween(durationMillis = ms, easing = BoooqdMotion.EaseOutCurve),
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        runCatching { scaleAnim.snapTo(target) }
                     }
                 }
             }
@@ -464,23 +479,40 @@ private class BoooqdStaggeredEntranceNode(
 
     private val progress = Animatable(0f)
     private var hasAnimated = false
+    private var enterJob: Job? = null
 
     override fun onAttach() {
         if (hasAnimated) return
         hasAnimated = true
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
-        coroutineScope.launch {
-            if (policy.reducedMotion) {
-                progress.snapTo(1f)
-            } else {
-                val delayMs = index.coerceIn(0, 5) * stepMs.coerceAtMost(24)
-                if (delayMs > 0) delay(delayMs.toLong())
-                progress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = BoooqdMotion.entranceTween(durationMillis = policy.scaleDuration(190)),
-                )
+        val policy = if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
+        enterJob?.cancel()
+        enterJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            try {
+                if (policy.reducedMotion) {
+                    progress.snapTo(1f)
+                } else {
+                    val delayMs = index.coerceIn(0, 5) * stepMs.coerceAtMost(24)
+                    if (delayMs > 0) delay(delayMs.toLong())
+                    progress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = BoooqdMotion.entranceTween(durationMillis = policy.scaleDuration(190)),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                runCatching { progress.snapTo(1f) }
             }
         }
+    }
+
+    override fun onDetach() {
+        enterJob?.cancel()
+        enterJob = null
     }
 
     override fun MeasureScope.measure(

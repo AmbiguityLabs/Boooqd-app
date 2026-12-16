@@ -116,6 +116,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -136,11 +137,13 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.BoooqdMotionPolicy
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -200,13 +203,20 @@ private class Boooqd3DTiltNode(
         animJob = null
     }
 
+    private fun readMotionPolicy(): BoooqdMotionPolicy =
+        if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
+
     override fun onPointerEvent(
         pointerEvent: PointerEvent,
         pass: PointerEventPass,
         bounds: IntSize,
     ) {
-        if (!enabled || pass != PointerEventPass.Main) return
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!enabled || !isAttached || pass != PointerEventPass.Main) return
+        val policy = readMotionPolicy()
         if (!policy.allowDecorativeEffects) return
         val change = pointerEvent.changes.firstOrNull() ?: return
         if (change.pressed && !change.changedToUpIgnoreConsumed()) {
@@ -219,11 +229,16 @@ private class Boooqd3DTiltNode(
             val newlyHeld = !isHeld
             isHeld = true
             animJob?.cancel()
-            animJob = coroutineScope.launch {
-                launch { rxAnim.snapTo(targetRx) }
-                launch { ryAnim.snapTo(targetRy) }
-                if (newlyHeld) {
-                    launch { scaleAnim.animateTo(1.02f, BoooqdMotion.entranceTween(140)) }
+            animJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                try {
+                    launch { rxAnim.snapTo(targetRx) }
+                    launch { ryAnim.snapTo(targetRy) }
+                    if (newlyHeld) {
+                        launch { scaleAnim.animateTo(1.02f, BoooqdMotion.entranceTween(140)) }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                 }
             }
         } else if (isHeld) {
@@ -239,10 +254,20 @@ private class Boooqd3DTiltNode(
         isHeld = false
         animJob?.cancel()
         if (!isAttached) return
-        animJob = coroutineScope.launch {
-            launch { rxAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
-            launch { ryAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
-            launch { scaleAnim.animateTo(1f, BoooqdMotion.entranceTween(160)) }
+        animJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            try {
+                launch { rxAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
+                launch { ryAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
+                launch { scaleAnim.animateTo(1f, BoooqdMotion.entranceTween(160)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                runCatching {
+                    rxAnim.snapTo(0f)
+                    ryAnim.snapTo(0f)
+                    scaleAnim.snapTo(1f)
+                }
+            }
         }
     }
 
@@ -595,14 +620,24 @@ private class BoooqdErrorShakeNode(
     }
 
     private fun runShake() {
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        val policy = if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
         if (policy.reducedMotion) return
         shakeJob?.cancel()
-        shakeJob = coroutineScope.launch {
-            val stepMs = policy.scaleDuration(42)
-            val offsets = listOf(-18f, 18f, -12f, 12f, -6f, 4f, 0f)
-            offsets.forEach { target ->
-                offsetPx.animateTo(target, tween(durationMillis = stepMs, easing = LinearEasing))
+        shakeJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            try {
+                val stepMs = policy.scaleDuration(42)
+                val offsets = listOf(-18f, 18f, -12f, 12f, -6f, 4f, 0f)
+                offsets.forEach { target ->
+                    offsetPx.animateTo(target, tween(durationMillis = stepMs, easing = LinearEasing))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                runCatching { offsetPx.snapTo(0f) }
             }
         }
     }
@@ -765,20 +800,29 @@ private class BoooqdOrganicShimmerNode(
     private var frameJob: Job? = null
 
     override fun onAttach() {
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        val policy = if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
         if (policy.reducedMotion) return
         frameJob?.cancel()
-        frameJob = coroutineScope.launch {
-            var lastNanos = 0L
-            while (isActive) {
-                withFrameNanos { nanos ->
-                    if (lastNanos != 0L) {
-                        val dtMs = ((nanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
-                        elapsedMs = (elapsedMs + dtMs) % 16500f
-                        invalidateDraw()
+        frameJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            try {
+                var lastNanos = 0L
+                while (isActive) {
+                    withFrameNanos { nanos ->
+                        if (lastNanos != 0L) {
+                            val dtMs = ((nanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+                            elapsedMs = (elapsedMs + dtMs) % 16500f
+                            if (isAttached) invalidateDraw()
+                        }
+                        lastNanos = nanos
                     }
-                    lastNanos = nanos
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
         }
     }
@@ -790,8 +834,13 @@ private class BoooqdOrganicShimmerNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        val glass = currentValueOf(LocalBoooqdGlass)
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!isAttached) return
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return
+
+        val glass = runCatching { currentValueOf(LocalBoooqdGlass) }.getOrNull() ?: return
+        val policy = runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
         val base = baseColor ?: glass.cardSubtleBg
         val highlight = highlightColor ?: glass.auraPrimary.copy(alpha = if (glass.isDark) 0.24f else 0.16f)
 
@@ -808,18 +857,18 @@ private class BoooqdOrganicShimmerNode(
         val breathT = if (breathCycle <= 1f) breathCycle else (2f - breathCycle)
         val breath = 0.72f + 0.28f * BoooqdMotion.EaseInOutCurve.transform(breathT.coerceIn(0f, 1f))
 
-        val w = size.width
-        val h = size.height
         val xStart = w * phase - w * 0.35f
         val xEnd = w * phase + w * 0.35f
         drawRect(color = base.copy(alpha = base.alpha * breath))
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color.Transparent, highlight, Color.Transparent),
-                start = Offset(xStart, 0f),
-                end = Offset(xEnd, h * 0.65f),
-            ),
-        )
+        if (xEnd != xStart || h > 0f) {
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(Color.Transparent, highlight, Color.Transparent),
+                    start = Offset(xStart, 0f),
+                    end = Offset(xEnd, h * 0.65f),
+                ),
+            )
+        }
     }
 }
 

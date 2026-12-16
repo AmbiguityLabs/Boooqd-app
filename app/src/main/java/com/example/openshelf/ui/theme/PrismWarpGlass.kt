@@ -33,10 +33,12 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -226,13 +228,18 @@ private class PrismPointerWarpNode(
     private var wasPressed = false
     private var energyJob: Job? = null
 
+    override fun onDetach() {
+        energyJob?.cancel()
+        energyJob = null
+    }
+
     override fun onPointerEvent(
         pointerEvent: PointerEvent,
         pass: PointerEventPass,
         bounds: IntSize,
     ) {
-        if (!enabled || pass != PointerEventPass.Initial) return
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!enabled || !isAttached || pass != PointerEventPass.Initial) return
+        val policy = runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
         if (!policy.allowDecorativeEffects) return
         val active = pointerEvent.changes.firstOrNull { it.pressed }
         if (active != null) {
@@ -245,15 +252,25 @@ private class PrismPointerWarpNode(
             if (!wasPressed) {
                 wasPressed = true
                 energyJob?.cancel()
-                energyJob = coroutineScope.launch {
-                    touchState.pressEnergy.animateTo(1f, tween(110))
+                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                    try {
+                        touchState.pressEnergy.animateTo(1f, tween(110))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         } else if (wasPressed) {
             wasPressed = false
             energyJob?.cancel()
-            energyJob = coroutineScope.launch {
-                touchState.pressEnergy.animateTo(0f, tween(280))
+            energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                try {
+                    touchState.pressEnergy.animateTo(0f, tween(280))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -263,8 +280,13 @@ private class PrismPointerWarpNode(
             wasPressed = false
             energyJob?.cancel()
             if (isAttached) {
-                energyJob = coroutineScope.launch {
-                    touchState.pressEnergy.animateTo(0f, tween(220))
+                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                    try {
+                        touchState.pressEnergy.animateTo(0f, tween(220))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }
@@ -455,22 +477,31 @@ private class BoooqdPrismLensNode(
     private fun syncPhaseLoop() {
         phaseJob?.cancel()
         phaseJob = null
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        val policy = if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
         if (!animated || !policy.allowDecorativeEffects) {
             phaseRad = 0.65f
             return
         }
-        phaseJob = coroutineScope.launch {
-            var lastNanos = 0L
-            while (isActive) {
-                withFrameNanos { frameNanos ->
-                    if (lastNanos != 0L) {
-                        val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                        phaseRad = (phaseRad + dtSec * 0.85f) % (PI.toFloat() * 2f)
-                        invalidateDraw()
+        phaseJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            try {
+                var lastNanos = 0L
+                while (isActive) {
+                    withFrameNanos { frameNanos ->
+                        if (lastNanos != 0L) {
+                            val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                            phaseRad = (phaseRad + dtSec * 0.85f) % (PI.toFloat() * 2f)
+                            if (isAttached) invalidateDraw()
+                        }
+                        lastNanos = frameNanos
                     }
-                    lastNanos = frameNanos
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
         }
     }
@@ -480,8 +511,8 @@ private class BoooqdPrismLensNode(
         pass: PointerEventPass,
         bounds: IntSize,
     ) {
-        if (!animated || pass != PointerEventPass.Initial) return
-        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!animated || !isAttached || pass != PointerEventPass.Initial) return
+        val policy = runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
         if (!policy.allowDecorativeEffects) return
         val active = pointerEvent.changes.firstOrNull { it.pressed }
         if (active != null) {
@@ -494,16 +525,26 @@ private class BoooqdPrismLensNode(
             if (!wasPressed) {
                 wasPressed = true
                 energyJob?.cancel()
-                energyJob = coroutineScope.launch {
-                    touchState.pressEnergy.animateTo(1f, tween(110))
+                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                    try {
+                        touchState.pressEnergy.animateTo(1f, tween(110))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
                 }
             }
-            invalidateDraw()
+            if (isAttached) invalidateDraw()
         } else if (wasPressed) {
             wasPressed = false
             energyJob?.cancel()
-            energyJob = coroutineScope.launch {
-                touchState.pressEnergy.animateTo(0f, tween(280))
+            energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                try {
+                    touchState.pressEnergy.animateTo(0f, tween(280))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                }
             }
         }
     }
@@ -513,31 +554,42 @@ private class BoooqdPrismLensNode(
             wasPressed = false
             energyJob?.cancel()
             if (isAttached) {
-                energyJob = coroutineScope.launch {
-                    touchState.pressEnergy.animateTo(0f, tween(220))
+                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                    try {
+                        touchState.pressEnergy.animateTo(0f, tween(220))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }
     }
 
     override fun ContentDrawScope.draw() {
-        val glass = currentValueOf(LocalBoooqdGlass)
-        val rPx = cornerRadiusDp * density
-        drawPrismWarpGlassInterior(
-            glass = glass,
-            cornerRadiusPx = rPx,
-            phaseRad = phaseRad,
-            touchState = touchState,
-            prismStrength = prismStrength,
-            cachedShader = shaderHandle,
-        )
-        if (borderWidthDp > 0f && prismStrength > 0.01f) {
-            val strokePx = borderWidthDp * density
-            drawRoundRect(
-                brush = if (glass.isDark) darkBorderBrush else lightBorderBrush,
-                cornerRadius = CornerRadius(rPx, rPx),
-                style = Stroke(width = strokePx),
+        if (!isAttached || size.width <= 0f || size.height <= 0f) {
+            drawContent()
+            return
+        }
+        val glass = runCatching { currentValueOf(LocalBoooqdGlass) }.getOrNull()
+        if (glass != null) {
+            val rPx = cornerRadiusDp * density
+            drawPrismWarpGlassInterior(
+                glass = glass,
+                cornerRadiusPx = rPx,
+                phaseRad = phaseRad,
+                touchState = touchState,
+                prismStrength = prismStrength,
+                cachedShader = shaderHandle,
             )
+            if (borderWidthDp > 0f && prismStrength > 0.01f) {
+                val strokePx = borderWidthDp * density
+                drawRoundRect(
+                    brush = if (glass.isDark) darkBorderBrush else lightBorderBrush,
+                    cornerRadius = CornerRadius(rPx, rPx),
+                    style = Stroke(width = strokePx),
+                )
+            }
         }
         drawContent()
     }

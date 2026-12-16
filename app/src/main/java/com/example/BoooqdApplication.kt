@@ -6,12 +6,16 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.example.openshelf.data.OpenShelfApiClient
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
- * Process-level Application entry point providing a tuned singleton Coil [ImageLoader]
- * (RGB_565 decoding, bounded memory/disk caches, and aggressive offline cover caching)
- * so scrolling book feeds stay locked at 120fps without subcomposition or RAM spikes.
+ * Process-level Application entry point providing a single tuned Coil [ImageLoader]
+ * (RGB_565 decoding, bounded memory/disk caches, pooled OkHttp with worker headers, and
+ * aggressive offline cover caching) so scrolling book feeds stay smooth without duplicate caches.
  */
 class BoooqdApplication : Application(), ImageLoaderFactory {
 
@@ -19,22 +23,32 @@ class BoooqdApplication : Application(), ImageLoaderFactory {
         return ImageLoader.Builder(this)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.20)
+                    .maxSizePercent(0.25)
                     .strongReferencesEnabled(true)
                     .weakReferencesEnabled(true)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
-                    .directory(File(cacheDir, "boooqd_image_cache"))
-                    .maxSizeBytes(48L * 1024L * 1024L)
+                    .directory(File(cacheDir, "boooqd_cover_cache"))
+                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .build()
+            }
+            .okHttpClient {
+                OkHttpClient.Builder()
+                    .connectTimeout(10, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+                    .addNetworkInterceptor { chain ->
+                        chain.proceed(OpenShelfApiClient.applyWorkerHeadersIfNeeded(chain.request()))
+                    }
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
             .respectCacheHeaders(false)
             .allowRgb565(true)
-            .crossfade(160)
+            .crossfade(120)
             .build()
     }
 }
