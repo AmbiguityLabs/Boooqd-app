@@ -250,24 +250,24 @@ jobs:
             > "${{ runner.temp }}/release-notes.md"
 
           python3 - <<'PY' "${STAGE_DIR}/version.json" "${{ steps.meta.outputs.version_code }}" "${{ steps.meta.outputs.version_name }}" "${{ steps.meta.outputs.tag_name }}" "${{ steps.meta.outputs.release_name }}" "${{ steps.signing.outputs.cert_sha256 }}" "${{ steps.meta.outputs.apk_filename }}" "${APK_SHA256}" "${APK_SIZE_BYTES}" "${APK_DOWNLOAD_URL}" "${RELEASE_PAGE_URL}" "${PUBLISHED_AT}"
-import json, sys
-out_path, vc, vn, tag, rname, cert, fname, apk_sha, size_bytes, apk_url, page_url, pub_at = sys.argv[1:]
-payload = {
-    "versionCode": int(vc),
-    "versionName": vn,
-    "tagName": tag,
-    "releaseName": rname,
-    "certSha256": cert,
-    "apkFileName": fname,
-    "apkSha256": apk_sha,
-    "apkSizeBytes": int(size_bytes),
-    "apkDownloadUrl": apk_url,
-    "releasePageUrl": page_url,
-    "publishedAt": pub_at,
-}
-with open(out_path, "w", encoding="utf-8") as f:
-    json.dump(payload, f, indent=2)
-PY
+          import json, sys
+          out_path, vc, vn, tag, rname, cert, fname, apk_sha, size_bytes, apk_url, page_url, pub_at = sys.argv[1:]
+          payload = {
+              "versionCode": int(vc),
+              "versionName": vn,
+              "tagName": tag,
+              "releaseName": rname,
+              "certSha256": cert,
+              "apkFileName": fname,
+              "apkSha256": apk_sha,
+              "apkSizeBytes": int(size_bytes),
+              "apkDownloadUrl": apk_url,
+              "releasePageUrl": page_url,
+              "publishedAt": pub_at,
+          }
+          with open(out_path, "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
+          PY
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
