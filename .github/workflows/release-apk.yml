@@ -195,7 +195,6 @@ jobs:
 
       - name: Run unit tests (non-blocking for release; failures still reported)
         id: unittests
-        timeout-minutes: 8
         continue-on-error: true
         timeout-minutes: 5
         shell: bash
