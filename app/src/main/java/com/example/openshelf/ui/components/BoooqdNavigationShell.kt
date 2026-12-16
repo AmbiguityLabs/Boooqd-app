@@ -442,7 +442,7 @@ fun CollapsingLiquidHeader(
                     Icon(
                         imageVector = Icons.Rounded.Menu,
                         contentDescription = if (isBn) "মেনু খুলুন" else "Open menu",
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
                     )
                 }
@@ -526,7 +526,7 @@ fun CollapsingLiquidHeader(
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = stringResource(R.string.action_search),
-                                tint = MaterialTheme.colorScheme.onSurface,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
                             )
                         }
@@ -1161,7 +1161,7 @@ private fun DrawerMenuItem(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
             modifier = Modifier.size(20.dp),
         )
         Text(

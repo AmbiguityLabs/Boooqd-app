@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -87,6 +88,7 @@ fun TopTenShelfShowcase(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .clipToBounds()
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -147,7 +149,9 @@ fun TopTenShelfShowcase(
 
         // 1. Podium Stage: Top 1 Elevated Center + Top 2 (Left) & Top 3 (Right) Tilted/Angled
         BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds(),
             contentAlignment = Alignment.Center,
         ) {
             val stageWidth = maxWidth.coerceAtMost(540.dp)

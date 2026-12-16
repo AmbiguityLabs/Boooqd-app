@@ -91,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1250,29 +1251,46 @@ private fun TabHostContainer(
         targetState = targetPair,
         transitionSpec = { BoooqdMotion.fadeThrough() },
         label = "tab_host_container",
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds(),
     ) { (usePager, nonMainTab) ->
         if (usePager) {
             // Tab Idea #6: Swipe horizontally across main tabs
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds(),
             ) { pageIdx ->
                 val tabAtPage = mainTabs[pageIdx.coerceIn(0, mainTabs.lastIndex)].tab
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
+                ) {
+                    SingleTabContent(
+                        targetTab = tabAtPage,
+                        state = state,
+                        viewModel = viewModel,
+                        onResumeReading = onResumeReading,
+                    )
+                }
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds(),
+            ) {
                 SingleTabContent(
-                    targetTab = tabAtPage,
+                    targetTab = nonMainTab ?: state.activeTab,
                     state = state,
                     viewModel = viewModel,
                     onResumeReading = onResumeReading,
                 )
             }
-        } else {
-            SingleTabContent(
-                targetTab = nonMainTab ?: state.activeTab,
-                state = state,
-                viewModel = viewModel,
-                onResumeReading = onResumeReading,
-            )
         }
     }
 }

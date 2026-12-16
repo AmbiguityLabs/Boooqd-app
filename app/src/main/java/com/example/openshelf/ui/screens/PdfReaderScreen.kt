@@ -74,7 +74,6 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -588,12 +587,18 @@ fun PdfReaderScreen(
                         color = if (isDarkUi) Color.White else MaterialTheme.colorScheme.error,
                     )
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = onClose) { Text(if (isBn) "ফিরে যান" else "Go Back") }
+                    Button(
+                        onClick = onClose,
+                        shape = CircleShape,
+                    ) { Text(if (isBn) "ফিরে যান" else "Go Back") }
                 }
             }
             cacheEngine == null || pageCount <= 0 -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(strokeCap = StrokeCap.Round)
+                    com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                        size = 54.dp,
+                        contained = true,
+                    )
                 }
             }
             else -> {

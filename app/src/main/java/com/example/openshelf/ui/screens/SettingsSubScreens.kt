@@ -247,7 +247,12 @@ internal fun AccountSettingsBranch(
                                 .height(46.dp)
                                 .testTag("settings_signout_button"),
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp),
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(if (isBn) "সাইন আউট" else "Sign Out")
                         }
@@ -349,6 +354,7 @@ internal fun AccountSettingsBranch(
                         )
                         showEditDialog = false
                     },
+                    shape = CircleShape,
                 ) {
                     Text(if (isBn) "সংরক্ষণ করুন" else "Save")
                 }
@@ -908,6 +914,7 @@ internal fun StorageSettingsBranch(
                         showConfirmClear = false
                         onClearPdfCache()
                     },
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,

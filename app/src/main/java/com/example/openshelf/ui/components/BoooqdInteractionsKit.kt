@@ -1399,6 +1399,7 @@ fun InteractiveBookCardStack(
         modifier = modifier
             .fillMaxWidth()
             .height(312.dp)
+            .clipToBounds()
             .pointerInput(total, safeActiveIndex) {
                 detectHorizontalDragGestures(
                     onDragStart = { swipeDeltaX = 0f },

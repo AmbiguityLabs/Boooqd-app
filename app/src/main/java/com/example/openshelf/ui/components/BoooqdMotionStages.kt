@@ -40,7 +40,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,39 +84,20 @@ import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.ui.theme.MonoFontFamily
 
 /**
- * 1. Standard Android Material You Circular Loading Indicator with tonal book badge.
+ * 1. Material 3 Expressive Loading Indicator with morphing tonal geometry.
  */
 @Composable
 fun BookOpeningLoader(
     modifier: Modifier = Modifier,
     sizeDp: Dp = 68.dp,
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.size(sizeDp),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-            modifier = Modifier.size(sizeDp * 0.72f),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.AutoStories,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(sizeDp * 0.34f),
-                )
-            }
-        }
-        CircularProgressIndicator(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-            strokeWidth = 3.5.dp,
-            strokeCap = StrokeCap.Round,
-        )
-    }
+    M3ExpressiveLoadingIndicator(
+        modifier = modifier,
+        size = sizeDp,
+        contained = true,
+        color = MaterialTheme.colorScheme.primary,
+        containerColor = MaterialTheme.colorScheme.primaryContainer,
+    )
 }
 
 /**
@@ -215,14 +195,10 @@ fun BookReadOpeningStageOverlay(
                     overflow = TextOverflow.Ellipsis,
                 )
 
-                LinearProgressIndicator(
+                M3ExpressiveLinearProgress(
                     progress = { animatedProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
+                    modifier = Modifier.fillMaxWidth(),
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round,
                 )
 
                 Row(
@@ -355,14 +331,10 @@ fun BookDownloadSignatureCard(
                 )
             }
 
-            LinearProgressIndicator(
+            M3ExpressiveLinearProgress(
                 progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape),
-                trackColor = MaterialTheme.colorScheme.surface,
-                strokeCap = StrokeCap.Round,
+                modifier = Modifier.fillMaxWidth(),
+                trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
             )
 
             if (totalBytes > 0L) {
@@ -473,14 +445,10 @@ fun BookUploadManuscriptCard(
                 }
             }
 
-            LinearProgressIndicator(
+            M3ExpressiveLinearProgress(
                 progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(CircleShape),
+                modifier = Modifier.fillMaxWidth(),
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                strokeCap = StrokeCap.Round,
             )
 
             Row(
@@ -968,10 +936,10 @@ fun CreatorHeroCard(
                             ) {
                                 Button(
                                     onClick = onPrimaryAction,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = CircleShape,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(48.dp)
                                         .testTag("creator_primary_action"),
                                 ) {
                                     if (primaryActionIcon != null) {
@@ -983,16 +951,17 @@ fun CreatorHeroCard(
                                 if (sideActionIcon != null && onSideAction != null) {
                                     Surface(
                                         onClick = onSideAction,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
                                         modifier = Modifier
-                                            .size(46.dp)
+                                            .size(48.dp)
                                             .testTag("creator_side_action"),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = sideActionIcon,
                                                 contentDescription = "Notifications",
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.size(20.dp),
                                             )
                                             if (sideActionBadgeCount > 0) {

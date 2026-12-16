@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -93,6 +92,7 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
+import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.MaskedTextReveal
 import com.example.openshelf.ui.components.SwappingStateText
@@ -423,7 +423,7 @@ fun BookDetailScreen(
                             onClick = { onReadOnline(book) },
                             enabled = !isPreparingPdf,
                             interactionSource = readInteraction,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             modifier = Modifier
                                 .boooqdPressScale(readInteraction)
                                 .weight(1.15f)
@@ -431,10 +431,8 @@ fun BookDetailScreen(
                                 .testTag("detail_read_online_button"),
                         ) {
                             if (isPreparingPdf) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    strokeCap = StrokeCap.Round,
+                                M3ExpressiveLoadingIndicator(
+                                    size = 20.dp,
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                                 Spacer(Modifier.width(8.dp))
@@ -461,7 +459,7 @@ fun BookDetailScreen(
                             onClick = { onDownloadPdf(book) },
                             enabled = !isPreparingPdf,
                             interactionSource = dlInteraction,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = CircleShape,
                             modifier = Modifier
                                 .boooqdPressScale(dlInteraction)
                                 .weight(0.85f)
@@ -865,6 +863,7 @@ fun BookDetailScreen(
                         onReportBook(book.id, selectedReason, details)
                         showReportDialog = false
                     },
+                    shape = CircleShape,
                 ) {
                     Text(if (isBn) "জমা দিন" else "Submit Report")
                 }

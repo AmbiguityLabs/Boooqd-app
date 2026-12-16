@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -498,6 +499,14 @@ internal fun resolveBoooqdGlassTokens(
     }
 }
 
+val BoooqdShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(32.dp),
+)
+
 @Composable
 fun OpenShelfTheme(
     themeSetting: AppThemeSetting = AppThemeSetting.SYSTEM,
@@ -523,6 +532,7 @@ fun OpenShelfTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = buildBoooqdTypography(isBengali = lang == AppLang.BN),
+            shapes = BoooqdShapes,
             content = content,
         )
     }

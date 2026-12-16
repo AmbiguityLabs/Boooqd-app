@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -204,10 +203,9 @@ fun AdminScreen(
                         )
                     }
                     if (isLoading && !isRefreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            strokeCap = StrokeCap.Round,
+                        com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                            size = 24.dp,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -330,7 +328,12 @@ fun AdminScreen(
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1f),
                                     ) {
-                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                         Spacer(Modifier.width(4.dp))
                                         Text(if (isBn) "বাতিল" else "Reject")
                                     }
@@ -448,6 +451,7 @@ fun AdminScreen(
                         onRejectBook(book.id, rejectReason.ifBlank { "Does not meet guidelines" })
                         rejectTargetBook = null
                     },
+                    shape = CircleShape,
                 ) {
                     Text(if (isBn) "বাতিল নিশ্চিত করুন" else "Confirm Reject")
                 }
@@ -472,6 +476,7 @@ fun AdminScreen(
                         onDeleteBook(book.id)
                         deleteTargetBook = null
                     },
+                    shape = CircleShape,
                 ) {
                     Text(if (isBn) "মুছে ফেলুন" else "Delete")
                 }

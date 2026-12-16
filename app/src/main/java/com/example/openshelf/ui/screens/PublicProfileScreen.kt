@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +52,7 @@ import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.CreatorHeroCard
 import com.example.openshelf.ui.components.CreatorStatSpec
+import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import java.util.Locale
@@ -101,7 +101,11 @@ fun PublicProfileScreen(
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack, modifier = Modifier.testTag("public_profile_back")) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.cd_back))
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     },
                     actions = {
@@ -110,7 +114,11 @@ fun PublicProfileScreen(
                                 onClick = shareProfileAction,
                                 modifier = Modifier.testTag("public_profile_share"),
                             ) {
-                                Icon(Icons.Outlined.Share, contentDescription = if (isBn) "শেয়ার করুন" else "Share profile")
+                                Icon(
+                                    Icons.Outlined.Share,
+                                    contentDescription = if (isBn) "শেয়ার করুন" else "Share profile",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         }
                     },
@@ -126,7 +134,7 @@ fun PublicProfileScreen(
                     .padding(innerPadding),
                 contentAlignment = Alignment.Center,
             ) {
-                CircularProgressIndicator(strokeCap = StrokeCap.Round)
+                M3ExpressiveLoadingIndicator(size = 52.dp, contained = true)
             }
             return@Scaffold
         }

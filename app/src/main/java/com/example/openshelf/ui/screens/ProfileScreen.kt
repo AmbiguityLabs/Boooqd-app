@@ -46,7 +46,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -434,7 +433,12 @@ fun ProfileScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center,
                                         ) {
-                                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(
+                                                Icons.Rounded.Tune,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
                                             Spacer(Modifier.width(6.dp))
                                             Text(
                                                 text = if (isBn) "সাজান" else "Customize",
@@ -738,6 +742,7 @@ fun ProfileScreen(
                         showEditProfileDialog = false
                     },
                     enabled = nameInput.trim().length >= 2,
+                    shape = CircleShape,
                 ) {
                     Text(if (isBn) "সংরক্ষণ" else "Save")
                 }
@@ -782,6 +787,7 @@ fun ProfileScreen(
                         onDeleteOwnBook(book.id)
                         deleteCandidateBook = null
                     },
+                    shape = CircleShape,
                 ) {
                     Text(if (isBn) "মুছে ফেলুন" else "Delete")
                 }
@@ -811,13 +817,10 @@ private fun QuotaProgressRow(label: String, bucket: QuotaBucket, bnDigits: Boole
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        LinearProgressIndicator(
+        com.example.openshelf.ui.components.M3ExpressiveLinearProgress(
             progress = { frac },
-            strokeCap = StrokeCap.Round,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(CircleShape),
+            wavy = false,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

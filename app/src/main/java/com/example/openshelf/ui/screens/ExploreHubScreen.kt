@@ -2,11 +2,8 @@ package com.example.openshelf.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,7 +13,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,23 +21,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoStories
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Whatshot
-import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Explore
@@ -49,12 +39,14 @@ import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Whatshot
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -77,12 +69,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -95,15 +84,11 @@ import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookRequest
+import com.example.openshelf.model.Category
+import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
-import com.example.openshelf.ui.components.AvatarStackGroup
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BoooqdIconSwap
-import com.example.openshelf.ui.components.CollectionCardItem
-import com.example.openshelf.ui.components.CreatorBadgeSpec
-import com.example.openshelf.ui.components.CreatorBadgeTone
-import com.example.openshelf.ui.components.DissolvingSearchInput
-import com.example.openshelf.ui.components.HexBadgeMedallion
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.RollingNumberText
@@ -116,7 +101,6 @@ import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
-import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.flow.collectLatest
@@ -129,21 +113,15 @@ private data class HubTabSpec(
     val titleBn: String,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
-    val count: Int,
-)
-
-private val REQUEST_EDITION_COLORS = listOf(
-    Color(0xFF1B3B36) to Color(0xFF4B8A7E),
-    Color(0xFF381E1A) to Color(0xFF8F5F51),
-    Color(0xFF1A2433) to Color(0xFF526F99),
-    Color(0xFF2B1B24) to Color(0xFF8C5875),
 )
 
 /**
- * OpenShelf Community Hub mirroring BookvoidBd's Hub screens:
- * - Tab 0: `DemandScreen.tsx` (Active vs Fulfilled book requests, archival 2:3 request covers & orange Vote pills)
- * - Tab 1: `CollectionsScreen.tsx` (Somogro / Curated / Series booklists)
- * - Tab 2: `AuthorsScreen.tsx` (Showcase cards with blurred cover backdrop, avatar, 3-col metrics & HexBadgeMedallions)
+ * Reconstructed OpenShelf Explore Hub:
+ * - Tab 3: Editorial Discovery Bento Hero, Quick Search Launcher, Archive Pulse tiles,
+ *   interactive "Surprise Pick" roulette, inline Language slice, and rich visual directory sections
+ * - Tab 0: Community Book Requests & Upvote Hub
+ * - Tab 1: Curated Booklists & Somogro with Featured Spotlight + Search
+ * - Tab 2: Featured Authors & Bibliographies with Sort + Preview
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -171,14 +149,11 @@ fun ExploreHubScreen(
     val tabIdx = state.activeHubSection.coerceIn(0, 3)
 
     var showRequestDialog by remember { mutableStateOf(false) }
-    var demandTab by remember { mutableStateOf("open") } // open vs fulfilled
-    var demandQuery by remember { mutableStateOf("") }
-    var demandSortNewest by remember { mutableStateOf(false) }
-    var collectionKindFilter by remember { mutableStateOf("all") }
-    var authorQuery by remember { mutableStateOf("") }
     var spotlightAuthor by remember { mutableStateOf<AuthorSummary?>(null) }
+    var quickLangFilter by remember { mutableStateOf<FeedLangFilter?>(null) }
+    var surpriseSeed by remember { mutableIntStateOf(0) }
 
-    val listStates = remember { List(4) { androidx.compose.foundation.lazy.LazyListState() } }
+    val listStates = remember { List(4) { LazyListState() } }
     val foldState = rememberExploreDirectoryFoldState()
     val coroutineScope = rememberCoroutineScope()
     val scrollCollapse = LocalBoooqdScrollCollapse.current
@@ -224,14 +199,14 @@ fun ExploreHubScreen(
     }
 
     val tabs = listOf(
-        HubTabSpec(3, "Explore", "সব", Icons.Filled.Explore, Icons.Outlined.Explore, state.homeFeedBooks.size),
-        HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot, state.bookRequests.size),
-        HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, state.publicCollections.size),
-        HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group, state.authors.size),
+        HubTabSpec(3, "Explore", "সব", Icons.Filled.Explore, Icons.Outlined.Explore),
+        HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot),
+        HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark),
+        HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group),
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Clean Liquid-Glass 4-Section Capsule
+        // Liquid-Glass 4-Section Pill Switcher
         BoooqdGlassSurface(
             shape = CircleShape,
             tone = BoooqdGlassTone.BAR,
@@ -246,20 +221,20 @@ fun ExploreHubScreen(
                 tabs.forEach { tab ->
                     val active = tabIdx == tab.index
                     val tabInteraction = remember { MutableInteractionSource() }
-                    val pillModifier = Modifier
-                        .weight(1f)
-                        .boooqdPressScale(tabInteraction)
-                        .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}")
                     Surface(
                         onClick = { onSelectSection(tab.index) },
                         interactionSource = tabInteraction,
                         shape = CircleShape,
-                        color = if (active) glass.lensBg else Color.Transparent,
-                        border = if (active) BorderStroke(1.dp, glass.lensBorder) else null,
-                        modifier = pillModifier,
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .boooqdPressScale(tabInteraction)
+                            .minimumInteractiveComponentSize()
+                            .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}"),
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
@@ -267,14 +242,14 @@ fun ExploreHubScreen(
                                 icon = if (active) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = null,
                                 tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 14.dp,
+                                size = 15.dp,
                             )
-                            Spacer(Modifier.width(3.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
                                 text = if (isBn) tab.titleBn else tab.titleEn,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -301,679 +276,447 @@ fun ExploreHubScreen(
                 )
             },
         ) {
-            AnimatedContent(
-                targetState = tabIdx,
-                transitionSpec = { BoooqdMotion.fadeThrough() },
-                label = "hub_tab_content",
-                modifier = Modifier.fillMaxSize(),
-            ) { currentTab ->
-            when (currentTab) {
-            3 -> {
-                val showExploreScrollTop by remember {
-                    derivedStateOf { listStates[3].firstVisibleItemIndex >= 2 }
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = listStates[3],
-                        contentPadding = PaddingValues(top = 8.dp, bottom = boooqdBottomNavClearance()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        exploreDirectoryItems(
+            val showScrollTop by remember(tabIdx) {
+                derivedStateOf { listStates[tabIdx].firstVisibleItemIndex >= 2 }
+            }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                AnimatedContent(
+                    targetState = tabIdx,
+                    transitionSpec = { BoooqdMotion.fadeThrough() },
+                    label = "hub_tab_content",
+                    modifier = Modifier.fillMaxSize(),
+                ) { currentTab ->
+                    when (currentTab) {
+                        3 -> {
+                            val surprisePool = remember(state.trendingBooks, state.newestBooks, state.homeFeedBooks) {
+                                (state.trendingBooks + state.newestBooks + state.homeFeedBooks)
+                                    .distinctBy { it.id }
+                            }
+                            val surpriseBook = remember(surprisePool, surpriseSeed) {
+                                if (surprisePool.isEmpty()) null else surprisePool[surpriseSeed % surprisePool.size]
+                            }
+                            val activeQuickLang = quickLangFilter ?: state.prefs.feedPrefs.feedLangFilter
+
+                            LazyColumn(
+                                state = listStates[3],
+                                contentPadding = PaddingValues(top = 6.dp, bottom = boooqdBottomNavClearance()),
+                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                item(key = "explore_hero_bento") {
+                                    ExploreDiscoveryHeroBento(
+                                        state = state,
+                                        isBn = isBn,
+                                        bnDigits = bnDigits,
+                                        surpriseBook = surpriseBook,
+                                        surpriseSeed = surpriseSeed,
+                                        onShuffleSurprise = { surpriseSeed++ },
+                                        onSelectBook = onSelectBook,
+                                        onExploreAllBooks = onExploreAllBooks,
+                                        onOpenBooklists = { onSelectSection(1) },
+                                        onOpenAuthors = { onSelectSection(2) },
+                                    )
+                                }
+
+                                item(key = "explore_quick_lang_strip") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .padding(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ExploreSegmentedChip(
+                                            selected = activeQuickLang == FeedLangFilter.ALL,
+                                            onClick = { quickLangFilter = FeedLangFilter.ALL },
+                                            label = if (isBn) "সব ভাষা" else "All Languages",
+                                            modifier = Modifier.testTag("explore_quick_lang_all"),
+                                        )
+                                        ExploreSegmentedChip(
+                                            selected = activeQuickLang == FeedLangFilter.BN,
+                                            onClick = { quickLangFilter = FeedLangFilter.BN },
+                                            label = if (isBn) "বাংলা বই" else "Bengali",
+                                            modifier = Modifier.testTag("explore_quick_lang_bn"),
+                                        )
+                                        ExploreSegmentedChip(
+                                            selected = activeQuickLang == FeedLangFilter.EN,
+                                            onClick = { quickLangFilter = FeedLangFilter.EN },
+                                            label = if (isBn) "ইংরেজি বই" else "English",
+                                            modifier = Modifier.testTag("explore_quick_lang_en"),
+                                        )
+                                    }
+                                }
+
+                                exploreDirectoryItems(
+                                    state = state,
+                                    foldState = foldState,
+                                    onSelectBook = onSelectBook,
+                                    onToggleBookmark = onToggleBookmark,
+                                    onSelectCategory = onSelectCategory,
+                                    onSelectAuthor = onSelectAuthor,
+                                    onSelectCollection = onSelectCollection,
+                                    onExploreAllBooks = onExploreAllBooks,
+                                    onOpenDemandHub = { onSelectSection(0) },
+                                    onOpenCollectionsHub = { onSelectSection(1) },
+                                    onOpenAuthorsHub = { onSelectSection(2) },
+                                    onOpenUpload = onOpenUpload,
+                                    onRetryHomeFeed = onRetryHomeFeed,
+                                    quickLangFilter = quickLangFilter,
+                                )
+                            }
+                        }
+
+                        0 -> ExploreRequestsTab(
                             state = state,
-                            foldState = foldState,
-                            onSelectBook = onSelectBook,
-                            onToggleBookmark = onToggleBookmark,
-                            onSelectCategory = onSelectCategory,
-                            onSelectAuthor = onSelectAuthor,
-                            onSelectCollection = onSelectCollection,
-                            onExploreAllBooks = onExploreAllBooks,
-                            onOpenDemandHub = { onSelectSection(0) },
-                            onOpenCollectionsHub = { onSelectSection(1) },
-                            onOpenAuthorsHub = { onSelectSection(2) },
+                            listState = listStates[0],
+                            isBn = isBn,
+                            bnDigits = bnDigits,
+                            onOpenCreateDialog = { showRequestDialog = true },
                             onOpenUpload = onOpenUpload,
-                            onRetryHomeFeed = onRetryHomeFeed,
+                            onToggleVote = onToggleVote,
+                            onOpenFulfilledBook = onOpenFulfilledBook,
+                        )
+
+                        1 -> ExploreBooklistsTab(
+                            state = state,
+                            listState = listStates[1],
+                            lang = lang,
+                            isBn = isBn,
+                            bnDigits = bnDigits,
+                            onSelectCollection = onSelectCollection,
+                        )
+
+                        else -> ExploreAuthorsTab(
+                            state = state,
+                            listState = listStates[2],
+                            isBn = isBn,
+                            bnDigits = bnDigits,
+                            onSelectAuthor = onSelectAuthor,
+                            onSpotlightAuthor = { spotlightAuthor = it },
                         )
                     }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showExploreScrollTop,
-                        enter = BoooqdMotion.fabEnter(),
-                        exit = BoooqdMotion.fabExit(),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .navigationBarsPadding()
-                            .padding(end = 16.dp, bottom = 82.dp),
-                    ) {
-                        BoooqdGlassSurface(
-                            onClick = {
-                                coroutineScope.launch { listStates[3].animateScrollToItem(0) }
-                            },
-                            shape = CircleShape,
-                            tone = BoooqdGlassTone.ORB,
-                            shadowElevation = 8.dp,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ArrowUpward,
-                                    contentDescription = if (isBn) "উপরে যান" else "Back to top",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            0 -> {
-                val filteredRequests = remember(state.bookRequests, demandTab, demandQuery, demandSortNewest) {
-                    val q = demandQuery.trim().lowercase(Locale.US)
-                    state.bookRequests
-                        .filter { req ->
-                            val statusOk = if (demandTab == "fulfilled") req.status == "fulfilled" else req.status != "fulfilled"
-                            val queryOk = q.isEmpty() || req.title.lowercase(Locale.US).contains(q) || req.author.lowercase(Locale.US).contains(q)
-                            statusOk && queryOk
-                        }
-                        .let { list ->
-                            if (demandSortNewest) list.sortedByDescending { it.createdAt }
-                            else list.sortedByDescending { it.voteCount }
-                        }
                 }
 
-                LazyColumn(
-                    state = listStates[0],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollTop,
+                    enter = BoooqdMotion.fabEnter(),
+                    exit = BoooqdMotion.fabExit(),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 82.dp),
                 ) {
-                    item(key = "req_header") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isBn) "পাঠকদের বইয়ের চাহিদা" else "Community Book Requests",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    Text(
-                                        text = if (isBn) "যে বইগুলো চান সেগুলোতে ভোট দিন" else "Vote on books you want added next",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Button(
-                                    onClick = { showRequestDialog = true },
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("demand_new_request_button"),
-                                ) {
-                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (isBn) "অনুরোধ" else "Request")
-                                }
-                            }
-
-                            BoooqdGlassSurface(
-                                shape = CircleShape,
-                                tone = BoooqdGlassTone.BAR,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp),
-                            ) {
-                                DissolvingSearchInput(
-                                    query = demandQuery,
-                                    onQueryChange = { demandQuery = it },
-                                    placeholder = if (isBn) "অনুরোধ খুঁজুন..." else "Filter requested books...",
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Search,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .padding(start = 12.dp, end = 6.dp)
-                                                .size(18.dp),
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 4.dp),
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                FilterChip(
-                                    selected = demandTab == "open",
-                                    onClick = { demandTab = "open" },
-                                    label = { Text(if (isBn) "চলমান" else "Active") },
-                                )
-                                FilterChip(
-                                    selected = demandTab == "fulfilled",
-                                    onClick = { demandTab = "fulfilled" },
-                                    label = { Text(if (isBn) "সম্পন্ন" else "Fulfilled") },
-                                )
-                                Spacer(Modifier.weight(1f))
-                                FilterChip(
-                                    selected = !demandSortNewest,
-                                    onClick = { demandSortNewest = false },
-                                    label = { Text(if (isBn) "সর্বোচ্চ ভোট" else "Top Voted") },
-                                )
-                                FilterChip(
-                                    selected = demandSortNewest,
-                                    onClick = { demandSortNewest = true },
-                                    label = { Text(if (isBn) "নতুন" else "Newest") },
-                                )
-                            }
-                        }
-                    }
-
-                    if (filteredRequests.isEmpty()) {
-                        item(key = "req_empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 42.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = if (isBn) "কোনো অনুরোধ পাওয়া যায়নি।" else "No matching requests found.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    } else {
-                        itemsIndexed(filteredRequests, key = { _, it -> "req_${it.id}" }) { idx, req ->
-                            val voted = state.votedRequestIds.contains(req.id)
-                            val fulfilledId = req.fulfilledBookId?.takeIf { req.status == "fulfilled" && it.isNotBlank() }
-                            DemandRequestCard(
-                                request = req,
-                                voted = voted,
-                                fulfilledBookId = fulfilledId,
-                                isBn = isBn,
-                                bnDigits = bnDigits,
-                                onToggleVote = { onToggleVote(req) },
-                                onOpenFulfilledBook = onOpenFulfilledBook,
-                                modifier = Modifier.boooqdStaggeredEntrance(idx),
+                    BoooqdGlassSurface(
+                        onClick = {
+                            coroutineScope.launch { listStates[tabIdx].animateScrollToItem(0) }
+                        },
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.ArrowUpward,
+                                contentDescription = if (isBn) "উপরে যান" else "Back to top",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
             }
-            1 -> {
-                val filteredCollections = remember(state.publicCollections, collectionKindFilter) {
-                    if (collectionKindFilter == "all") {
-                        state.publicCollections
-                    } else {
-                        state.publicCollections.filter { it.kind.equals(collectionKindFilter, ignoreCase = true) }
-                    }
-                }
-                LazyColumn(
-                    state = listStates[1],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item(key = "col_filters") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf(
-                                "all" to (if (isBn) "সব" else "All"),
-                                "somogro" to (if (isBn) "সমগ্র" else "Complete Works"),
-                                "curated" to (if (isBn) "নির্বাচিত" else "Curated"),
-                                "series" to (if (isBn) "সিরিজ" else "Series"),
-                            ).forEach { (key, label) ->
-                                FilterChip(
-                                    selected = collectionKindFilter == key,
-                                    onClick = { collectionKindFilter = key },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
-                    }
-                    itemsIndexed(filteredCollections, key = { _, it -> "hubcol_${it.id}" }) { idx, col ->
-                        CollectionCardItem(
-                            collection = col,
-                            lang = lang,
-                            useBnDigits = bnDigits,
-                            onClick = { onSelectCollection(col) },
-                            modifier = Modifier
-                                .boooqdStaggeredEntrance(idx)
-                                .fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-            else -> {
-                val filteredAuthors = remember(state.authors, authorQuery) {
-                    val q = authorQuery.trim().lowercase(Locale.US)
-                    if (q.isEmpty()) state.authors else state.authors.filter { it.name.lowercase(Locale.US).contains(q) }
-                }
-                LazyColumn(
-                    state = listStates[2],
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item(key = "auth_search") {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            BoooqdGlassSurface(
-                                shape = CircleShape,
-                                tone = BoooqdGlassTone.BAR,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp),
-                            ) {
-                                DissolvingSearchInput(
-                                    query = authorQuery,
-                                    onQueryChange = { authorQuery = it },
-                                    placeholder = if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors...",
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Search,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .padding(start = 12.dp, end = 6.dp)
-                                                .size(18.dp),
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 4.dp),
-                                )
-                            }
-                            if (filteredAuthors.isNotEmpty()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp),
-                                ) {
-                                    AvatarStackGroup(
-                                        authors = filteredAuthors,
-                                        onAuthorClick = { spotlightAuthor = it },
-                                    )
-                                    Text(
-                                        text = if (isBn) "লেখক দেখতে ট্যাপ করুন" else "Tap avatars to fan & spotlight",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    itemsIndexed(filteredAuthors, key = { _, it -> "hubauth_${it.name}" }) { idx, author ->
-                        AuthorDirectoryShowcaseCard(
-                            author = author,
-                            isBn = isBn,
-                            useBnDigits = bnDigits,
-                            onClick = { onSelectAuthor(author.name) },
-                            modifier = Modifier.boooqdStaggeredEntrance(idx),
-                        )
-                    }
-                }
-            }
-        }
-        }
         }
     }
 
-    // Author Spotlight Modal Bottom Sheet (shows books by author + Browse All button)
     spotlightAuthor?.let { author ->
-        val authorBooks = remember(state.allCachedBooks, state.browseResults, author.name) {
-            (state.allCachedBooks + state.browseResults)
-                .distinctBy { it.id }
-                .filter { it.author.equals(author.name, ignoreCase = true) }
-        }
-        ModalBottomSheet(
-            onDismissRequest = { spotlightAuthor = null },
-            containerColor = glass.sheetBg,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(54.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (!author.avatarUrl.isNullOrBlank()) {
-                                SubcomposeAsyncImage(
-                                    model = author.avatarUrl,
-                                    contentDescription = author.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Text(
-                                    text = author.name.take(1).uppercase(),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = author.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (author.bookCount >= 3) {
-                                Icon(
-                                    Icons.Filled.Verified,
-                                    contentDescription = "Featured",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${Formatters.number(author.bookCount, bnDigits)} ${if (isBn) "টি বই" else "books"} · " +
-                                "${Formatters.number(author.totalDownloads, bnDigits)} ${if (isBn) "ডাউনলোড" else "downloads"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                if (authorBooks.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text(
-                        text = if (isBn) "প্রকাশিত বইসমূহ" else "Featured Titles",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    authorBooks.take(4).forEach { bk ->
-                        BoooqdGlassSurface(
-                            onClick = {
-                                spotlightAuthor = null
-                                onSelectBook(bk)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            tone = BoooqdGlassTone.SUBTLE,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                BookCoverVisual(book = bk, modifier = Modifier.width(42.dp), cornerRadius = 5.dp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(bk.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(bk.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                }
-                                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        val name = author.name
-                        spotlightAuthor = null
-                        onSelectAuthor(name)
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (isBn) "ক্যাটালগে সব বই দেখুন" else "Browse All Books by Author")
-                }
-            }
-        }
+        AuthorSpotlightModalSheet(
+            author = author,
+            state = state,
+            isBn = isBn,
+            bnDigits = bnDigits,
+            onDismiss = { spotlightAuthor = null },
+            onSelectBook = { bk ->
+                spotlightAuthor = null
+                onSelectBook(bk)
+            },
+            onBrowseAuthor = { name ->
+                spotlightAuthor = null
+                onSelectAuthor(name)
+            },
+        )
     }
 
     if (showRequestDialog) {
-        var title by remember { mutableStateOf("") }
-        var author by remember { mutableStateOf("") }
-        var note by remember { mutableStateOf("") }
-        var shakeTrigger by remember { mutableIntStateOf(0) }
-        AlertDialog(
-            onDismissRequest = { showRequestDialog = false },
-            containerColor = glass.sheetBg,
-            title = { Text(if (isBn) "নতুন বইয়ের অনুরোধ" else "Request a Book") },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.boooqdErrorShake(shakeTrigger),
-                ) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
-                        singleLine = true,
-                        isError = shakeTrigger > 0 && title.isBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = author,
-                        onValueChange = { author = it },
-                        label = { Text(if (isBn) "লেখকের নাম" else "Author") },
-                        singleLine = true,
-                        isError = shakeTrigger > 0 && author.isBlank(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { note = it },
-                        label = { Text(if (isBn) "মন্তব্য (ঐচ্ছিক)" else "Note (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (title.isBlank() || author.isBlank()) {
-                            shakeTrigger++
-                        } else {
-                            onCreateRequest(title, author, null, note.ifBlank { null })
-                            celebration?.fireConfetti()
-                            showRequestDialog = false
-                        }
-                    },
-                ) {
-                    Text(if (isBn) "জমা দিন" else "Submit")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRequestDialog = false }) {
-                    Text(if (isBn) "বাতিল" else "Cancel")
-                }
+        CreateBookRequestDialog(
+            categories = state.categories,
+            isBn = isBn,
+            onDismiss = { showRequestDialog = false },
+            onSubmit = { title, author, categoryId, note ->
+                onCreateRequest(title, author, categoryId, note)
+                celebration?.fireConfetti()
+                showRequestDialog = false
             },
         )
     }
 }
 
 @Composable
-private fun DemandRequestCard(
-    request: BookRequest,
-    voted: Boolean,
-    fulfilledBookId: String?,
+internal fun ExploreDiscoveryHeroBento(
+    state: OpenShelfUiState,
     isBn: Boolean,
     bnDigits: Boolean,
-    onToggleVote: () -> Unit,
-    onOpenFulfilledBook: (String) -> Unit,
-    modifier: Modifier = Modifier,
+    surpriseBook: Book?,
+    surpriseSeed: Int,
+    onShuffleSurprise: () -> Unit,
+    onSelectBook: (Book) -> Unit,
+    onExploreAllBooks: () -> Unit,
+    onOpenBooklists: () -> Unit,
+    onOpenAuthors: () -> Unit,
 ) {
-    val paletteIdx = (request.title.length + (request.author.firstOrNull()?.code ?: 0)) % REQUEST_EDITION_COLORS.size
-    val (bgColor, ruleColor) = REQUEST_EDITION_COLORS[paletteIdx]
-    val voteOrange = Color(0xFFF59E0B)
+    val totalBooksCount = remember(state.allCachedBooks, state.homeFeedBooks) {
+        maxOf(state.allCachedBooks.size, state.homeFeedBooks.size)
+    }
+    val shuffleRotation by animateFloatAsState(
+        targetValue = surpriseSeed * 180f,
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "surprise_shuffle_spin",
+    )
 
     BoooqdGlassSurface(
-        onClick = fulfilledBookId?.let { id -> { onOpenFulfilledBook(id) } },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(24.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = modifier.fillMaxWidth(),
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f),
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.18f),
+                            Color.Transparent,
+                        ),
+                    ),
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Archival 2:3 Mini Spine Request Cover (`DemandScreen.tsx`)
-            Box(
-                modifier = Modifier
-                    .width(50.dp)
-                    .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 6.dp, bottomEnd = 6.dp))
-                    .background(bgColor)
-                    .padding(5.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(12.dp)
-                            .height(1.dp)
-                            .background(ruleColor),
-                    )
-                    Text(
-                        text = request.title,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = request.author,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = request.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = request.author,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!request.note.isNullOrBlank()) {
-                    Text(
-                        text = request.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (request.status == "fulfilled") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.CheckCircle,
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = if (fulfilledBookId != null) {
-                                if (isBn) "লাইব্রেরিতে যুক্ত • পড়ুন" else "Fulfilled • Tap to open"
-                            } else {
-                                if (isBn) "লাইব্রেরিতে যুক্ত হয়েছে" else "Fulfilled"
-                            },
+                            text = if (isBn) "কিউরেটেড ডিসকভারি" else "CURATED DISCOVERY",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
-            }
-
-            // Orange/Amber Animated VoteButton Pill (#18 Animated Like/Vote + #2 Number pop-in)
-            val voteInteraction = remember { MutableInteractionSource() }
-            val ringProgress = remember { Animatable(1f) }
-            var pulseSeed by remember { mutableIntStateOf(0) }
-            LaunchedEffect(voted) {
-                if (voted && pulseSeed > 0) {
-                    ringProgress.snapTo(0f)
-                    ringProgress.animateTo(1f, tween(380, easing = BoooqdMotion.EaseOutCurve))
-                }
-            }
-
-            Box(contentAlignment = Alignment.Center) {
-                if (ringProgress.value < 1f) {
-                    val p = ringProgress.value
-                    Canvas(modifier = Modifier.size(62.dp)) {
-                        drawCircle(
-                            color = voteOrange.copy(alpha = (1f - p) * 0.55f),
-                            radius = size.minDimension * (0.30f + p * 0.42f),
-                            style = Stroke(width = 2.5f * (1f - p * 0.5f)),
-                        )
-                    }
-                }
                 Surface(
-                    onClick = {
-                        pulseSeed++
-                        onToggleVote()
-                    },
-                    interactionSource = voteInteraction,
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (voted) voteOrange else voteOrange.copy(alpha = 0.14f),
-                    contentColor = if (voted) Color.White else voteOrange,
-                    modifier = Modifier
-                        .boooqdPressScale(voteInteraction)
-                        .minimumInteractiveComponentSize()
-                        .width(56.dp)
-                        .testTag("vote_req_${request.id}"),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    Text(
+                        text = if (isBn) {
+                            "${Formatters.number(state.categories.size, bnDigits)} বিষয়"
+                        } else {
+                            "${state.categories.size} topics"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = if (isBn) "আর্কাইভ ঘুরে দেখুন" else "Explore the Archive",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (isBn) {
+                        "নতুন সংযোজন, বিষয়ভিত্তিক তালিকা, সমগ্র এবং প্রিয় লেখকদের সংগ্রহ এক জায়গায়"
+                    } else {
+                        "Fresh arrivals, subject shelves, complete editions, and community picks"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            // Quick Catalog Search Pill
+            BoooqdGlassSurface(
+                onClick = onExploreAllBooks,
+                shape = CircleShape,
+                tone = BoooqdGlassTone.BAR,
+                borderWidth = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("explore_quick_search_cta"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        text = if (isBn) "বই, লেখক বা বিষয় খুঁজুন..." else "Search catalog by title, author, or topic...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            // 3-Tile Live Archive Pulse Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ArchivePulseTile(
+                    value = "${Formatters.number(totalBooksCount, bnDigits)}+",
+                    label = if (isBn) "মোট বই" else "Books",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    onClick = onExploreAllBooks,
+                    modifier = Modifier.weight(1f),
+                )
+                ArchivePulseTile(
+                    value = Formatters.number(state.publicCollections.size, bnDigits),
+                    label = if (isBn) "বুকলিস্ট" else "Booklists",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    accentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    onClick = onOpenBooklists,
+                    modifier = Modifier.weight(1f),
+                )
+                ArchivePulseTile(
+                    value = Formatters.number(state.authors.size, bnDigits),
+                    label = if (isBn) "লেখক" else "Authors",
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                    accentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    onClick = onOpenAuthors,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // Interactive "Surprise Me" Serendipity Pick
+            if (surpriseBook != null) {
+                BoooqdGlassSurface(
+                    onClick = { onSelectBook(surpriseBook) },
+                    shape = RoundedCornerShape(18.dp),
+                    tone = BoooqdGlassTone.SUBTLE,
+                    borderWidth = 0.8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("explore_surprise_pick_card"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        BoooqdIconSwap(
-                            icon = if (voted) Icons.Filled.ArrowUpward else Icons.Outlined.ArrowUpward,
-                            contentDescription = "Upvote",
-                            tint = if (voted) Color.White else voteOrange,
-                            size = 18.dp,
+                        BookCoverVisual(
+                            book = surpriseBook,
+                            modifier = Modifier.width(46.dp),
+                            cornerRadius = 6.dp,
                         )
-                        RollingNumberText(
-                            text = Formatters.number(request.voteCount, bnDigits),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (voted) Color.White else voteOrange,
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = if (isBn) "আজকের বাছাই" else "SURPRISE PICK",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = surpriseBook.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = surpriseBook.author,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = onShuffleSurprise,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = if (isBn) "অন্য বই দেখান" else "Shuffle pick",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(shuffleRotation),
+                            )
+                        }
+                        Button(
+                            onClick = { onSelectBook(surpriseBook) },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            modifier = Modifier.height(40.dp),
+                        ) {
+                            Text(
+                                text = if (isBn) "পড়ুন" else "Open",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
@@ -982,110 +725,80 @@ private fun DemandRequestCard(
 }
 
 @Composable
-private fun AuthorDirectoryShowcaseCard(
-    author: AuthorSummary,
-    isBn: Boolean,
-    useBnDigits: Boolean,
+private fun ArchivePulseTile(
+    value: String,
+    label: String,
+    containerColor: Color,
+    accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val validCovers = remember(author.previewCovers) {
-        author.previewCovers.filterNotNull().filter { it.isNotBlank() }.take(3)
-    }
-    val badges = remember(author, isBn) {
-        listOf(
-            CreatorBadgeSpec(
-                id = "author_shelf",
-                title = if (isBn) "প্রকাশিত লেখক" else "Published Author",
-                description = "",
-                tone = CreatorBadgeTone.INDIGO,
-                unlocked = author.bookCount >= 1,
-                icon = Icons.Filled.AutoStories,
-            ),
-            CreatorBadgeSpec(
-                id = "reader_fav",
-                title = if (isBn) "পাঠকপ্রিয়" else "Reader Favorite",
-                description = "",
-                tone = CreatorBadgeTone.AMBER,
-                unlocked = author.totalDownloads >= 500 || author.avgRating >= 4.3,
-                icon = Icons.Filled.Star,
-            ),
-            CreatorBadgeSpec(
-                id = "prolific",
-                title = if (isBn) "সমৃদ্ধ সংগ্রহ" else "Prolific Voice",
-                description = "",
-                tone = CreatorBadgeTone.EMERALD,
-                unlocked = author.bookCount >= 3,
-                icon = Icons.Filled.WorkspacePremium,
-            ),
-        )
-    }
-
-    val glass = LocalBoooqdGlass.current
-
-    BoooqdGlassSurface(
+    Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        tone = BoooqdGlassTone.CARD,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("author_showcase_${author.name}"),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        modifier = modifier.minimumInteractiveComponentSize(),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Top Blurred Cover Strip Banner + Overlapping Avatar
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                )
-                            )
-                        ),
-                ) {
-                    if (validCovers.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(0.32f)
-                                .blur(3.dp),
-                        ) {
-                            validCovers.forEach { coverUrl ->
-                                SubcomposeAsyncImage(
-                                    model = coverUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxSize(),
-                                )
-                            }
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Transparent, glass.cardBg.copy(alpha = 0.85f))
-                                )
-                            ),
-                    )
-                }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            RollingNumberText(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                color = accentColor,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
 
-                // Centered Overlapping Circular Avatar
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthorSpotlightModalSheet(
+    author: AuthorSummary,
+    state: OpenShelfUiState,
+    isBn: Boolean,
+    bnDigits: Boolean,
+    onDismiss: () -> Unit,
+    onSelectBook: (Book) -> Unit,
+    onBrowseAuthor: (String) -> Unit,
+) {
+    val glass = LocalBoooqdGlass.current
+    val authorBooks = remember(state.allCachedBooks, state.browseResults, author.name) {
+        (state.allCachedBooks + state.browseResults)
+            .distinctBy { it.id }
+            .filter { it.author.equals(author.name, ignoreCase = true) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 26.dp)
-                        .size(64.dp),
+                    modifier = Modifier.size(54.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
@@ -1098,120 +811,180 @@ private fun AuthorDirectoryShowcaseCard(
                         } else {
                             Text(
                                 text = author.name.take(1).uppercase(),
-                                style = MaterialTheme.typography.headlineSmall,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
                 }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = author.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (author.bookCount >= 3) {
+                            Icon(
+                                Icons.Filled.Verified,
+                                contentDescription = "Featured",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${Formatters.number(author.bookCount, bnDigits)} ${if (isBn) "টি বই" else "books"} · " +
+                            "${Formatters.number(author.totalDownloads, bnDigits)} ${if (isBn) "ডাউনলোড" else "downloads"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
-            Column(
+            if (authorBooks.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = if (isBn) "প্রকাশিত বইসমূহ" else "Featured Titles",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                authorBooks.take(4).forEach { bk ->
+                    BoooqdGlassSurface(
+                        onClick = { onSelectBook(bk) },
+                        shape = RoundedCornerShape(14.dp),
+                        tone = BoooqdGlassTone.SUBTLE,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BookCoverVisual(book = bk, modifier = Modifier.width(42.dp), cornerRadius = 5.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(bk.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(bk.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onBrowseAuthor(author.name) },
+                shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .height(48.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = author.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (author.bookCount >= 3) {
-                        Icon(
-                            Icons.Filled.Verified,
-                            contentDescription = "Verified",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                val primaryCategory = author.categories.firstOrNull()
-                if (!primaryCategory.isNullOrBlank()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Text(
-                            text = primaryCategory,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-
-                // 3-Column Metrics Strip (`Books | Downloads | ★`)
-                BoooqdGlassSurface(
-                    shape = RoundedCornerShape(14.dp),
-                    tone = BoooqdGlassTone.SUBTLE,
-                    borderWidth = 0.75.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            RollingNumberText(
-                                text = Formatters.number(author.bookCount, useBnDigits),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            )
-                            Text(
-                                text = if (isBn) "বই" else "Books",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            RollingNumberText(
-                                text = Formatters.number(author.totalDownloads, useBnDigits),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            )
-                            Text(
-                                text = if (isBn) "ডাউনলোড" else "Downloads",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            val ratingStr = if (author.avgRating > 0.0) {
-                                Formatters.digits(String.format(Locale.US, "%.1f ★", author.avgRating), useBnDigits)
-                            } else "—"
-                            RollingNumberText(
-                                text = ratingStr,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFFF59E0B),
-                            )
-                            Text(
-                                text = if (isBn) "রেটিং" else "Rating",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
-                // Mini Hexagonal Medallions Row
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    badges.forEach { badge ->
-                        HexBadgeMedallion(badge = badge, sizeDp = 30.dp)
-                    }
-                }
+                Icon(Icons.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (isBn) "ক্যাটালগে সব বই দেখুন" else "Browse All Books by Author")
             }
         }
     }
+}
+
+@Composable
+private fun CreateBookRequestDialog(
+    categories: List<Category>,
+    isBn: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (title: String, author: String, categoryId: Int?, note: String?) -> Unit,
+) {
+    val glass = LocalBoooqdGlass.current
+    var title by remember { mutableStateOf("") }
+    var author by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var selectedCategoryId by remember { mutableStateOf<Int?>(null) }
+    var shakeTrigger by remember { mutableIntStateOf(0) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = glass.sheetBg,
+        title = { Text(if (isBn) "নতুন বইয়ের অনুরোধ" else "Request a Book") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.boooqdErrorShake(shakeTrigger),
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
+                    singleLine = true,
+                    isError = shakeTrigger > 0 && title.isBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = author,
+                    onValueChange = { author = it },
+                    label = { Text(if (isBn) "লেখকের নাম" else "Author") },
+                    singleLine = true,
+                    isError = shakeTrigger > 0 && author.isBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (categories.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (isBn) "বিষয় (ঐচ্ছিক)" else "Topic (optional)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            categories.take(12).forEach { cat ->
+                                ExploreSegmentedChip(
+                                    selected = selectedCategoryId == cat.id,
+                                    onClick = {
+                                        selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id
+                                    },
+                                    label = cat.name,
+                                )
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(if (isBn) "মন্তব্য (ঐচ্ছিক)" else "Note (optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (title.isBlank() || author.isBlank()) {
+                        shakeTrigger++
+                    } else {
+                        onSubmit(title, author, selectedCategoryId, note.ifBlank { null })
+                    }
+                },
+                shape = CircleShape,
+            ) {
+                Text(if (isBn) "জমা দিন" else "Submit")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isBn) "বাতিল" else "Cancel")
+            }
+        },
+    )
 }

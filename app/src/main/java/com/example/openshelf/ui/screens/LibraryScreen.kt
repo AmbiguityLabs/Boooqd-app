@@ -57,12 +57,10 @@ import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -504,13 +502,10 @@ fun LibraryScreen(
                                                     maxLines = 1,
                                                 )
                                                 Spacer(Modifier.height(8.dp))
-                                                LinearProgressIndicator(
+                                                com.example.openshelf.ui.components.M3ExpressiveLinearProgress(
                                                     progress = { prog.fraction },
-                                                    strokeCap = StrokeCap.Round,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(6.dp)
-                                                        .clip(CircleShape),
+                                                    wavy = false,
+                                                    modifier = Modifier.fillMaxWidth(),
                                                 )
                                                 Spacer(Modifier.height(4.dp))
                                                 val pct = (prog.fraction * 100f).toInt()
@@ -1056,7 +1051,10 @@ private fun BooklistStudioDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                                        size = 32.dp,
+                                        contained = true,
+                                    )
                                 }
                             }
                         }

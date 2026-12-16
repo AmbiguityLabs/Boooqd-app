@@ -47,11 +47,9 @@ import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -462,10 +460,9 @@ fun UploadScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             if (isAnalyzingPdf) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    strokeWidth = 2.dp,
-                                    strokeCap = StrokeCap.Round,
+                                com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                                    size = 28.dp,
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             } else {
                                 Icon(
@@ -603,13 +600,9 @@ fun UploadScreen(
 
                         if (isOptimizingPdf) {
                             val prog = optimizeProgress
-                            LinearProgressIndicator(
+                            com.example.openshelf.ui.components.M3ExpressiveLinearProgress(
                                 progress = { (prog?.progressFraction ?: 0.1f).coerceIn(0.05f, 1f) },
-                                strokeCap = StrokeCap.Round,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(CircleShape),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                             ShimmerSweepText(
                                 text = prog?.currentDetail ?: if (isBn) "PDF অপটিমাইজ হচ্ছে..." else "Optimizing your PDF...",
@@ -683,10 +676,15 @@ fun UploadScreen(
                                 shape = CircleShape,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .height(48.dp)
                                     .testTag("upload_optimize_pdf_button"),
                             ) {
-                                Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Icon(
+                                    Icons.Outlined.AutoFixHigh,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(17.dp),
+                                )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     when {
@@ -767,9 +765,17 @@ fun UploadScreen(
                                     )
                                 },
                                 enabled = !isUploading,
-                                modifier = Modifier.testTag("upload_pick_cover_button"),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .height(46.dp)
+                                    .testTag("upload_pick_cover_button"),
                             ) {
-                                Icon(Icons.Outlined.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Outlined.Image,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (isBn) "কভার পরিবর্তন করুন" else "Choose Custom Cover")
                             }

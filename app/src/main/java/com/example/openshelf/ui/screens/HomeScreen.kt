@@ -59,6 +59,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -142,7 +143,9 @@ fun HomeScreen(
         targetState = homePhase,
         transitionSpec = { BoooqdMotion.fadeThrough() },
         label = "home_phase",
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds(),
     ) { phase ->
         if (phase == "loading") {
             Column(
@@ -486,7 +489,11 @@ private fun CenteredPosterDeckHero(
         }
     }
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clipToBounds(),
+    ) {
         InteractiveBookCardStack(
             books = posters,
             activeIndex = activeIndex,

@@ -41,13 +41,11 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -299,6 +297,7 @@ fun ReaderDirectorySheet(
                                 onJumpToPage(target.coerceIn(0, (totalPages - 1).coerceAtLeast(0)))
                                 onDismiss()
                             },
+                            shape = CircleShape,
                             modifier = Modifier.height(52.dp).testTag("jump_page_go_button"),
                         ) {
                             Text(if (isBn) "যান" else "Go")
@@ -381,6 +380,7 @@ fun ReaderSearchDialog(
                     Button(
                         onClick = onRunSearch,
                         enabled = query.isNotBlank() && !isSearching,
+                        shape = CircleShape,
                         modifier = Modifier.height(52.dp).testTag("reader_search_submit"),
                     ) {
                         Icon(Icons.Outlined.Search, contentDescription = "Search")
@@ -390,7 +390,10 @@ fun ReaderSearchDialog(
                 when {
                     isSearching -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(strokeCap = StrokeCap.Round)
+                            com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                                size = 44.dp,
+                                contained = true,
+                            )
                         }
                     }
                     hits.isEmpty() -> {
@@ -574,6 +577,7 @@ fun ReaderViewSettingsSheet(
                             if (!isSavingOffline) {
                                 Button(
                                     onClick = onSaveOffline,
+                                    shape = CircleShape,
                                     modifier = Modifier.testTag("reader_save_offline_button"),
                                 ) {
                                     Text(if (isBn) "সেভ" else "Save")
@@ -581,9 +585,9 @@ fun ReaderViewSettingsSheet(
                             }
                         }
                         if (isSavingOffline) {
-                            LinearProgressIndicator(
+                            com.example.openshelf.ui.components.M3ExpressiveLinearProgress(
                                 progress = { offlineSaveProgress.coerceIn(0.05f, 1f) },
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(99.dp)),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -799,9 +803,15 @@ fun ReaderViewSettingsSheet(
                 )
                 OutlinedButton(
                     onClick = onRotateCw,
-                    modifier = Modifier.height(40.dp).testTag("rotate_page_button"),
+                    shape = CircleShape,
+                    modifier = Modifier.height(42.dp).testTag("rotate_page_button"),
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.RotateRight, null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.AutoMirrored.Outlined.RotateRight,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.width(4.dp))
                     Text("${rotationDeg}°")
                 }
@@ -1003,6 +1013,7 @@ fun PdfSignaturePadDialog(
                     onDismiss()
                 },
                 enabled = strokes.isNotEmpty(),
+                shape = CircleShape,
             ) {
                 Text(if (isBn) "পাতার ওপর বসান" else "Stamp Signature")
             }

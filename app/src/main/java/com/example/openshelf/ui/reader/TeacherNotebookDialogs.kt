@@ -402,6 +402,7 @@ fun NotebookNoteComposerDialog(
             Button(
                 onClick = { if (text.isNotBlank()) onConfirm(text.trim(), isSticky, selectedTint, keyCard) },
                 enabled = text.isNotBlank(),
+                shape = androidx.compose.foundation.shape.CircleShape,
                 modifier = Modifier.testTag("note_composer_save_button"),
             ) {
                 Text(if (isBn) "সংরক্ষণ করুন" else "Add Card")
@@ -434,9 +435,15 @@ fun NotebookExportDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { onExportPagePng(); onDismiss() },
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Outlined.Image, null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Outlined.Image,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.size(8.dp))
                     Text(
                         if (isBn) "পাতা ${pageIndex + 1} এর 2x PNG শেয়ার করুন" else "Share Sheet ${pageIndex + 1} as HiDPI PNG",
@@ -444,17 +451,29 @@ fun NotebookExportDialog(
                 }
                 OutlinedButton(
                     onClick = { onShareMarkdownGuide(); onDismiss() },
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Outlined.Share, null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Outlined.Share,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.size(8.dp))
                     Text(if (isBn) "সম্পূর্ণ স্টাডি গাইড (.md) শেয়ার" else "Share Full Study Guide (Markdown)")
                 }
                 OutlinedButton(
                     onClick = { onCopyMarkdownGuide(); onDismiss() },
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        Icons.Outlined.ContentCopy,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.size(8.dp))
                     Text(if (isBn) "সব নোট কপি করুন" else "Copy All Notes to Clipboard")
                 }
@@ -490,6 +509,7 @@ fun ConfirmClearSheetDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(); onDismiss() },
+                shape = androidx.compose.foundation.shape.CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             ) {
                 Text(if (isBn) "পরিষ্কার করুন" else "Clear Sheet")

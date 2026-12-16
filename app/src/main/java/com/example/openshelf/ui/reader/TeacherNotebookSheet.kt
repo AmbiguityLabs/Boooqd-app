@@ -519,12 +519,17 @@ fun TeacherNotebookSheet(
                                         onAddExtraPage()
                                         activeSheetPage = totalSheets
                                     },
+                                    shape = CircleShape,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
                                         .testTag("add_extra_sheet_button"),
                                 ) {
-                                    Icon(Icons.Outlined.Add, null)
+                                    Icon(
+                                        Icons.Outlined.Add,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (isBn) "অতিরিক্ত সাদা পাতা যোগ করুন" else "Add Fresh Blank Sheet")
                                 }
@@ -664,7 +669,10 @@ fun TeacherNotebookSheet(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                Button(onClick = { showComposer = true }) {
+                                Button(
+                                    onClick = { showComposer = true },
+                                    shape = CircleShape,
+                                ) {
                                     Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (isBn) "নতুন নোট" else "Add Note")

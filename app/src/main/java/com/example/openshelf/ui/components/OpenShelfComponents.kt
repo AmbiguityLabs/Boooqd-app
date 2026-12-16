@@ -47,7 +47,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -738,9 +737,9 @@ fun SpotlightSearchDialog(
                                 .height(120.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                strokeCap = StrokeCap.Round,
+                            M3ExpressiveLoadingIndicator(
+                                size = 40.dp,
+                                contained = true,
                             )
                         }
                     }
@@ -884,7 +883,13 @@ fun AuthModalDialog(
                     onValueChange = { email = it },
                     singleLine = true,
                     placeholder = { Text(if (lang == AppLang.BN) "ইমেইল" else "Email address") },
-                    leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Email,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next,
@@ -900,12 +905,19 @@ fun AuthModalDialog(
                     onValueChange = { password = it },
                     singleLine = true,
                     placeholder = { Text(if (lang == AppLang.BN) "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)" else "Password (min 6 chars)") },
-                    leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
                                 imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     },
@@ -937,10 +949,8 @@ fun AuthModalDialog(
                         .testTag("auth_email_submit_button"),
                 ) {
                     if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            strokeCap = StrokeCap.Round,
+                        M3ExpressiveLoadingIndicator(
+                            size = 22.dp,
                             color = MaterialTheme.colorScheme.onPrimary,
                         )
                     } else {

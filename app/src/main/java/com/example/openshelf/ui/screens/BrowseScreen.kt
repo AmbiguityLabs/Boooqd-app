@@ -54,7 +54,6 @@ import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -100,6 +101,7 @@ import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
@@ -168,6 +170,8 @@ fun BrowseScreen(
     }
     var layoutMode by remember { mutableStateOf(BrowseLayoutMode.GRID) }
     var showFilterSheet by remember { mutableStateOf(false) }
+    var quickLangFilter by remember { mutableStateOf<FeedLangFilter?>(null) }
+    var surpriseSeed by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(
         state.preferBrowseCatalogToken,
@@ -502,20 +506,72 @@ fun BrowseScreen(
                 targetState = entityMode,
                 transitionSpec = { BoooqdMotion.fadeThrough() },
                 label = "browse_entity_mode",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds(),
             ) { currentEntityMode ->
             when (currentEntityMode) {
             BrowseEntityMode.EXPLORE -> {
                 val showExploreScrollTop by remember {
                     derivedStateOf { exploreListState.firstVisibleItemIndex >= 2 }
                 }
+                val surprisePool = remember(state.trendingBooks, state.newestBooks, state.homeFeedBooks) {
+                    (state.trendingBooks + state.newestBooks + state.homeFeedBooks).distinctBy { it.id }
+                }
+                val surpriseBook = remember(surprisePool, surpriseSeed) {
+                    if (surprisePool.isEmpty()) null else surprisePool[surpriseSeed % surprisePool.size]
+                }
+                val activeQuickLang = quickLangFilter ?: state.prefs.feedPrefs.feedLangFilter
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = exploreListState,
                         contentPadding = PaddingValues(top = 6.dp, bottom = boooqdBottomNavClearance()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        item(key = "browse_explore_hero_bento") {
+                            ExploreDiscoveryHeroBento(
+                                state = state,
+                                isBn = isBn,
+                                bnDigits = bnDigits,
+                                surpriseBook = surpriseBook,
+                                surpriseSeed = surpriseSeed,
+                                onShuffleSurprise = { surpriseSeed++ },
+                                onSelectBook = onSelectBook,
+                                onExploreAllBooks = { entityMode = BrowseEntityMode.BOOKS },
+                                onOpenBooklists = onOpenCollectionsHub,
+                                onOpenAuthors = { entityMode = BrowseEntityMode.AUTHORS },
+                            )
+                        }
+
+                        item(key = "browse_explore_quick_lang_strip") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ExploreSegmentedChip(
+                                    selected = activeQuickLang == FeedLangFilter.ALL,
+                                    onClick = { quickLangFilter = FeedLangFilter.ALL },
+                                    label = if (isBn) "সব ভাষা" else "All Languages",
+                                )
+                                ExploreSegmentedChip(
+                                    selected = activeQuickLang == FeedLangFilter.BN,
+                                    onClick = { quickLangFilter = FeedLangFilter.BN },
+                                    label = if (isBn) "বাংলা বই" else "Bengali",
+                                )
+                                ExploreSegmentedChip(
+                                    selected = activeQuickLang == FeedLangFilter.EN,
+                                    onClick = { quickLangFilter = FeedLangFilter.EN },
+                                    label = if (isBn) "ইংরেজি বই" else "English",
+                                )
+                            }
+                        }
+
                         exploreDirectoryItems(
                             state = state,
                             foldState = foldState,
@@ -533,6 +589,7 @@ fun BrowseScreen(
                             onOpenAuthorsHub = onOpenAuthorsHub,
                             onOpenUpload = onOpenUpload,
                             onRetryHomeFeed = onRetryHomeFeed,
+                            quickLangFilter = quickLangFilter,
                         )
                     }
 
@@ -666,6 +723,7 @@ fun BrowseScreen(
                                     onLanguageSelect(null)
                                     onClearAuthor()
                                 },
+                                shape = CircleShape,
                                 modifier = Modifier.height(48.dp),
                             ) {
                                 Text(if (isBn) "সব ফিল্টার মুছুন" else "Reset Filters")
@@ -911,10 +969,9 @@ private fun BrowseLoadMoreRow(
                 .testTag("browse_load_more"),
         ) {
             if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    strokeCap = StrokeCap.Round,
+                com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                    size = 20.dp,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             } else {
                 Text(if (isBn) "আরও বই লোড করুন" else "Load More Books")
