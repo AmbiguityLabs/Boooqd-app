@@ -38,13 +38,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +75,21 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+
+internal val UploadEditorialFieldShape = RoundedCornerShape(8.dp)
+
+@Composable
+internal fun uploadEditorialFieldColors(): TextFieldColors {
+    val cs = MaterialTheme.colorScheme
+    return OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = cs.surface,
+        unfocusedContainerColor = cs.surfaceVariant.copy(alpha = 0.24f),
+        disabledContainerColor = cs.surfaceVariant.copy(alpha = 0.14f),
+        focusedBorderColor = cs.primary,
+        unfocusedBorderColor = cs.outlineVariant.copy(alpha = 0.65f),
+        disabledBorderColor = cs.outlineVariant.copy(alpha = 0.35f),
+    )
+}
 
 @Composable
 internal fun DynamicAuthorSelectorSection(
@@ -183,6 +201,8 @@ internal fun DynamicAuthorSelectorSection(
             },
             singleLine = true,
             enabled = enabled,
+            shape = UploadEditorialFieldShape,
+            colors = uploadEditorialFieldColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier
                 .fillMaxWidth()
@@ -193,7 +213,7 @@ internal fun DynamicAuthorSelectorSection(
             BoooqdGlassSurface(
                 onClick = { onAuthorSelected(cleanQuery, null) },
                 enabled = enabled,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 tone = BoooqdGlassTone.SUBTLE,
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                 borderWidth = 1.dp,
@@ -383,6 +403,8 @@ internal fun DynamicNicheSelectorSection(
             isError = isError,
             singleLine = true,
             enabled = enabled,
+            shape = UploadEditorialFieldShape,
+            colors = uploadEditorialFieldColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             modifier = Modifier
                 .fillMaxWidth()
@@ -393,7 +415,7 @@ internal fun DynamicNicheSelectorSection(
             BoooqdGlassSurface(
                 onClick = { onNicheTextChange(cleanQuery) },
                 enabled = enabled,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(8.dp),
                 tone = BoooqdGlassTone.SUBTLE,
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                 borderWidth = 1.dp,
@@ -518,6 +540,8 @@ internal fun DynamicHashtagSelectorSection(
             },
             singleLine = true,
             enabled = enabled,
+            shape = UploadEditorialFieldShape,
+            colors = uploadEditorialFieldColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(
                 onDone = {
@@ -660,6 +684,8 @@ internal fun UploadMoreOptionsContent(
                 onValueChange = { onPublishedYearChange(it.filter(Char::isDigit).take(4)) },
                 label = { Text(if (isBn) "প্রকাশকাল" else "Year") },
                 singleLine = true,
+                shape = UploadEditorialFieldShape,
+                colors = uploadEditorialFieldColors(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 enabled = enabled,
                 modifier = Modifier.weight(1f),
@@ -669,6 +695,8 @@ internal fun UploadMoreOptionsContent(
                 onValueChange = onEditionLabelChange,
                 label = { Text(if (isBn) "সংস্করণ" else "Edition") },
                 singleLine = true,
+                shape = UploadEditorialFieldShape,
+                colors = uploadEditorialFieldColors(),
                 enabled = enabled,
                 modifier = Modifier.weight(1.4f),
             )
@@ -796,7 +824,7 @@ internal fun UploadMoreOptionsContent(
                 OutlinedButton(
                     onClick = onRunOptimization,
                     enabled = enabled,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)

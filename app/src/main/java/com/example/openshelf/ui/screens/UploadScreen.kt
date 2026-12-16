@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -458,21 +459,21 @@ fun UploadScreen(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(20.dp),
             contentAlignment = Alignment.Center,
         ) {
             BoooqdGlassSurface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(10.dp),
                 tone = BoooqdGlassTone.CARD,
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (pendingUploadSource != null) {
                         Surface(
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Text(
@@ -484,25 +485,30 @@ fun UploadScreen(
                             )
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(64.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(
                                 Icons.Outlined.CloudUpload,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(30.dp),
+                                modifier = Modifier.size(24.dp),
                             )
                         }
+                        Text(
+                            text = if (isBn) "বই আপলোড করুন" else "Contribute a Book",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
-                    Text(
-                        text = if (isBn) "বই আপলোড করুন" else "Contribute a Book",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
                     Text(
                         text = if (isBn) {
                             "কমিউনিটি লাইব্রেরিতে বই শেয়ার করতে বা আপনার প্রাইভেট শেলফে পিডিএফ রাখতে Google দিয়ে সাইন ইন করুন।"
@@ -514,7 +520,7 @@ fun UploadScreen(
                     )
                     Button(
                         onClick = onOpenAuth,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -622,7 +628,7 @@ fun UploadScreen(
                     )
                     OutlinedButton(
                         onClick = onCancelUpload,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -686,20 +692,21 @@ fun UploadScreen(
             }
         }
 
-        // Compact PDF + Auto-Cover Card
+        // Editorial PDF Manuscript Selector (flat, sharp 8.dp architectural strip)
         item(key = "upload_pdf_picker") {
             val showPdfMissing = attemptedSubmit && effectivePdfFile == null && !isStagingPdf
+            val stripShape = RoundedCornerShape(8.dp)
             BoooqdGlassSurface(
                 onClick = { pdfPicker.launch(arrayOf("*/*")) },
                 enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
-                shape = RoundedCornerShape(20.dp),
-                tone = if (stagedPdf != null) BoooqdGlassTone.SUBTLE else BoooqdGlassTone.CARD,
+                shape = stripShape,
+                tone = BoooqdGlassTone.SUBTLE,
                 borderColor = when {
                     showPdfMissing || !pdfError.isNullOrBlank() -> MaterialTheme.colorScheme.error
                     stagedPdf != null -> MaterialTheme.colorScheme.primary
-                    else -> glass.border
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                 },
-                borderWidth = if (showPdfMissing || !pdfError.isNullOrBlank()) 1.dp else 0.75.dp,
+                borderWidth = if (showPdfMissing || !pdfError.isNullOrBlank() || stagedPdf != null) 1.dp else 0.75.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .boooqdErrorShake(pdfShake)
@@ -716,9 +723,9 @@ fun UploadScreen(
                         if (stagedPdf != null) {
                             Box(
                                 modifier = Modifier
-                                    .width(54.dp)
+                                    .width(50.dp)
                                     .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(4.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -749,29 +756,38 @@ fun UploadScreen(
                                 }
                             }
                         } else {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (showPdfMissing) {
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                },
-                                modifier = Modifier.size(52.dp),
+                            Box(
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .height(54.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (showPdfMissing) {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                        },
+                                    )
+                                    .border(
+                                        0.75.dp,
+                                        if (showPdfMissing) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                        RoundedCornerShape(6.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (isStagingPdf) {
-                                        M3ExpressiveLoadingIndicator(
-                                            size = 26.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PictureAsPdf,
-                                            contentDescription = null,
-                                            tint = if (showPdfMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(26.dp),
-                                        )
-                                    }
+                                if (isStagingPdf) {
+                                    M3ExpressiveLoadingIndicator(
+                                        size = 24.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = if (showPdfMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
                                 }
                             }
                         }
@@ -875,7 +891,7 @@ fun UploadScreen(
                                     )
                                 },
                                 enabled = !isUploading,
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("upload_pick_cover_button"),
@@ -903,12 +919,14 @@ fun UploadScreen(
             }
         }
 
-        // Core Simple Fields: Title, Optional Author, Dynamic Niche, Hashtags, Description
+        // Core Editorial Metadata Section: Title, Author (signature pill), Niche, Hashtags, Description
         item(key = "upload_metadata") {
             Column(
                 modifier = Modifier.boooqdErrorShake(metaShake),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it; onClearUploadError() },
@@ -916,6 +934,8 @@ fun UploadScreen(
                     isError = attemptedSubmit && title.trim().length < 2,
                     singleLine = true,
                     enabled = !isUploading,
+                    shape = UploadEditorialFieldShape,
+                    colors = uploadEditorialFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("upload_title_input"),
@@ -977,6 +997,8 @@ fun UploadScreen(
                     minLines = 3,
                     maxLines = 5,
                     enabled = !isUploading,
+                    shape = UploadEditorialFieldShape,
+                    colors = uploadEditorialFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("upload_description_input"),
@@ -1044,9 +1066,9 @@ fun UploadScreen(
         item(key = "upload_rights") {
             val showRightsMissing = attemptedSubmit && !rightsConfirmed
             BoooqdGlassSurface(
-                shape = RoundedCornerShape(18.dp),
-                tone = BoooqdGlassTone.CARD,
-                borderColor = if (showRightsMissing) MaterialTheme.colorScheme.error else glass.border,
+                shape = RoundedCornerShape(8.dp),
+                tone = BoooqdGlassTone.SUBTLE,
+                borderColor = if (showRightsMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                 borderWidth = if (showRightsMissing) 1.dp else 0.75.dp,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1087,7 +1109,7 @@ fun UploadScreen(
             ) {
                 AnimatedVisibility(visible = !activeBannerError.isNullOrBlank()) {
                     BoooqdGlassSurface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(8.dp),
                         tone = BoooqdGlassTone.SUBTLE,
                         borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
                         borderWidth = 0.9.dp,
@@ -1199,7 +1221,7 @@ fun UploadScreen(
                     },
                     enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
                     interactionSource = submitInteraction,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .boooqdErrorShake(submitErrorShake)
                         .boooqdPressScale(submitInteraction)

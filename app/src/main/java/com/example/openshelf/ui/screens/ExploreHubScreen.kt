@@ -88,6 +88,8 @@ import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.FoldedTopicsTopNavDrawer
+import com.example.openshelf.ui.components.FoldedTopicsTopNavTrigger
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.RollingNumberText
@@ -150,6 +152,7 @@ fun ExploreHubScreen(
 
     var showRequestDialog by remember { mutableStateOf(false) }
     var spotlightAuthor by remember { mutableStateOf<AuthorSummary?>(null) }
+    var topicsDrawerExpanded by remember { mutableStateOf(false) }
     var quickLangFilter by remember { mutableStateOf<FeedLangFilter?>(null) }
     var surpriseSeed by remember { mutableIntStateOf(0) }
 
@@ -194,8 +197,12 @@ fun ExploreHubScreen(
             }
     }
 
-    BackHandler(enabled = spotlightAuthor != null) {
-        spotlightAuthor = null
+    BackHandler(enabled = spotlightAuthor != null || topicsDrawerExpanded) {
+        if (topicsDrawerExpanded) {
+            topicsDrawerExpanded = false
+        } else {
+            spotlightAuthor = null
+        }
     }
 
     val tabs = listOf(
@@ -206,10 +213,11 @@ fun ExploreHubScreen(
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Liquid-Glass 4-Section Pill Switcher
+        // Borderless Top Section Switcher (outer border removed) + Folded Topics Trigger
         BoooqdGlassSurface(
             shape = CircleShape,
             tone = BoooqdGlassTone.BAR,
+            borderWidth = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -217,6 +225,7 @@ fun ExploreHubScreen(
             Row(
                 modifier = Modifier.padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 tabs.forEach { tab ->
                     val active = tabIdx == tab.index
@@ -257,6 +266,41 @@ fun ExploreHubScreen(
                     }
                 }
             }
+        }
+
+        if (state.categories.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                FoldedTopicsTopNavTrigger(
+                    expanded = topicsDrawerExpanded,
+                    activeCategory = state.browseCategory,
+                    topicCount = state.categories.size,
+                    isBn = isBn,
+                    useBnDigits = bnDigits,
+                    onToggle = { topicsDrawerExpanded = !topicsDrawerExpanded },
+                )
+            }
+            FoldedTopicsTopNavDrawer(
+                expanded = topicsDrawerExpanded,
+                categories = state.categories,
+                activeCategory = state.browseCategory,
+                preferredCategories = state.prefs.feedPrefs.preferredCategories,
+                isBn = isBn,
+                useBnDigits = bnDigits,
+                onSelectCategory = { selected ->
+                    if (selected != null) {
+                        onSelectCategory(selected)
+                    } else {
+                        onExploreAllBooks()
+                    }
+                },
+                onDismiss = { topicsDrawerExpanded = false },
+            )
         }
 
         val pullState = rememberPullToRefreshState()

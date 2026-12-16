@@ -2,9 +2,18 @@ package com.example.openshelf.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,8 +45,9 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -57,9 +67,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -78,6 +93,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
@@ -339,7 +355,8 @@ fun BookDownloadSignatureCard(
 }
 
 /**
- * 4. Material You Upload Progress Card.
+ * 4. Editorial Upload Progress Card with vertical top-bottom / bottom-top flow animation
+ *    and wavy linear progress indicator (zero circular upload UI).
  */
 @Composable
 fun BookUploadManuscriptCard(
@@ -353,64 +370,163 @@ fun BookUploadManuscriptCard(
     modifier: Modifier = Modifier,
 ) {
     val isBn = lang == AppLang.BN
+    val policy = LocalBoooqdMotionPolicy.current
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0.05f, 1f),
         animationSpec = BoooqdMotion.effectsSpring(),
         label = "upload_progress",
     )
     val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val containerColor = MaterialTheme.colorScheme.primaryContainer
+
+    val uploadTransition = rememberInfiniteTransition(label = "upload_vertical_motion")
+    val verticalSweep by uploadTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1550, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "upload_vertical_sweep",
+    )
+    val counterStream by uploadTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "upload_stream_phase",
+    )
+
+    val effectiveSweep = if (policy.allowDecorativeEffects) verticalSweep else 0.5f
+    val effectiveStream = if (policy.allowDecorativeEffects) counterStream else 0.35f
 
     BoooqdGlassSurface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(10.dp),
         tone = BoooqdGlassTone.CARD,
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-        shadowElevation = 6.dp,
+        borderColor = primaryColor.copy(alpha = 0.38f),
+        borderWidth = 1.dp,
+        shadowElevation = 4.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val bandCenterY = size.height * effectiveSweep
+                    val bandHalf = size.height * 0.44f
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                primaryColor.copy(alpha = 0.08f),
+                                tertiaryColor.copy(alpha = 0.06f),
+                                Color.Transparent,
+                            ),
+                            startY = (bandCenterY - bandHalf).coerceAtLeast(0f),
+                            endY = (bandCenterY + bandHalf).coerceAtMost(size.height),
+                        ),
+                    )
+                    // Crisp vertical animated flow accent bar on the left edge
+                    val accentH = (size.height * 0.38f).coerceAtLeast(18f)
+                    val accentTop = (size.height - accentH) * (1f - effectiveSweep)
+                    drawRect(
+                        color = primaryColor,
+                        topLeft = Offset(0f, accentTop),
+                        size = Size(3.dp.toPx(), accentH),
+                    )
+                }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
+                // Architectural vertical manuscript stream visual (top-down & bottom-up animated lanes)
                 Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(containerColor.copy(alpha = 0.55f))
+                        .border(0.75.dp, primaryColor.copy(alpha = 0.28f), RoundedCornerShape(6.dp)),
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(48.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(38.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudUpload,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
+                    Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = 4.dp)) {
+                        val barW = 2.6.dp.toPx()
+                        val col1X = size.width * 0.14f
+                        val col2X = size.width * 0.86f - barW
+                        val laneH = size.height
+
+                        // Bottom-to-top animated rising stream (left rail)
+                        for (i in 0..2) {
+                            val t = (effectiveStream + i * 0.33f) % 1f
+                            val yBottom = laneH * (1f - t)
+                            val segH = (laneH * 0.24f).coerceAtMost(laneH - yBottom.coerceAtLeast(0f))
+                            if (segH > 1f) {
+                                drawRoundRect(
+                                    color = primaryColor.copy(alpha = (1f - t * 0.65f).coerceIn(0.25f, 0.95f)),
+                                    topLeft = Offset(col1X, yBottom.coerceIn(0f, laneH)),
+                                    size = Size(barW, segH.coerceAtLeast(2f)),
+                                    cornerRadius = CornerRadius(barW, barW),
+                                )
+                            }
+                        }
+
+                        // Top-to-bottom counter-gliding stream (right rail)
+                        for (i in 0..2) {
+                            val t = (effectiveStream + 0.17f + i * 0.33f) % 1f
+                            val yTop = laneH * t
+                            val segH = (laneH * 0.24f).coerceAtMost(laneH - yTop)
+                            if (segH > 1f) {
+                                drawRoundRect(
+                                    color = tertiaryColor.copy(alpha = (0.3f + t * 0.65f).coerceIn(0.25f, 0.95f)),
+                                    topLeft = Offset(col2X, yTop.coerceIn(0f, laneH)),
+                                    size = Size(barW, segH.coerceAtLeast(2f)),
+                                    cornerRadius = CornerRadius(barW, barW),
+                                )
+                            }
                         }
                     }
-                    CircularProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier.fillMaxSize(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        strokeWidth = 3.dp,
-                        strokeCap = StrokeCap.Round,
-                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = null,
+                            tint = primaryColor,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .graphicsLayer {
+                                    translationY = (0.5f - effectiveSweep) * 6.dp.toPx()
+                                },
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDownward,
+                            contentDescription = null,
+                            tint = tertiaryColor,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    translationY = (effectiveSweep - 0.5f) * 6.dp.toPx()
+                                },
+                        )
+                    }
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     ShimmerSweepText(
                         text = if (isBn) "পাণ্ডুলিপি আর্কাইভে জমা হচ্ছে..." else "Uploading Manuscript to Archive...",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        baseColor = MaterialTheme.colorScheme.primary,
-                        highlightColor = MaterialTheme.colorScheme.tertiary,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        baseColor = primaryColor,
+                        highlightColor = tertiaryColor,
                     )
                     Text(
                         text = title.ifBlank { if (isBn) "শিরোনামহীন পাণ্ডুলিপি" else "Untitled Book" },
@@ -453,7 +569,7 @@ fun BookUploadManuscriptCard(
                 RollingNumberText(
                     text = Formatters.digits("$pct%", useBnDigits),
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = primaryColor,
                 )
             }
         }

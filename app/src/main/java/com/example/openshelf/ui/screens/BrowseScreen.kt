@@ -106,6 +106,8 @@ import com.example.openshelf.ui.components.BookGridSkeletonRows
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.DissolvingSearchInput
+import com.example.openshelf.ui.components.FoldedTopicsTopNavDrawer
+import com.example.openshelf.ui.components.FoldedTopicsTopNavTrigger
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.components.ShimmerSweepText
@@ -169,6 +171,7 @@ fun BrowseScreen(
     }
     var layoutMode by remember { mutableStateOf(BrowseLayoutMode.GRID) }
     var showFilterSheet by remember { mutableStateOf(false) }
+    var topicsDrawerExpanded by remember { mutableStateOf(false) }
     var quickLangFilter by remember { mutableStateOf<FeedLangFilter?>(null) }
     var surpriseSeed by remember { mutableIntStateOf(0) }
 
@@ -245,8 +248,12 @@ fun BrowseScreen(
         }
     }
 
-    BackHandler(enabled = showFilterSheet) {
-        showFilterSheet = false
+    BackHandler(enabled = showFilterSheet || topicsDrawerExpanded) {
+        if (topicsDrawerExpanded) {
+            topicsDrawerExpanded = false
+        } else {
+            showFilterSheet = false
+        }
     }
 
     val activeFilterCount = (if (state.browseCategory != null) 1 else 0) +
@@ -254,7 +261,7 @@ fun BrowseScreen(
         (if (!state.browseAuthor.isNullOrBlank()) 1 else 0)
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top Mode Pill (`Explore | Books | Authors`) + Filter & View Controls
+        // Top Mode Pill (`Explore | Books | Authors`) without outer border + Folded Topics Trigger & Controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -262,112 +269,132 @@ fun BrowseScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BoooqdGlassSurface(
-                shape = CircleShape,
-                tone = BoooqdGlassTone.BAR,
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                BoooqdGlassSurface(
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.BAR,
+                    borderWidth = 0.dp,
                 ) {
-                    val exploreActive = entityMode == BrowseEntityMode.EXPLORE
-                    val exploreInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { entityMode = BrowseEntityMode.EXPLORE },
-                        interactionSource = exploreInteraction,
-                        shape = CircleShape,
-                        color = if (exploreActive) glass.lensBg else Color.Transparent,
-                        modifier = Modifier
-                            .boooqdPressScale(exploreInteraction)
-                            .testTag("browse_mode_explore"),
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        val exploreActive = entityMode == BrowseEntityMode.EXPLORE
+                        val exploreInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = { entityMode = BrowseEntityMode.EXPLORE },
+                            interactionSource = exploreInteraction,
+                            shape = CircleShape,
+                            color = if (exploreActive) glass.lensBg else Color.Transparent,
+                            modifier = Modifier
+                                .boooqdPressScale(exploreInteraction)
+                                .testTag("browse_mode_explore"),
                         ) {
-                            BoooqdIconSwap(
-                                icon = if (exploreActive) Icons.Filled.Explore else Icons.Outlined.Explore,
-                                contentDescription = null,
-                                tint = if (exploreActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 14.dp,
-                            )
-                            Text(
-                                text = if (isBn) "এক্সপ্লোর" else "Explore",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (exploreActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (exploreActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                BoooqdIconSwap(
+                                    icon = if (exploreActive) Icons.Filled.Explore else Icons.Outlined.Explore,
+                                    contentDescription = null,
+                                    tint = if (exploreActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 14.dp,
+                                )
+                                Text(
+                                    text = if (isBn) "এক্সপ্লোর" else "Explore",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (exploreActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (exploreActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
-                    }
 
-                    val booksActive = entityMode == BrowseEntityMode.BOOKS
-                    val booksInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { entityMode = BrowseEntityMode.BOOKS },
-                        interactionSource = booksInteraction,
-                        shape = CircleShape,
-                        color = if (booksActive) glass.lensBg else Color.Transparent,
-                        modifier = Modifier
-                            .boooqdPressScale(booksInteraction)
-                            .testTag("browse_mode_books"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        val booksActive = entityMode == BrowseEntityMode.BOOKS
+                        val booksInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = { entityMode = BrowseEntityMode.BOOKS },
+                            interactionSource = booksInteraction,
+                            shape = CircleShape,
+                            color = if (booksActive) glass.lensBg else Color.Transparent,
+                            modifier = Modifier
+                                .boooqdPressScale(booksInteraction)
+                                .testTag("browse_mode_books"),
                         ) {
-                            BoooqdIconSwap(
-                                icon = if (booksActive) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
-                                contentDescription = null,
-                                tint = if (booksActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 14.dp,
-                            )
-                            Text(
-                                text = if (isBn) "বই" else "Books",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (booksActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (booksActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                BoooqdIconSwap(
+                                    icon = if (booksActive) Icons.Filled.MenuBook else Icons.Outlined.MenuBook,
+                                    contentDescription = null,
+                                    tint = if (booksActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 14.dp,
+                                )
+                                Text(
+                                    text = if (isBn) "বই" else "Books",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (booksActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (booksActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
-                    }
 
-                    val authorsActive = entityMode == BrowseEntityMode.AUTHORS
-                    val authorsInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { entityMode = BrowseEntityMode.AUTHORS },
-                        interactionSource = authorsInteraction,
-                        shape = CircleShape,
-                        color = if (authorsActive) glass.lensBg else Color.Transparent,
-                        modifier = Modifier
-                            .boooqdPressScale(authorsInteraction)
-                            .testTag("browse_mode_authors"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        val authorsActive = entityMode == BrowseEntityMode.AUTHORS
+                        val authorsInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = { entityMode = BrowseEntityMode.AUTHORS },
+                            interactionSource = authorsInteraction,
+                            shape = CircleShape,
+                            color = if (authorsActive) glass.lensBg else Color.Transparent,
+                            modifier = Modifier
+                                .boooqdPressScale(authorsInteraction)
+                                .testTag("browse_mode_authors"),
                         ) {
-                            BoooqdIconSwap(
-                                icon = if (authorsActive) Icons.Filled.Group else Icons.Outlined.Group,
-                                contentDescription = null,
-                                tint = if (authorsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 14.dp,
-                            )
-                            Text(
-                                text = if (isBn) "লেখক" else "Authors",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (authorsActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (authorsActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                BoooqdIconSwap(
+                                    icon = if (authorsActive) Icons.Filled.Group else Icons.Outlined.Group,
+                                    contentDescription = null,
+                                    tint = if (authorsActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 14.dp,
+                                )
+                                Text(
+                                    text = if (isBn) "লেখক" else "Authors",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (authorsActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (authorsActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
+                }
+
+                if (state.categories.isNotEmpty()) {
+                    FoldedTopicsTopNavTrigger(
+                        expanded = topicsDrawerExpanded,
+                        activeCategory = state.browseCategory,
+                        topicCount = state.categories.size,
+                        isBn = isBn,
+                        useBnDigits = bnDigits,
+                        onToggle = { topicsDrawerExpanded = !topicsDrawerExpanded },
+                    )
                 }
             }
 
@@ -375,6 +402,7 @@ fun BrowseScreen(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 6.dp),
                 ) {
                     val filterInteraction = remember { MutableInteractionSource() }
                     BoooqdGlassSurface(
@@ -445,6 +473,23 @@ fun BrowseScreen(
                 }
             }
         }
+
+        // Folded Topics Drawer right inside top nav
+        FoldedTopicsTopNavDrawer(
+            expanded = topicsDrawerExpanded,
+            categories = state.categories,
+            activeCategory = state.browseCategory,
+            preferredCategories = state.prefs.feedPrefs.preferredCategories,
+            isBn = isBn,
+            useBnDigits = bnDigits,
+            onSelectCategory = { selected ->
+                if (selected != null) {
+                    entityMode = BrowseEntityMode.BOOKS
+                }
+                onCategorySelect(selected)
+            },
+            onDismiss = { topicsDrawerExpanded = false },
+        )
 
         // Catalog filter input only shown inside Books / Authors mode (Explore uses top bar search)
         if (entityMode != BrowseEntityMode.EXPLORE) {

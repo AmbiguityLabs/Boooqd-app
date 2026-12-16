@@ -479,7 +479,8 @@ fun ExploreFeedConfiguratorCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                feedPrefs.exploreOrder.forEachIndexed { idx, sectionId ->
+                val visibleOrder = feedPrefs.exploreOrder.filterNot { it == ExploreFeedSectionId.TOPICS }
+                visibleOrder.forEachIndexed { idx, sectionId ->
                     val label = when (sectionId) {
                         ExploreFeedSectionId.NEWLY_ADDED -> if (isBn) "নতুন যুক্ত হওয়া বই" else "Newly Added"
                         ExploreFeedSectionId.REQUESTS -> if (isBn) "বইয়ের চাহিদা" else "Book Requests"

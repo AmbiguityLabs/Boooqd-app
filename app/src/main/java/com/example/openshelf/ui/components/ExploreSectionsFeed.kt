@@ -10,26 +10,32 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -115,10 +121,10 @@ fun rememberExploreDirectoryFoldState(): ExploreDirectoryFoldState = remember {
  * Rich, immediately-discoverable Explore directory sections:
  * - Newly Added (`home_section_newly_added`): Horizontal showcase rail + toggleable 2-col view
  * - Book Requests (`home_demand_banner`): Community Wishlist Pulse card with live requests & rounded CTAs
- * - Explore Topics (`home_section_topics`): 2-row visual Topic Atlas + expandable full directory
  * - Curated Booklists (`home_section_collections`): Horizontal shelf rail of Booklists & Somogro
  * - Featured Authors (`home_section_authors`): Avatar stack + horizontal author cards
  * - Bookshelf Feed (`home_shelf_feed_header` + architectural plank rows + pagination)
+ * (Topics data lives inside the folded top nav drawer.)
  */
 fun LazyListScope.exploreDirectoryItems(
     state: OpenShelfUiState,
@@ -241,89 +247,7 @@ fun LazyListScope.exploreDirectoryItems(
             }
 
             ExploreFeedSectionId.TOPICS -> {
-                if (state.categories.isNotEmpty()) {
-                    item(key = "topics_directory") {
-                        val cats = if (feedPrefs.preferredCategories.isNotEmpty()) {
-                            val prefLow = feedPrefs.preferredCategories.map { it.trim().lowercase(Locale.US) }.toSet()
-                            state.categories.sortedByDescending { it.name.trim().lowercase(Locale.US) in prefLow }.take(24)
-                        } else {
-                            state.categories.take(24)
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateContentSize(animationSpec = BoooqdMotion.spatialSpring())
-                                .testTag("home_section_topics"),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            ExploreEditorialSectionHeader(
-                                title = if (isBn) "বিষয়ভিত্তিক অ্যাটলাস" else "Topic Atlas",
-                                subtitle = if (isBn) "পছন্দের ধরন বেছে নিয়ে পড়ুন" else "Dive by genre, era, or subject",
-                                countText = Formatters.number(state.categories.size, bnDigits),
-                                icon = Icons.Outlined.Category,
-                                iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                secondaryToggleText = if (foldState.topicsExpanded) {
-                                    if (isBn) "কম্প্যাক্ট" else "Compact"
-                                } else {
-                                    if (isBn) "সব তালিকা" else "Full List"
-                                },
-                                onSecondaryToggle = { foldState.topicsExpanded = !foldState.topicsExpanded },
-                                actionText = if (isBn) "ক্যাটালগ" else "Browse",
-                                onAction = onExploreAllBooks,
-                            )
-
-                            if (!foldState.topicsExpanded) {
-                                val twoRowCols = cats.take(14).chunked(2)
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    items(twoRowCols, key = { col -> "topic_col_${col.first().id}" }) { col ->
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.width(176.dp),
-                                        ) {
-                                            col.forEachIndexed { rowIdx, cat ->
-                                                val accentIdx = (cat.id + rowIdx) % 3
-                                                TopicAtlasTile(
-                                                    category = cat,
-                                                    accentIndex = accentIdx,
-                                                    onClick = { onSelectCategory(cat.name) },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    cats.chunked(2).forEach { pair ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            pair.forEachIndexed { idx, cat ->
-                                                TopicAtlasTile(
-                                                    category = cat,
-                                                    accentIndex = (cat.id + idx) % 3,
-                                                    onClick = { onSelectCategory(cat.name) },
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                            }
-                                            if (pair.size == 1) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                // Topic Atlas removed from inline feed; topics live inside the folded top nav bar.
             }
 
             ExploreFeedSectionId.BOOKLISTS -> {
@@ -1044,76 +968,260 @@ private fun ExploreEditorialSectionHeader(
 }
 
 @Composable
-private fun TopicAtlasTile(
-    category: Category,
-    accentIndex: Int,
-    onClick: () -> Unit,
+internal fun FoldedTopicsTopNavTrigger(
+    expanded: Boolean,
+    activeCategory: String?,
+    topicCount: Int,
+    isBn: Boolean,
+    useBnDigits: Boolean,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val containerTint = when (accentIndex) {
-        0 -> MaterialTheme.colorScheme.primaryContainer
-        1 -> MaterialTheme.colorScheme.secondaryContainer
-        else -> MaterialTheme.colorScheme.tertiaryContainer
-    }
-    val iconTint = when (accentIndex) {
-        0 -> MaterialTheme.colorScheme.primary
-        1 -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onTertiaryContainer
-    }
-    val icon = remember(category.name, category.slug) {
-        topicIconForCategory("${category.name} ${category.slug}")
-    }
+    val glass = LocalBoooqdGlass.current
+    val hasSelection = !activeCategory.isNullOrBlank()
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "topics_top_nav_chevron",
+    )
 
-    BoooqdGlassSurface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        tone = BoooqdGlassTone.CARD,
+    Surface(
+        onClick = onToggle,
+        shape = CircleShape,
+        color = when {
+            expanded || hasSelection -> MaterialTheme.colorScheme.primaryContainer
+            else -> glass.barBg
+        },
         modifier = modifier
-            .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .testTag("topic_chip_${category.id}"),
+            .height(40.dp)
+            .testTag("top_nav_topics_toggle"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 11.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = containerTint.copy(alpha = 0.85f),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Text(
-                text = category.name,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
             Icon(
-                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                imageVector = Icons.Outlined.Category,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
-                modifier = Modifier.size(14.dp),
+                tint = if (expanded || hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = activeCategory?.takeIf { it.isNotBlank() }
+                    ?: if (isBn) "বিষয়" else "Topics",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (expanded || hasSelection) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (expanded || hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (topicCount > 0 && !hasSelection) {
+                Text(
+                    text = Formatters.number(topicCount, useBnDigits),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) {
+                    if (isBn) "বিষয় তালিকা বন্ধ করুন" else "Collapse topics"
+                } else {
+                    if (isBn) "বিষয় তালিকা খুলুন" else "Expand topics"
+                },
+                tint = if (expanded || hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(16.dp)
+                    .rotate(chevronRotation),
             )
         }
     }
 }
 
-private fun topicIconForCategory(label: String): ImageVector {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FoldedTopicsTopNavDrawer(
+    expanded: Boolean,
+    categories: List<Category>,
+    activeCategory: String?,
+    preferredCategories: Set<String>,
+    isBn: Boolean,
+    useBnDigits: Boolean,
+    onSelectCategory: (String?) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val orderedCategories = remember(categories, preferredCategories) {
+        if (preferredCategories.isEmpty()) {
+            categories
+        } else {
+            val prefLow = preferredCategories.map { it.trim().lowercase(Locale.US) }.toSet()
+            categories.sortedByDescending { it.name.trim().lowercase(Locale.US) in prefLow }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = expanded && orderedCategories.isNotEmpty(),
+        enter = BoooqdMotion.expandPanelEnter(),
+        exit = BoooqdMotion.collapsePanelExit(),
+        modifier = modifier,
+    ) {
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(14.dp),
+            tone = BoooqdGlassTone.SUBTLE,
+            borderWidth = 0.75.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag("top_nav_topics_drawer"),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Category,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "সব বিষয় (${Formatters.number(orderedCategories.size, useBnDigits)})"
+                            } else {
+                                "All Topics (${orderedCategories.size})"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (!activeCategory.isNullOrBlank()) {
+                            Surface(
+                                onClick = {
+                                    onSelectCategory(null)
+                                    onDismiss()
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            ) {
+                                Text(
+                                    text = if (isBn) "সব দেখুন" else "All",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = if (isBn) "বন্ধ করুন" else "Close topics",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 216.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        orderedCategories.forEach { cat ->
+                            val isSelected = activeCategory?.equals(cat.name, ignoreCase = true) == true
+                            val icon = remember(cat.name, cat.slug) {
+                                topicIconForCategory("${cat.name} ${cat.slug}")
+                            }
+                            Surface(
+                                onClick = {
+                                    onSelectCategory(cat.name)
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.dp else 0.75.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                    },
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("topic_chip_${cat.id}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = cat.name,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun topicIconForCategory(label: String): ImageVector {
     val lower = label.lowercase(Locale.US)
     return when {
         lower.contains("বিজ্ঞান") || lower.contains("science") || lower.contains("physics") -> Icons.Outlined.Science
