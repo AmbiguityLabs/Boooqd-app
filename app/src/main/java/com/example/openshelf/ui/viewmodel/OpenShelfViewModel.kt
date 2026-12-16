@@ -1134,14 +1134,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
         recordHistory(book)
         viewModelScope.launch {
-            val related = runCatching { api.fetchRelatedBooks(book) }.getOrDefault(emptyList())
-            val reviews = runCatching { api.fetchReviews(book.id) }.getOrDefault(emptyList())
-            _uiState.update {
-                it.copy(
-                    relatedBooks = related,
-                    bookReviews = reviews,
-                    isLoadingDetail = false,
-                )
+            supervisorScope {
+                val relatedDeferred = async {
+                    runCatching { api.fetchRelatedBooks(book) }.getOrDefault(emptyList())
+                }
+                val reviewsDeferred = async {
+                    runCatching { api.fetchReviews(book.id) }.getOrDefault(emptyList())
+                }
+                val related = relatedDeferred.await()
+                val reviews = reviewsDeferred.await()
+                _uiState.update {
+                    it.copy(
+                        relatedBooks = related,
+                        bookReviews = reviews,
+                        isLoadingDetail = false,
+                    )
+                }
             }
         }
     }
@@ -1680,8 +1688,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (session != null) {
-                    val stageStartedMs = System.currentTimeMillis()
-                    _pdfPrepareProgressFlow.value = 0.22f
+                    _pdfPrepareProgressFlow.value = 0.25f
                     _uiState.update {
                         it.copy(
                             isPreparingPdf = true,
@@ -1692,13 +1699,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     try {
                         val ticket = getOrRequestPdfTicket(book.id, "read")
                         val initialPage = if (savedPage == 0 && ticket.lastPage > 1) ticket.lastPage - 1 else savedPage
-                        _pdfPrepareProgressFlow.value = 0.72f
+                        _pdfPrepareProgressFlow.value = 0.85f
                         loadAnnotationsForBook(book.id)
-                        val elapsed = System.currentTimeMillis() - stageStartedMs
-                        val remaining = 520L - elapsed
-                        if (remaining > 0L) delay(remaining)
-                        _pdfPrepareProgressFlow.value = 1f
-                        delay(120L)
                         _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(

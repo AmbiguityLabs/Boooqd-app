@@ -790,11 +790,11 @@ class OpenShelfUnitTest {
 
     @Test
     fun pdfRangeStream_clampsBlockSizeComputesAlignedRangesAndAssemblesCrossBlockReads() {
-        // Respects PDFGate max_chunk_bytes cap while defaulting to 256 KB
-        assertEquals(256 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(1024L * 1024L))
+        // Respects PDFGate max_chunk_bytes cap while defaulting to 512 KB
+        assertEquals(512 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(1024L * 1024L))
         assertEquals(128 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(128L * 1024L))
         assertEquals(64 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(16L * 1024L))
-        assertEquals(256 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(null))
+        assertEquals(512 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.chooseBlockSize(null))
 
         // Aligned HTTP Range bounds + EOF clamping
         assertEquals(0L to 262143L, com.example.openshelf.core.PdfGateRangeStreamSource.computeBlockRange(0, 262144, null))
@@ -1187,5 +1187,18 @@ class OpenShelfUnitTest {
             totalLikes = 40,
         )
         assertTrue(user.impactScore > 0L)
+    }
+
+    @Test
+    fun apiClient_encodesPdfHeadHexToBase64ExpectedByPdfGateWorker() {
+        val sampleHex = "255044462d312e370a" // "%PDF-1.7\n"
+        val b64 = OpenShelfApiClient.hexToBase64(sampleHex)
+        assertEquals("JVBERi0xLjcK", b64)
+        val decoded = String(java.util.Base64.getDecoder().decode(b64), Charsets.US_ASCII)
+        assertEquals("%PDF-1.7\n", decoded)
+
+        assertNull(OpenShelfApiClient.hexToBase64(""))
+        assertNull(OpenShelfApiClient.hexToBase64("255"))
+        assertNull(OpenShelfApiClient.hexToBase64("ZZZZ"))
     }
 }

@@ -7,8 +7,6 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.example.openshelf.data.OpenShelfApiClient
-import okhttp3.ConnectionPool
-import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -35,13 +33,11 @@ class BoooqdApplication : Application(), ImageLoaderFactory {
                     .build()
             }
             .okHttpClient {
-                OkHttpClient.Builder()
+                OpenShelfApiClient.sharedHttpClient(cacheDir)
+                    .newBuilder()
+                    .cache(null)
                     .connectTimeout(10, TimeUnit.SECONDS)
                     .readTimeout(15, TimeUnit.SECONDS)
-                    .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-                    .addNetworkInterceptor { chain ->
-                        chain.proceed(OpenShelfApiClient.applyWorkerHeadersIfNeeded(chain.request()))
-                    }
                     .build()
             }
             .memoryCachePolicy(CachePolicy.ENABLED)

@@ -23,6 +23,9 @@ import java.io.IOException
 import java.util.Collections
 import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -30,12 +33,13 @@ import java.util.concurrent.atomic.AtomicLong
  * On-demand HTTP `Range` chunk streamer built specifically for Cloudflare Worker `PDFGate v5.1.1`.
  *
  * Instead of downloading the entire 10–100 MB PDF upfront before opening the reader:
- * 1. Requests aligned 256 KB blocks (`<= ticket.maxChunkBytes`, fitting inside PDFGate's 1 MB L1 RAM cache).
+ * 1. Requests aligned 512 KB blocks (`<= ticket.maxChunkBytes`, fitting inside PDFGate's 1 MB L1 RAM cache)
+ *    and prefetches the next 2 blocks asynchronously so page turns stay instant.
  * 2. Caches fetched blocks in an in-memory LRU (16 MB) AND a per-book sparse disk block directory so each
  *    byte range is fetched over the network at most once.
  * 3. Exposes a virtual seekable [ParcelFileDescriptor] via [StorageManager.openProxyFileDescriptor] (API 26+)
- *    directly to Android's native `PdfRenderer` / PDFium, so Page 1 opens in <1 second by streaming only
- *    the header, xref trailer, and Page 1 objects.
+ *    directly to Android's native `PdfRenderer` / PDFium, so Page 1 opens rapidly by fetching header and
+ *    trailer in parallel.
  * 4. Automatically refreshes expired `read` tickets on HTTP 401/403/410 mid-session.
  */
 class PdfGateRangeStreamSource(
@@ -49,10 +53,10 @@ class PdfGateRangeStreamSource(
 ) : Closeable {
 
     companion object {
-        const val DEFAULT_BLOCK_SIZE: Int = 256 * 1024 // 256 KB — fast first paint, 100% aligned with PDFGate L1 RAM
+        const val DEFAULT_BLOCK_SIZE: Int = 512 * 1024 // 512 KB — halves round trips while staying well under PDFGate 1 MB L1 cap
         const val MIN_BLOCK_SIZE: Int = 64 * 1024
         const val MAX_BLOCK_SIZE: Int = 1024 * 1024
-        private const val MAX_MEMORY_BLOCKS: Int = 64 // 64 * 256 KB = 16 MB RAM LRU
+        private const val MAX_MEMORY_BLOCKS: Int = 32 // 32 * 512 KB = 16 MB RAM LRU
 
         /**
          * Chooses a block size that never exceeds PDFGate's `max_chunk_bytes` limit.
@@ -147,6 +151,11 @@ class PdfGateRangeStreamSource(
     private var handlerThread: HandlerThread? = null
 
     private val blockLocks = ConcurrentHashMap<Int, Any>()
+    private val prefetchInFlight = ConcurrentHashMap.newKeySet<Int>()
+    private val ticketRefreshLock = Any()
+    private val prefetchExecutor: ExecutorService = Executors.newFixedThreadPool(3) { runnable ->
+        Thread(runnable, "boooqd-pdf-prefetch-${bookId.take(6)}").apply { isDaemon = true }
+    }
 
     // 16 MB bounded in-memory LRU of fetched blocks
     private val memoryCache: MutableMap<Int, ByteArray> = Collections.synchronizedMap(
@@ -171,22 +180,48 @@ class PdfGateRangeStreamSource(
         get() = networkBytesCounter.get()
 
     /**
-     * Fetches Block 0 to verify `%PDF-` header & resolve exact [totalSize], then warms the trailer
-     * (last block) so PDFium's `xref` parse completes instantaneously.
+     * Fetches Block 0 to verify `%PDF-` header & resolve exact [totalSize], while concurrently warming
+     * the trailer (last block) when total size is already known so PDFium's `xref` parse completes fast.
      */
     fun initializeAndWarmTrailer() {
-        val block0 = getOrFetchBlock(0)
+        val knownSize = totalSizeBytes
+        val precomputedLastIdx = if (knownSize > blockSize.toLong()) {
+            ((knownSize - 1L) / blockSize.toLong()).toInt()
+        } else {
+            0
+        }
+
+        val lastBlockFuture = if (precomputedLastIdx > 0 && !closed.get()) {
+            runCatching {
+                prefetchExecutor.submit<Unit> {
+                    if (!closed.get()) {
+                        runCatching { getOrFetchBlock(precomputedLastIdx, triggerPrefetch = false) }
+                    }
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val block0 = getOrFetchBlock(0, triggerPrefetch = true)
         if (!hasValidPdfHeader(block0)) {
             throw IOException("This file seems damaged or isn't a valid PDF.")
         }
         if (totalSizeBytes <= 0L) {
             totalSizeBytes = block0.size.toLong()
         }
-        // Warm the last block (trailer + xref table) so PdfRenderer(pfd) opens with zero stall
-        if (totalSizeBytes > blockSize.toLong()) {
-            val lastBlockIndex = ((totalSizeBytes - 1L) / blockSize.toLong()).toInt()
-            if (lastBlockIndex > 0) {
-                runCatching { getOrFetchBlock(lastBlockIndex) }
+
+        val finalLastIdx = if (totalSizeBytes > blockSize.toLong()) {
+            ((totalSizeBytes - 1L) / blockSize.toLong()).toInt()
+        } else {
+            0
+        }
+
+        if (finalLastIdx > 0) {
+            if (lastBlockFuture != null && finalLastIdx == precomputedLastIdx) {
+                runCatching { lastBlockFuture.get(4, TimeUnit.SECONDS) }
+            } else {
+                runCatching { getOrFetchBlock(finalLastIdx, triggerPrefetch = false) }
             }
         }
     }
@@ -226,7 +261,7 @@ class PdfGateRangeStreamSource(
                         dest = data,
                         totalSize = sz,
                         blockSize = blockSize,
-                        loadBlock = ::getOrFetchBlock,
+                        loadBlock = { idx -> getOrFetchBlock(idx, triggerPrefetch = true) },
                     )
                 } catch (e: Throwable) {
                     throw ErrnoException("onRead", OsConstants.EIO, e)
@@ -250,26 +285,63 @@ class PdfGateRangeStreamSource(
         }
     }
 
-    internal fun getOrFetchBlock(blockIndex: Int): ByteArray {
-        memoryCache[blockIndex]?.let { return it }
+    internal fun getOrFetchBlock(blockIndex: Int, triggerPrefetch: Boolean = true): ByteArray {
+        memoryCache[blockIndex]?.let { cached ->
+            if (triggerPrefetch) prefetchNextBlocks(blockIndex)
+            return cached
+        }
 
         val lock = blockLocks.computeIfAbsent(blockIndex) { Any() }
-        synchronized(lock) {
-            memoryCache[blockIndex]?.let { return it }
+        val resolved = synchronized(lock) {
+            memoryCache[blockIndex]?.let { return@synchronized it }
 
             val diskFile = File(bookBlockDir, "b_$blockIndex.bin")
             if (diskFile.exists() && diskFile.length() > 0L) {
                 val cachedBytes = runCatching { diskFile.readBytes() }.getOrNull()
                 if (cachedBytes != null && cachedBytes.isNotEmpty()) {
                     memoryCache[blockIndex] = cachedBytes
-                    return cachedBytes
+                    return@synchronized cachedBytes
                 }
             }
 
             val fetched = fetchBlockWithRetry(blockIndex)
             memoryCache[blockIndex] = fetched
             writeBlockAtomically(diskFile, fetched)
-            return fetched
+            fetched
+        }
+        if (triggerPrefetch) {
+            prefetchNextBlocks(blockIndex)
+        }
+        return resolved
+    }
+
+    private fun prefetchNextBlocks(currentBlockIndex: Int) {
+        if (closed.get()) return
+        val sz = totalSizeBytes
+        val maxIdx = if (sz > 0L) ((sz - 1L) / blockSize.toLong()).toInt() else Int.MAX_VALUE
+        for (delta in 1..2) {
+            val nextIdx = currentBlockIndex + delta
+            if (nextIdx > maxIdx) break
+            if (memoryCache.containsKey(nextIdx)) continue
+            val diskFile = File(bookBlockDir, "b_$nextIdx.bin")
+            if (diskFile.exists() && diskFile.length() > 0L) continue
+            if (!prefetchInFlight.add(nextIdx)) continue
+            val submitted = runCatching {
+                prefetchExecutor.execute {
+                    try {
+                        if (!closed.get() && !memoryCache.containsKey(nextIdx)) {
+                            getOrFetchBlock(nextIdx, triggerPrefetch = false)
+                        }
+                    } catch (_: Throwable) {
+                        // Speculative background prefetch failures are ignored safely
+                    } finally {
+                        prefetchInFlight.remove(nextIdx)
+                    }
+                }
+            }.isSuccess
+            if (!submitted) {
+                prefetchInFlight.remove(nextIdx)
+            }
         }
     }
 
@@ -287,15 +359,20 @@ class PdfGateRangeStreamSource(
     private fun fetchBlockWithRetry(blockIndex: Int): ByteArray {
         var didRefreshTicket = false
         while (true) {
+            val ticketBeforeCall = activeTicket
             try {
                 return fetchBlockOnce(blockIndex)
             } catch (e: OpenShelfApiException) {
                 if (e.statusCode in listOf(401, 403, 410) && !didRefreshTicket && ticketRefresher != null) {
                     didRefreshTicket = true
-                    val refreshed = runBlocking { ticketRefresher.invoke() }
-                    activeTicket = refreshed
-                    if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
-                        totalSizeBytes = refreshed.sizeBytes!!
+                    synchronized(ticketRefreshLock) {
+                        if (activeTicket === ticketBeforeCall) {
+                            val refreshed = runBlocking { ticketRefresher.invoke() }
+                            activeTicket = refreshed
+                            if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
+                                totalSizeBytes = refreshed.sizeBytes!!
+                            }
+                        }
                     }
                     continue
                 }
@@ -396,6 +473,8 @@ class PdfGateRangeStreamSource(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        runCatching { prefetchExecutor.shutdownNow() }
+        prefetchInFlight.clear()
         memoryCache.clear()
         val t = handlerThread
         handlerThread = null

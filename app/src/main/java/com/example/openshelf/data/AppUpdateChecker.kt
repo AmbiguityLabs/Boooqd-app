@@ -14,7 +14,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
@@ -41,7 +40,9 @@ data class AppUpdateInfo(
 
 object AppUpdateChecker {
     private val httpClient by lazy {
-        OkHttpClient.Builder()
+        OpenShelfApiClient.sharedHttpClient()
+            .newBuilder()
+            .cache(null)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -50,7 +51,9 @@ object AppUpdateChecker {
     }
 
     private val downloadHttpClient by lazy {
-        OkHttpClient.Builder()
+        OpenShelfApiClient.sharedHttpClient()
+            .newBuilder()
+            .cache(null)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
