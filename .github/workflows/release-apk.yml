@@ -211,10 +211,20 @@ jobs:
 
       - name: Build Release APK
         run: |
+          set -o pipefail
           ./gradlew :app:assembleRelease --no-daemon \
             -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
             -PVERSION_NAME="${{ steps.meta.outputs.version_name }}" \
-            -PGITHUB_REPOSITORY="${{ github.repository }}"
+            -PGITHUB_REPOSITORY="${{ github.repository }}" 2>&1 | tee "${{ runner.temp }}/release-build.log"
+
+      - name: Surface release build failure reason
+        if: failure()
+        run: |
+          LOG="${{ runner.temp }}/release-build.log"
+          [[ -f "$LOG" ]] || exit 0
+          MSG=$( { grep -E "^e: |Lint found|Error:" "$LOG" | head -20; grep -A15 "What went wrong" "$LOG"; } | head -60 )
+          MSG="${MSG//'%'/'%25'}"; MSG="${MSG//$'\n'/'%0A'}"
+          echo "::error title=Release build failure::${MSG}"
 
       - name: Verify APK signature & stage release assets
         id: stage
