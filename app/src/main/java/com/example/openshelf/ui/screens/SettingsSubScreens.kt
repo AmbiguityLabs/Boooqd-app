@@ -973,14 +973,27 @@ internal fun UpdatesAndAboutBranch(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "boooqd v${BuildConfig.VERSION_NAME}",
+                            text = "boooqd v${Formatters.digits(BuildConfig.VERSION_NAME, state.useBnDigits)} (${Formatters.digits(BuildConfig.VERSION_CODE.toString(), state.useBnDigits)})",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                         val updateSummary = when {
+                            state.isDownloadingUpdate -> {
+                                val pct = (state.updateDownloadProgress * 100f).toInt().coerceIn(0, 100)
+                                if (isBn) {
+                                    "আপডেট ডাউনলোড হচ্ছে (${Formatters.digits(pct.toString(), state.useBnDigits)}%)"
+                                } else {
+                                    "Downloading update ($pct%)"
+                                }
+                            }
                             state.isCheckingUpdate -> if (isBn) "আপডেট খোঁজা হচ্ছে..." else "Checking for updates..."
+                            !state.downloadedUpdateApkPath.isNullOrBlank() && state.appUpdateInfo?.isUpdateAvailable == true -> if (isBn) {
+                                "v${Formatters.digits(state.appUpdateInfo.latestVersionName, state.useBnDigits)} ইনস্টল করার জন্য প্রস্তুত"
+                            } else {
+                                "v${state.appUpdateInfo.latestVersionName} ready to install"
+                            }
                             state.appUpdateInfo?.isUpdateAvailable == true -> if (isBn) {
-                                "নতুন সংস্করণ v${state.appUpdateInfo.latestVersionName} পাওয়া গেছে"
+                                "নতুন সংস্করণ v${Formatters.digits(state.appUpdateInfo.latestVersionName, state.useBnDigits)} পাওয়া গেছে"
                             } else {
                                 "Version ${state.appUpdateInfo.latestVersionName} is ready"
                             }
@@ -992,18 +1005,34 @@ internal fun UpdatesAndAboutBranch(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (state.isCheckingUpdate) {
+                        com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(size = 24.dp)
+                    }
                 }
 
-                if (state.appUpdateInfo?.isUpdateAvailable == true) {
+                if (state.isDownloadingUpdate) {
+                    com.example.openshelf.ui.components.M3ExpressiveLinearProgress(
+                        progress = { state.updateDownloadProgress.coerceIn(0.03f, 1f) },
+                        wavy = true,
+                    )
+                }
+
+                if (state.appUpdateInfo?.isUpdateAvailable == true || state.isDownloadingUpdate) {
                     Button(
                         onClick = onOpenUpdateDialog,
                         shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("settings_install_update_button"),
                     ) {
-                        Text(if (isBn) "আপডেট দেখুন" else "View Update")
+                        Text(
+                            when {
+                                state.isDownloadingUpdate -> if (isBn) "ডাউনলোড অগ্রগতি দেখুন" else "View Download Progress"
+                                !state.downloadedUpdateApkPath.isNullOrBlank() -> if (isBn) "এখনই ইনস্টল করুন" else "Install Update"
+                                else -> if (isBn) "আপডেট দেখুন" else "View Update"
+                            },
+                        )
                     }
                 } else {
                     OutlinedButton(
@@ -1012,7 +1041,7 @@ internal fun UpdatesAndAboutBranch(
                         shape = CircleShape,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .testTag("settings_check_update_button"),
                     ) {
                         Text(

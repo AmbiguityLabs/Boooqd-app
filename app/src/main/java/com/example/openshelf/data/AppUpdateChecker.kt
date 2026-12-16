@@ -1,16 +1,25 @@
 package com.example.openshelf.data
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 data class AppUpdateInfo(
     val latestVersionName: String,
@@ -23,21 +32,79 @@ data class AppUpdateInfo(
     val releaseName: String = "",
     val releaseNotes: String = "",
     val publishedAt: String = "",
+    val apkSha256: String = "",
+    val apkSizeBytes: Long = 0L,
+    val hasDirectApkAsset: Boolean = false,
 )
 
 object AppUpdateChecker {
     private val httpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private val downloadHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
     private val versionCodeRegex = Regex("""VERSION_CODE:(\d+)""")
     private val certShaRegex = Regex("""CERT_SHA256:([A-Fa-f0-9:]+)""")
+    private val apkShaRegex = Regex("""APK_SHA256:([A-Fa-f0-9]{64})""")
     private val htmlCommentRegex = Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val safeFileCharsRegex = Regex("""[^A-Za-z0-9._-]""")
 
-    fun isConfigured(): Boolean = BuildConfig.UPDATE_REPO.isNotBlank()
+    fun isConfigured(): Boolean =
+        BuildConfig.UPDATE_REPO.isNotBlank() || BuildConfig.UPDATE_FEED_URL.isNotBlank()
+
+    fun compareSemVer(remoteVersion: String, localVersion: String): Int {
+        fun splitParts(raw: String): Pair<List<Int>, String> {
+            val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+            val mainAndMeta = cleaned.substringBefore('+')
+            val numericPart = mainAndMeta.substringBefore('-')
+            val preRelease = if ('-' in mainAndMeta) mainAndMeta.substringAfter('-') else ""
+            val segments = numericPart.split('.').map { seg ->
+                seg.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+            }
+            return segments to preRelease.lowercase()
+        }
+
+        val (remoteNums, remotePre) = splitParts(remoteVersion)
+        val (localNums, localPre) = splitParts(localVersion)
+        val maxLen = maxOf(remoteNums.size, localNums.size)
+        for (i in 0 until maxLen) {
+            val r = remoteNums.getOrElse(i) { 0 }
+            val l = localNums.getOrElse(i) { 0 }
+            if (r != l) return r.compareTo(l)
+        }
+        return when {
+            remotePre.isEmpty() && localPre.isNotEmpty() -> 1
+            remotePre.isNotEmpty() && localPre.isEmpty() -> -1
+            else -> remotePre.compareTo(localPre)
+        }
+    }
+
+    fun isReleaseNewer(
+        installedVersionCode: Int,
+        installedVersionName: String,
+        remoteVersionCode: Int,
+        remoteVersionName: String,
+    ): Boolean {
+        val semCmp = compareSemVer(remoteVersionName, installedVersionName)
+        return when {
+            semCmp > 0 -> true
+            semCmp == 0 -> remoteVersionCode > installedVersionCode
+            else -> false
+        }
+    }
 
     fun installedSigningSha256(context: Context): String? {
         return runCatching {
@@ -66,84 +133,673 @@ object AppUpdateChecker {
         }.getOrNull()
     }
 
+    internal data class ParsedReleaseCandidate(
+        val info: AppUpdateInfo,
+        val isPrerelease: Boolean,
+        val versionJsonUrl: String,
+    )
+
+    internal fun parseCustomFeedPayload(
+        payload: String,
+        installedVersionCode: Int,
+        installedVersionName: String,
+        installedCertSha256: String?,
+    ): AppUpdateInfo? {
+        val obj = JsonLite.parseObject(payload) ?: return null
+
+        val rawVersionName = obj.str("versionName")
+            .ifBlank { obj.str("tagName") }
+            .ifBlank { obj.str("version") }
+            .trim()
+            .removePrefix("v")
+            .removePrefix("V")
+        if (rawVersionName.isBlank()) return null
+
+        val remoteVc = obj.int("versionCode", 0).takeIf { it > 0 }
+            ?: rawVersionName.substringAfterLast('.').toIntOrNull()
+            ?: 0
+        val apkUrl = obj.str("apkDownloadUrl")
+            .ifBlank { obj.str("apkUrl") }
+            .trim()
+        val pageUrl = obj.str("releasePageUrl").trim()
+        val expectedCertSha = obj.str("certSha256").trim()
+        val apkSha256 = obj.str("apkSha256").trim()
+        val apkSizeBytes = obj.long("apkSizeBytes", 0L).coerceAtLeast(0L)
+        val releaseName = obj.str("releaseName").ifBlank { "boooqd v$rawVersionName" }
+        val releaseNotes = obj.str("releaseNotes").trim()
+        val publishedAt = obj.str("publishedAt").trim()
+
+        val certMatches = if (expectedCertSha.isNotBlank() && !installedCertSha256.isNullOrBlank()) {
+            expectedCertSha.equals(installedCertSha256, ignoreCase = true)
+        } else {
+            true
+        }
+        val hasDirectApk = apkUrl.isNotBlank() && (
+            apkUrl.endsWith(".apk", ignoreCase = true) ||
+                apkUrl.contains(".apk?", ignoreCase = true) ||
+                apkUrl.contains("/app/latest.apk", ignoreCase = true) ||
+                apkUrl.contains("/download", ignoreCase = true)
+            )
+        val isUpdate = isReleaseNewer(
+            installedVersionCode = installedVersionCode,
+            installedVersionName = installedVersionName,
+            remoteVersionCode = remoteVc,
+            remoteVersionName = rawVersionName,
+        )
+
+        return AppUpdateInfo(
+            latestVersionName = rawVersionName,
+            latestVersionCode = remoteVc,
+            apkDownloadUrl = apkUrl.ifBlank { pageUrl },
+            releasePageUrl = pageUrl,
+            isUpdateAvailable = isUpdate,
+            certMatches = certMatches,
+            expectedCertSha256 = expectedCertSha,
+            releaseName = releaseName,
+            releaseNotes = releaseNotes,
+            publishedAt = publishedAt,
+            apkSha256 = apkSha256,
+            apkSizeBytes = apkSizeBytes,
+            hasDirectApkAsset = hasDirectApk,
+        )
+    }
+
+    private fun parseGitHubReleaseMap(
+        obj: Map<String, Any?>,
+        installedVersionCode: Int,
+        installedVersionName: String,
+        installedCertSha256: String?,
+    ): ParsedReleaseCandidate? {
+        if (obj.bool("draft", false)) return null
+        val isPrerelease = obj.bool("prerelease", false)
+
+        val tagName = obj.str("tag_name").ifBlank { return null }
+        val cleanVersionName = tagName.trim().removePrefix("v").removePrefix("V")
+        val releaseName = obj.str("name").ifBlank { "boooqd v$cleanVersionName" }
+        val releasePageUrl = obj.str("html_url")
+        val publishedAt = obj.str("published_at")
+        val body = obj.str("body")
+
+        val parsedVc = versionCodeRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: cleanVersionName.substringAfterLast('.').toIntOrNull()
+            ?: 0
+        val expectedSha = certShaRegex.find(body)?.groupValues?.getOrNull(1).orEmpty()
+        val parsedApkSha = apkShaRegex.find(body)?.groupValues?.getOrNull(1).orEmpty()
+
+        val cleanedNotes = htmlCommentRegex.replace(body, "")
+            .lines()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotBlank() &&
+                    !line.startsWith("- **Signing SHA-1:**", ignoreCase = true) &&
+                    !line.startsWith("- **APK SHA-256:**", ignoreCase = true) &&
+                    !line.startsWith("- **Version:**", ignoreCase = true) &&
+                    !line.startsWith("In-place update-safe Android release", ignoreCase = true)
+            }
+            .take(8)
+            .joinToString("\n")
+
+        val assets = obj.objList("assets")
+        var apkUrl = ""
+        var apkSizeBytes = 0L
+        var versionJsonUrl = ""
+        var fallbackApkUrl = ""
+        var fallbackApkSize = 0L
+        for (asset in assets) {
+            val name = asset.str("name")
+            val downloadUrl = asset.str("browser_download_url")
+            val size = asset.long("size", 0L).coerceAtLeast(0L)
+            if (name.equals("version.json", ignoreCase = true) && downloadUrl.isNotBlank()) {
+                versionJsonUrl = downloadUrl
+            }
+            if (name.equals("app-release.apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
+                apkUrl = downloadUrl
+                apkSizeBytes = size
+            } else if (
+                fallbackApkUrl.isBlank() &&
+                name.endsWith(".apk", ignoreCase = true) &&
+                downloadUrl.isNotBlank()
+            ) {
+                fallbackApkUrl = downloadUrl
+                fallbackApkSize = size
+            }
+        }
+        if (apkUrl.isBlank() && fallbackApkUrl.isNotBlank()) {
+            apkUrl = fallbackApkUrl
+            apkSizeBytes = fallbackApkSize
+        }
+
+        val certMatches = if (expectedSha.isNotBlank() && !installedCertSha256.isNullOrBlank()) {
+            expectedSha.equals(installedCertSha256, ignoreCase = true)
+        } else {
+            true
+        }
+
+        val isUpdate = isReleaseNewer(
+            installedVersionCode = installedVersionCode,
+            installedVersionName = installedVersionName,
+            remoteVersionCode = parsedVc,
+            remoteVersionName = cleanVersionName,
+        )
+
+        return ParsedReleaseCandidate(
+            info = AppUpdateInfo(
+                latestVersionName = cleanVersionName,
+                latestVersionCode = parsedVc,
+                apkDownloadUrl = apkUrl.ifBlank { releasePageUrl },
+                releasePageUrl = releasePageUrl,
+                isUpdateAvailable = isUpdate,
+                certMatches = certMatches,
+                expectedCertSha256 = expectedSha,
+                releaseName = releaseName,
+                releaseNotes = cleanedNotes,
+                publishedAt = publishedAt,
+                apkSha256 = parsedApkSha,
+                apkSizeBytes = apkSizeBytes,
+                hasDirectApkAsset = apkUrl.isNotBlank(),
+            ),
+            isPrerelease = isPrerelease,
+            versionJsonUrl = versionJsonUrl,
+        )
+    }
+
+    internal fun selectBestGitHubRelease(
+        payload: String,
+        installedVersionCode: Int,
+        installedVersionName: String,
+        installedCertSha256: String?,
+    ): ParsedReleaseCandidate? {
+        val candidates = when (val parsed = JsonLite.parse(payload)) {
+            is List<*> -> parsed.mapNotNull { item ->
+                @Suppress("UNCHECKED_CAST")
+                (item as? Map<String, Any?>)?.let {
+                    parseGitHubReleaseMap(it, installedVersionCode, installedVersionName, installedCertSha256)
+                }
+            }
+            is Map<*, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                listOfNotNull(
+                    parseGitHubReleaseMap(
+                        parsed as Map<String, Any?>,
+                        installedVersionCode,
+                        installedVersionName,
+                        installedCertSha256,
+                    ),
+                )
+            }
+            else -> emptyList()
+        }
+
+        if (candidates.isEmpty()) return null
+
+        val stableWithApk = candidates.filter { !it.isPrerelease && it.info.hasDirectApkAsset }
+        val anyWithApk = candidates.filter { it.info.hasDirectApkAsset }
+        val stableAny = candidates.filter { !it.isPrerelease }
+        val pool = when {
+            stableWithApk.isNotEmpty() -> stableWithApk
+            anyWithApk.isNotEmpty() -> anyWithApk
+            stableAny.isNotEmpty() -> stableAny
+            else -> candidates
+        }
+
+        return pool.maxWithOrNull { a, b ->
+            val semCmp = compareSemVer(a.info.latestVersionName, b.info.latestVersionName)
+            if (semCmp != 0) {
+                semCmp
+            } else {
+                val vcCmp = a.info.latestVersionCode.compareTo(b.info.latestVersionCode)
+                if (vcCmp != 0) vcCmp else a.info.publishedAt.compareTo(b.info.publishedAt)
+            }
+        }
+    }
+
+    private fun fetchNoCacheString(url: String, acceptHeader: String): Pair<Int, String?> {
+        val request = Request.Builder()
+            .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Cache-Control", "no-cache, no-store, max-age=0")
+            .header("Pragma", "no-cache")
+            .header("Accept", acceptHeader)
+            .header("User-Agent", "boooqd-android/${BuildConfig.VERSION_NAME}")
+            .build()
+        return httpClient.newCall(request).execute().use { resp ->
+            resp.code to (if (resp.isSuccessful) resp.body?.string() else null)
+        }
+    }
+
     suspend fun checkLatestRelease(context: Context): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
+            val installedSha = installedSigningSha256(context)
+            val installedVc = BuildConfig.VERSION_CODE
+            val installedVn = BuildConfig.VERSION_NAME
+
+            // 1. Dedicated update feed URL first when configured (supports private repos cleanly)
+            val configuredFeedUrl = BuildConfig.UPDATE_FEED_URL.trim()
+            if (configuredFeedUrl.isNotBlank()) {
+                val (_, feedBody) = runCatching {
+                    fetchNoCacheString(configuredFeedUrl, "application/json")
+                }.getOrDefault(0 to null)
+                if (!feedBody.isNullOrBlank()) {
+                    parseCustomFeedPayload(
+                        payload = feedBody,
+                        installedVersionCode = installedVc,
+                        installedVersionName = installedVn,
+                        installedCertSha256 = installedSha,
+                    )?.let { return@runCatching it }
+                }
+            }
+
+            // 2. Query GitHub Releases list (non-cached, bypasses /latest lag & prerelease edge cases)
             val repo = BuildConfig.UPDATE_REPO.trim()
             check(repo.isNotBlank()) { "Updates are not available for this version." }
 
+            val listUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
+            val (code, body) = fetchNoCacheString(listUrl, "application/vnd.github+json")
+            if (code in 200..299 && !body.isNullOrBlank()) {
+                val candidate = selectBestGitHubRelease(
+                    payload = body,
+                    installedVersionCode = installedVc,
+                    installedVersionName = installedVn,
+                    installedCertSha256 = installedSha,
+                )
+                if (candidate != null) {
+                    var info = candidate.info
+                    if (
+                        candidate.versionJsonUrl.isNotBlank() &&
+                        (info.latestVersionCode <= 0 || info.apkSha256.isBlank())
+                    ) {
+                        val (_, vjBody) = runCatching {
+                            fetchNoCacheString(candidate.versionJsonUrl, "application/json")
+                        }.getOrDefault(0 to null)
+                        if (!vjBody.isNullOrBlank()) {
+                            parseCustomFeedPayload(
+                                payload = vjBody,
+                                installedVersionCode = installedVc,
+                                installedVersionName = installedVn,
+                                installedCertSha256 = installedSha,
+                            )?.let { vjInfo ->
+                                val resolvedVc = maxOf(info.latestVersionCode, vjInfo.latestVersionCode)
+                                info = info.copy(
+                                    latestVersionCode = resolvedVc,
+                                    apkSha256 = info.apkSha256.ifBlank { vjInfo.apkSha256 },
+                                    apkSizeBytes = if (info.apkSizeBytes > 0L) info.apkSizeBytes else vjInfo.apkSizeBytes,
+                                    expectedCertSha256 = info.expectedCertSha256.ifBlank { vjInfo.expectedCertSha256 },
+                                    certMatches = if (vjInfo.expectedCertSha256.isNotBlank() && !installedSha.isNullOrBlank()) {
+                                        vjInfo.expectedCertSha256.equals(installedSha, ignoreCase = true)
+                                    } else {
+                                        info.certMatches
+                                    },
+                                    isUpdateAvailable = isReleaseNewer(
+                                        installedVersionCode = installedVc,
+                                        installedVersionName = installedVn,
+                                        remoteVersionCode = resolvedVc,
+                                        remoteVersionName = info.latestVersionName,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    return@runCatching info
+                }
+            }
+
+            // 3. Fallback to worker release feed if repository became private (401/403/404)
+            if (code == 401 || code == 403 || code == 404 || body.isNullOrBlank()) {
+                val workerFeedUrl = "${OpenShelfConfig.WORKER_BASE_URL}/app/latest"
+                val (_, workerBody) = runCatching {
+                    fetchNoCacheString(workerFeedUrl, "application/json")
+                }.getOrDefault(0 to null)
+                if (!workerBody.isNullOrBlank()) {
+                    parseCustomFeedPayload(
+                        payload = workerBody,
+                        installedVersionCode = installedVc,
+                        installedVersionName = installedVn,
+                        installedCertSha256 = installedSha,
+                    )?.let { return@runCatching it }
+                }
+            }
+
+            error("Couldn't check for updates right now. Please try again later.")
+        }
+    }
+
+    fun updatesDir(context: Context): File =
+        File(context.cacheDir, "updates").apply { mkdirs() }
+
+    fun targetApkFile(context: Context, info: AppUpdateInfo): File {
+        val safeVer = info.latestVersionName.replace(safeFileCharsRegex, "_").ifBlank { "latest" }
+        return File(updatesDir(context), "boooqd-v${safeVer}-vc${info.latestVersionCode}.apk")
+    }
+
+    fun findExistingValidApk(context: Context, info: AppUpdateInfo): File? {
+        val file = targetApkFile(context, info)
+        if (!file.exists() || file.length() < 100_000L) return null
+        if (!hasZipMagicHeader(file)) return null
+        if (info.apkSha256.isNotBlank()) {
+            val actual = runCatching { sha256FileHex(file) }.getOrNull() ?: return null
+            if (!actual.equals(info.apkSha256, ignoreCase = true)) {
+                file.delete()
+                return null
+            }
+        }
+        return file
+    }
+
+    private fun hasZipMagicHeader(file: File): Boolean = runCatching {
+        file.inputStream().use { input ->
+            val header = ByteArray(2)
+            input.read(header) == 2 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte()
+        }
+    }.getOrDefault(false)
+
+    private fun sha256FileHex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(32 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun downloadUpdateApk(
+        context: Context,
+        info: AppUpdateInfo,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val targetFile = targetApkFile(context, info)
+        findExistingValidApk(context, info)?.let { existing ->
+            val len = existing.length()
+            onProgress(len, len)
+            return@withContext Result.success(existing)
+        }
+
+        val dir = updatesDir(context)
+        dir.listFiles()?.forEach { old ->
+            if (old.name != targetFile.name) old.delete()
+        }
+
+        val partFile = File(dir, "${targetFile.name}.part")
+        if (partFile.exists()) partFile.delete()
+
+        val result = runCatching {
+            val url = info.apkDownloadUrl.trim()
+            check(url.isNotBlank()) { "Update download link is unavailable." }
+            check(
+                info.hasDirectApkAsset ||
+                    url.endsWith(".apk", ignoreCase = true) ||
+                    url.contains(".apk?", ignoreCase = true) ||
+                    url.contains("/app/latest.apk", ignoreCase = true) ||
+                    url.contains("/download", ignoreCase = true),
+            ) {
+                "Direct package link is missing for this release."
+            }
+
             val request = Request.Builder()
-                .url("https://api.github.com/repos/$repo/releases/latest")
-                .header("Accept", "application/vnd.github+json")
+                .url(url)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
                 .header("User-Agent", "boooqd-android/${BuildConfig.VERSION_NAME}")
                 .build()
 
-            httpClient.newCall(request).execute().use { resp ->
+            downloadHttpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    error("Couldn't check for updates right now. Please try again later.")
+                    error("Download failed (HTTP ${resp.code}).")
                 }
-                val payload = resp.body?.string().orEmpty()
-                val json = JSONObject(payload)
-                val tagName = json.optString("tag_name").ifBlank { "1.0" }
-                val cleanVersionName = tagName.removePrefix("v")
-                val releaseName = json.optString("name").ifBlank { "boooqd v$cleanVersionName" }
-                val releasePageUrl = json.optString("html_url")
-                val publishedAt = json.optString("published_at")
-                val body = json.optString("body")
-
-                val parsedVc = versionCodeRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
-                    ?: cleanVersionName.substringAfterLast('.').toIntOrNull()
-                    ?: BuildConfig.VERSION_CODE
-                val expectedSha = certShaRegex.find(body)?.groupValues?.getOrNull(1).orEmpty()
-
-                val cleanedNotes = htmlCommentRegex.replace(body, "")
-                    .lines()
-                    .map { it.trim() }
-                    .filter { line ->
-                        line.isNotBlank() &&
-                            !line.startsWith("- **Signing SHA-1:**", ignoreCase = true) &&
-                            !line.startsWith("In-place update-safe Android release", ignoreCase = true)
-                    }
-                    .take(8)
-                    .joinToString("\n")
-
-                val assets = json.optJSONArray("assets")
-                var apkUrl = ""
-                if (assets != null) {
-                    var fallbackApk = ""
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name")
-                        val downloadUrl = asset.optString("browser_download_url")
-                        if (name.equals("app-release.apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
-                            apkUrl = downloadUrl
-                            break
-                        }
-                        if (fallbackApk.isBlank() && name.endsWith(".apk", ignoreCase = true) && downloadUrl.isNotBlank()) {
-                            fallbackApk = downloadUrl
-                        }
-                    }
-                    if (apkUrl.isBlank()) apkUrl = fallbackApk
+                val body = resp.body ?: error("Empty download response.")
+                val contentType = resp.header("Content-Type").orEmpty().lowercase()
+                if (contentType.contains("text/html")) {
+                    error("Direct APK download was blocked or requires sign-in.")
                 }
 
-                val installedSha = installedSigningSha256(context)
-                val certMatches = if (expectedSha.isNotBlank() && !installedSha.isNullOrBlank()) {
-                    expectedSha.equals(installedSha, ignoreCase = true)
+                val expectedTotal = body.contentLength()
+                    .takeIf { it > 0L }
+                    ?: info.apkSizeBytes.coerceAtLeast(0L)
+
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(32 * 1024)
+                var downloaded = 0L
+                var lastUiTick = 0L
+                var checkedMagic = false
+
+                FileOutputStream(partFile).use { out ->
+                    body.byteStream().use { input ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            if (!checkedMagic) {
+                                checkedMagic = true
+                                check(read >= 2 && buffer[0] == 0x50.toByte() && buffer[1] == 0x4B.toByte()) {
+                                    "Downloaded file is not a valid Android APK package."
+                                }
+                            }
+                            out.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiTick >= 80L) {
+                                lastUiTick = now
+                                onProgress(downloaded, expectedTotal)
+                            }
+                        }
+                    }
+                }
+
+                check(downloaded > 100_000L) { "Downloaded APK was incomplete." }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (info.apkSha256.isNotBlank()) {
+                    check(actualSha.equals(info.apkSha256, ignoreCase = true)) {
+                        "Downloaded APK verification failed. Please retry."
+                    }
+                }
+
+                onProgress(downloaded, maxOf(expectedTotal, downloaded))
+                if (targetFile.exists()) targetFile.delete()
+                check(partFile.renameTo(targetFile)) {
+                    "Could not prepare APK file for installation."
+                }
+                targetFile
+            }
+        }
+
+        if (result.isFailure) {
+            partFile.delete()
+            val err = result.exceptionOrNull()
+            if (err is CancellationException) throw err
+        }
+        result
+    }
+
+    fun canRequestPackageInstalls(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
+        } else {
+            true
+        }
+    }
+
+    fun launchInstallPermissionSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun launchApkInstaller(context: Context, apkFile: File): Result<Unit> = runCatching {
+        check(apkFile.exists() && apkFile.length() > 100_000L) {
+            "Downloaded APK file is missing."
+        }
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${BuildConfig.APPLICATION_ID}.fileprovider",
+            apkFile,
+        )
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(installIntent)
+    }
+}
+
+private fun Map<String, Any?>.str(key: String): String =
+    (this[key] as? String).orEmpty()
+
+private fun Map<String, Any?>.bool(key: String, default: Boolean = false): Boolean =
+    (this[key] as? Boolean) ?: default
+
+private fun Map<String, Any?>.int(key: String, default: Int = 0): Int =
+    (this[key] as? Number)?.toInt() ?: default
+
+private fun Map<String, Any?>.long(key: String, default: Long = 0L): Long =
+    (this[key] as? Number)?.toLong() ?: default
+
+@Suppress("UNCHECKED_CAST")
+private fun Map<String, Any?>.objList(key: String): List<Map<String, Any?>> =
+    (this[key] as? List<*>)?.mapNotNull { it as? Map<String, Any?> }.orEmpty()
+
+private object JsonLite {
+    fun parse(raw: String): Any? = runCatching {
+        val p = Parser(raw)
+        val value = p.readValue()
+        p.skipWs()
+        value
+    }.getOrNull()
+
+    @Suppress("UNCHECKED_CAST")
+    fun parseObject(raw: String): Map<String, Any?>? = parse(raw) as? Map<String, Any?>
+
+    private class Parser(private val src: String) {
+        private var pos = 0
+
+        fun skipWs() {
+            while (pos < src.length && src[pos].isWhitespace()) pos++
+        }
+
+        fun readValue(): Any? {
+            skipWs()
+            if (pos >= src.length) return null
+            return when (src[pos]) {
+                '{' -> readObject()
+                '[' -> readArray()
+                '"' -> readString()
+                't' -> readLiteral("true", true)
+                'f' -> readLiteral("false", false)
+                'n' -> readLiteral("null", null)
+                '-', in '0'..'9' -> readNumber()
+                else -> error("Unexpected char")
+            }
+        }
+
+        private fun readLiteral(expected: String, result: Any?): Any? {
+            check(src.startsWith(expected, pos))
+            pos += expected.length
+            return result
+        }
+
+        private fun readObject(): Map<String, Any?> {
+            pos++ // '{'
+            val map = LinkedHashMap<String, Any?>()
+            skipWs()
+            if (pos < src.length && src[pos] == '}') {
+                pos++
+                return map
+            }
+            while (pos < src.length) {
+                skipWs()
+                val key = readString()
+                skipWs()
+                check(pos < src.length && src[pos] == ':')
+                pos++
+                map[key] = readValue()
+                skipWs()
+                if (pos < src.length && src[pos] == ',') {
+                    pos++
+                } else if (pos < src.length && src[pos] == '}') {
+                    pos++
+                    return map
                 } else {
-                    true
+                    error("Expected ',' or '}'")
                 }
+            }
+            return map
+        }
 
-                AppUpdateInfo(
-                    latestVersionName = cleanVersionName,
-                    latestVersionCode = parsedVc,
-                    apkDownloadUrl = apkUrl.ifBlank { releasePageUrl },
-                    releasePageUrl = releasePageUrl,
-                    isUpdateAvailable = parsedVc > BuildConfig.VERSION_CODE,
-                    certMatches = certMatches,
-                    expectedCertSha256 = expectedSha,
-                    releaseName = releaseName,
-                    releaseNotes = cleanedNotes,
-                    publishedAt = publishedAt,
-                )
+        private fun readArray(): List<Any?> {
+            pos++ // '['
+            val list = ArrayList<Any?>()
+            skipWs()
+            if (pos < src.length && src[pos] == ']') {
+                pos++
+                return list
+            }
+            while (pos < src.length) {
+                list.add(readValue())
+                skipWs()
+                if (pos < src.length && src[pos] == ',') {
+                    pos++
+                } else if (pos < src.length && src[pos] == ']') {
+                    pos++
+                    return list
+                } else {
+                    error("Expected ',' or ']'")
+                }
+            }
+            return list
+        }
+
+        private fun readString(): String {
+            check(pos < src.length && src[pos] == '"')
+            pos++
+            val sb = StringBuilder()
+            while (pos < src.length) {
+                val ch = src[pos++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        check(pos < src.length)
+                        when (val esc = src[pos++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                val hex = src.substring(pos, pos + 4)
+                                sb.append(hex.toInt(16).toChar())
+                                pos += 4
+                            }
+                            else -> sb.append(esc)
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            error("Unterminated string")
+        }
+
+        private fun readNumber(): Number {
+            val start = pos
+            while (pos < src.length && src[pos] in "0123456789.-+eE") pos++
+            val token = src.substring(start, pos)
+            return if ('.' in token || 'e' in token || 'E' in token) {
+                token.toDouble()
+            } else {
+                token.toLong()
             }
         }
     }

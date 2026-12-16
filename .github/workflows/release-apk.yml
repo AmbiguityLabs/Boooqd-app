@@ -234,14 +234,40 @@ jobs:
           cp "${APK_SRC}" "${STAGE_DIR}/app-release.apk"
           cp "${APK_SRC}" "${STAGE_DIR}/${{ steps.meta.outputs.apk_filename }}"
           (cd "${STAGE_DIR}" && sha256sum "${{ steps.meta.outputs.apk_filename }}" > "${{ steps.meta.outputs.apk_filename }}.sha256")
+          APK_SHA256=$(awk '{print $1}' "${STAGE_DIR}/${{ steps.meta.outputs.apk_filename }}.sha256")
+          APK_SIZE_BYTES=$(wc -c < "${STAGE_DIR}/app-release.apk" | tr -d '[:space:]')
+          PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          RELEASE_PAGE_URL="https://github.com/${{ github.repository }}/releases/tag/${{ steps.meta.outputs.tag_name }}"
+          APK_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag_name }}/app-release.apk"
 
           printf '%s\n' \
             "In-place update-safe Android release for **boooqd** (\`com.boooqd.app\`)." \
             "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (\`versionCode ${{ steps.meta.outputs.version_code }}\`)" \
             "- **Signing SHA-1:** \`${{ steps.signing.outputs.cert_sha1 }}\`" \
+            "- **APK SHA-256:** \`${APK_SHA256}\`" \
             "" \
-            "<!-- boooqd-meta: VERSION_CODE:${{ steps.meta.outputs.version_code }} CERT_SHA256:${{ steps.signing.outputs.cert_sha256 }} -->" \
+            "<!-- boooqd-meta: VERSION_CODE:${{ steps.meta.outputs.version_code }} CERT_SHA256:${{ steps.signing.outputs.cert_sha256 }} APK_SHA256:${APK_SHA256} -->" \
             > "${{ runner.temp }}/release-notes.md"
+
+          python3 - <<'PY' "${STAGE_DIR}/version.json" "${{ steps.meta.outputs.version_code }}" "${{ steps.meta.outputs.version_name }}" "${{ steps.meta.outputs.tag_name }}" "${{ steps.meta.outputs.release_name }}" "${{ steps.signing.outputs.cert_sha256 }}" "${{ steps.meta.outputs.apk_filename }}" "${APK_SHA256}" "${APK_SIZE_BYTES}" "${APK_DOWNLOAD_URL}" "${RELEASE_PAGE_URL}" "${PUBLISHED_AT}"
+import json, sys
+out_path, vc, vn, tag, rname, cert, fname, apk_sha, size_bytes, apk_url, page_url, pub_at = sys.argv[1:]
+payload = {
+    "versionCode": int(vc),
+    "versionName": vn,
+    "tagName": tag,
+    "releaseName": rname,
+    "certSha256": cert,
+    "apkFileName": fname,
+    "apkSha256": apk_sha,
+    "apkSizeBytes": int(size_bytes),
+    "apkDownloadUrl": apk_url,
+    "releasePageUrl": page_url,
+    "publishedAt": pub_at,
+}
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump(payload, f, indent=2)
+PY
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -264,3 +290,21 @@ jobs:
             ${{ runner.temp }}/release-assets/${{ steps.meta.outputs.apk_filename }}
             ${{ runner.temp }}/release-assets/${{ steps.meta.outputs.apk_filename }}.sha256
             ${{ runner.temp }}/release-assets/app-release.apk
+            ${{ runner.temp }}/release-assets/version.json
+
+      - name: Sync update feed to release proxy (for private repository support)
+        if: steps.signing.outputs.can_publish_release == 'true' && env.WEBHOOK_URL != ''
+        shell: bash
+        env:
+          WEBHOOK_URL: ${{ secrets.APP_UPDATE_WEBHOOK_URL }}
+          WEBHOOK_TOKEN: ${{ secrets.APP_UPDATE_WEBHOOK_TOKEN }}
+        run: |
+          AUTH_HEADER=()
+          if [[ -n "${WEBHOOK_TOKEN}" ]]; then
+            AUTH_HEADER=(-H "Authorization: Bearer ${WEBHOOK_TOKEN}")
+          fi
+          curl -fsSL -X POST "${WEBHOOK_URL}" \
+            "${AUTH_HEADER[@]}" \
+            -H "Content-Type: application/json" \
+            --data-binary "@${{ runner.temp }}/release-assets/version.json"
+          echo "Published update metadata to APP_UPDATE_WEBHOOK_URL."

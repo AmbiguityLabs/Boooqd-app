@@ -981,4 +981,115 @@ class OpenShelfUnitTest {
         assertFalse(state.isActivelyScrolling)
         assertTrue(state.isBottomNavForceRevealed)
     }
+
+    @Test
+    fun appUpdateChecker_comparesSemVerAndSelectsHighestApkRelease() {
+        assertTrue(com.example.openshelf.data.AppUpdateChecker.compareSemVer("v1.0.12", "1.0.2") > 0)
+        assertTrue(com.example.openshelf.data.AppUpdateChecker.compareSemVer("v1.1.0", "1.0.99") > 0)
+        assertEquals(0, com.example.openshelf.data.AppUpdateChecker.compareSemVer("v1.0.0", "1.0"))
+        assertTrue(com.example.openshelf.data.AppUpdateChecker.compareSemVer("1.0.5", "1.0.5-beta.1") > 0)
+
+        // Local build with same versionCode=10 but older versionName "1.0" MUST detect v1.0.10 update
+        assertTrue(
+            com.example.openshelf.data.AppUpdateChecker.isReleaseNewer(
+                installedVersionCode = 10,
+                installedVersionName = "1.0",
+                remoteVersionCode = 10,
+                remoteVersionName = "1.0.10",
+            ),
+        )
+        // Same versionName but higher remote versionCode MUST detect update
+        assertTrue(
+            com.example.openshelf.data.AppUpdateChecker.isReleaseNewer(
+                installedVersionCode = 10,
+                installedVersionName = "1.0.10",
+                remoteVersionCode = 11,
+                remoteVersionName = "1.0.10",
+            ),
+        )
+        // Already on latest
+        assertFalse(
+            com.example.openshelf.data.AppUpdateChecker.isReleaseNewer(
+                installedVersionCode = 12,
+                installedVersionName = "1.0.12",
+                remoteVersionCode = 12,
+                remoteVersionName = "1.0.12",
+            ),
+        )
+
+        val releasesJson = """
+            [
+              {
+                "tag_name": "v1.0.4",
+                "name": "boooqd v1.0.4",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-01-01T00:00:00Z",
+                "html_url": "https://github.com/AmbiguityLabs/Boooqd-app/releases/tag/v1.0.4",
+                "body": "<!-- boooqd-meta: VERSION_CODE:4 CERT_SHA256:AA:BB -->",
+                "assets": [
+                  { "name": "app-release.apk", "size": 25000000, "browser_download_url": "https://github.com/AmbiguityLabs/Boooqd-app/releases/download/v1.0.4/app-release.apk" }
+                ]
+              },
+              {
+                "tag_name": "v1.0.14",
+                "name": "boooqd v1.0.14",
+                "draft": false,
+                "prerelease": false,
+                "published_at": "2026-01-10T00:00:00Z",
+                "html_url": "https://github.com/AmbiguityLabs/Boooqd-app/releases/tag/v1.0.14",
+                "body": "- Faster PDF streaming\n<!-- boooqd-meta: VERSION_CODE:14 CERT_SHA256:AA:BB APK_SHA256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef -->",
+                "assets": [
+                  { "name": "boooqd-v1.0.14-release.apk", "size": 28400000, "browser_download_url": "https://github.com/AmbiguityLabs/Boooqd-app/releases/download/v1.0.14/boooqd-v1.0.14-release.apk" },
+                  { "name": "version.json", "size": 512, "browser_download_url": "https://github.com/AmbiguityLabs/Boooqd-app/releases/download/v1.0.14/version.json" }
+                ]
+              },
+              {
+                "tag_name": "v1.0.99",
+                "name": "Draft Release",
+                "draft": true,
+                "prerelease": false,
+                "published_at": "2026-01-12T00:00:00Z",
+                "html_url": "https://github.com/AmbiguityLabs/Boooqd-app/releases/tag/v1.0.99",
+                "body": "",
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+
+        val picked = com.example.openshelf.data.AppUpdateChecker.selectBestGitHubRelease(
+            payload = releasesJson,
+            installedVersionCode = 1,
+            installedVersionName = "1.0",
+            installedCertSha256 = "AA:BB",
+        )!!
+        assertEquals("1.0.14", picked.info.latestVersionName)
+        assertEquals(14, picked.info.latestVersionCode)
+        assertTrue(picked.info.isUpdateAvailable)
+        assertTrue(picked.info.certMatches)
+        assertTrue(picked.info.hasDirectApkAsset)
+        assertEquals(28400000L, picked.info.apkSizeBytes)
+        assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", picked.info.apkSha256)
+        assertTrue(picked.versionJsonUrl.endsWith("version.json"))
+
+        val feedJson = """
+            {
+              "versionCode": 21,
+              "versionName": "1.1.0",
+              "apkDownloadUrl": "https://api.boooqd.com/app/latest.apk",
+              "apkSha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+              "apkSizeBytes": 30000000,
+              "certSha256": "AA:BB"
+            }
+        """.trimIndent()
+        val parsedFeed = com.example.openshelf.data.AppUpdateChecker.parseCustomFeedPayload(
+            payload = feedJson,
+            installedVersionCode = 14,
+            installedVersionName = "1.0.14",
+            installedCertSha256 = "AA:BB",
+        )!!
+        assertTrue(parsedFeed.isUpdateAvailable)
+        assertTrue(parsedFeed.hasDirectApkAsset)
+        assertEquals(21, parsedFeed.latestVersionCode)
+    }
 }

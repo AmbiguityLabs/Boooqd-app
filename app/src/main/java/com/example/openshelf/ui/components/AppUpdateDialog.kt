@@ -2,6 +2,10 @@ package com.example.openshelf.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,18 +24,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,21 +52,70 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import kotlin.math.roundToInt
+
+private enum class UpdateDialogStage {
+    READY_TO_DOWNLOAD,
+    DOWNLOADING,
+    NEEDS_PERMISSION,
+    READY_TO_INSTALL,
+    ERROR,
+}
 
 @Composable
 fun AppUpdateAvailableDialog(
     updateInfo: AppUpdateInfo,
     lang: AppLang,
+    useBnDigits: Boolean,
+    isDownloading: Boolean,
+    downloadProgress: Float,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    downloadedApkPath: String?,
+    downloadError: String?,
+    needsInstallPermission: Boolean,
+    onStartDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallNow: () -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+    onRefreshPermission: () -> Unit,
     onDismissLater: () -> Unit,
     onDismissClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onRefreshPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val stage = when {
+        isDownloading -> UpdateDialogStage.DOWNLOADING
+        !downloadError.isNullOrBlank() -> UpdateDialogStage.ERROR
+        needsInstallPermission -> UpdateDialogStage.NEEDS_PERMISSION
+        !downloadedApkPath.isNullOrBlank() -> UpdateDialogStage.READY_TO_INSTALL
+        else -> UpdateDialogStage.READY_TO_DOWNLOAD
+    }
+
+    val canDownloadInApp = updateInfo.hasDirectApkAsset ||
+        updateInfo.apkDownloadUrl.endsWith(".apk", ignoreCase = true) ||
+        updateInfo.apkDownloadUrl.contains(".apk?", ignoreCase = true)
 
     AlertDialog(
         onDismissRequest = onDismissClose,
@@ -61,22 +123,56 @@ fun AppUpdateAvailableDialog(
         icon = {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(48.dp),
+                color = when (stage) {
+                    UpdateDialogStage.ERROR -> MaterialTheme.colorScheme.errorContainer
+                    UpdateDialogStage.READY_TO_INSTALL -> MaterialTheme.colorScheme.tertiaryContainer
+                    else -> MaterialTheme.colorScheme.primaryContainer
+                },
+                modifier = Modifier.size(52.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp),
-                    )
+                    when (stage) {
+                        UpdateDialogStage.DOWNLOADING -> M3ExpressiveLoadingIndicator(
+                            size = 28.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        UpdateDialogStage.READY_TO_INSTALL -> Icon(
+                            imageVector = Icons.Rounded.InstallMobile,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        UpdateDialogStage.NEEDS_PERMISSION -> Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        UpdateDialogStage.ERROR -> Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        UpdateDialogStage.READY_TO_DOWNLOAD -> Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
                 }
             }
         },
         title = {
             Text(
-                text = if (isBn) "নতুন আপডেট পাওয়া গেছে" else "New Update Available",
+                text = when (stage) {
+                    UpdateDialogStage.DOWNLOADING -> if (isBn) "আপডেট ডাউনলোড হচ্ছে" else "Downloading Update"
+                    UpdateDialogStage.READY_TO_INSTALL -> if (isBn) "ইনস্টল করার জন্য প্রস্তুত" else "Ready to Install"
+                    UpdateDialogStage.NEEDS_PERMISSION -> if (isBn) "ইনস্টল অনুমতি প্রয়োজন" else "Allow App Installs"
+                    UpdateDialogStage.ERROR -> if (isBn) "ডাউনলোডে সমস্যা হয়েছে" else "Download Couldn't Finish"
+                    UpdateDialogStage.READY_TO_DOWNLOAD -> if (isBn) "নতুন আপডেট পাওয়া গেছে" else "New Update Available"
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -86,45 +182,52 @@ fun AppUpdateAvailableDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 360.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
+                // Version comparison card
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = glass.orbBg,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     ) {
                         Column {
                             Text(
-                                text = if (isBn) "বর্তমান ভার্সন" else "Installed",
+                                text = if (isBn) "বর্তমান" else "Installed",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "v${BuildConfig.VERSION_NAME}",
+                                text = "v${Formatters.digits(BuildConfig.VERSION_NAME, useBnDigits)}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                        Text(
-                            text = "→",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        ) {
+                            Text(
+                                text = "→",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
-                                text = if (isBn) "নতুন ভার্সন" else "Latest",
+                                text = if (isBn) "নতুন" else "Latest",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             Text(
-                                text = "v${updateInfo.latestVersionName}",
+                                text = "v${Formatters.digits(updateInfo.latestVersionName, useBnDigits)}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -133,61 +236,207 @@ fun AppUpdateAvailableDialog(
                     }
                 }
 
-                if (updateInfo.certMatches) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.VerifiedUser,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = if (isBn) {
-                                "সরাসরি আপডেট হবে — আপনার বুকমার্ক ও সংরক্ষিত বই অক্ষত থাকবে।"
+                AnimatedContent(
+                    targetState = stage,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "update_stage_panel",
+                ) { currentStage ->
+                    when (currentStage) {
+                        UpdateDialogStage.DOWNLOADING -> {
+                            val pct = (downloadProgress * 100f).roundToInt().coerceIn(0, 100)
+                            val sizeLabel = if (totalBytes > 0L) {
+                                "${Formatters.fileSize(downloadedBytes, useBnDigits)} / ${Formatters.fileSize(totalBytes, useBnDigits)}"
                             } else {
-                                "Ready for a smooth update — your bookmarks and saved books stay safe."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = if (isBn) {
-                                "এই নতুন ভার্সনটি ইনস্টল করার আগে আপনার ফোনের পুরোনো boooqd অ্যাপটি একবার আনইনস্টল করে নিন।"
+                                Formatters.fileSize(downloadedBytes, useBnDigits)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(14.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = sizeLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        Text(
+                                            text = "${Formatters.digits(pct.toString(), useBnDigits)}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    M3ExpressiveLinearProgress(
+                                        progress = { downloadProgress.coerceIn(0.03f, 1f) },
+                                        wavy = true,
+                                    )
+                                    Text(
+                                        text = if (isBn) {
+                                            "অ্যাপের ভেতরেই প্যাকেজটি ডাউনলোড হচ্ছে। শেষ হলে সরাসরি ইনস্টল শুরু হবে।"
+                                        } else {
+                                            "Downloading package inside the app. Installer opens automatically once verified."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        UpdateDialogStage.READY_TO_INSTALL -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f))
+                                    .padding(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = if (isBn) {
+                                        "আপডেট প্যাকেজটি যাচাই করা সম্পন্ন হয়েছে। এখনই ইনস্টল করতে পারেন।"
+                                    } else {
+                                        "Update package downloaded and verified. Tap Install Now to apply."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+
+                        UpdateDialogStage.NEEDS_PERMISSION -> {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                                    .padding(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = if (isBn) {
+                                        "ডাউনলোড শেষ হয়েছে! অ্যাপের ভেতর থেকে ইনস্টল করতে সেটিংস থেকে ‘এই উৎস থেকে ইনস্টল করুন’ একবার চালু করে দিন।"
+                                    } else {
+                                        "Download complete! Enable “Allow from this source” once so boooqd can launch the installer."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+
+                        UpdateDialogStage.ERROR -> {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f))
+                                    .padding(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = downloadError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+
+                        UpdateDialogStage.READY_TO_DOWNLOAD -> {
+                            if (updateInfo.certMatches) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    val sizeHint = if (updateInfo.apkSizeBytes > 0L) {
+                                        " (${Formatters.fileSize(updateInfo.apkSizeBytes, useBnDigits)})"
+                                    } else {
+                                        ""
+                                    }
+                                    Text(
+                                        text = if (isBn) {
+                                            "অ্যাপের ভেতরেই আপডেট$sizeHint হবে — আপনার সব বই ও বুকমার্ক সুরক্ষিত থাকবে।"
+                                        } else {
+                                            "Updates smoothly in-app$sizeHint — your bookmarks and saved books stay safe."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             } else {
-                                "This version needs a fresh install. Please uninstall your current boooqd app before installing the new one."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = if (isBn) {
+                                            "এই নতুন ভার্সনটি ইনস্টল করার আগে আপনার ফোনের পুরোনো boooqd অ্যাপটি একবার আনইনস্টল করে নিন।"
+                                        } else {
+                                            "This version needs a fresh install. Please uninstall your current boooqd app before installing the new one."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                if (updateInfo.releaseNotes.isNotBlank()) {
+                if (updateInfo.releaseNotes.isNotBlank() && stage != UpdateDialogStage.DOWNLOADING) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = if (isBn) "নতুন যা আছে" else "Release notes",
@@ -203,13 +452,14 @@ fun AppUpdateAvailableDialog(
                     }
                 }
 
-                if (updateInfo.releasePageUrl.isNotBlank()) {
+                if (updateInfo.releasePageUrl.isNotBlank() && stage == UpdateDialogStage.READY_TO_DOWNLOAD) {
                     TextButton(
                         onClick = {
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.releasePageUrl)))
                             }
                         },
+                        shape = CircleShape,
                         modifier = Modifier.testTag("update_dialog_release_notes_button"),
                     ) {
                         Icon(
@@ -224,35 +474,164 @@ fun AppUpdateAvailableDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.apkDownloadUrl)))
+            when (stage) {
+                UpdateDialogStage.DOWNLOADING -> {
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_cancel_download_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "বাতিল" else "Cancel")
                     }
-                    onDismissClose()
-                },
-                shape = CircleShape,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("update_dialog_download_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (isBn) "আপডেট ডাউনলোড" else "Download Update")
+                }
+
+                UpdateDialogStage.NEEDS_PERMISSION -> {
+                    Button(
+                        onClick = onOpenPermissionSettings,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_permission_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AdminPanelSettings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "অনুমতি দিন" else "Allow Installs")
+                    }
+                }
+
+                UpdateDialogStage.READY_TO_INSTALL -> {
+                    Button(
+                        onClick = onInstallNow,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_install_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.InstallMobile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "এখনই ইনস্টল করুন" else "Install Now")
+                    }
+                }
+
+                UpdateDialogStage.ERROR -> {
+                    Button(
+                        onClick = onStartDownload,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_retry_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "আবার চেষ্টা করুন" else "Retry")
+                    }
+                }
+
+                UpdateDialogStage.READY_TO_DOWNLOAD -> {
+                    Button(
+                        onClick = {
+                            if (canDownloadInApp) {
+                                onStartDownload()
+                            } else {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.apkDownloadUrl)))
+                                }
+                                onDismissClose()
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_download_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "আপডেট ডাউনলোড" else "Download & Install")
+                    }
+                }
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismissLater,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("update_dialog_later_button"),
-            ) {
-                Text(if (isBn) "পরে" else "Later")
+            when (stage) {
+                UpdateDialogStage.DOWNLOADING -> {
+                    TextButton(
+                        onClick = onDismissClose,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_hide_button"),
+                    ) {
+                        Text(if (isBn) "লুকান" else "Hide")
+                    }
+                }
+
+                UpdateDialogStage.ERROR -> {
+                    if (updateInfo.apkDownloadUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.apkDownloadUrl)))
+                                }
+                                onDismissClose()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("update_dialog_browser_fallback_button"),
+                        ) {
+                            Text(if (isBn) "ব্রাউজারে খুলুন" else "Open Browser")
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onDismissLater,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("update_dialog_later_button"),
+                        ) {
+                            Text(if (isBn) "পরে" else "Later")
+                        }
+                    }
+                }
+
+                else -> {
+                    TextButton(
+                        onClick = onDismissLater,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_later_button"),
+                    ) {
+                        Text(if (isBn) "পরে" else "Later")
+                    }
+                }
             }
         },
     )

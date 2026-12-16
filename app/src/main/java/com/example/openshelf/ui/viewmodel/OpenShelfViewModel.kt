@@ -207,10 +207,17 @@ data class OpenShelfUiState(
     val activeAuthorMiniAppTab: Int = 0,
     val isLoadingAuthorMiniApp: Boolean = false,
     val showcasePrefsMap: Map<String, AuthorShowcasePrefs> = emptyMap(),
-    // In-place release update checker
+    // In-place release update checker & in-app APK downloader
     val appUpdateInfo: AppUpdateInfo? = null,
     val isCheckingUpdate: Boolean = false,
     val showUpdateDialog: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float = 0f,
+    val updateDownloadedBytes: Long = 0L,
+    val updateTotalBytes: Long = 0L,
+    val downloadedUpdateApkPath: String? = null,
+    val updateDownloadError: String? = null,
+    val needsInstallPermission: Boolean = false,
 ) {
     val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
     val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
@@ -228,6 +235,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var booklistSearchJob: Job? = null
     private var browseJob: Job? = null
     private var homeFeedJob: Job? = null
+    private var updateDownloadJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
     private var hasInitializedUserScope: Boolean = false
     private var hasSyncedDefaultBrowsePrefs: Boolean = false
@@ -529,7 +537,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             refreshCacheStats()
             refreshHome()
-            if (!com.example.BuildConfig.DEBUG && AppUpdateChecker.isConfigured()) {
+            if (AppUpdateChecker.isConfigured()) {
                 delay(1800L)
                 checkForAppUpdate(manual = false)
             }
@@ -3125,9 +3133,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         if (!AppUpdateChecker.isConfigured() || _uiState.value.isCheckingUpdate) return
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingUpdate = true) }
-            val result = AppUpdateChecker.checkLatestRelease(getApplication())
+            val app = getApplication<Application>()
+            val result = AppUpdateChecker.checkLatestRelease(app)
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             result.onSuccess { info ->
+                val existingApk = if (info.isUpdateAvailable) {
+                    AppUpdateChecker.findExistingValidApk(app, info)
+                } else {
+                    null
+                }
+                val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
                 _uiState.update { state ->
                     val shouldOpenDialog = info.isUpdateAvailable &&
                         (manual || info.latestVersionCode > state.prefs.dismissedUpdateVersionCode)
@@ -3144,6 +3159,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         isCheckingUpdate = false,
                         appUpdateInfo = info,
                         showUpdateDialog = shouldOpenDialog || state.showUpdateDialog,
+                        downloadedUpdateApkPath = existingApk?.absolutePath
+                            ?: if (state.appUpdateInfo?.latestVersionCode == info.latestVersionCode) state.downloadedUpdateApkPath else null,
+                        updateTotalBytes = if (existingApk != null) existingApk.length() else info.apkSizeBytes,
+                        updateDownloadedBytes = existingApk?.length() ?: 0L,
+                        updateDownloadProgress = if (existingApk != null) 1f else 0f,
+                        updateDownloadError = null,
+                        needsInstallPermission = existingApk != null && !hasPerm,
                         snackbarMessage = toast,
                     )
                 }
@@ -3169,9 +3191,176 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun openUpdateDialog() {
         val info = _uiState.value.appUpdateInfo
         if (info != null && info.isUpdateAvailable) {
-            _uiState.update { it.copy(showUpdateDialog = true) }
+            val app = getApplication<Application>()
+            val existingApk = AppUpdateChecker.findExistingValidApk(app, info)
+            val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
+            _uiState.update { state ->
+                state.copy(
+                    showUpdateDialog = true,
+                    downloadedUpdateApkPath = existingApk?.absolutePath ?: state.downloadedUpdateApkPath,
+                    needsInstallPermission = (existingApk != null || state.downloadedUpdateApkPath != null) && !hasPerm,
+                )
+            }
         } else {
             checkForAppUpdate(manual = true)
+        }
+    }
+
+    fun startInAppUpdateDownload() {
+        val info = _uiState.value.appUpdateInfo ?: return
+        if (_uiState.value.isDownloadingUpdate) return
+
+        val app = getApplication<Application>()
+        val existingApk = AppUpdateChecker.findExistingValidApk(app, info)
+        if (existingApk != null) {
+            _uiState.update {
+                it.copy(
+                    downloadedUpdateApkPath = existingApk.absolutePath,
+                    updateDownloadProgress = 1f,
+                    updateDownloadedBytes = existingApk.length(),
+                    updateTotalBytes = existingApk.length(),
+                    updateDownloadError = null,
+                )
+            }
+            installDownloadedUpdate(app)
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    updateDownloadProgress = 0f,
+                    updateDownloadedBytes = 0L,
+                    updateTotalBytes = info.apkSizeBytes,
+                    downloadedUpdateApkPath = null,
+                    updateDownloadError = null,
+                    needsInstallPermission = false,
+                )
+            }
+            val result = AppUpdateChecker.downloadUpdateApk(
+                context = app,
+                info = info,
+                onProgress = { downloaded, total ->
+                    val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    _uiState.update { st ->
+                        st.copy(
+                            updateDownloadedBytes = downloaded,
+                            updateTotalBytes = if (total > 0L) total else st.updateTotalBytes,
+                            updateDownloadProgress = frac,
+                        )
+                    }
+                },
+            )
+            result.onSuccess { apkFile ->
+                val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
+                _uiState.update { st ->
+                    st.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 1f,
+                        updateDownloadedBytes = apkFile.length(),
+                        updateTotalBytes = maxOf(st.updateTotalBytes, apkFile.length()),
+                        downloadedUpdateApkPath = apkFile.absolutePath,
+                        updateDownloadError = null,
+                        needsInstallPermission = !hasPerm,
+                    )
+                }
+                if (hasPerm) {
+                    installDownloadedUpdate(app)
+                }
+            }.onFailure { err ->
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                val msg = HumanMessages.fromThrowable(
+                    throwable = err,
+                    lang = _uiState.value.prefs.lang,
+                    fallbackEn = err.message?.takeIf { it.isNotBlank() && !it.contains("Exception") }
+                        ?: "Update download failed. Please try again.",
+                    fallbackBn = if (isBn) "আপডেট ডাউনলোড করা যায়নি। আবার চেষ্টা করুন।" else "Update download failed.",
+                )
+                _uiState.update { st ->
+                    st.copy(
+                        isDownloadingUpdate = false,
+                        updateDownloadProgress = 0f,
+                        updateDownloadError = msg,
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelInAppUpdateDownload() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        _uiState.update {
+            it.copy(
+                isDownloadingUpdate = false,
+                updateDownloadProgress = 0f,
+                updateDownloadedBytes = 0L,
+                updateDownloadError = null,
+            )
+        }
+    }
+
+    fun refreshInstallPermissionState(context: Context = getApplication()) {
+        val hasPerm = AppUpdateChecker.canRequestPackageInstalls(context)
+        _uiState.update { st ->
+            if (st.needsInstallPermission && hasPerm) {
+                st.copy(needsInstallPermission = false)
+            } else {
+                st
+            }
+        }
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        val opened = AppUpdateChecker.launchInstallPermissionSettings(context)
+        if (!opened) {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (isBn) "সেটিংস খোলা যায়নি।" else "Could not open install permission settings.",
+                )
+            }
+        }
+    }
+
+    fun installDownloadedUpdate(context: Context) {
+        val path = _uiState.value.downloadedUpdateApkPath
+        val info = _uiState.value.appUpdateInfo
+        val apkFile = path?.let { java.io.File(it) }?.takeIf { it.exists() }
+            ?: info?.let { AppUpdateChecker.findExistingValidApk(context, it) }
+
+        if (apkFile == null) {
+            _uiState.update {
+                it.copy(
+                    downloadedUpdateApkPath = null,
+                    updateDownloadProgress = 0f,
+                )
+            }
+            startInAppUpdateDownload()
+            return
+        }
+
+        if (!AppUpdateChecker.canRequestPackageInstalls(context)) {
+            _uiState.update { it.copy(needsInstallPermission = true) }
+            return
+        }
+
+        AppUpdateChecker.launchApkInstaller(context, apkFile).onSuccess {
+            _uiState.update { it.copy(needsInstallPermission = false) }
+        }.onFailure { err ->
+            val lang = _uiState.value.prefs.lang
+            _uiState.update {
+                it.copy(
+                    updateDownloadError = HumanMessages.fromThrowable(
+                        throwable = err,
+                        lang = lang,
+                        fallbackEn = "Couldn't open the Android installer.",
+                        fallbackBn = "অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি।",
+                    ),
+                )
+            }
         }
     }
 

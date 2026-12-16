@@ -48,6 +48,16 @@ android {
       "UPDATE_REPO",
       "\"${updateRepo.trim().replace("\"", "\\\"")}\"",
     )
+
+    val updateFeedUrl = (project.findProperty("UPDATE_FEED_URL") as? String)
+      ?.takeIf { it.isNotBlank() }
+      ?: System.getenv("UPDATE_FEED_URL")?.takeIf { it.isNotBlank() }
+      ?: ""
+    buildConfigField(
+      "String",
+      "UPDATE_FEED_URL",
+      "\"${updateFeedUrl.trim().replace("\"", "\\\"")}\"",
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
