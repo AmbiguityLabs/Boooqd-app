@@ -116,12 +116,12 @@ import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.components.ShimmerSweepText
 import com.example.openshelf.ui.components.exploreDirectoryItems
 import com.example.openshelf.ui.components.rememberExploreDirectoryFoldState
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
@@ -636,51 +636,36 @@ fun BrowseScreen(
                     ) {
                         if (!state.browseAuthor.isNullOrBlank()) {
                             item(key = "author_active") {
-                                FilterChip(
+                                BoooqdFilterChip(
                                     selected = true,
                                     onClick = onClearAuthor,
-                                    border = boooqdChipBorder(selected = true),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = glass.orbBg,
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    ),
                                     label = { Text(state.browseAuthor) },
                                     trailingIcon = {
-                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(14.dp))
                                     },
                                 )
                             }
                         }
                         if (state.browseCategory != null) {
                             item(key = "cat_active") {
-                                FilterChip(
+                                BoooqdFilterChip(
                                     selected = true,
                                     onClick = { onCategorySelect(null) },
-                                    border = boooqdChipBorder(selected = true),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = glass.orbBg,
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    ),
                                     label = { Text(state.browseCategory) },
                                     trailingIcon = {
-                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(14.dp))
                                     },
                                 )
                             }
                         }
                         if (state.browseLanguage != null) {
                             item(key = "lang_active") {
-                                FilterChip(
+                                BoooqdFilterChip(
                                     selected = true,
                                     onClick = { onLanguageSelect(null) },
-                                    border = boooqdChipBorder(selected = true),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = glass.orbBg,
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    ),
                                     label = { Text(Formatters.langLabel(state.browseLanguage, lang)) },
                                     trailingIcon = {
-                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(14.dp))
                                     },
                                 )
                             }
@@ -692,14 +677,9 @@ fun BrowseScreen(
                                 BookSort.TOP_RATED -> if (isBn) "সেরা রেটিং" else "Top Rated"
                                 BookSort.MOST_VIEWED -> if (isBn) "সর্বাধিক পঠিত" else "Most Viewed"
                             }
-                            FilterChip(
+                            BoooqdFilterChip(
                                 selected = state.browseSort == sort,
                                 onClick = { onSortSelect(sort) },
-                                border = boooqdChipBorder(selected = state.browseSort == sort),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = glass.orbBg,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
                                 label = { Text(label) },
                             )
                         }
@@ -926,34 +906,19 @@ fun BrowseScreen(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = state.browseLanguage == null,
                         onClick = { onLanguageSelect(null) },
-                        border = boooqdChipBorder(selected = state.browseLanguage == null),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(if (isBn) "সব ভাষা" else "All") },
                     )
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = state.browseLanguage == "bn",
                         onClick = { onLanguageSelect(if (state.browseLanguage == "bn") null else "bn") },
-                        border = boooqdChipBorder(selected = state.browseLanguage == "bn"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(if (isBn) "বাংলা" else "Bengali") },
                     )
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = state.browseLanguage == "en",
                         onClick = { onLanguageSelect(if (state.browseLanguage == "en") null else "en") },
-                        border = boooqdChipBorder(selected = state.browseLanguage == "en"),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(if (isBn) "ইংরেজি" else "English") },
                     )
                 }
@@ -969,27 +934,17 @@ fun BrowseScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = state.browseCategory == null,
                             onClick = { onCategorySelect(null) },
-                            border = boooqdChipBorder(selected = state.browseCategory == null),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = glass.orbBg,
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text(if (isBn) "সব বিষয়" else "All Topics") },
                         )
                         state.categories.forEach { cat ->
-                            FilterChip(
+                            BoooqdFilterChip(
                                 selected = state.browseCategory == cat.name,
                                 onClick = {
                                     onCategorySelect(if (state.browseCategory == cat.name) null else cat.name)
                                 },
-                                border = boooqdChipBorder(selected = state.browseCategory == cat.name),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = glass.orbBg,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
                                 label = { Text(cat.name) },
                             )
                         }

@@ -113,6 +113,7 @@ import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PdfMarkupTool
 import com.example.openshelf.model.ReaderTheme
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -469,7 +470,7 @@ fun TeacherNotebookSheet(
                     if (isBn) "নোট (${Formatters.digits(noteCount.toString(), useBnDigits)})" else "Notes ($noteCount)",
                     if (isBn) "সব পাতা" else "All Pages",
                 ).forEachIndexed { idx, title ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = activeTab == idx,
                         onClick = {
                             if (activeTab != idx) {
@@ -479,6 +480,7 @@ fun TeacherNotebookSheet(
                                 }
                             }
                         },
+                        fillWidth = true,
                         label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f).testTag("notebook_tab_$idx"),
                     )
@@ -601,7 +603,7 @@ fun TeacherNotebookSheet(
                                             PdfMarkupTool.CIRCLE to (if (isBn) "বৃত্ত" else "Circle"),
                                             PdfMarkupTool.TRIANGLE to (if (isBn) "ত্রিভুজ" else "Tri"),
                                         ).forEach { (tool, lbl) ->
-                                            FilterChip(
+                                            BoooqdFilterChip(
                                                 selected = activeTool == tool,
                                                 onClick = {
                                                     activeTool = tool

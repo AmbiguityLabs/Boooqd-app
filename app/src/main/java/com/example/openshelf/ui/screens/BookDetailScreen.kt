@@ -116,12 +116,13 @@ import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.components.boooqdSharedBounds
 import com.example.openshelf.ui.components.boooqdSharedElement
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import kotlinx.coroutines.delay
@@ -330,31 +331,21 @@ fun BookDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (book.category.isNotBlank()) {
-                                    Surface(
+                                    BoooqdPill(
+                                        label = book.category,
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.primary,
+                                        border = null,
+                                        fontWeight = FontWeight.SemiBold,
                                         onClick = { onSelectCategory(book.category) },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                    ) {
-                                        Text(
-                                            text = book.category,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = glass.pillBg,
-                                ) {
-                                    Text(
-                                        text = Formatters.langLabel(book.language, lang),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     )
                                 }
+                                BoooqdPill(
+                                    label = Formatters.langLabel(book.language, lang),
+                                    containerColor = glass.pillBg,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    border = null,
+                                )
                                 if (book.isPrivate) {
                                     Icon(
                                         Icons.Filled.Lock,
@@ -487,7 +478,11 @@ fun BookDetailScreen(
                     ) {
                         tagItems.forEach { (label, target, isUserHashtag) ->
                             val isClickable = target != null
-                            BoooqdGlassSurface(
+                            BoooqdPill(
+                                label = label,
+                                containerColor = glass.pillBg,
+                                contentColor = if (isUserHashtag) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Normal,
                                 onClick = if (isClickable) {
                                     {
                                         if (isUserHashtag) onSelectHashtag(target!!)
@@ -496,24 +491,12 @@ fun BookDetailScreen(
                                 } else {
                                     null
                                 },
-                                shape = CircleShape,
-                                tone = BoooqdGlassTone.PILL,
                                 modifier = if (isClickable) {
-                                    Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("detail_tag_chip_$label")
+                                    Modifier.testTag("detail_tag_chip_$label")
                                 } else {
                                     Modifier
                                 },
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isUserHashtag) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -1012,14 +995,9 @@ fun BookDetailScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     reasons.forEach { (key, label) ->
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = selectedReason == key,
                             onClick = { selectedReason = key },
-                            border = boooqdChipBorder(selected = selectedReason == key),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = glass.orbBg,
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text(label) },
                         )
                     }

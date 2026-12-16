@@ -154,6 +154,17 @@ object HumanMessages {
             }
         }
 
+        if (rawMessage.orEmpty().contains("PDF ফাইল নয়", ignoreCase = true) ||
+            low.contains("not a valid pdf") ||
+            low.contains("invalid pdf")
+        ) {
+            return if (isBn) {
+                "এটি বৈধ PDF ফাইল নয়।"
+            } else {
+                "This file was rejected as not a valid PDF. Please verify or re-export the PDF and try again."
+            }
+        }
+
         // Keep clean, human-authored messages that contain no technical jargon
         val clean = sanitizeUserMessage(rawMessage)
         if (clean != null && statusCode !in 500..599) {

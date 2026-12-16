@@ -87,6 +87,7 @@ import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.DissolvingSearchInput
 import com.example.openshelf.ui.components.HexBadgeMedallion
 import com.example.openshelf.ui.components.RollingNumberText
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -1241,34 +1242,18 @@ internal fun ExploreSegmentedChip(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalBoooqdGlass.current
-    Surface(
+    BoooqdFilterChip(
+        selected = selected,
         onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            glass.orbBg
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
-        border = BorderStroke(
-            width = if (selected) 1.dp else 0.75.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-            } else {
-                glass.border
-            },
-        ),
-        modifier = modifier.minimumInteractiveComponentSize(),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-        )
-    }
+        modifier = modifier,
+    )
 }
 
 @Composable

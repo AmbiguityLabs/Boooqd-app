@@ -92,10 +92,10 @@ import com.example.openshelf.ui.components.LibraryFeedConfiguratorCard
 import com.example.openshelf.ui.components.MenuShortcutsConfiguratorCard
 import com.example.openshelf.ui.components.ReaderDefaultsSettingsCard
 import com.example.openshelf.ui.components.RollingNumberText
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
@@ -483,14 +483,9 @@ internal fun AppearanceSettingsBranch(
                             AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "OLED White"
                             AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "OLED Black"
                         }
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = state.prefs.themeSetting == mode,
                             onClick = { onSelectTheme(mode) },
-                            border = boooqdChipBorder(selected = state.prefs.themeSetting == mode),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = glass.orbBg,
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text(label) },
                         )
                     }
@@ -567,14 +562,9 @@ internal fun AppearanceSettingsBranch(
                             ColorTone.TINTED -> if (isBn) "হালকা আভা" else "Tinted"
                             ColorTone.VIVID -> if (isBn) "উজ্জ্বল আভা" else "Vivid"
                         }
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = state.prefs.colorTone == tone,
                             onClick = { onSelectColorTone(tone) },
-                            border = boooqdChipBorder(selected = state.prefs.colorTone == tone),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = glass.orbBg,
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text(label) },
                         )
                     }
@@ -659,14 +649,9 @@ internal fun FeedsSettingsBranch(
                 FeedSubBranch.LIBRARY to (if (isBn) "লাইব্রেরি" else "Library"),
                 FeedSubBranch.SHORTCUTS to (if (isBn) "মেনু শর্টকাট" else "Shortcuts"),
             ).forEach { (branch, label) ->
-                FilterChip(
+                BoooqdFilterChip(
                     selected = activeSub == branch,
                     onClick = { activeSub = branch },
-                    border = boooqdChipBorder(selected = activeSub == branch),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text(label) },
                     modifier = Modifier.testTag("settings_feeds_sub_${branch.name.lowercase()}"),
                 )
@@ -755,36 +740,21 @@ internal fun LanguageSettingsBranch(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilterChip(
+                BoooqdFilterChip(
                     selected = state.prefs.langSetting == AppLangSetting.SYSTEM,
                     onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
-                    border = boooqdChipBorder(selected = state.prefs.langSetting == AppLangSetting.SYSTEM),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text(if (isBn) "সিস্টেম ডিফল্ট" else "System Default") },
                     modifier = Modifier.testTag("settings_lang_system"),
                 )
-                FilterChip(
+                BoooqdFilterChip(
                     selected = state.prefs.langSetting == AppLangSetting.EN,
                     onClick = { onSelectLangSetting(AppLangSetting.EN) },
-                    border = boooqdChipBorder(selected = state.prefs.langSetting == AppLangSetting.EN),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text("English") },
                     modifier = Modifier.testTag("settings_lang_en"),
                 )
-                FilterChip(
+                BoooqdFilterChip(
                     selected = state.prefs.langSetting == AppLangSetting.BN,
                     onClick = { onSelectLangSetting(AppLangSetting.BN) },
-                    border = boooqdChipBorder(selected = state.prefs.langSetting == AppLangSetting.BN),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text("বাংলা") },
                     modifier = Modifier.testTag("settings_lang_bn"),
                 )

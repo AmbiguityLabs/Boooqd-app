@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.ui.theme.MonoFontFamily
@@ -155,9 +156,10 @@ fun PdfAppleColorPickerSheet(
                     if (isBn) "স্পেকট্রাম" else "Spectrum",
                     if (isBn) "স্লাইডার" else "RGB",
                 ).forEachIndexed { idx, label ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = tabIndex == idx,
                         onClick = { tabIndex = idx },
+                        fillWidth = true,
                         label = { Text(label) },
                         modifier = Modifier
                             .weight(1f)

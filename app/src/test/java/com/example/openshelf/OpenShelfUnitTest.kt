@@ -215,6 +215,35 @@ class OpenShelfUnitTest {
     }
 
     @Test
+    fun coreEngineV2_pdfWithLeadingBomSlicesHeadHexAtMagicOffset() {
+        val bomAndPdf = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte(), 0x0A) +
+            "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n".toByteArray()
+        val pdfFile = File.createTempFile("boooqd_bom_", ".pdf").apply {
+            writeBytes(bomAndPdf)
+            deleteOnExit()
+        }
+        val probed = BoooqdNativeCore.probePdfFile(pdfFile)
+        val hashed = BoooqdNativeCore.probeAndHashPdfFile(pdfFile)
+        assertTrue(probed.isValidHeader)
+        assertTrue(hashed.isValidHeader)
+        assertEquals("255044462d312e37", probed.headHex.take(16))
+        assertEquals("255044462d312e37", hashed.headHex.take(16))
+        assertEquals(32, hashed.headHex.length)
+    }
+
+    @Test
+    fun hashtagUtils_preservesBengaliMatrasAndCombiningMarks() {
+        assertEquals("আগের_বছরের_প্রশ্ন", com.example.openshelf.core.HashtagUtils.normalizeTagName("#আগের_বছরের_প্রশ্ন"))
+        assertEquals("মডেল_টেস্ট", com.example.openshelf.core.HashtagUtils.normalizeTagName("মডেল টেস্ট"))
+        assertEquals("সাজেশন", com.example.openshelf.core.HashtagUtils.normalizeTagName("#সাজেশন"))
+
+        val extracted = com.example.openshelf.core.HashtagUtils.extractHashtags(
+            "বইয়ের নোট\n\n#আগের_বছরের_প্রশ্ন #মডেল_টেস্ট #সাজেশন",
+        )
+        assertEquals(listOf("আগের_বছরের_প্রশ্ন", "মডেল_টেস্ট", "সাজেশন"), extracted)
+    }
+
+    @Test
     fun coreEngineV2_singlePassAuthorAggregationAndBitsetTopKSearch() {
         val catalog = (1..120).map { i ->
             val author = when {

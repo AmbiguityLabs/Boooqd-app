@@ -65,10 +65,11 @@ import com.example.openshelf.ui.components.AnimatedStretchSwitch
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.ShimmerSweepText
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdChipBorder
 
 @Composable
 internal fun DynamicNicheSelectorSection(
@@ -194,15 +195,10 @@ internal fun DynamicNicheSelectorSection(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filteredCategories, key = { "${it.id}_${it.name}" }) { cat ->
                     val isSel = cleanQuery.equals(cat.name, ignoreCase = true)
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = isSel,
                         onClick = { onNicheTextChange(cat.name) },
                         enabled = enabled,
-                        border = boooqdChipBorder(selected = isSel, enabled = enabled),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(cat.name) },
                         modifier = Modifier.testTag("upload_niche_suggestion_${cat.slug}"),
                     )
@@ -308,7 +304,7 @@ internal fun DynamicHashtagSelectorSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 hashtags.forEach { tag ->
-                    InputChip(
+                    BoooqdFilterChip(
                         selected = true,
                         onClick = { if (enabled) onRemoveHashtag(tag) },
                         enabled = enabled,
@@ -317,13 +313,9 @@ internal fun DynamicHashtagSelectorSection(
                             Icon(
                                 imageVector = Icons.Outlined.Close,
                                 contentDescription = if (isBn) "সরান" else "Remove #$tag",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                         },
-                        colors = InputChipDefaults.inputChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                         modifier = Modifier.testTag("upload_hashtag_chip_$tag"),
                     )
                 }
@@ -334,17 +326,14 @@ internal fun DynamicHashtagSelectorSection(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(suggestedTags, key = { "${it.id}_${it.slug}" }) { suggestion ->
                     val norm = HashtagUtils.normalizeTagName(suggestion.name)
-                    AssistChip(
+                    BoooqdFilterChip(
+                        selected = false,
                         onClick = {
                             onAddHashtag(norm)
                             onHashtagInputChange("")
                         },
                         enabled = enabled,
                         label = { Text("#$norm") },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = glass.orbBg,
-                        ),
-                        border = boooqdChipBorder(selected = false, enabled = enabled),
                     )
                 }
             }
@@ -386,15 +375,10 @@ internal fun UploadMoreOptionsContent(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(langs) { code ->
                 val isSel = language == code
-                FilterChip(
+                BoooqdFilterChip(
                     selected = isSel,
                     onClick = { onLanguageChange(code) },
                     enabled = enabled,
-                    border = boooqdChipBorder(selected = isSel, enabled = enabled),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text(Formatters.langLabel(code, lang)) },
                 )
             }
@@ -511,46 +495,22 @@ internal fun UploadMoreOptionsContent(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
+                BoooqdFilterChip(
                     selected = optimizationMode == RustCompressionMode.MRC_VISUALLY_LOSSLESS,
                     onClick = { onOptimizationModeChange(RustCompressionMode.MRC_VISUALLY_LOSSLESS) },
                     enabled = enabled && !isOptimizingPdf,
-                    border = boooqdChipBorder(
-                        selected = optimizationMode == RustCompressionMode.MRC_VISUALLY_LOSSLESS,
-                        enabled = enabled && !isOptimizingPdf,
-                    ),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text(if (isBn) "ভিজ্যুয়াল লসলেস (MRC)" else "Visually Lossless") },
                 )
-                FilterChip(
+                BoooqdFilterChip(
                     selected = optimizationMode == RustCompressionMode.ZERO_LOSS_STRICT,
                     onClick = { onOptimizationModeChange(RustCompressionMode.ZERO_LOSS_STRICT) },
                     enabled = enabled && !isOptimizingPdf,
-                    border = boooqdChipBorder(
-                        selected = optimizationMode == RustCompressionMode.ZERO_LOSS_STRICT,
-                        enabled = enabled && !isOptimizingPdf,
-                    ),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text(if (isBn) "১০০% লসলেস" else "Zero-Loss") },
                 )
-                FilterChip(
+                BoooqdFilterChip(
                     selected = optimizationMode == RustCompressionMode.HYBRID_SMART,
                     onClick = { onOptimizationModeChange(RustCompressionMode.HYBRID_SMART) },
                     enabled = enabled && !isOptimizingPdf,
-                    border = boooqdChipBorder(
-                        selected = optimizationMode == RustCompressionMode.HYBRID_SMART,
-                        enabled = enabled && !isOptimizingPdf,
-                    ),
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = glass.orbBg,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    ),
                     label = { Text(if (isBn) "হাইব্রিড স্মার্ট" else "Hybrid Smart") },
                 )
             }
@@ -623,16 +583,5 @@ internal fun UploadMoreOptionsContent(
 
 @Composable
 internal fun TriageBadgePill(label: String) {
-    Surface(
-        shape = CircleShape,
-        color = LocalBoooqdGlass.current.pillBg,
-        border = BorderStroke(0.75.dp, LocalBoooqdGlass.current.border),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-        )
-    }
+    BoooqdPill(label = label)
 }

@@ -103,12 +103,12 @@ import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import java.util.Locale
@@ -1383,16 +1383,11 @@ fun ThemeCustomizationDialog(
                                 AppThemeSetting.LIGHT -> (if (isBn) "লাইট" else "OLED White") to Icons.Outlined.LightMode
                                 AppThemeSetting.DARK -> (if (isBn) "ডার্ক" else "OLED Black") to Icons.Outlined.DarkMode
                             }
-                            FilterChip(
+                            BoooqdFilterChip(
                                 selected = themeSetting == mode,
                                 onClick = { onSelectTheme(mode) },
-                                border = boooqdChipBorder(selected = themeSetting == mode),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
                                 leadingIcon = {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
                                 },
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("theme_mode_${mode.name.lowercase()}"),
@@ -1486,14 +1481,9 @@ fun ThemeCustomizationDialog(
                                 ColorTone.TINTED -> if (isBn) "হালকা আভা" else "Tinted"
                                 ColorTone.VIVID -> if (isBn) "উজ্জ্বল আভা" else "Vivid"
                             }
-                            FilterChip(
+                            BoooqdFilterChip(
                                 selected = colorTone == tone,
                                 onClick = { onSelectColorTone(tone) },
-                                border = boooqdChipBorder(selected = colorTone == tone),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                ),
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("theme_tone_${tone.name.lowercase()}"),
                             )
@@ -1514,36 +1504,21 @@ fun ThemeCustomizationDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = langSetting == AppLangSetting.SYSTEM,
                             onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
-                            border = boooqdChipBorder(selected = langSetting == AppLangSetting.SYSTEM),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text(if (isBn) "সিস্টেম" else "System") },
                             modifier = Modifier.testTag("theme_lang_system"),
                         )
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = langSetting == AppLangSetting.EN,
                             onClick = { onSelectLangSetting(AppLangSetting.EN) },
-                            border = boooqdChipBorder(selected = langSetting == AppLangSetting.EN),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text("English") },
                             modifier = Modifier.testTag("theme_lang_en"),
                         )
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = langSetting == AppLangSetting.BN,
                             onClick = { onSelectLangSetting(AppLangSetting.BN) },
-                            border = boooqdChipBorder(selected = langSetting == AppLangSetting.BN),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text("বাংলা") },
                             modifier = Modifier.testTag("theme_lang_bn"),
                         )

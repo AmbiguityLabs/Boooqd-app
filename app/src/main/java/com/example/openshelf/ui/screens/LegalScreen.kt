@@ -46,8 +46,8 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 
 private data class LegalSection(val heading: String, val body: String)
@@ -140,34 +140,19 @@ fun LegalScreen(
         ) {
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = docKind == LegalDocKind.PRIVACY,
                         onClick = { onSelectDoc(LegalDocKind.PRIVACY) },
-                        border = boooqdChipBorder(selected = docKind == LegalDocKind.PRIVACY),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(if (isBn) "গোপনীয়তা" else "Privacy") },
                     )
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = docKind == LegalDocKind.DMCA,
                         onClick = { onSelectDoc(LegalDocKind.DMCA) },
-                        border = boooqdChipBorder(selected = docKind == LegalDocKind.DMCA),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text("DMCA") },
                     )
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = docKind == LegalDocKind.TERMS,
                         onClick = { onSelectDoc(LegalDocKind.TERMS) },
-                        border = boooqdChipBorder(selected = docKind == LegalDocKind.TERMS),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(if (isBn) "শর্তাবলি" else "Terms") },
                     )
                 }

@@ -151,6 +151,7 @@ import com.example.openshelf.ui.reader.ReaderSearchDialog
 import com.example.openshelf.ui.reader.ReaderViewSettingsSheet
 import com.example.openshelf.ui.reader.TeacherNotebookSheet
 import com.example.openshelf.ui.reader.TopScrollablePageBar
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
@@ -986,7 +987,7 @@ fun PdfReaderScreen(
                                     PdfMarkupTool.CIRCLE to "Circle",
                                     PdfMarkupTool.TRIANGLE to "Tri",
                                 ).forEach { (tool, lbl) ->
-                                    FilterChip(
+                                    BoooqdFilterChip(
                                         selected = activeTool == tool,
                                         onClick = { activeTool = tool; showShapeStrip = false },
                                         label = { Text(lbl) },

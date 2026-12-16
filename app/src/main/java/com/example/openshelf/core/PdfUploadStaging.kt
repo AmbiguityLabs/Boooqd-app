@@ -129,7 +129,9 @@ object PdfUploadStaging {
         val tailRing = ByteArray(4096)
         var tailFilled = 0
         var copied = 0L
-        var firstChunk = true
+        var headerChecked = false
+        val probeBuf = ByteArray(4096)
+        var probeLen = 0
         var validHeader = false
         var major = 1
         var minor = 4
@@ -147,26 +149,32 @@ object PdfUploadStaging {
                         if (n < 0) break
                         if (n == 0) continue
 
-                        if (firstChunk) {
-                            firstChunk = false
-                            val checkLen = n.coerceAtMost(4096)
-                            val magicIdx = indexOfBytes(buf, checkLen, PDF_MAGIC)
-                            if (magicIdx >= 0 && magicIdx + 8 <= checkLen &&
-                                buf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
-                                buf[magicIdx + 6] == '.'.code.toByte() &&
-                                buf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
-                            ) {
-                                validHeader = true
-                                major = (buf[magicIdx + 5] - '0'.code.toByte()).toInt()
-                                minor = (buf[magicIdx + 7] - '0'.code.toByte()).toInt()
-                                headHex = bytesToHex(buf, n.coerceAtMost(16))
-                            } else {
-                                out.close()
-                                target.delete()
-                                error(
-                                    if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
-                                    else "Selected file is not a valid PDF document (%PDF- header missing)",
-                                )
+                        if (!headerChecked) {
+                            val toCopy = n.coerceAtMost(4096 - probeLen)
+                            if (toCopy > 0) {
+                                System.arraycopy(buf, 0, probeBuf, probeLen, toCopy)
+                                probeLen += toCopy
+                            }
+                            if (probeLen >= 4096) {
+                                headerChecked = true
+                                val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
+                                if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
+                                    probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
+                                    probeBuf[magicIdx + 6] == '.'.code.toByte() &&
+                                    probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
+                                ) {
+                                    validHeader = true
+                                    major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
+                                    minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
+                                    headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
+                                } else {
+                                    out.close()
+                                    target.delete()
+                                    error(
+                                        if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
+                                        else "Selected file is not a valid PDF document (%PDF- header missing)",
+                                    )
+                                }
                             }
                         }
 
@@ -212,11 +220,26 @@ object PdfUploadStaging {
                 else "Cannot read this file. Make sure it finished downloading in Telegram or your file manager.",
             )
 
+            if (!headerChecked && probeLen > 0) {
+                headerChecked = true
+                val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
+                if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
+                    probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
+                    probeBuf[magicIdx + 6] == '.'.code.toByte() &&
+                    probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
+                ) {
+                    validHeader = true
+                    major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
+                    minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
+                    headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
+                }
+            }
+
             if (copied < 16L || !validHeader) {
                 target.delete()
                 error(
-                    if (isBn) "ফাইলটি খালি বা অসম্পূর্ণ। আগে পুরো ডাউনলোড করে আবার চেষ্টা করুন।"
-                    else "File is empty or incomplete. Let it finish downloading first.",
+                    if (isBn) "ফাইলটি খালি বা অসম্পূর্ণ (%PDF- হেডার পাওয়া যায়নি)। আগে পুরো ডাউনলোড করে আবার চেষ্টা করুন।"
+                    else "File is empty or not a valid PDF (%PDF- header missing). Let it finish downloading first.",
                 )
             }
 
@@ -647,11 +670,12 @@ object PdfUploadStaging {
         }
     }
 
-    private fun bytesToHex(bytes: ByteArray, len: Int): String {
-        val clamped = len.coerceAtMost(bytes.size)
+    private fun bytesToHex(bytes: ByteArray, len: Int, offset: Int = 0): String {
+        val safeOffset = offset.coerceIn(0, bytes.size)
+        val clamped = len.coerceAtMost(bytes.size - safeOffset).coerceAtLeast(0)
         val out = CharArray(clamped * 2)
         for (i in 0 until clamped) {
-            val v = bytes[i].toInt() and 0xFF
+            val v = bytes[safeOffset + i].toInt() and 0xFF
             out[i * 2] = HEX_CHARS[v ushr 4]
             out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
         }
@@ -711,14 +735,14 @@ object PdfUploadStaging {
  */
 object HashtagUtils {
 
-    private val HASHTAG_TOKEN_REGEX = Regex("""#([\p{L}\p{N}_\-]{1,48})""")
+    private val HASHTAG_TOKEN_REGEX = Regex("""#([\p{L}\p{M}\p{N}_\-]{1,48})""")
     private val NON_ASCII_SLUG_REGEX = Regex("""[^a-z0-9]+""")
 
     fun normalizeTagName(raw: String): String {
         return raw.trim()
             .removePrefix("#")
             .replace(Regex("""\s+"""), "_")
-            .replace(Regex("""[^\p{L}\p{N}_\-]"""), "")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}_\-]"""), "")
             .trim('_', '-')
             .take(48)
     }

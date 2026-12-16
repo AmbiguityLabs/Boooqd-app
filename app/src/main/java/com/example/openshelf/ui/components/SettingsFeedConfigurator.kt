@@ -62,10 +62,10 @@ import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.openshelf.ui.theme.boooqdChipBorder
 
 @Composable
 private fun SettingsOrderRow(
@@ -256,14 +256,9 @@ fun HomeFeedConfiguratorCard(
                         HeroFeedMode.TRENDING -> if (isBn) "ট্রেন্ডিং" else "Trending"
                         HeroFeedMode.NEWEST -> if (isBn) "সর্বশেষ" else "Newest"
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = feedPrefs.heroMode == mode,
                         onClick = { onHeroModeChange(mode) },
-                        border = boooqdChipBorder(selected = feedPrefs.heroMode == mode),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                         modifier = Modifier.testTag("settings_hero_mode_${mode.name.lowercase()}"),
                     )
@@ -410,14 +405,9 @@ fun ExploreFeedConfiguratorCard(
                         FeedLangFilter.BN -> if (isBn) "বাংলা" else "Bengali"
                         FeedLangFilter.EN -> if (isBn) "ইংরেজি" else "English"
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = feedPrefs.feedLangFilter == filter,
                         onClick = { onSelectLangFilter(filter) },
-                        border = boooqdChipBorder(selected = feedPrefs.feedLangFilter == filter),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                         modifier = Modifier.testTag("settings_feed_lang_${filter.name.lowercase()}"),
                     )
@@ -440,14 +430,9 @@ fun ExploreFeedConfiguratorCard(
                         BookSort.TOP_RATED -> if (isBn) "সেরা রেটিং" else "Top Rated"
                         BookSort.MOST_VIEWED -> if (isBn) "সর্বাধিক দেখা" else "Most Viewed"
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = feedPrefs.defaultBrowseSort == sort,
                         onClick = { onSelectDefaultSort(sort) },
-                        border = boooqdChipBorder(selected = feedPrefs.defaultBrowseSort == sort),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                         modifier = Modifier.testTag("settings_feed_sort_${sort.name.lowercase()}"),
                     )
@@ -480,14 +465,9 @@ fun ExploreFeedConfiguratorCard(
                 ) {
                     categories.take(14).forEach { cat ->
                         val selected = cat.name in feedPrefs.preferredCategories
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = selected,
                             onClick = { onTogglePreferredCategory(cat.name) },
-                            border = boooqdChipBorder(selected = selected),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = glass.orbBg,
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            ),
                             label = { Text(cat.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         )
                     }
@@ -698,14 +678,9 @@ fun ReaderDefaultsSettingsCard(
                         ReaderTheme.SLATE -> if (isBn) "স্লেট" else "Slate"
                         ReaderTheme.DARK -> if (isBn) "নাইট" else "Night"
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = readerTheme == theme,
                         onClick = { onSelectReaderTheme(theme) },
-                        border = boooqdChipBorder(selected = readerTheme == theme),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                     )
                 }
@@ -725,14 +700,9 @@ fun ReaderDefaultsSettingsCard(
                     PdfInvertMode.SMART to (if (isBn) "স্মার্ট ডার্ক" else "Smart Dark"),
                     PdfInvertMode.CLASSIC to (if (isBn) "ক্লাসিক" else "Classic"),
                 ).forEach { (mode, label) ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = invertMode == mode,
                         onClick = { onSelectInvertMode(mode) },
-                        border = boooqdChipBorder(selected = invertMode == mode),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                         modifier = Modifier.testTag("settings_reader_invert_${mode.name.lowercase()}"),
                     )
@@ -794,14 +764,9 @@ fun ReaderDefaultsSettingsCard(
                         PdfViewMode.SINGLE -> if (isBn) "এক পৃষ্ঠা" else "Single Page"
                         PdfViewMode.SPREAD -> if (isBn) "দুই পৃষ্ঠা" else "2-Page Spread"
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = viewMode == mode,
                         onClick = { onSelectViewMode(mode) },
-                        border = boooqdChipBorder(selected = viewMode == mode),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                     )
                 }
@@ -816,14 +781,9 @@ fun ReaderDefaultsSettingsCard(
                         PdfFitMode.FIT_WIDTH -> if (isBn) "প্রস্থ ফিট" else "Fit Width"
                         PdfFitMode.FIT_PAGE -> if (isBn) "পূর্ণ পৃষ্ঠা" else "Fit Page"
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = fitMode == fit,
                         onClick = { onSelectFitMode(fit) },
-                        border = boooqdChipBorder(selected = fitMode == fit),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                     )
                 }
@@ -840,14 +800,9 @@ fun ReaderDefaultsSettingsCard(
             ) {
                 listOf(1.5f to "1.5x", 2.0f to "2.0x", 2.5f to "2.5x").forEach { (preset, label) ->
                     val isZoomSelected = abs(doubleTapZoom - preset) < 0.05f
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = isZoomSelected,
                         onClick = { onSelectDoubleTapZoom(preset) },
-                        border = boooqdChipBorder(selected = isZoomSelected),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = { Text(label) },
                     )
                 }

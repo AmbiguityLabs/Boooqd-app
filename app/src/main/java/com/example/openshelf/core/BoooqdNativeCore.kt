@@ -312,7 +312,7 @@ object BoooqdNativeCore {
                     versionMinor = minor,
                     estimatedPages = 0,
                     fileSizeBytes = size,
-                    headHex = bytesToHex(head, headLen.coerceAtMost(16)),
+                    headHex = bytesToHex(head, (headLen - magicIdx).coerceAtMost(16), magicIdx),
                 )
             }
         }.getOrElse {
@@ -349,7 +349,9 @@ object BoooqdNativeCore {
             val buf = ByteArray(65536)
             val tailRing = ByteArray(4096)
             var tailFilled = 0
-            var firstChunk = true
+            var headerChecked = false
+            val probeBuf = ByteArray(4096)
+            var probeLen = 0
             var valid = false
             var major = 0
             var minor = 0
@@ -363,21 +365,27 @@ object BoooqdNativeCore {
                     if (n <= 0) break
                     md.update(buf, 0, n)
 
-                    if (firstChunk) {
-                        firstChunk = false
-                        val checkLen = n.coerceAtMost(4096)
-                        val magicIdx = indexOfBytes(buf, checkLen, PDF_MAGIC)
-                        if (magicIdx >= 0 && magicIdx + 8 <= checkLen &&
-                            buf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
-                            buf[magicIdx + 6] == '.'.code.toByte() &&
-                            buf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
-                        ) {
-                            valid = true
-                            major = (buf[magicIdx + 5] - '0'.code.toByte()).toInt()
-                            minor = (buf[magicIdx + 7] - '0'.code.toByte()).toInt()
-                            headHex = bytesToHex(buf, n.coerceAtMost(16))
-                        } else {
-                            return@use PdfProbeReport(false, false, false, 0, 0, 0, size)
+                    if (!headerChecked) {
+                        val toCopy = n.coerceAtMost(4096 - probeLen)
+                        if (toCopy > 0) {
+                            System.arraycopy(buf, 0, probeBuf, probeLen, toCopy)
+                            probeLen += toCopy
+                        }
+                        if (probeLen >= 4096) {
+                            headerChecked = true
+                            val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
+                            if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
+                                probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
+                                probeBuf[magicIdx + 6] == '.'.code.toByte() &&
+                                probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
+                            ) {
+                                valid = true
+                                major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
+                                minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
+                                headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
+                            } else {
+                                return@use PdfProbeReport(false, false, false, 0, 0, 0, size)
+                            }
                         }
                     }
 
@@ -397,6 +405,21 @@ object BoooqdNativeCore {
                         System.arraycopy(buf, 0, tailRing, keep, n)
                         tailFilled = keep + n
                     }
+                }
+            }
+
+            if (!headerChecked && probeLen > 0) {
+                headerChecked = true
+                val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
+                if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
+                    probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
+                    probeBuf[magicIdx + 6] == '.'.code.toByte() &&
+                    probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
+                ) {
+                    valid = true
+                    major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
+                    minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
+                    headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
                 }
             }
 
@@ -581,11 +604,12 @@ object BoooqdNativeCore {
     private val PAGE_MARKER = "/Type /Page".encodeToByteArray()
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
-    private fun bytesToHex(bytes: ByteArray, len: Int): String {
-        val clamped = len.coerceAtMost(bytes.size)
+    private fun bytesToHex(bytes: ByteArray, len: Int, offset: Int = 0): String {
+        val safeOffset = offset.coerceIn(0, bytes.size)
+        val clamped = len.coerceAtMost(bytes.size - safeOffset).coerceAtLeast(0)
         val out = CharArray(clamped * 2)
         for (i in 0 until clamped) {
-            val v = bytes[i].toInt() and 0xFF
+            val v = bytes[safeOffset + i].toInt() and 0xFF
             out[i * 2] = HEX_CHARS[v ushr 4]
             out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
         }

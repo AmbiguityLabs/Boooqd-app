@@ -1854,9 +1854,12 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         onProgress(0.06f)
         val sha256: String
         val headHex: String
-        if (!precomputedSha256.isNullOrBlank() && precomputedSha256.length == 64 && !precomputedHeadHex.isNullOrBlank()) {
+        val normalizedPreHead = precomputedHeadHex?.trim()?.lowercase(java.util.Locale.ROOT)
+        if (!precomputedSha256.isNullOrBlank() && precomputedSha256.length == 64 &&
+            !normalizedPreHead.isNullOrBlank() && normalizedPreHead.startsWith("255044462d")
+        ) {
             sha256 = precomputedSha256
-            headHex = precomputedHeadHex
+            headHex = normalizedPreHead
         } else {
             val probe = com.example.openshelf.core.BoooqdNativeCore.probeAndHashPdfFile(pdfFile)
             if (!probe.isValidHeader) {
@@ -1865,8 +1868,10 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             if (probe.isEncrypted) {
                 throw OpenShelfApiException(400, "Password-protected PDFs cannot be uploaded")
             }
-            sha256 = probe.sha256Hex.ifBlank { computeFileSha256Hex(pdfFile) }
-            headHex = probe.headHex.ifBlank { readFileHeadHex(pdfFile, 16) }
+            sha256 = precomputedSha256?.takeIf { it.length == 64 }
+                ?: probe.sha256Hex.ifBlank { computeFileSha256Hex(pdfFile) }
+            headHex = probe.headHex.takeIf { it.startsWith("255044462d") }
+                ?: readPdfMagicHeadHex(pdfFile, 16)
         }
         onProgress(0.14f)
 
@@ -1881,10 +1886,13 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         }
         val finalDescription = HashtagUtils.composeDescriptionWithHashtags(description, hashtags)
         val safeAuthor = author.trim().ifBlank { "Unknown" }
+        val uploadFileName = pdfFile.name.let { rawName ->
+            if (rawName.endsWith(".pdf", ignoreCase = true)) rawName else "$rawName.pdf"
+        }
         onProgress(0.18f)
 
         val initPayload = JSONObject().apply {
-            put("name", pdfFile.name)
+            put("name", uploadFileName)
             put("size", pdfFile.length())
             put("sha256", sha256)
             put("head", headHex)
@@ -2284,10 +2292,35 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun readFileHeadHex(file: File, maxBytes: Int): String {
-        val buf = ByteArray(maxBytes)
-        val n = file.inputStream().use { it.read(buf) }.coerceAtLeast(0)
-        return (0 until n).joinToString("") { "%02x".format(buf[it]) }
+    private fun readPdfMagicHeadHex(file: File, maxBytes: Int): String {
+        val probe = ByteArray(4096)
+        var filled = 0
+        file.inputStream().use { input ->
+            while (filled < probe.size) {
+                val n = input.read(probe, filled, probe.size - filled)
+                if (n <= 0) break
+                filled += n
+            }
+        }
+        val magic = "%PDF-".encodeToByteArray()
+        var magicIdx = 0
+        if (filled >= magic.size) {
+            for (i in 0..(filled - magic.size)) {
+                var hit = true
+                for (j in magic.indices) {
+                    if (probe[i + j] != magic[j]) {
+                        hit = false
+                        break
+                    }
+                }
+                if (hit) {
+                    magicIdx = i
+                    break
+                }
+            }
+        }
+        val len = (filled - magicIdx).coerceAtLeast(0).coerceAtMost(maxBytes)
+        return (0 until len).joinToString("") { "%02x".format(probe[magicIdx + it]) }
     }
 
     private fun parseAuthSession(

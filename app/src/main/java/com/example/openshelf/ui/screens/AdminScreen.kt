@@ -65,11 +65,11 @@ import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.RollingNumberText
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
@@ -216,14 +216,9 @@ fun AdminScreen(
 
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = activeSubTab == 0,
                         onClick = { activeSubTab = 0 },
-                        border = boooqdChipBorder(selected = activeSubTab == 0),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -239,14 +234,9 @@ fun AdminScreen(
                         },
                         modifier = Modifier.testTag("admin_tab_pending"),
                     )
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = activeSubTab == 1,
                         onClick = { activeSubTab = 1 },
-                        border = boooqdChipBorder(selected = activeSubTab == 1),
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = glass.orbBg,
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        ),
                         label = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

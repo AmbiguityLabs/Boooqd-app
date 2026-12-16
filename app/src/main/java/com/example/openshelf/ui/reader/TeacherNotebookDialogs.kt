@@ -59,6 +59,7 @@ import com.example.openshelf.model.NotebookFontScale
 import com.example.openshelf.model.NotebookPaperStyle
 import com.example.openshelf.model.NotebookPaperTint
 import com.example.openshelf.model.NotebookWorkspacePrefs
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 
@@ -119,7 +120,7 @@ fun NotebookStudioCustomizerSheet(
                     NotebookPaperStyle.BLANK to if (isBn) "খালি" else "Blank",
                 )
                 NotebookPaperStyle.entries.forEach { style ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = prefs.paperStyle == style,
                         onClick = { onUpdatePrefs(prefs.copy(paperStyle = style)) },
                         label = { Text(labels[style] ?: style.name) },
@@ -191,7 +192,7 @@ fun NotebookStudioCustomizerSheet(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NotebookFontScale.entries.forEach { scale ->
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = prefs.fontScale == scale,
                             onClick = { onUpdatePrefs(prefs.copy(fontScale = scale)) },
                             label = { Text(scale.label) },
@@ -372,12 +373,12 @@ fun NotebookNoteComposerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = isSticky,
                         onClick = { isSticky = !isSticky },
                         label = { Text(if (isBn) "স্টিকি কার্ড" else "Sticky") },
                     )
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = keyCard,
                         onClick = { keyCard = !keyCard },
                         label = { Text(if (isBn) "গুরুত্বপূর্ণ" else "Key") },

@@ -89,6 +89,7 @@ import com.example.openshelf.model.PdfSearchHit
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import kotlin.math.roundToInt
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -157,9 +158,10 @@ fun ReaderDirectorySheet(
                     if (isBn) "বুকমার্ক ও দাগ" else "Marks (${bookmarkedPages.size + annotatedPages.size})",
                     if (isBn) "পাতা গ্রিড" else "Page Grid",
                 ).forEachIndexed { idx, label ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = activeTab == idx,
                         onClick = { activeTab = idx },
+                        fillWidth = true,
                         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f).testTag("directory_tab_$idx"),
                     )
@@ -661,9 +663,10 @@ fun ReaderViewSettingsSheet(
                         PdfInvertMode.SMART to (if (isBn) "স্মার্ট ডার্ক" else "Smart Dark"),
                         PdfInvertMode.CLASSIC to (if (isBn) "ক্লাসিক" else "Classic"),
                     ).forEach { (mode, label) ->
-                        FilterChip(
+                        BoooqdFilterChip(
                             selected = invertMode == mode,
                             onClick = { onChangeInvertMode(mode) },
+                            fillWidth = true,
                             label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             modifier = Modifier
                                 .weight(1f)
@@ -702,7 +705,7 @@ fun ReaderViewSettingsSheet(
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = brightnessOverride == null,
                         onClick = { onChangeBrightness(if (brightnessOverride == null) 0.5f else null) },
                         label = {
@@ -775,9 +778,10 @@ fun ReaderViewSettingsSheet(
                     PdfViewMode.SINGLE to (if (isBn) "এক পাতা" else "Single"),
                     PdfViewMode.SPREAD to (if (isBn) "২-পাতা" else "2-Page"),
                 ).forEach { (mode, label) ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = viewMode == mode,
                         onClick = { onChangeViewMode(mode) },
+                        fillWidth = true,
                         label = { Text(label) },
                         modifier = Modifier.weight(1f).testTag("view_mode_${mode.name.lowercase()}"),
                     )
@@ -789,15 +793,17 @@ fun ReaderViewSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(
+                BoooqdFilterChip(
                     selected = fitMode == PdfFitMode.FIT_WIDTH,
                     onClick = { onChangeFitMode(PdfFitMode.FIT_WIDTH) },
+                    fillWidth = true,
                     label = { Text(if (isBn) "ফিট প্রস্থ" else "Fit Width") },
                     modifier = Modifier.weight(1f),
                 )
-                FilterChip(
+                BoooqdFilterChip(
                     selected = fitMode == PdfFitMode.FIT_PAGE,
                     onClick = { onChangeFitMode(PdfFitMode.FIT_PAGE) },
+                    fillWidth = true,
                     label = { Text(if (isBn) "ফিট পাতা" else "Fit Page") },
                     modifier = Modifier.weight(1f),
                 )
@@ -872,9 +878,10 @@ fun ReaderViewSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(1.5f to "1.5x", 2.0f to "2.0x", 2.5f to "2.5x").forEach { (preset, label) ->
-                    FilterChip(
+                    BoooqdFilterChip(
                         selected = kotlin.math.abs(doubleTapZoom - preset) < 0.05f,
                         onClick = { onChangeDoubleTapZoom(preset) },
+                        fillWidth = true,
                         label = { Text(label) },
                         modifier = Modifier.weight(1f).testTag("reader_zoom_preset_$label"),
                     )

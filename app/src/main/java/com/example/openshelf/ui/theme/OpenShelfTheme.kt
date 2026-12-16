@@ -3,37 +3,56 @@ package com.example.openshelf.ui.theme
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import android.app.Activity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowInsetsControllerCompat
@@ -155,6 +174,164 @@ fun boooqdChipBorder(
         borderWidth = 0.75.dp,
         selectedBorderWidth = 1.dp,
     )
+}
+
+object BoooqdChipDefaults {
+    val Height: Dp = 30.dp
+    val MinWidth: Dp = 54.dp
+    val Shape: Shape = CircleShape
+    val HorizontalPadding: Dp = 9.dp
+    val VerticalPadding: Dp = 3.dp
+    val IconSpacing: Dp = 4.dp
+    val IconSize: Dp = 14.dp
+}
+
+/**
+ * Universal compact, fully-rounded ("googly edge") pill chip shared across all screens.
+ * Maintains 48.dp touch target accessibility on the outer hit container while rendering
+ * a uniform, sleek 30.dp visual pill with tight text-to-border spacing.
+ */
+@Composable
+fun BoooqdFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    fillWidth: Boolean = false,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    val glass = LocalBoooqdGlass.current
+    val containerColor = when {
+        !enabled -> glass.cardSubtleBg.copy(alpha = 0.45f)
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        else -> glass.orbBg
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val border = boooqdChipBorder(selected = selected, enabled = enabled)
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics {
+                this.selected = selected
+                this.role = Role.Checkbox
+            }
+            .clip(BoooqdChipDefaults.Shape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = BoooqdChipDefaults.Shape,
+            color = containerColor,
+            contentColor = contentColor,
+            border = border,
+            modifier = Modifier
+                .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+                .defaultMinSize(
+                    minWidth = BoooqdChipDefaults.MinWidth,
+                    minHeight = BoooqdChipDefaults.Height,
+                )
+                .heightIn(min = BoooqdChipDefaults.Height),
+        ) {
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = BoooqdChipDefaults.HorizontalPadding,
+                    vertical = BoooqdChipDefaults.VerticalPadding,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(
+                    space = BoooqdChipDefaults.IconSpacing,
+                    alignment = Alignment.CenterHorizontally,
+                ),
+            ) {
+                if (leadingIcon != null) {
+                    CompositionLocalProvider(LocalContentColor provides contentColor) {
+                        leadingIcon()
+                    }
+                }
+                ProvideTextStyle(
+                    value = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                ) {
+                    label()
+                }
+                if (trailingIcon != null) {
+                    CompositionLocalProvider(LocalContentColor provides contentColor) {
+                        trailingIcon()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Universal compact pill badge matching [BoooqdFilterChip] geometry for tags and metadata pills.
+ */
+@Composable
+fun BoooqdPill(
+    label: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = LocalBoooqdGlass.current.pillBg,
+    contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    border: BorderStroke? = BorderStroke(0.75.dp, LocalBoooqdGlass.current.border),
+    fontWeight: FontWeight = FontWeight.Medium,
+    onClick: (() -> Unit)? = null,
+) {
+    val pillBody: @Composable () -> Unit = {
+        Surface(
+            shape = BoooqdChipDefaults.Shape,
+            color = containerColor,
+            contentColor = contentColor,
+            border = border,
+            modifier = Modifier
+                .defaultMinSize(
+                    minWidth = BoooqdChipDefaults.MinWidth,
+                    minHeight = BoooqdChipDefaults.Height,
+                )
+                .heightIn(min = BoooqdChipDefaults.Height),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(
+                    horizontal = BoooqdChipDefaults.HorizontalPadding,
+                    vertical = BoooqdChipDefaults.VerticalPadding,
+                ),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = fontWeight,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    if (onClick != null) {
+        Box(
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .clip(BoooqdChipDefaults.Shape)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            pillBody()
+        }
+    } else {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            pillBody()
+        }
+    }
 }
 
 @Composable

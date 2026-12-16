@@ -120,10 +120,10 @@ import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
-import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
@@ -412,14 +412,9 @@ fun LibraryScreen(
                                     "mine" to (if (isBn) "আমার বুকলিস্ট" else "My Lists"),
                                     "public" to (if (isBn) "কমিউনিটি" else "Curated"),
                                 ).forEach { (key, label) ->
-                                    FilterChip(
+                                    BoooqdFilterChip(
                                         selected = colScope == key,
                                         onClick = { colScope = key },
-                                        border = boooqdChipBorder(selected = colScope == key),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = glass.orbBg,
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        ),
                                         label = { Text(label) },
                                     )
                                 }
@@ -427,14 +422,9 @@ fun LibraryScreen(
                                     "somogro" to (if (isBn) "সমগ্র" else "Somogro"),
                                     "series" to (if (isBn) "সিরিজ" else "Series"),
                                 ).forEach { (key, label) ->
-                                    FilterChip(
+                                    BoooqdFilterChip(
                                         selected = colKind == key,
                                         onClick = { colKind = if (colKind == key) "all" else key },
-                                        border = boooqdChipBorder(selected = colKind == key),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = glass.orbBg,
-                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        ),
                                         label = { Text(label) },
                                     )
                                 }
