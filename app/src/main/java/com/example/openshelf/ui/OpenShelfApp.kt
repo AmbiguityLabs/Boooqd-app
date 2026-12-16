@@ -123,7 +123,7 @@ import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.AppUpdateAvailableDialog
 import com.example.openshelf.ui.components.AuthModalDialog
 import com.example.openshelf.ui.components.BookCoverVisual
-import com.example.openshelf.ui.components.BookGridSkeletonRows
+import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
@@ -1748,7 +1748,7 @@ private fun CollectionDetailOverlay(
                 when {
                     isLoading && books.isEmpty() -> {
                         item(key = "col_loading") {
-                            BookGridSkeletonRows(rows = 2)
+                            BookListSkeletonRows(count = 4, showRankNumber = true)
                         }
                     }
                     books.isEmpty() -> {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -426,10 +427,11 @@ fun ProfileScreen(
                                         color = glass.orbBg,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(42.dp)
+                                            .heightIn(min = 46.dp)
                                             .testTag("profile_customize_miniapp"),
                                     ) {
                                         Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center,
                                         ) {
@@ -444,20 +446,24 @@ fun ProfileScreen(
                                                 text = if (isBn) "সাজান" else "Customize",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
                                     Button(
                                         onClick = { onOpenAuthorMiniApp(displayName) },
                                         shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(42.dp)
+                                            .heightIn(min = 46.dp)
                                             .testTag("profile_preview_miniapp"),
                                     ) {
                                         Text(
                                             text = if (isBn) "মিনি-অ্যাপ দেখুন" else "Open Showcase",
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }

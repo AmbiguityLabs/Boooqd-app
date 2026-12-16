@@ -840,11 +840,19 @@ private class BoooqdOrganicShimmerNode(
 
         val glass = runCatching { currentValueOf(LocalBoooqdGlass) }.getOrNull() ?: return
         val policy = runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
-        val base = baseColor ?: glass.cardSubtleBg
-        val highlight = highlightColor ?: glass.auraPrimary.copy(alpha = if (glass.isDark) 0.24f else 0.16f)
+        val base = baseColor ?: if (glass.isDark) {
+            Color(0xFF1F242E)
+        } else {
+            Color(0xFFE5EAF2)
+        }
+        val highlight = highlightColor ?: if (glass.isDark) {
+            Color.White.copy(alpha = 0.14f)
+        } else {
+            Color.White.copy(alpha = 0.78f)
+        }
 
         if (policy.reducedMotion) {
-            drawRect(color = base.copy(alpha = base.alpha * 0.88f))
+            drawRect(color = base.copy(alpha = base.alpha * 0.90f))
             return
         }
 
@@ -854,7 +862,7 @@ private class BoooqdOrganicShimmerNode(
 
         val breathCycle = (elapsedMs % 2600f) / 1300f
         val breathT = if (breathCycle <= 1f) breathCycle else (2f - breathCycle)
-        val breath = 0.72f + 0.28f * BoooqdMotion.EaseInOutCurve.transform(breathT.coerceIn(0f, 1f))
+        val breath = 0.80f + 0.20f * BoooqdMotion.EaseInOutCurve.transform(breathT.coerceIn(0f, 1f))
 
         val xStart = w * phase - w * 0.35f
         val xEnd = w * phase + w * 0.35f
@@ -872,11 +880,22 @@ private class BoooqdOrganicShimmerNode(
 }
 
 @Composable
+private fun SkeletonBar(
+    modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(6.dp),
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .boooqdOrganicShimmer(),
+    )
+}
+
+@Composable
 fun BookGridSkeletonRows(
     rows: Int = 3,
     modifier: Modifier = Modifier,
 ) {
-    val glass = LocalBoooqdGlass.current
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -896,35 +915,537 @@ fun BookGridSkeletonRows(
                             modifier = Modifier.padding(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
+                            SkeletonBar(
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(glass.cardSubtleBg)
-                                    .boooqdOrganicShimmer(),
+                                    .aspectRatio(2f / 3f),
                             )
-                            Box(
+                            SkeletonBar(
                                 modifier = Modifier
-                                    .fillMaxWidth(0.84f)
-                                    .height(14.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(glass.cardSubtleBg)
-                                    .boooqdOrganicShimmer(),
+                                    .fillMaxWidth(0.86f)
+                                    .height(14.dp),
                             )
-                            Box(
+                            SkeletonBar(
                                 modifier = Modifier
-                                    .fillMaxWidth(0.54f)
-                                    .height(11.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(glass.cardSubtleBg)
-                                    .boooqdOrganicShimmer(),
+                                    .fillMaxWidth(0.56f)
+                                    .height(11.dp),
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SkeletonBar(
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .width(46.dp)
+                                        .height(16.dp),
+                                )
+                                SkeletonBar(
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .width(34.dp)
+                                        .height(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BookListSkeletonRows(
+    count: Int = 5,
+    showRankNumber: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        repeat(count) {
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(16.dp),
+                tone = BoooqdGlassTone.CARD,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                ) {
+                    if (showRankNumber) {
+                        SkeletonBar(
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .width(20.dp)
+                                .height(14.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    SkeletonBar(
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .width(52.dp)
+                            .height(74.dp),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(15.dp),
+                        )
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.52f)
+                                .height(12.dp),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SkeletonBar(
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .width(58.dp)
+                                    .height(18.dp),
+                            )
+                            SkeletonBar(
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(18.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    SkeletonBar(
+                        shape = CircleShape,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeDiscoverSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        // Spotlight Hero Banner Skeleton matching Home's featured card
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            ) {
+                SkeletonBar(
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .width(102.dp)
+                        .height(152.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SkeletonBar(
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .width(84.dp)
+                            .height(20.dp),
+                    )
+                    SkeletonBar(
+                        modifier = Modifier
+                            .fillMaxWidth(0.95f)
+                            .height(18.dp),
+                    )
+                    SkeletonBar(
+                        modifier = Modifier
+                            .fillMaxWidth(0.68f)
+                            .height(16.dp),
+                    )
+                    SkeletonBar(
+                        modifier = Modifier
+                            .fillMaxWidth(0.50f)
+                            .height(12.dp),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SkeletonBar(
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .width(104.dp)
+                                .height(38.dp),
+                        )
+                        SkeletonBar(
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick topic pills row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            listOf(68.dp, 86.dp, 74.dp, 64.dp).forEach { pillWidth ->
+                SkeletonBar(
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .width(pillWidth)
+                        .height(32.dp),
+                )
+            }
+        }
+
+        // Top 10 / Featured Horizontal Shelf Skeleton
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SkeletonBar(
+                    modifier = Modifier
+                        .width(156.dp)
+                        .height(18.dp),
+                )
+                SkeletonBar(
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .width(56.dp)
+                        .height(16.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                repeat(3) {
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(14.dp),
+                        tone = BoooqdGlassTone.CARD,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            SkeletonBar(
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(2f / 3f),
+                            )
+                            SkeletonBar(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.85f)
+                                    .height(12.dp),
+                            )
+                            SkeletonBar(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.55f)
+                                    .height(10.dp),
                             )
                         }
                     }
                 }
             }
         }
+
+        // Bookshelf Feed Header + 2-column book grid
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SkeletonBar(
+                modifier = Modifier
+                    .width(138.dp)
+                    .height(18.dp),
+            )
+            BookGridSkeletonRows(rows = 2)
+        }
+    }
+}
+
+@Composable
+fun AuthorListSkeletonRows(
+    count: Int = 5,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        repeat(count) {
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(18.dp),
+                tone = BoooqdGlassTone.CARD,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                ) {
+                    SkeletonBar(
+                        shape = CircleShape,
+                        modifier = Modifier.size(48.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.62f)
+                                .height(15.dp),
+                        )
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.38f)
+                                .height(11.dp),
+                        )
+                    }
+                    SkeletonBar(
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(26.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CollectionListSkeletonRows(
+    count: Int = 3,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        repeat(count) {
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(20.dp),
+                tone = BoooqdGlassTone.CARD,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                ) {
+                    SkeletonBar(
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .width(74.dp)
+                            .height(92.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SkeletonBar(
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(18.dp),
+                        )
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.84f)
+                                .height(16.dp),
+                        )
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.65f)
+                                .height(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AuthorShowcaseSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SkeletonBar(
+                modifier = Modifier
+                    .width(142.dp)
+                    .height(18.dp),
+            )
+            SkeletonBar(
+                shape = CircleShape,
+                modifier = Modifier
+                    .width(54.dp)
+                    .height(16.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            repeat(3) {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(14.dp),
+                    tone = BoooqdGlassTone.CARD,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        SkeletonBar(
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2f / 3f),
+                        )
+                        SkeletonBar(
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .height(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+        SkeletonBar(
+            modifier = Modifier
+                .width(128.dp)
+                .height(18.dp),
+        )
+        BookListSkeletonRows(count = 3)
+    }
+}
+
+@Composable
+fun CreatorProfileSkeleton(
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(24.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SkeletonBar(
+                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(104.dp),
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .padding(start = 18.dp, top = 56.dp)
+                            .size(84.dp),
+                    ) {
+                        Box(modifier = Modifier.padding(4.dp)) {
+                            SkeletonBar(
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SkeletonBar(
+                        modifier = Modifier
+                            .width(168.dp)
+                            .height(22.dp),
+                    )
+                    SkeletonBar(
+                        modifier = Modifier
+                            .width(116.dp)
+                            .height(14.dp),
+                    )
+                    SkeletonBar(
+                        modifier = Modifier
+                            .fillMaxWidth(0.88f)
+                            .height(13.dp),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        repeat(4) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                SkeletonBar(
+                                    modifier = Modifier
+                                        .width(34.dp)
+                                        .height(16.dp),
+                                )
+                                SkeletonBar(
+                                    modifier = Modifier
+                                        .width(46.dp)
+                                        .height(11.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        SkeletonBar(
+            modifier = Modifier
+                .width(136.dp)
+                .height(18.dp),
+        )
+        BookGridSkeletonRows(rows = 2)
     }
 }
 

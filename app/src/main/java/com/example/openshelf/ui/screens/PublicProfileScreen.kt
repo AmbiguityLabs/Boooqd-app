@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.AutoStories
@@ -51,8 +53,8 @@ import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.CreatorHeroCard
+import com.example.openshelf.ui.components.CreatorProfileSkeleton
 import com.example.openshelf.ui.components.CreatorStatSpec
-import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import java.util.Locale
@@ -131,10 +133,11 @@ fun PublicProfileScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center,
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
             ) {
-                M3ExpressiveLoadingIndicator(size = 52.dp, contained = true)
+                CreatorProfileSkeleton()
             }
             return@Scaffold
         }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +40,8 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -713,7 +717,9 @@ fun CreatorHeroCard(
                             onClick = onShare,
                             shape = CircleShape,
                             color = glass.orbBg,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(38.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Share, contentDescription = "Share", modifier = Modifier.size(17.dp))
@@ -799,37 +805,42 @@ fun CreatorHeroCard(
                                             color = glass.orbBg,
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
-                                                .size(38.dp),
+                                                .size(38.dp)
+                                                .testTag("creator_overflow_menu_button"),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Options", modifier = Modifier.size(16.dp))
                                             }
                                         }
-                                        MorphingGlassDropdown(
-                                            visible = menuExpanded,
-                                            origin = TransformOrigin(1f, 0f),
-                                            modifier = Modifier
-                                                .padding(top = 44.dp)
-                                                .width(196.dp)
-                                                .zIndex(20f),
+                                        DropdownMenu(
+                                            expanded = menuExpanded,
+                                            onDismissRequest = { menuExpanded = false },
+                                            shape = RoundedCornerShape(18.dp),
+                                            containerColor = glass.sheetBg,
+                                            shadowElevation = 10.dp,
+                                            border = boooqdGlassStroke(),
                                         ) {
                                             menuOptions.forEach { opt ->
-                                                Surface(
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = opt.label,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (opt.isDanger) {
+                                                                MaterialTheme.colorScheme.error
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurface
+                                                            },
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    },
                                                     onClick = {
                                                         menuExpanded = false
                                                         opt.onClick()
                                                     },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = Color.Transparent,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                ) {
-                                                    Text(
-                                                        text = opt.label,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = if (opt.isDanger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                                    )
-                                                }
+                                                )
                                             }
                                         }
                                     }
@@ -841,7 +852,18 @@ fun CreatorHeroCard(
                         Box(
                             modifier = Modifier
                                 .padding(start = 18.dp, top = 56.dp)
-                                .align(Alignment.TopStart),
+                                .align(Alignment.TopStart)
+                                .then(
+                                    if (onEditAvatar != null) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = onEditAvatar,
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
                         ) {
                             CreatorAvatarCircle(
                                 avatarUrl = avatarUrl,
@@ -850,19 +872,25 @@ fun CreatorHeroCard(
                                 borderColor = glass.cardBg,
                             )
                             if (onEditAvatar != null) {
-                                Surface(
-                                    onClick = onEditAvatar,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    border = BorderStroke(2.dp, glass.cardBg),
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .minimumInteractiveComponentSize()
-                                        .size(28.dp),
+                                        .offset(x = 8.dp, y = 8.dp)
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onEditAvatar),
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Outlined.CameraAlt, contentDescription = "Edit photo", modifier = Modifier.size(14.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        border = BorderStroke(2.dp, glass.cardBg),
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Outlined.CameraAlt, contentDescription = "Edit photo", modifier = Modifier.size(14.dp))
+                                        }
                                     }
                                 }
                             }
@@ -899,6 +927,7 @@ fun CreatorHeroCard(
                             }
                             if (!handleText.isNullOrBlank() || !subtitle.isNullOrBlank()) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -907,6 +936,8 @@ fun CreatorHeroCard(
                                             text = handleText,
                                             style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                     if (!subtitle.isNullOrBlank()) {
@@ -914,6 +945,9 @@ fun CreatorHeroCard(
                                             text = subtitle,
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
                                         )
                                     }
                                 }
@@ -996,10 +1030,10 @@ fun CreatorHeroCard(
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(44.dp),
+                                            .heightIn(min = 46.dp),
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center,
                                         ) {
@@ -1029,10 +1063,10 @@ fun CreatorHeroCard(
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(44.dp),
+                                            .heightIn(min = 46.dp),
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.Center,
                                         ) {

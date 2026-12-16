@@ -74,8 +74,8 @@ import com.example.openshelf.model.HeroFeedMode
 import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.BookCoverVisual
-import com.example.openshelf.ui.components.BookGridSkeletonRows
 import com.example.openshelf.ui.components.FoldedSectionPanel
+import com.example.openshelf.ui.components.HomeDiscoverSkeleton
 import com.example.openshelf.ui.components.InteractiveBookCardStack
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.ShimmerSweepText
@@ -152,15 +152,15 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = boooqdBottomNavClearance()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 ShimmerSweepText(
                     text = if (isBn) "boooqd লাইব্রেরি লোড হচ্ছে..." else "Loading boooqd library...",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     baseColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                BookGridSkeletonRows(rows = 3)
+                HomeDiscoverSkeleton()
             }
             return@AnimatedContent
         }

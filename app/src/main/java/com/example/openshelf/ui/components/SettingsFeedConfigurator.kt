@@ -140,7 +140,6 @@ private fun SettingsOrderRow(
             onClick = onMoveUp,
             enabled = position > 0,
             modifier = Modifier
-                .size(40.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("${testTagPrefix}_up"),
         ) {
@@ -154,7 +153,6 @@ private fun SettingsOrderRow(
             onClick = onMoveDown,
             enabled = position < totalCount - 1,
             modifier = Modifier
-                .size(40.dp)
                 .minimumInteractiveComponentSize()
                 .testTag("${testTagPrefix}_down"),
         ) {

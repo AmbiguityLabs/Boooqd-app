@@ -61,6 +61,7 @@ import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.RollingNumberText
@@ -265,7 +266,11 @@ fun AdminScreen(
             }
 
             if (activeSubTab == 0) {
-                if (pendingBooks.isEmpty()) {
+                if (isLoading && pendingBooks.isEmpty()) {
+                    item(key = "admin_pending_skeleton") {
+                        BookListSkeletonRows(count = 4)
+                    }
+                } else if (pendingBooks.isEmpty()) {
                     item {
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),

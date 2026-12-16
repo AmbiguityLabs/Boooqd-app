@@ -443,8 +443,8 @@ fun CollapsingLiquidHeader(
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .boooqdPressScale(menuInteraction)
-                    .size(orbSize)
                     .minimumInteractiveComponentSize()
+                    .size(orbSize)
                     .testTag("header_menu_button"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -527,8 +527,8 @@ fun CollapsingLiquidHeader(
                         shadowElevation = 4.dp,
                         modifier = Modifier
                             .boooqdPressScale(searchInteraction)
-                            .size(orbSize)
                             .minimumInteractiveComponentSize()
+                            .size(orbSize)
                             .testTag("header_search_button"),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -570,7 +570,7 @@ private fun TopGlassSearchPill(
             DissolvingSearchInput(
                 query = query,
                 onQueryChange = onQueryChange,
-                placeholder = if (isBn) "বই খুঁজছেন?" else "Finding out books?",
+                placeholder = if (isBn) "বই বা লেখক খুঁজুন..." else "Search books or authors...",
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
@@ -591,8 +591,8 @@ private fun TopGlassSearchPill(
                 color = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
-                    .size(34.dp)
                     .minimumInteractiveComponentSize()
+                    .size(34.dp)
                     .testTag("spotlight_submit_button"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -609,8 +609,8 @@ private fun TopGlassSearchPill(
                 shape = CircleShape,
                 tone = BoooqdGlassTone.ORB,
                 modifier = Modifier
-                    .size(34.dp)
                     .minimumInteractiveComponentSize()
+                    .size(34.dp)
                     .testTag("spotlight_close_button"),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -780,8 +780,8 @@ fun ThumbSearchResultsCard(
                                         shape = CircleShape,
                                         tone = BoooqdGlassTone.ORB,
                                         modifier = Modifier
-                                            .size(38.dp)
-                                            .minimumInteractiveComponentSize(),
+                                            .minimumInteractiveComponentSize()
+                                            .size(38.dp),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1241,11 +1241,15 @@ fun BoooqdUpgradedBottomBar(
     val activeMainIdx = mainTabs.indexOfFirst { it.tab == activeTab }
     val isHubDestination = activeMainIdx < 0
     val isHubActive = isHubDestination || hubMenuOpen
-    val activeHubSpec = hubItems.firstOrNull { spec ->
-        when (val a = spec.action) {
-            is HubDestinationAction.Section -> activeTab == OpenShelfTab.HUB && activeHubSection == a.index
-            is HubDestinationAction.Tab -> activeTab == a.tab
+    val activeHubSpec = if (isHubDestination) {
+        hubItems.firstOrNull { spec ->
+            when (val a = spec.action) {
+                is HubDestinationAction.Section -> activeTab == OpenShelfTab.HUB && activeHubSection == a.index
+                is HubDestinationAction.Tab -> activeTab == a.tab
+            }
         }
+    } else {
+        null
     }
 
     var isScrubbing by remember { mutableStateOf(false) }
@@ -1670,6 +1674,11 @@ fun BoooqdUpgradedBottomBar(
                                     if (isProfileWithAvatar) {
                                         Surface(
                                             shape = CircleShape,
+                                            border = if (selected) {
+                                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                            } else {
+                                                BorderStroke(0.75.dp, glass.border)
+                                            },
                                             modifier = Modifier.size(if (showTabLabels) 22.dp else 26.dp),
                                         ) {
                                             AsyncImage(

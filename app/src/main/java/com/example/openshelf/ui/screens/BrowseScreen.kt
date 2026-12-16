@@ -104,9 +104,11 @@ import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.components.AuthorListSkeletonRows
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookGridSkeletonRows
+import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.DissolvingSearchInput
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
@@ -710,7 +712,8 @@ fun BrowseScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance()),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 ShimmerSweepText(
@@ -718,7 +721,11 @@ fun BrowseScreen(
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     baseColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                BookGridSkeletonRows(rows = 3)
+                                if (layoutMode == BrowseLayoutMode.LIST) {
+                                    BookListSkeletonRows(count = 5)
+                                } else {
+                                    BookGridSkeletonRows(rows = 3)
+                                }
                             }
                         }
                 state.browseResults.isEmpty() -> {
@@ -823,7 +830,17 @@ fun BrowseScreen(
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
                     Spacer(Modifier.height(8.dp))
-                    if (filteredAuthors.isEmpty()) {
+                    if (state.isLoadingHome && filteredAuthors.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = boooqdBottomNavClearance()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AuthorListSkeletonRows(count = 6)
+                        }
+                    } else if (filteredAuthors.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -874,6 +891,7 @@ fun BrowseScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -947,9 +965,7 @@ fun BrowseScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {

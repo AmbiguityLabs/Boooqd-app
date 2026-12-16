@@ -31,6 +31,7 @@ jobs:
   build-release-apk:
     name: Build & Release Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     env:
       GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com' }}
 
@@ -196,6 +197,7 @@ jobs:
         id: unittests
         timeout-minutes: 8
         continue-on-error: true
+        timeout-minutes: 5
         shell: bash
         run: |
           set -o pipefail

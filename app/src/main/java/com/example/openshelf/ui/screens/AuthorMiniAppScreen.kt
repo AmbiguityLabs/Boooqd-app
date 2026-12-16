@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -82,10 +83,12 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ShowcaseSection
+import com.example.openshelf.ui.components.AuthorShowcaseSkeleton
 import com.example.openshelf.ui.components.BookCoverVisual
-import com.example.openshelf.ui.components.BookGridSkeletonRows
+import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.CollectionCardItem
+import com.example.openshelf.ui.components.CollectionListSkeletonRows
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
@@ -256,7 +259,7 @@ fun AuthorMiniAppScreen(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
+                                .height(48.dp)
                                 .clip(CircleShape)
                                 .background(pillColor)
                                 .clickable { onSelectTab(idx) }
@@ -306,7 +309,7 @@ fun AuthorMiniAppScreen(
                             }
 
                             if (isLoading && books.isEmpty()) {
-                                item(key = "miniapp_loading") { BookGridSkeletonRows(rows = 2) }
+                                item(key = "miniapp_loading") { AuthorShowcaseSkeleton() }
                             } else {
                                 showcasePrefs.sectionOrder.forEach { section ->
                                     when (section) {
@@ -417,17 +420,21 @@ fun AuthorMiniAppScreen(
                                     }
                                 }
                             }
-                            itemsIndexed(top10Books, key = { _, b -> "t10_${b.id}" }) { idx, book ->
-                                AuthorBookListRow(
-                                    rankNumber = idx + 1,
-                                    book = book,
-                                    isBookmarked = bookmarkedIds.contains(book.id),
-                                    lang = lang,
-                                    useBnDigits = useBnDigits,
-                                    onSelect = { onSelectBook(book) },
-                                    onToggleBookmark = { onToggleBookmark(book) },
-                                    modifier = Modifier.boooqdStaggeredEntrance(idx),
-                                )
+                            if (isLoading && top10Books.isEmpty()) {
+                                item(key = "top10_skel") { BookListSkeletonRows(count = 5, showRankNumber = true) }
+                            } else {
+                                itemsIndexed(top10Books, key = { _, b -> "t10_${b.id}" }) { idx, book ->
+                                    AuthorBookListRow(
+                                        rankNumber = idx + 1,
+                                        book = book,
+                                        isBookmarked = bookmarkedIds.contains(book.id),
+                                        lang = lang,
+                                        useBnDigits = useBnDigits,
+                                        onSelect = { onSelectBook(book) },
+                                        onToggleBookmark = { onToggleBookmark(book) },
+                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
+                                    )
+                                }
                             }
                         }
                     }
@@ -445,7 +452,7 @@ fun AuthorMiniAppScreen(
                                 )
                             }
                             if (isLoading && books.isEmpty()) {
-                                item(key = "ab_skel") { BookGridSkeletonRows(rows = 2) }
+                                item(key = "ab_skel") { BookListSkeletonRows(count = 5) }
                             } else {
                                 itemsIndexed(books, key = { _, b -> "ab_${b.id}" }) { idx, book ->
                                     AuthorBookListRow(
@@ -474,7 +481,9 @@ fun AuthorMiniAppScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            if (collections.isEmpty()) {
+                            if (isLoading && collections.isEmpty()) {
+                                item(key = "author_cols_skel") { CollectionListSkeletonRows(count = 3) }
+                            } else if (collections.isEmpty()) {
                                 item(key = "no_author_cols") {
                                     BoooqdGlassSurface(
                                         shape = RoundedCornerShape(18.dp),
@@ -644,13 +653,18 @@ private fun AuthorMiniAppHeroCard(
                     Button(
                         onClick = onQuickReadFirst,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .heightIn(min = 46.dp),
                     ) {
                         Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isBn) "শুরু থেকে পড়ুন" else "Read Top Pick", maxLines = 1)
+                        Text(
+                            text = if (isBn) "শুরু থেকে পড়ুন" else "Read Top Pick",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 Surface(
@@ -659,9 +673,10 @@ private fun AuthorMiniAppHeroCard(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp),
+                        .heightIn(min = 46.dp),
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
                     ) {
@@ -678,6 +693,7 @@ private fun AuthorMiniAppHeroCard(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

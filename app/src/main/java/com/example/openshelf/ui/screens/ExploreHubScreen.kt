@@ -709,8 +709,10 @@ internal fun ExploreDiscoveryHeroBento(
                         Button(
                             onClick = { onSelectBook(surpriseBook) },
                             shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                            modifier = Modifier.height(40.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .height(42.dp),
                         ) {
                             Text(
                                 text = if (isBn) "পড়ুন" else "Open",

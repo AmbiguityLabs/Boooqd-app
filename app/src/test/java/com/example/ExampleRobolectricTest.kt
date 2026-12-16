@@ -27,7 +27,7 @@ class ExampleRobolectricTest {
         assertEquals("boooqd", appName)
     }
 
-    @Test
+    @Test(timeout = 60_000L)
     fun `app launches and navigates across all tabs and top search bar without bottom search`() {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bottom_thumb_search_button").assertDoesNotExist()

@@ -1201,20 +1201,30 @@ private fun AuthorDirectoryShowcaseCard(
                     OutlinedButton(
                         onClick = onQuickSpotlight,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(48.dp),
                     ) {
-                        Text(if (isBn) "প্রিভিউ" else "Spotlight", maxLines = 1)
+                        Text(
+                            text = if (isBn) "প্রিভিউ" else "Spotlight",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Button(
                         onClick = onClick,
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp),
+                            .height(48.dp),
                     ) {
-                        Text(if (isBn) "সব বই" else "View Works", maxLines = 1)
+                        Text(
+                            text = if (isBn) "সব বই" else "View Works",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(15.dp))
                     }

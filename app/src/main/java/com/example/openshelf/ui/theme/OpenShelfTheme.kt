@@ -19,9 +19,11 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import android.app.Activity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -29,10 +31,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BrandPalette
@@ -549,7 +553,7 @@ val BoooqdShapes = Shapes(
 
 @Composable
 fun OpenShelfTheme(
-    themeSetting: AppThemeSetting = AppThemeSetting.SYSTEM,
+    themeSetting: AppThemeSetting = AppThemeSetting.LIGHT,
     palette: BrandPalette = BrandPalette.EVERGREEN,
     colorTone: ColorTone = ColorTone.NEUTRAL,
     lang: AppLang = AppLang.EN,
@@ -559,6 +563,20 @@ fun OpenShelfTheme(
         AppThemeSetting.DARK -> true
         AppThemeSetting.LIGHT -> false
         AppThemeSetting.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                runCatching {
+                    val controller = WindowInsetsControllerCompat(window, view)
+                    controller.isAppearanceLightStatusBars = !isDark
+                    controller.isAppearanceLightNavigationBars = !isDark
+                }
+            }
+        }
     }
 
     val colorScheme = remember(isDark, palette, colorTone) {

@@ -65,7 +65,7 @@ private val Context.openShelfDataStore by preferencesDataStore(name = "openshelf
 data class ShelfPrefs(
     val langSetting: AppLangSetting = AppLangSetting.SYSTEM,
     val lang: AppLang = resolveAppLang(langSetting),
-    val themeSetting: AppThemeSetting = AppThemeSetting.SYSTEM,
+    val themeSetting: AppThemeSetting = AppThemeSetting.LIGHT,
     val palette: BrandPalette = BrandPalette.EVERGREEN,
     val colorTone: ColorTone = ColorTone.NEUTRAL,
     val bengaliDigits: Boolean = true,
@@ -185,8 +185,8 @@ class LocalShelfStore(private val context: Context) {
             langSetting = langSetting,
             lang = resolveAppLang(langSetting),
             themeSetting = runCatching {
-                AppThemeSetting.valueOf(p[Keys.THEME] ?: AppThemeSetting.SYSTEM.name)
-            }.getOrDefault(AppThemeSetting.SYSTEM),
+                AppThemeSetting.valueOf(p[Keys.THEME] ?: AppThemeSetting.LIGHT.name)
+            }.getOrDefault(AppThemeSetting.LIGHT),
             palette = runCatching {
                 BrandPalette.valueOf(p[Keys.PALETTE] ?: BrandPalette.EVERGREEN.name)
             }.getOrDefault(BrandPalette.EVERGREEN),

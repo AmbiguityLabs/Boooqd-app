@@ -58,7 +58,7 @@ private val PdfForgeLightColorScheme = lightColorScheme(
 
 @Composable
 fun PdfForgeTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) PdfForgeDarkColorScheme else PdfForgeLightColorScheme
@@ -71,7 +71,7 @@ fun PdfForgeTheme(
 
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {

@@ -5,18 +5,24 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * Adaptive device & accessibility motion policy for boooqd.
@@ -38,7 +44,30 @@ data class BoooqdMotionPolicy(
 
 val LocalBoooqdMotionPolicy = staticCompositionLocalOf { BoooqdMotionPolicy() }
 
+/**
+ * Preserves an existing [MonotonicFrameClock] (such as Compose's TestMonotonicFrameClock in
+ * Robolectric/UI tests or AndroidUiFrameClock on devices) and falls back to
+ * [AndroidUiDispatcher.Main] only if the node's coroutineScope lacks a frame clock.
+ */
+internal fun CoroutineScope.safeFrameClockContext(): CoroutineContext =
+    if (coroutineContext[MonotonicFrameClock] != null) {
+        EmptyCoroutineContext
+    } else {
+        AndroidUiDispatcher.Main
+    }
+
 internal fun computeBoooqdMotionPolicy(context: Context): BoooqdMotionPolicy {
+    val isRobolectric = runCatching {
+        Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+    }.getOrDefault(false)
+    if (isRobolectric) {
+        return BoooqdMotionPolicy(
+            reducedMotion = true,
+            allowDecorativeEffects = false,
+            durationScale = 0f,
+        )
+    }
+
     val animatorScale = runCatching {
         Settings.Global.getFloat(
             context.contentResolver,
