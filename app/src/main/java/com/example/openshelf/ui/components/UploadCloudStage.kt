@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -359,7 +360,7 @@ fun CloudHeartBookUploadStage(
                 ),
         )
 
-        // Heart of Three White Clouds (Top + Left + Right converging seamlessly)
+        // Three Same-Sized Real-Life Clouds (Top + Left + Right converging into a lifting trio)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -372,100 +373,49 @@ fun CloudHeartBookUploadStage(
             val j = joinProgress.value.coerceIn(0f, 1f)
             val cx = size.width * 0.5f
             val cy = size.height * 0.30f
-            val u = (minOf(size.width, size.height) * 0.19f).coerceIn(58.dp.toPx(), 96.dp.toPx()) *
+            val u = (minOf(size.width, size.height) * 0.19f).coerceIn(58.dp.toPx(), 94.dp.toPx()) *
                 (if (policy.allowDecorativeEffects) breathScale else 1f)
 
-            // 1) Top cloud arrives from top -> glides into lower central heart cradle
-            val topT = (j / 0.72f).coerceIn(0f, 1f)
+            // All three clouds share the exact same unit size `u`
+            // 1) Top cloud arrives from top -> rests in lower-center of the 3-cloud cluster
+            val topT = (j / 0.74f).coerceIn(0f, 1f)
             val topEased = FastOutSlowInEasing.transform(topT)
             val topPos = Offset(
                 x = cx,
-                y = lerpFloat(cy - size.height * 0.42f, cy + u * 0.24f, topEased),
+                y = lerpFloat(cy - size.height * 0.42f, cy + u * 0.28f, topEased),
             )
 
-            // 2) Left cloud arrives from left -> becomes upper-left lobe of the heart
+            // 2) Left cloud arrives from left -> upper-left real-life cloud
             val sideT = ((j - 0.08f) / 0.88f).coerceIn(0f, 1f)
             val sideEased = FastOutSlowInEasing.transform(sideT)
             val leftPos = Offset(
-                x = lerpFloat(-u * 1.4f, cx - u * 0.56f, sideEased),
-                y = lerpFloat(cy - u * 0.65f, cy - u * 0.34f, sideEased),
+                x = lerpFloat(-u * 1.5f, cx - u * 0.70f, sideEased),
+                y = lerpFloat(cy - u * 0.62f, cy - u * 0.30f, sideEased),
             )
 
-            // 3) Right cloud arrives from right -> becomes upper-right lobe of the heart
+            // 3) Right cloud arrives from right -> upper-right real-life cloud
             val rightPos = Offset(
-                x = lerpFloat(size.width + u * 1.4f, cx + u * 0.56f, sideEased),
-                y = lerpFloat(cy - u * 0.65f, cy - u * 0.34f, sideEased),
+                x = lerpFloat(size.width + u * 1.5f, cx + u * 0.70f, sideEased),
+                y = lerpFloat(cy - u * 0.62f, cy - u * 0.30f, sideEased),
             )
 
-            val topCloudPath = buildCenterHeartBaseCloudPath(topPos, u)
-            val leftCloudPath = buildSideHeartLobeCloudPath(leftPos, u, isLeft = true)
-            val rightCloudPath = buildSideHeartLobeCloudPath(rightPos, u, isLeft = false)
-
-            // Soft multi-pass ambient sky shadow beneath the 3 white clouds (zero harsh strokes)
-            val shadowColor = Color(0xFF7B8FA8)
-            val shadowOffsets = listOf(
-                Triple(Offset(0f, 12.dp.toPx()), 0.06f, 1.04f),
-                Triple(Offset(0f, 7.dp.toPx()), 0.09f, 1.02f),
-                Triple(Offset(0f, 3.dp.toPx()), 0.11f, 1.005f),
-            )
-            for ((off, alpha, _) in shadowOffsets) {
-                drawPath(
-                    path = topCloudPath.translated(off),
-                    color = shadowColor.copy(alpha = alpha * topEased),
-                )
-                drawPath(
-                    path = leftCloudPath.translated(off),
-                    color = shadowColor.copy(alpha = alpha * sideEased),
-                )
-                drawPath(
-                    path = rightCloudPath.translated(off),
-                    color = shadowColor.copy(alpha = alpha * sideEased),
-                )
+            // Draw the upper-left and upper-right clouds first, then the foreground center cloud
+            // so all three same-sized clouds retain crisp, natural 3D depth separation.
+            if (sideEased > 0.01f) {
+                drawRealLifeCumulusCloud(center = leftPos, u = u, alpha = sideEased)
+                drawRealLifeCumulusCloud(center = rightPos, u = u, alpha = sideEased)
             }
-
-            // Soft pearl-white gradient fill for each cloud so they merge into a glowing white heart
-            val cloudBrush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFFFFFFF),
-                    Color(0xFFFAFCFF),
-                    Color(0xFFF0F4FA),
-                ),
-                startY = cy - u * 1.25f,
-                endY = cy + u * 1.25f,
-            )
-
-            drawPath(path = topCloudPath, brush = cloudBrush, alpha = topEased)
-            drawPath(path = leftCloudPath, brush = cloudBrush, alpha = sideEased)
-            drawPath(path = rightCloudPath, brush = cloudBrush, alpha = sideEased)
-
-            // Delicate top-lobe pearlescent highlight puffs so the 3-cloud craftsmanship reads softly
-            if (sideEased > 0.2f) {
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.72f * sideEased),
-                    radius = u * 0.34f,
-                    center = Offset(leftPos.x - u * 0.10f, leftPos.y - u * 0.18f),
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.72f * sideEased),
-                    radius = u * 0.34f,
-                    center = Offset(rightPos.x + u * 0.10f, rightPos.y - u * 0.18f),
-                )
-            }
-            if (topEased > 0.2f) {
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.65f * topEased),
-                    radius = u * 0.28f,
-                    center = Offset(topPos.x, topPos.y - u * 0.08f),
-                )
+            if (topEased > 0.01f) {
+                drawRealLifeCumulusCloud(center = topPos, u = u, alpha = topEased)
             }
         }
 
-        // White-Covered Book levitating invisibly underneath the cloud heart (ZERO connectors!)
+        // White-Covered Book levitating invisibly beneath the three same-sized clouds (ZERO connectors!)
         val bookVisibleAlpha = bookAppear.value.coerceIn(0f, 1f)
         val uPx = with(density) {
-            (minOf(stageW, stageH) * 0.19f).coerceIn(58.dp.toPx(), 96.dp.toPx())
+            (minOf(stageW, stageH) * 0.19f).coerceIn(58.dp.toPx(), 94.dp.toPx())
         }
-        val baseBookOffsetFromCenterPx = (stageH * 0.30f + uPx * 1.25f + with(density) { 104.dp.toPx() }) - (stageH * 0.5f)
+        val baseBookOffsetFromCenterPx = (stageH * 0.30f + uPx * 0.72f + with(density) { 104.dp.toPx() }) - (stageH * 0.5f)
         val bookOffsetPxY = (
             baseBookOffsetFromCenterPx + with(density) { (bookBobDp - invisiblePullDp + bookAscendDp).dp.toPx() }
             ).roundToInt()
@@ -624,69 +574,135 @@ private fun WhiteUploadingBookCover(
 }
 
 /**
- * Side cloud path (Left or Right upper lobe of the 3-cloud heart).
- * Features a plump top puff, rounded outer curve, and inward lower sweep that joins the central cloud.
+ * Draws a single volumetric, real-life cumulus cloud with:
+ * - Soft ambient sky depth shadow beneath its condensation base
+ * - Multi-billow fluffy cumulus silhouette (identical dimensions for all 3 clouds)
+ * - Sunlit top white-to-cool-mist vertical gradient
+ * - Layered internal puffy volume highlights so overlapping clouds remain distinctly three clouds
  */
-private fun buildSideHeartLobeCloudPath(
+private fun DrawScope.drawRealLifeCumulusCloud(
     center: Offset,
     u: Float,
-    isLeft: Boolean,
-): Path {
-    val dir = if (isLeft) -1f else 1f
-    val path = Path()
-    // Start near upper inner cleft and sweep outward around the fluffy cloud lobe
-    path.moveTo(center.x - dir * u * 0.42f, center.y + u * 0.14f)
-    // Upper inner puff (top heart lobe crest)
-    path.cubicTo(
-        center.x - dir * u * 0.36f, center.y - u * 0.56f,
-        center.x + dir * u * 0.16f, center.y - u * 0.68f,
-        center.x + dir * u * 0.44f, center.y - u * 0.34f,
+    alpha: Float,
+) {
+    val cloudPath = buildRealLifeCumulusCloudPath(center, u)
+
+    // 1. Soft multi-pass ambient sky shadow beneath the cloud base
+    val shadowColor = Color(0xFF7B90AA)
+    val shadowLayers = listOf(
+        Offset(0f, 10.dp.toPx()) to 0.055f,
+        Offset(0f, 5.dp.toPx()) to 0.085f,
+        Offset(0f, 2.dp.toPx()) to 0.11f,
     )
-    // Outer upper-flank puff
-    path.cubicTo(
-        center.x + dir * u * 0.84f, center.y - u * 0.34f,
-        center.x + dir * u * 0.94f, center.y + u * 0.18f,
-        center.x + dir * u * 0.58f, center.y + u * 0.46f,
+    for ((off, shadowAlpha) in shadowLayers) {
+        drawPath(
+            path = cloudPath.translated(off),
+            color = shadowColor.copy(alpha = shadowAlpha * alpha),
+        )
+    }
+
+    // 2. Real-life cloud body: bright sunlit white billows shading gently into cool cumulus base shadow
+    val bodyBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color(0xFFFFFFFF),
+            Color(0xFFFCFEFF),
+            Color(0xFFF1F6FC),
+            Color(0xFFE3ECF7),
+        ),
+        startY = center.y - u * 0.66f,
+        endY = center.y + u * 0.34f,
     )
-    // Lower curve tapering back in toward the heart center
-    path.cubicTo(
-        center.x + dir * u * 0.34f, center.y + u * 0.66f,
-        center.x - dir * u * 0.22f, center.y + u * 0.60f,
-        center.x - dir * u * 0.42f, center.y + u * 0.14f,
+    drawPath(
+        path = cloudPath,
+        brush = bodyBrush,
+        alpha = alpha,
     )
-    path.close()
-    return path
+
+    // 3. Soft internal cumulus puff highlights (gives realistic 3D billow volume)
+    val puffSpecs = listOf(
+        Triple(Offset(center.x - u * 0.03f, center.y - u * 0.24f), u * 0.34f, 0.92f),
+        Triple(Offset(center.x - u * 0.36f, center.y - u * 0.10f), u * 0.26f, 0.85f),
+        Triple(Offset(center.x + u * 0.36f, center.y - u * 0.11f), u * 0.25f, 0.85f),
+        Triple(Offset(center.x - u * 0.56f, center.y + u * 0.07f), u * 0.20f, 0.72f),
+        Triple(Offset(center.x + u * 0.57f, center.y + u * 0.07f), u * 0.20f, 0.72f),
+    )
+    for ((puffCenter, radius, puffStrength) in puffSpecs) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = puffStrength * alpha),
+                    Color(0xFFF8FBFF).copy(alpha = 0.45f * puffStrength * alpha),
+                    Color.Transparent,
+                ),
+                center = puffCenter,
+                radius = radius,
+            ),
+            radius = radius,
+            center = puffCenter,
+        )
+    }
+
+    // 4. Subtle mist-blue condensation under-shading along the lower puffs for realistic depth
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFD5E2F2).copy(alpha = 0.28f * alpha),
+                Color.Transparent,
+            ),
+            center = Offset(center.x, center.y + u * 0.24f),
+            radius = u * 0.52f,
+        ),
+        radius = u * 0.52f,
+        center = Offset(center.x, center.y + u * 0.24f),
+    )
 }
 
 /**
- * Central/top-arriving cloud path forming the lower central cradle & tip of the three-cloud heart.
+ * Natural 5-billow cumulus cloud silhouette with a softly billowing condensation base.
+ * Used identically for all three clouds so they are uniform in size and look like real-life clouds.
  */
-private fun buildCenterHeartBaseCloudPath(
+private fun buildRealLifeCumulusCloudPath(
     center: Offset,
     u: Float,
 ): Path {
     val path = Path()
-    // Start at top-center cleft, puff left/right into fluffy cheeks, and converge smoothly into the bottom heart tip
-    path.moveTo(center.x, center.y - u * 0.36f)
+    // Start at bottom-left of the flat-ish cloud base
+    path.moveTo(center.x - u * 0.64f, center.y + u * 0.26f)
+    // 1) Left outer puff
     path.cubicTo(
-        center.x + u * 0.48f, center.y - u * 0.56f,
-        center.x + u * 0.96f, center.y - u * 0.10f,
-        center.x + u * 0.66f, center.y + u * 0.34f,
+        center.x - u * 0.94f, center.y + u * 0.25f,
+        center.x - u * 0.95f, center.y - u * 0.07f,
+        center.x - u * 0.64f, center.y - u * 0.11f,
     )
+    // 2) Upper-left cumulus puff
     path.cubicTo(
-        center.x + u * 0.44f, center.y + u * 0.68f,
-        center.x + u * 0.12f, center.y + u * 0.86f,
-        center.x, center.y + u * 0.96f,
+        center.x - u * 0.65f, center.y - u * 0.42f,
+        center.x - u * 0.34f, center.y - u * 0.50f,
+        center.x - u * 0.24f, center.y - u * 0.34f,
     )
+    // 3) Central tall cumulus dome
     path.cubicTo(
-        center.x - u * 0.12f, center.y + u * 0.86f,
-        center.x - u * 0.44f, center.y + u * 0.68f,
-        center.x - u * 0.66f, center.y + u * 0.34f,
+        center.x - u * 0.16f, center.y - u * 0.72f,
+        center.x + u * 0.22f, center.y - u * 0.70f,
+        center.x + u * 0.28f, center.y - u * 0.34f,
     )
+    // 4) Upper-right cumulus puff
     path.cubicTo(
-        center.x - u * 0.96f, center.y - u * 0.10f,
-        center.x - u * 0.48f, center.y - u * 0.56f,
-        center.x, center.y - u * 0.36f,
+        center.x + u * 0.40f, center.y - u * 0.48f,
+        center.x + u * 0.68f, center.y - u * 0.37f,
+        center.x + u * 0.66f, center.y - u * 0.10f,
+    )
+    // 5) Right outer puff
+    path.cubicTo(
+        center.x + u * 0.96f, center.y - u * 0.05f,
+        center.x + u * 0.95f, center.y + u * 0.25f,
+        center.x + u * 0.64f, center.y + u * 0.26f,
+    )
+    // Soft gently-billowed real cloud base across the bottom
+    path.cubicTo(
+        center.x + u * 0.32f, center.y + u * 0.32f,
+        center.x - u * 0.32f, center.y + u * 0.32f,
+        center.x - u * 0.64f, center.y + u * 0.26f,
     )
     path.close()
     return path
