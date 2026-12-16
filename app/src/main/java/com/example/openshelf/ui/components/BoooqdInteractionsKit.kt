@@ -413,8 +413,8 @@ fun BoooqdIconSwap(
 }
 
 /**
- * Slick, softly animated Material 3 navigation icon with gentle spring lift/scale,
- * expanding M3 tonal pill backdrop, and silky outlined-to-filled morph transition.
+ * Clean, softly animated Material 3 navigation icon with smooth tint transition
+ * and gentle outlined-to-filled crossfade without any heavy filled pill or bloat.
  */
 @Composable
 fun SlickAnimatedNavIcon(
@@ -425,77 +425,39 @@ fun SlickAnimatedNavIcon(
     tint: Color,
     modifier: Modifier = Modifier,
     size: Dp = 22.dp,
-    showActivePill: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") showActivePill: Boolean = false,
 ) {
     val animatedTint by animateColorAsState(
         targetValue = tint,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "slick_nav_icon_tint",
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.10f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 360f),
-        label = "slick_nav_icon_scale",
-    )
-    val iconLiftDp by animateDpAsState(
-        targetValue = if (selected) (-1).dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
-        label = "slick_nav_icon_lift",
-    )
-    val pillWidth by animateDpAsState(
-        targetValue = if (selected && showActivePill) 42.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 380f),
-        label = "slick_nav_pill_width",
-    )
-    val pillAlpha by animateFloatAsState(
-        targetValue = if (selected && showActivePill) 0.14f else 0f,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "slick_nav_pill_alpha",
+        label = "slick_nav_icon_tint",
     )
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.height(28.dp),
+        modifier = modifier,
     ) {
-        if (showActivePill && pillWidth > 1.dp) {
-            Box(
-                modifier = Modifier
-                    .width(pillWidth)
-                    .height(26.dp)
-                    .clip(CircleShape)
-                    .background(animatedTint.copy(alpha = pillAlpha)),
-            )
-        }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.graphicsLayer {
-                scaleX = iconScale
-                scaleY = iconScale
-                translationY = iconLiftDp.toPx()
-            },
-        ) {
-            AnimatedContent(
-                targetState = selected,
-                transitionSpec = {
-                    (fadeIn(tween(durationMillis = 230, easing = FastOutSlowInEasing)) + scaleIn(
-                        initialScale = 0.85f,
-                        animationSpec = spring(dampingRatio = 0.70f, stiffness = 380f),
-                    )).togetherWith(
-                        fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing)) + scaleOut(
-                            targetScale = 0.90f,
-                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-                        ),
-                    )
-                },
-                label = "slick_nav_icon_state",
-            ) { isSelected ->
-                Icon(
-                    imageVector = if (isSelected) selectedIcon else unselectedIcon,
-                    contentDescription = contentDescription,
-                    tint = animatedTint,
-                    modifier = Modifier.size(size),
+        AnimatedContent(
+            targetState = selected,
+            transitionSpec = {
+                (fadeIn(tween(durationMillis = 210, easing = FastOutSlowInEasing)) + scaleIn(
+                    initialScale = 0.92f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                )).togetherWith(
+                    fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)) + scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                    ),
                 )
-            }
+            },
+            label = "slick_nav_icon_state",
+        ) { isSelected ->
+            Icon(
+                imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                contentDescription = contentDescription,
+                tint = animatedTint,
+                modifier = Modifier.size(size),
+            )
         }
     }
 }

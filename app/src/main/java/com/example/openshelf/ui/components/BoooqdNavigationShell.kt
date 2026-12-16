@@ -1674,17 +1674,17 @@ fun BoooqdUpgradedBottomBar(
                                             unselectedIcon = item.unselectedIcon,
                                             contentDescription = label,
                                             tint = targetTint,
-                                            size = if (showTabLabels) 22.dp else 25.dp,
-                                            showActivePill = true,
+                                            size = if (showTabLabels) 21.dp else 24.dp,
+                                            showActivePill = false,
                                         )
                                     }
                                     if (showTabLabels) {
-                                        Spacer(Modifier.height(1.dp))
+                                        Spacer(Modifier.height(2.dp))
                                         Text(
                                             text = label,
                                             fontSize = 9.5.sp,
                                             lineHeight = 11.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            fontWeight = FontWeight.Medium,
                                             color = animatedLabelTint,
                                             maxLines = 1,
                                             softWrap = false,
