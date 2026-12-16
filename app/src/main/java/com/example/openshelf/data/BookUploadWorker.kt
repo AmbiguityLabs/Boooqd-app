@@ -56,11 +56,13 @@ class BookUploadWorker(
         const val KEY_IS_BN = "is_bn"
         const val KEY_PAGE_COUNT = "page_count"
         const val KEY_BYTES_TOTAL = "bytes_total"
+        const val KEY_AUTHOR_AVATAR_URL = "author_avatar_url"
 
         const val KEY_PROGRESS = "progress"
         const val KEY_BOOK_ID = "book_id"
         const val KEY_ERROR = "error"
         const val KEY_SESSION_EXPIRED = "session_expired"
+        const val KEY_AUTO_APPROVED = "auto_approved"
 
         fun buildInputData(
             pdfFile: File,
@@ -80,6 +82,7 @@ class BookUploadWorker(
             ownedByStaging: Boolean,
             isBn: Boolean,
             pageCount: Int,
+            authorAvatarUrl: String? = null,
         ): Data = workDataOf(
             KEY_PDF_PATH to pdfFile.absolutePath,
             KEY_COVER_PATH to (coverFile?.absolutePath ?: ""),
@@ -99,6 +102,7 @@ class BookUploadWorker(
             KEY_IS_BN to isBn,
             KEY_PAGE_COUNT to pageCount,
             KEY_BYTES_TOTAL to pdfFile.length(),
+            KEY_AUTHOR_AVATAR_URL to (authorAvatarUrl ?: ""),
         )
     }
 
@@ -126,6 +130,7 @@ class BookUploadWorker(
         val ownedByStaging = inputData.getBoolean(KEY_OWNED_STAGING, false)
         val isBn = inputData.getBoolean(KEY_IS_BN, false)
         val pageCount = inputData.getInt(KEY_PAGE_COUNT, 0)
+        val authorAvatarUrl = inputData.getString(KEY_AUTHOR_AVATAR_URL)?.takeIf { it.isNotBlank() }
         val totalBytes = pdfFile.length()
 
         if (!pdfFile.exists() || pdfFile.length() < 16L) {
@@ -201,6 +206,7 @@ class BookUploadWorker(
                     hashtags = hashtags,
                     precomputedSha256 = sha256,
                     precomputedHeadHex = headHex,
+                    authorAvatarUrl = authorAvatarUrl,
                     getFreshAccessToken = { resolveFreshAccessToken(forceRefresh = false) },
                 ) { prog ->
                     val clamped = prog.coerceIn(0.05f, 1f)
@@ -244,6 +250,7 @@ class BookUploadWorker(
                     hashtags = hashtags,
                     precomputedSha256 = sha256,
                     precomputedHeadHex = headHex,
+                    authorAvatarUrl = authorAvatarUrl,
                     getFreshAccessToken = { resolveFreshAccessToken(forceRefresh = false) },
                 ) { prog ->
                     val clamped = prog.coerceIn(0.05f, 1f)
@@ -259,13 +266,46 @@ class BookUploadWorker(
                 }
             }
 
+            val latestSession = store.prefsFlow.first().session
+            val latestToken = runCatching { resolveFreshAccessToken(forceRefresh = false) }.getOrNull()
+                ?: latestSession?.accessToken.orEmpty()
+            val shouldAutoApprove = OpenShelfConfig.isAdminEmail(latestSession?.email) ||
+                runCatching {
+                    val uid = latestSession?.userId.orEmpty()
+                    if (uid.isNotBlank() && latestToken.isNotBlank()) {
+                        api.fetchUserProfile(uid, latestToken)?.isAdminOrMod == true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
+
+            val autoApproved = if (shouldAutoApprove && bookId.isNotBlank() && latestToken.isNotBlank()) {
+                if (OpenShelfConfig.isAdminEmail(latestSession?.email) && !latestSession?.userId.isNullOrBlank()) {
+                    runCatching {
+                        api.promoteAdminRoleIfNeeded(
+                            userId = latestSession!!.userId,
+                            email = latestSession.email,
+                            accessToken = latestToken,
+                        )
+                    }
+                }
+                api.approveBookAsAdminBestEffort(bookId, latestToken)
+            } else {
+                false
+            }
+
             if (ownedByStaging) {
                 cleanupStagedArtifacts(pdfFile, coverFile)
             }
             postCompletionNotification(
                 title = title,
                 success = true,
-                message = if (isBn) "বইটি সফলভাবে লাইব্রেরিতে জমা হয়েছে!" else "Book uploaded successfully!",
+                message = when {
+                    autoApproved && isBn -> "বইটি আপলোড ও স্বয়ংক্রিয়ভাবে অনুমোদিত হয়েছে!"
+                    autoApproved -> "Book uploaded & automatically approved!"
+                    isBn -> "বইটি সফলভাবে লাইব্রেরিতে জমা হয়েছে!"
+                    else -> "Book uploaded successfully!"
+                },
                 isBn = isBn,
             )
             Result.success(
@@ -274,6 +314,7 @@ class BookUploadWorker(
                     KEY_TITLE to title,
                     KEY_CATEGORY to category,
                     KEY_PROGRESS to 1f,
+                    KEY_AUTO_APPROVED to autoApproved,
                 ),
             )
         } catch (ce: CancellationException) {

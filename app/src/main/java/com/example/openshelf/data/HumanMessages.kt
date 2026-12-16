@@ -8,6 +8,7 @@ import java.net.ConnectException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.text.Normalizer
 import java.util.Locale
 import javax.net.ssl.SSLException
 
@@ -154,9 +155,12 @@ object HumanMessages {
             }
         }
 
-        if (rawMessage.orEmpty().contains("PDF ফাইল নয়", ignoreCase = true) ||
-            low.contains("not a valid pdf") ||
-            low.contains("invalid pdf")
+        val normalizedMsg = Normalizer.normalize(rawMessage.orEmpty(), Normalizer.Form.NFC)
+        val normalizedLow = normalizedMsg.lowercase(Locale.US)
+        if (normalizedMsg.contains("PDF ফাইল নয়", ignoreCase = true) ||
+            normalizedMsg.contains("PDF ফাইল নয়", ignoreCase = true) ||
+            normalizedLow.contains("not a valid pdf") ||
+            normalizedLow.contains("invalid pdf")
         ) {
             return if (isBn) {
                 "এটি বৈধ PDF ফাইল নয়।"

@@ -1,7 +1,12 @@
 package com.example.openshelf.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -42,7 +48,12 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1391,5 +1402,115 @@ fun ThemeCustomizationDialog(
         }
     }
 }
+
+/**
+ * Live Offline Status Banner shown when device connectivity drops, with quick jump to Offline Downloads.
+ */
+@Composable
+fun OfflineStatusBanner(
+    visible: Boolean,
+    offlineBookCount: Int,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onOpenOfflineDownloads: () -> Unit,
+    showAction: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val isBn = lang == AppLang.BN
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(animationSpec = BoooqdMotion.entranceTween(240)) +
+            fadeIn(animationSpec = BoooqdMotion.entranceTween(220)),
+        exit = shrinkVertically(animationSpec = BoooqdMotion.exitTween(200)) +
+            fadeOut(animationSpec = BoooqdMotion.exitTween(180)),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.90f),
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            tonalElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .testTag("offline_status_banner"),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.WifiOff,
+                            contentDescription = if (isBn) "অফলাইন মোড" else "Offline Mode",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = if (isBn) "অফলাইন মোড" else "Offline Mode",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (offlineBookCount > 0) {
+                            if (isBn) {
+                                "${Formatters.number(offlineBookCount, useBnDigits)}টি ডাউনলোড করা বই পড়ার জন্য প্রস্তুত"
+                            } else {
+                                "$offlineBookCount downloaded books ready to read"
+                            }
+                        } else {
+                            if (isBn) "ইন্টারনেট সংযোগ নেই" else "No internet connection"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (showAction) {
+                    FilledTonalButton(
+                        onClick = onOpenOfflineDownloads,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("offline_banner_downloads_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflinePin,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (isBn) "অফলাইন বই" else "Offline",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 

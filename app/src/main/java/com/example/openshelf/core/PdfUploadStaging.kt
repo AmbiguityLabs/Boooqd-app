@@ -139,6 +139,52 @@ object PdfUploadStaging {
         var isEncrypted = false
         var estPages = 0
         var lastNotify = 0L
+        var stagedBytes = 0L
+
+        fun updateTailRing(data: ByteArray, offset: Int, len: Int) {
+            if (len <= 0) return
+            if (len >= 4096) {
+                System.arraycopy(data, offset + len - 4096, tailRing, 0, 4096)
+                tailFilled = 4096
+            } else {
+                val keep = tailFilled.coerceAtMost(4096 - len)
+                if (keep > 0 && tailFilled > 0) {
+                    System.arraycopy(tailRing, tailFilled - keep, tailRing, 0, keep)
+                }
+                System.arraycopy(data, offset, tailRing, keep, len)
+                tailFilled = keep + len
+            }
+        }
+
+        fun validateAndFlushProbe(out: FileOutputStream): Int {
+            headerChecked = true
+            val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
+            if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
+                probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
+                probeBuf[magicIdx + 6] == '.'.code.toByte() &&
+                probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
+            ) {
+                validHeader = true
+                major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
+                minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
+                headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
+
+                val writeLen = (probeLen - magicIdx).coerceAtLeast(0)
+                if (writeLen > 0) {
+                    out.write(probeBuf, magicIdx, writeLen)
+                    md.update(probeBuf, magicIdx, writeLen)
+                    stagedBytes += writeLen
+                    if (!isEncrypted && indexOfBytes(probeBuf.copyOfRange(magicIdx, probeLen), writeLen, ENCRYPT_MARKER) >= 0) {
+                        isEncrypted = true
+                    }
+                    estPages += countPageMarkers(probeBuf, probeLen)
+                    updateTailRing(probeBuf, magicIdx, writeLen)
+                }
+                return magicIdx
+            } else {
+                return -1
+            }
+        }
 
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -148,35 +194,6 @@ object PdfUploadStaging {
                         val n = input.read(buf)
                         if (n < 0) break
                         if (n == 0) continue
-
-                        if (!headerChecked) {
-                            val toCopy = n.coerceAtMost(4096 - probeLen)
-                            if (toCopy > 0) {
-                                System.arraycopy(buf, 0, probeBuf, probeLen, toCopy)
-                                probeLen += toCopy
-                            }
-                            if (probeLen >= 4096) {
-                                headerChecked = true
-                                val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
-                                if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
-                                    probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
-                                    probeBuf[magicIdx + 6] == '.'.code.toByte() &&
-                                    probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
-                                ) {
-                                    validHeader = true
-                                    major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
-                                    minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
-                                    headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
-                                } else {
-                                    out.close()
-                                    target.delete()
-                                    error(
-                                        if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
-                                        else "Selected file is not a valid PDF document (%PDF- header missing)",
-                                    )
-                                }
-                            }
-                        }
 
                         copied += n
                         if (copied > maxBytes) {
@@ -188,24 +205,44 @@ object PdfUploadStaging {
                             )
                         }
 
-                        out.write(buf, 0, n)
-                        md.update(buf, 0, n)
-
-                        if (!isEncrypted && indexOfBytes(buf, n, ENCRYPT_MARKER) >= 0) {
-                            isEncrypted = true
-                        }
-                        estPages += countPageMarkers(buf, n)
-
-                        if (n >= 4096) {
-                            System.arraycopy(buf, n - 4096, tailRing, 0, 4096)
-                            tailFilled = 4096
-                        } else {
-                            val keep = tailFilled.coerceAtMost(4096 - n)
-                            if (keep > 0 && tailFilled > 0) {
-                                System.arraycopy(tailRing, tailFilled - keep, tailRing, 0, keep)
+                        if (!headerChecked) {
+                            val toCopy = n.coerceAtMost(4096 - probeLen)
+                            if (toCopy > 0) {
+                                System.arraycopy(buf, 0, probeBuf, probeLen, toCopy)
+                                probeLen += toCopy
                             }
-                            System.arraycopy(buf, 0, tailRing, keep, n)
-                            tailFilled = keep + n
+                            if (probeLen >= 4096) {
+                                val magicIdx = validateAndFlushProbe(out)
+                                if (magicIdx < 0) {
+                                    out.close()
+                                    target.delete()
+                                    error(
+                                        if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
+                                        else "Selected file is not a valid PDF document (%PDF- header missing)",
+                                    )
+                                }
+                                val remainder = n - toCopy
+                                if (remainder > 0) {
+                                    out.write(buf, toCopy, remainder)
+                                    md.update(buf, toCopy, remainder)
+                                    stagedBytes += remainder
+                                    if (!isEncrypted && indexOfBytes(buf.copyOfRange(toCopy, n), remainder, ENCRYPT_MARKER) >= 0) {
+                                        isEncrypted = true
+                                    }
+                                    estPages += countPageMarkers(buf.copyOfRange(toCopy, n), remainder)
+                                    updateTailRing(buf, toCopy, remainder)
+                                }
+                            }
+                        } else {
+                            out.write(buf, 0, n)
+                            md.update(buf, 0, n)
+                            stagedBytes += n
+
+                            if (!isEncrypted && indexOfBytes(buf, n, ENCRYPT_MARKER) >= 0) {
+                                isEncrypted = true
+                            }
+                            estPages += countPageMarkers(buf, n)
+                            updateTailRing(buf, 0, n)
                         }
 
                         val now = System.currentTimeMillis()
@@ -214,28 +251,20 @@ object PdfUploadStaging {
                             onCopyProgress(copied, meta.sizeBytes.coerceAtLeast(copied))
                         }
                     }
+
+                    if (!headerChecked && probeLen > 0) {
+                        val magicIdx = validateAndFlushProbe(out)
+                        if (magicIdx < 0) {
+                            validHeader = false
+                        }
+                    }
                 }
             } ?: error(
                 if (isBn) "ফাইলটি পড়া যাচ্ছে না। আগে Telegram বা ফাইল ম্যানেজারে পুরো ডাউনলোড হয়েছে কিনা দেখুন।"
                 else "Cannot read this file. Make sure it finished downloading in Telegram or your file manager.",
             )
 
-            if (!headerChecked && probeLen > 0) {
-                headerChecked = true
-                val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
-                if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
-                    probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
-                    probeBuf[magicIdx + 6] == '.'.code.toByte() &&
-                    probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
-                ) {
-                    validHeader = true
-                    major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
-                    minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
-                    headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
-                }
-            }
-
-            if (copied < 16L || !validHeader) {
+            if (stagedBytes < 16L || !validHeader) {
                 target.delete()
                 error(
                     if (isBn) "ফাইলটি খালি বা অসম্পূর্ণ (%PDF- হেডার পাওয়া যায়নি)। আগে পুরো ডাউনলোড করে আবার চেষ্টা করুন।"
@@ -262,7 +291,7 @@ object PdfUploadStaging {
                 versionMajor = major,
                 versionMinor = minor,
                 estimatedPages = estPages,
-                fileSizeBytes = copied,
+                fileSizeBytes = stagedBytes,
                 sha256Hex = sha256Hex,
                 headHex = headHex,
             )

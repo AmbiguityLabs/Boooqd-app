@@ -1,7 +1,9 @@
 package com.example.openshelf.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -27,6 +30,7 @@ import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,17 +44,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.engine.rust.RustCompressionMode
 import com.example.engine.rust.RustCompressionProgress
 import com.example.engine.rust.RustCompressionResult
 import com.example.engine.rust.RustPdfTriageReport
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
@@ -63,6 +72,239 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+
+@Composable
+internal fun DynamicAuthorSelectorSection(
+    authorText: String,
+    selectedAvatarUrl: String?,
+    onAuthorSelected: (name: String, avatarUrl: String?) -> Unit,
+    authors: List<AuthorSummary>,
+    enabled: Boolean,
+    isBn: Boolean,
+) {
+    val cleanQuery = authorText.trim()
+    val exactMatch = remember(cleanQuery, authors) {
+        if (cleanQuery.isBlank()) null
+        else authors.firstOrNull { it.name.trim().equals(cleanQuery, ignoreCase = true) }
+    }
+    val activeAvatar = exactMatch?.avatarUrl ?: selectedAvatarUrl
+
+    val filteredAuthors = remember(cleanQuery, authors) {
+        if (cleanQuery.isBlank()) {
+            authors.take(18)
+        } else {
+            authors
+                .filter { it.name.contains(cleanQuery, ignoreCase = true) }
+                .take(15)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = authorText,
+            onValueChange = { raw ->
+                val clipped = raw.take(80)
+                val match = authors.firstOrNull { it.name.trim().equals(clipped.trim(), ignoreCase = true) }
+                onAuthorSelected(clipped, match?.avatarUrl)
+            },
+            label = { Text(if (isBn) "লেখকের নাম (ঐচ্ছিক)" else "Author (Optional)") },
+            placeholder = {
+                Text(
+                    if (isBn) "বিদ্যমান লেখক বাছুন বা নতুন লেখকের নাম লিখুন..."
+                    else "Pick an existing author or type a new author...",
+                )
+            },
+            leadingIcon = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                ) {
+                    if (!activeAvatar.isNullOrBlank()) {
+                        AsyncImage(
+                            model = activeAvatar,
+                            contentDescription = cleanQuery.ifBlank { "Author" },
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape),
+                        )
+                    } else if (cleanQuery.isNotBlank()) {
+                        Text(
+                            text = cleanQuery.first().uppercase(),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            },
+            trailingIcon = {
+                if (authorText.isNotEmpty() && enabled) {
+                    IconButton(
+                        onClick = { onAuthorSelected("", null) },
+                        modifier = Modifier.testTag("upload_clear_author_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = if (isBn) "মুছুন" else "Clear author",
+                        )
+                    }
+                }
+            },
+            supportingText = {
+                Text(
+                    text = when {
+                        exactMatch != null ->
+                            if (isBn) "বিদ্যমান লেখক নির্বাচিত: ${exactMatch.name}"
+                            else "Existing author selected: ${exactMatch.name}"
+                        cleanQuery.length >= 2 ->
+                            if (isBn) "নতুন লেখক \"$cleanQuery\" স্বয়ংক্রিয়ভাবে তৈরি হবে।"
+                            else "New author \"$cleanQuery\" will be automatically created."
+                        else ->
+                            if (isBn) "তালিকা থেকে ছবি ও নামসহ লেখক বাছুন অথবা নতুন নাম লিখুন।"
+                            else "Pick an existing author with photo below or type a new name."
+                    },
+                    color = if (exactMatch != null || cleanQuery.length >= 2) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            },
+            singleLine = true,
+            enabled = enabled,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("upload_author_input"),
+        )
+
+        if (cleanQuery.length >= 2 && exactMatch == null) {
+            BoooqdGlassSurface(
+                onClick = { onAuthorSelected(cleanQuery, null) },
+                enabled = enabled,
+                shape = RoundedCornerShape(14.dp),
+                tone = BoooqdGlassTone.SUBTLE,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                borderWidth = 1.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("upload_create_author_chip"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = if (isBn) {
+                            "নতুন লেখক তৈরি হবে: \"$cleanQuery\""
+                        } else {
+                            "Auto-create new author: \"$cleanQuery\""
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        if (filteredAuthors.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.testTag("upload_author_suggestions"),
+            ) {
+                items(filteredAuthors, key = { it.name.lowercase() }) { item ->
+                    val isSel = cleanQuery.equals(item.name.trim(), ignoreCase = true)
+                    val cardAvatar = item.avatarUrl ?: item.previewCovers.firstOrNull { !it.isNullOrBlank() }
+                    BoooqdGlassSurface(
+                        onClick = { onAuthorSelected(item.name, item.avatarUrl ?: cardAvatar) },
+                        enabled = enabled,
+                        shape = CircleShape,
+                        tone = if (isSel) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
+                        borderColor = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                        borderWidth = if (isSel) 1.4.dp else 0.75.dp,
+                        modifier = Modifier.testTag("upload_author_chip_${HashtagUtils.toSafeAsciiSlug(item.name, "author")}"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                            ) {
+                                if (!cardAvatar.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = cardAvatar,
+                                        contentDescription = item.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape),
+                                    )
+                                } else {
+                                    Text(
+                                        text = item.name.trim().firstOrNull()?.uppercase() ?: "?",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = item.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.bookCount > 0) {
+                                    Text(
+                                        text = if (isBn) "${item.bookCount}টি বই" else "${item.bookCount} books",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (isSel) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun DynamicNicheSelectorSection(

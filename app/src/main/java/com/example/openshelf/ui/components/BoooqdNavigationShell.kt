@@ -6,7 +6,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -50,6 +52,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -1606,13 +1610,18 @@ fun BoooqdUpgradedBottomBar(
                             mainTabs.forEachIndexed { idx, item ->
                                 val selected = if (isScrubbing || isPointerDown) scrubSlot == idx else activeTab == item.tab
                                 val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
-                                val tint = if (selected) {
+                                val targetTint = if (selected) {
                                     MaterialTheme.colorScheme.primary
                                 } else if (glass.isDark) {
                                     Color.White.copy(alpha = 0.88f)
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
+                                val animatedLabelTint by animateColorAsState(
+                                    targetValue = targetTint,
+                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    label = "nav_label_tint_$idx",
+                                )
                                 val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
                                 val slotInteraction = remember { MutableInteractionSource() }
 
@@ -1649,7 +1658,7 @@ fun BoooqdUpgradedBottomBar(
                                             } else {
                                                 BorderStroke(0.75.dp, glass.border)
                                             },
-                                            modifier = Modifier.size(if (showTabLabels) 22.dp else 26.dp),
+                                            modifier = Modifier.size(if (showTabLabels) 23.dp else 26.dp),
                                         ) {
                                             AsyncImage(
                                                 model = avatarUrl,
@@ -1659,21 +1668,24 @@ fun BoooqdUpgradedBottomBar(
                                             )
                                         }
                                     } else {
-                                        BoooqdIconSwap(
-                                            icon = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        SlickAnimatedNavIcon(
+                                            selected = selected,
+                                            selectedIcon = item.selectedIcon,
+                                            unselectedIcon = item.unselectedIcon,
                                             contentDescription = label,
-                                            tint = tint,
-                                            size = if (showTabLabels) 21.dp else 24.dp,
+                                            tint = targetTint,
+                                            size = if (showTabLabels) 22.dp else 25.dp,
+                                            showActivePill = true,
                                         )
                                     }
                                     if (showTabLabels) {
-                                        Spacer(Modifier.height(2.dp))
+                                        Spacer(Modifier.height(1.dp))
                                         Text(
                                             text = label,
                                             fontSize = 9.5.sp,
                                             lineHeight = 11.sp,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = tint,
+                                            color = animatedLabelTint,
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Clip,
@@ -1758,13 +1770,16 @@ fun BoooqdUpgradedBottomBar(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            BoooqdIconSwap(
-                                icon = activeHubSpec?.icon ?: Icons.Rounded.GridView,
+                            SlickAnimatedNavIcon(
+                                selected = isHubActive,
+                                selectedIcon = activeHubSpec?.icon ?: Icons.Filled.Apps,
+                                unselectedIcon = activeHubSpec?.icon ?: Icons.Outlined.Apps,
                                 contentDescription = hubLabel,
                                 tint = hubTint,
-                                size = 21.dp,
+                                size = 22.dp,
+                                showActivePill = false,
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(1.dp))
                             Text(
                                 text = hubLabel,
                                 fontSize = 9.5.sp,

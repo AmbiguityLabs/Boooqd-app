@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,15 +42,21 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlaylistAdd
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,12 +79,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.data.BookReviewDraftSnapshot
@@ -87,6 +97,7 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReview
+import com.example.openshelf.model.CreatedAuthorWithBooks
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.AnimatedLikePill
@@ -159,6 +170,9 @@ fun BookDetailScreen(
     onSubmitReview: (Int, String) -> Unit,
     onOpenPublicProfile: (String) -> Unit,
     onReportBook: (String, String, String) -> Unit,
+    userCreatedAuthorGroups: List<CreatedAuthorWithBooks> = emptyList(),
+    onToggleCollection: (String, Book) -> Unit = { colId, b -> onAddToCollection(colId, b) },
+    onCreateCollectionWithBook: (String, Book) -> Unit = { _, _ -> },
     downloadRecord: BookDownloadRecord? = null,
     onPauseDownload: (Book) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
@@ -166,6 +180,7 @@ fun BookDetailScreen(
     onSelectHashtag: (String) -> Unit = {},
     backAttemptToken: Int = 0,
     onHasUnsavedReviewChanged: (Boolean) -> Unit = {},
+    isOffline: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -503,6 +518,50 @@ fun BookDetailScreen(
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (isOffline) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isCachedOffline) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("detail_offline_status_pill"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isCachedOffline) Icons.Rounded.OfflinePin else Icons.Rounded.WifiOff,
+                                    contentDescription = null,
+                                    tint = if (isCachedOffline) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = if (isCachedOffline) {
+                                        if (isBn) "অফলাইনে পড়া যাবে — ডিভাইসে সংরক্ষিত" else "Available Offline — Saved on this device"
+                                    } else {
+                                        if (isBn) "অফলাইন মোড — ডাউনলোড বা পড়তে ইন্টারনেট প্রয়োজন" else "Offline Mode — Internet needed to stream or download"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isCachedOffline) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    },
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -925,43 +984,363 @@ fun BookDetailScreen(
     }
 
     if (showAddToColDialog) {
+        var activeBookForList by remember(book.id, showAddToColDialog) { mutableStateOf(book) }
+        var newPlaylistName by remember(showAddToColDialog) { mutableStateOf("") }
+
         AlertDialog(
             onDismissRequest = { showAddToColDialog = false },
             containerColor = glass.sheetBg,
-            title = { Text(if (isBn) "বুকলিস্ট নির্বাচন করুন" else "Choose a Personal Booklist") },
+            title = {
+                Text(
+                    text = if (isBn) "বুকলিস্টে যোগ করুন" else "Add to Booklist",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
             text = {
-                if (localCollections.isEmpty()) {
-                    Text(
-                        if (isBn) "আগে লাইব্রেরি ট্যাব থেকে একটি নতুন বুকলিস্ট তৈরি করুন।" else "Create a personal booklist in the Library tab first.",
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        localCollections.forEach { col ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(key = "active_target_book") {
+                        BoooqdGlassSurface(
+                            shape = RoundedCornerShape(14.dp),
+                            tone = BoooqdGlassTone.SUBTLE,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                BookCoverVisual(
+                                    book = activeBookForList,
+                                    modifier = Modifier.width(36.dp),
+                                    cornerRadius = 5.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isBn) "নির্বাচিত বই" else "Adding book",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = activeBookForList.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = activeBookForList.author,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "quick_create_playlist") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = newPlaylistName,
+                                onValueChange = { newPlaylistName = it },
+                                placeholder = {
+                                    Text(
+                                        text = if (isBn) "নতুন প্লেলিস্টের নাম..." else "New playlist name...",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("booklist_quick_create_input"),
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    val clean = newPlaylistName.trim()
+                                    if (clean.isNotEmpty()) {
+                                        onCreateCollectionWithBook(clean, activeBookForList)
+                                        celebration?.fireConfetti()
+                                        newPlaylistName = ""
+                                    }
+                                },
+                                enabled = newPlaylistName.trim().isNotEmpty(),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("booklist_quick_create_button"),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isBn) "তৈরি" else "Create")
+                            }
+                        }
+                    }
+
+                    item(key = "playlists_header") {
+                        Text(
+                            text = if (isBn) {
+                                "আপনার প্লেলিস্ট (চেকমার্কে ট্যাপ করলেই যোগ হবে)"
+                            } else {
+                                "Your Playlists (tap a checkmark to add)"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+
+                    if (localCollections.isEmpty()) {
+                        item(key = "playlists_empty") {
+                            Text(
+                                text = if (isBn) {
+                                    "উপরে নাম লিখে প্রথম প্লেলিস্ট তৈরি করুন, অথবা নিচের যেকোনো বইয়ে \"Add to booklist\" ট্যাপ করুন।"
+                                } else {
+                                    "Create a playlist above, or tap \"Add to booklist\" on any of your books below."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        itemsIndexed(localCollections, key = { _, col -> "chk_${col.id}" }) { _, col ->
+                            val isChecked = col.bookIds.contains(activeBookForList.id)
                             BoooqdGlassSurface(
                                 onClick = {
-                                    onAddToCollection(col.id, book)
-                                    celebration?.fireConfetti()
-                                    showAddToColDialog = false
+                                    onToggleCollection(col.id, activeBookForList)
+                                    if (!isChecked) celebration?.fireConfetti()
                                 },
-                                shape = RoundedCornerShape(12.dp),
-                                tone = BoooqdGlassTone.SUBTLE,
+                                shape = RoundedCornerShape(14.dp),
+                                tone = if (isChecked) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("booklist_row_${col.id}"),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = col.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (isBn) {
+                                                "${Formatters.number(col.bookCount, useBnDigits)}টি বই"
+                                            } else {
+                                                "${col.bookCount} books"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            onToggleCollection(col.id, activeBookForList)
+                                            if (!isChecked) celebration?.fireConfetti()
+                                        },
+                                        modifier = Modifier.testTag("booklist_checkmark_${col.id}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isChecked) Icons.Rounded.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                            contentDescription = if (isChecked) {
+                                                if (isBn) "${col.name} থেকে সরান" else "Added to ${col.name}"
+                                            } else {
+                                                if (isBn) "${col.name}-এ যোগ করুন" else "Add to ${col.name}"
+                                            },
+                                            tint = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (userCreatedAuthorGroups.isNotEmpty()) {
+                        item(key = "created_authors_header") {
+                            Spacer(Modifier.height(4.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (isBn) {
+                                    "আপনার তৈরি লেখক ও তাদের বই"
+                                } else {
+                                    "Your Created Authors & Their Books"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+
+                        itemsIndexed(userCreatedAuthorGroups, key = { idx, g -> "grp_${idx}_${g.name}" }) { _, group ->
+                            BoooqdGlassSurface(
+                                shape = RoundedCornerShape(14.dp),
+                                tone = BoooqdGlassTone.CARD,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(
-                                    text = "${col.name} (${col.bookCount})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(12.dp),
-                                )
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primaryContainer),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            val avatarUrl = OpenShelfConfig.normalizeWorkerCoverUrl(group.avatarUrl)
+                                            if (!avatarUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = avatarUrl,
+                                                    contentDescription = group.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = group.name.take(1).uppercase(),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = group.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = if (isBn) {
+                                                "${Formatters.number(group.books.size, useBnDigits)} বই"
+                                            } else {
+                                                "${group.books.size} books"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+
+                                    if (group.books.isEmpty()) {
+                                        Text(
+                                            text = if (isBn) {
+                                                "এই লেখকের অধীনে এখনো কোনো বই নেই।"
+                                            } else {
+                                                "No books uploaded under this author yet."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    } else {
+                                        group.books.forEach { authorBook ->
+                                            val isCurrentTarget = activeBookForList.id == authorBook.id
+                                            val isInAnyList = localCollections.any { it.bookIds.contains(authorBook.id) }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(
+                                                        if (isCurrentTarget) {
+                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                        } else {
+                                                            Color.Transparent
+                                                        },
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                BookCoverVisual(
+                                                    book = authorBook,
+                                                    modifier = Modifier.width(30.dp),
+                                                    cornerRadius = 4.dp,
+                                                )
+                                                Text(
+                                                    text = authorBook.title,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        activeBookForList = authorBook
+                                                        if (localCollections.isEmpty()) {
+                                                            onCreateCollectionWithBook(
+                                                                if (isBn) "আমার বুকলিস্ট" else "My Booklist",
+                                                                authorBook,
+                                                            )
+                                                            celebration?.fireConfetti()
+                                                        } else {
+                                                            val firstUnchecked = localCollections.firstOrNull {
+                                                                !it.bookIds.contains(authorBook.id)
+                                                            }
+                                                            if (firstUnchecked != null) {
+                                                                onAddToCollection(firstUnchecked.id, authorBook)
+                                                                celebration?.fireConfetti()
+                                                            }
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    shape = CircleShape,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("created_author_add_book_${authorBook.id}"),
+                                                ) {
+                                                    Text(
+                                                        text = if (isBn) {
+                                                            if (isInAnyList) "তালিকায় আছে" else "Add to booklist"
+                                                        } else {
+                                                            "Add to booklist"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showAddToColDialog = false }) {
-                    Text(if (isBn) "বন্ধ করুন" else "Close")
+                TextButton(
+                    onClick = { showAddToColDialog = false },
+                    modifier = Modifier.testTag("booklist_dialog_done"),
+                ) {
+                    Text(if (isBn) "সম্পন্ন" else "Done")
                 }
             },
         )

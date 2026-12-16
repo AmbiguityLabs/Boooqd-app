@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import androidx.work.Configuration
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -15,7 +16,10 @@ import java.util.concurrent.TimeUnit
  * (RGB_565 decoding, bounded memory/disk caches, pooled OkHttp with worker headers, and
  * aggressive offline cover caching) so scrolling book feeds stay smooth without duplicate caches.
  */
-class BoooqdApplication : Application(), ImageLoaderFactory {
+class BoooqdApplication : Application(), ImageLoaderFactory, Configuration.Provider {
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)

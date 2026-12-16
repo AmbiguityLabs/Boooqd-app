@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -62,7 +63,9 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +74,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -95,6 +100,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -151,17 +158,33 @@ fun LibraryScreen(
     onResumeDownload: (Book) -> Unit = {},
     onDeleteDownload: (String) -> Unit = {},
     onExportDownload: (Book) -> Unit = {},
+    onReadOffline: (Book) -> Unit = onSelectBook,
+    requestedFeedId: LibraryFeedId? = null,
+    onConsumeRequestedFeed: () -> Unit = {},
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
     val bnDigits = state.useBnDigits
     val glass = LocalBoooqdGlass.current
 
-    val visibleFeeds = state.prefs.feedPrefs.visibleLibraryFeeds
+    val baseVisibleFeeds = state.prefs.feedPrefs.visibleLibraryFeeds
+    val visibleFeeds = remember(baseVisibleFeeds, requestedFeedId, state.isOffline) {
+        if ((requestedFeedId == LibraryFeedId.DOWNLOADS || state.isOffline) && LibraryFeedId.DOWNLOADS !in baseVisibleFeeds) {
+            baseVisibleFeeds + LibraryFeedId.DOWNLOADS
+        } else {
+            baseVisibleFeeds
+        }
+    }
     var selectedFeedId by remember { mutableStateOf(state.prefs.feedPrefs.defaultLibraryFeed) }
     LaunchedEffect(visibleFeeds) {
         if (selectedFeedId !in visibleFeeds) {
             selectedFeedId = visibleFeeds.first()
+        }
+    }
+    LaunchedEffect(requestedFeedId) {
+        if (requestedFeedId != null) {
+            selectedFeedId = requestedFeedId
+            onConsumeRequestedFeed()
         }
     }
 
@@ -192,26 +215,77 @@ fun LibraryScreen(
     val mergedDownloads = remember(
         state.downloadRecords,
         state.cachedPdfIds,
+        state.cachedPdfSizes,
         state.allCachedBooks,
+        state.myUploads,
+        state.trendingBooks,
+        state.newestBooks,
+        state.homeFeedBooks,
         state.bookmarks,
         state.history,
         state.browseResults,
+        state.readingProgress,
     ) {
-        val byId = LinkedHashMap<String, BookDownloadRecord>(state.downloadRecords)
-        val lookupPool = (state.allCachedBooks + state.bookmarks + state.history + state.browseResults).associateBy { it.id }
+        val lookupPool = LinkedHashMap<String, Book>().apply {
+            (state.allCachedBooks + state.myUploads + state.trendingBooks + state.newestBooks +
+                state.homeFeedBooks + state.bookmarks + state.history + state.browseResults).forEach { b ->
+                put(b.id, b)
+            }
+            state.readingProgress.forEach { prog ->
+                if (!containsKey(prog.bookId)) {
+                    put(
+                        prog.bookId,
+                        Book(
+                            id = prog.bookId,
+                            title = prog.bookTitle,
+                            author = prog.bookAuthor,
+                            category = "",
+                            coverUrl = prog.coverUrl,
+                            pages = prog.totalPages,
+                        ),
+                    )
+                }
+            }
+        }
+        val byId = LinkedHashMap<String, BookDownloadRecord>()
+        state.downloadRecords.forEach { (bookId, rec) ->
+            val resolvedBook = lookupPool[bookId]
+            val diskBytes = state.cachedPdfSizes[bookId] ?: 0L
+            val enrichedBook = if (resolvedBook != null && (rec.book.title.startsWith("Book #") || rec.book.author.isBlank())) {
+                resolvedBook
+            } else {
+                rec.book
+            }
+            val resolvedDownloaded = maxOf(rec.downloadedBytes, if (rec.status == DownloadStatus.COMPLETED) diskBytes else 0L)
+            byId[bookId] = rec.copy(
+                book = enrichedBook,
+                downloadedBytes = resolvedDownloaded,
+                totalBytes = maxOf(rec.totalBytes, resolvedDownloaded, enrichedBook.sizeBytes),
+            )
+        }
         state.cachedPdfIds.forEach { bookId ->
-            if (!byId.containsKey(bookId)) {
+            val diskBytes = state.cachedPdfSizes[bookId] ?: 0L
+            val existing = byId[bookId]
+            if (existing == null) {
                 val book = lookupPool[bookId] ?: Book(
                     id = bookId,
                     title = "Book #$bookId",
                     author = "",
                     category = "",
+                    sizeBytes = diskBytes,
                 )
+                val size = maxOf(diskBytes, book.sizeBytes)
                 byId[bookId] = BookDownloadRecord(
                     book = book,
                     status = DownloadStatus.COMPLETED,
-                    downloadedBytes = book.sizeBytes,
-                    totalBytes = book.sizeBytes,
+                    downloadedBytes = size,
+                    totalBytes = size,
+                )
+            } else if (existing.status != DownloadStatus.COMPLETED && diskBytes > 0L) {
+                byId[bookId] = existing.copy(
+                    status = DownloadStatus.COMPLETED,
+                    downloadedBytes = diskBytes,
+                    totalBytes = maxOf(existing.totalBytes, diskBytes),
                 )
             }
         }
@@ -651,15 +725,32 @@ fun LibraryScreen(
                     }
                     LibraryFeedId.DOWNLOADS -> {
                         if (mergedDownloads.isEmpty()) {
-                            EmptyShelfPlaceholder(
-                                icon = Icons.Outlined.DownloadForOffline,
-                                message = if (isBn) {
-                                    "কোনো ডাউনলোড বা অফলাইন বই এখনো সংরক্ষিত নেই।"
-                                } else {
-                                    "No downloaded or paused books saved in app storage yet."
-                                },
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                DownloadStorageSummaryCard(
+                                    count = 0,
+                                    readyCount = 0,
+                                    totalBytes = state.cachedPdfBytes,
+                                    isOffline = state.isOffline,
+                                    isBn = isBn,
+                                    useBnDigits = bnDigits,
+                                )
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                    EmptyShelfPlaceholder(
+                                        icon = if (state.isOffline) Icons.Rounded.WifiOff else Icons.Outlined.DownloadForOffline,
+                                        message = if (isBn) {
+                                            "কোনো ডাউনলোড বা অফলাইন বই এখনো সংরক্ষিত নেই।"
+                                        } else {
+                                            "No downloaded or offline books saved on this device yet."
+                                        },
+                                    )
+                                }
+                            }
                         } else {
+                            val readyOfflineCount = mergedDownloads.count { it.status == DownloadStatus.COMPLETED }
                             LazyColumn(
                                 state = listStates.getValue(LibraryFeedId.DOWNLOADS),
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
@@ -668,7 +759,9 @@ fun LibraryScreen(
                                 item(key = "downloads_storage_summary") {
                                     DownloadStorageSummaryCard(
                                         count = mergedDownloads.size,
+                                        readyCount = readyOfflineCount,
                                         totalBytes = state.cachedPdfBytes,
+                                        isOffline = state.isOffline,
                                         isBn = isBn,
                                         useBnDigits = bnDigits,
                                     )
@@ -679,6 +772,7 @@ fun LibraryScreen(
                                         isBn = isBn,
                                         useBnDigits = bnDigits,
                                         onOpenBook = { onSelectBook(rec.book) },
+                                        onReadOffline = { onReadOffline(rec.book) },
                                         onPause = { onPauseDownload(rec.book.id) },
                                         onResume = { onResumeDownload(rec.book) },
                                         onExport = { onExportDownload(rec.book) },
@@ -1075,6 +1169,129 @@ private fun BooklistStudioDialog(
                     }
 
                     if (state.booklistSearchQuery.trim().isEmpty()) {
+                        // Logged-in User's Created Authors & Their Books for one-tap Add to booklist
+                        if (state.userCreatedAuthorGroups.isNotEmpty()) {
+                            item(key = "studio_created_authors_header") {
+                                Text(
+                                    text = if (isBn) {
+                                        "আপনার তৈরি লেখক ও তাদের বই"
+                                    } else {
+                                        "Your Created Authors & Their Books"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            itemsIndexed(
+                                state.userCreatedAuthorGroups,
+                                key = { idx, g -> "studio_auth_${idx}_${g.name}" },
+                            ) { _, group ->
+                                BoooqdGlassSurface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tone = BoooqdGlassTone.CARD,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                val avatarUrl = OpenShelfConfig.normalizeWorkerCoverUrl(group.avatarUrl)
+                                                if (!avatarUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = avatarUrl,
+                                                        contentDescription = group.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = group.name.take(1).uppercase(),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = group.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        group.books.forEach { authorBook ->
+                                            val isAdded = selectedIds.contains(authorBook.id)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                BookCoverVisual(
+                                                    book = authorBook,
+                                                    modifier = Modifier.width(34.dp),
+                                                    cornerRadius = 5.dp,
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = authorBook.title,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = authorBook.category.ifBlank { authorBook.author },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                FilledTonalButton(
+                                                    onClick = { toggleBookSelection(authorBook) },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                    shape = CircleShape,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("studio_author_add_${authorBook.id}"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isAdded) Icons.Rounded.Check else Icons.Rounded.Add,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = if (isAdded) {
+                                                            if (isBn) "যোগ হয়েছে" else "Added"
+                                                        } else {
+                                                            if (isBn) "বুকলিস্টে যোগ" else "Add to booklist"
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Priority Reading History (Top 5) shown immediately when search is empty!
                         item(key = "studio_history_header") {
                             Row(
@@ -1449,7 +1666,9 @@ private fun EmptyShelfWithAction(
 @Composable
 private fun DownloadStorageSummaryCard(
     count: Int,
+    readyCount: Int,
     totalBytes: Long,
+    isOffline: Boolean,
     isBn: Boolean,
     useBnDigits: Boolean,
 ) {
@@ -1469,33 +1688,73 @@ private fun DownloadStorageSummaryCard(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = if (isOffline) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.size(38.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Storage,
+                        imageVector = if (isOffline) Icons.Rounded.WifiOff else Icons.Rounded.Storage,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isOffline) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (isBn) "অ্যাপ অফলাইন স্টোরেজ" else "App Persistent Storage",
+                    text = if (isBn) "অ্যাপ অফলাইন স্টোরেজ" else "App Offline Storage",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = if (isBn) {
-                        "${Formatters.number(count, useBnDigits)}টি আইটেম · ${Formatters.fileSize(totalBytes, useBnDigits)}"
+                        "${Formatters.number(readyCount, useBnDigits)}টি প্রস্তুত (${Formatters.number(count, useBnDigits)}টি মোট) · ${Formatters.fileSize(totalBytes, useBnDigits)}"
                     } else {
-                        "$count items · ${Formatters.fileSize(totalBytes, useBnDigits)} on device"
+                        "$readyCount ready ($count total) · ${Formatters.fileSize(totalBytes, useBnDigits)}"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            Surface(
+                shape = CircleShape,
+                color = if (isOffline) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                modifier = Modifier.testTag("library_downloads_network_badge"),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isOffline) Icons.Rounded.WifiOff else Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = if (isOffline) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = if (isOffline) {
+                            if (isBn) "অফলাইন" else "Offline"
+                        } else {
+                            if (isBn) "অনলাইন" else "Online"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isOffline) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                    )
+                }
             }
         }
     }
@@ -1507,6 +1766,7 @@ private fun DownloadLibraryRow(
     isBn: Boolean,
     useBnDigits: Boolean,
     onOpenBook: () -> Unit,
+    onReadOffline: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onExport: () -> Unit,
@@ -1659,7 +1919,7 @@ private fun DownloadLibraryRow(
                     }
                     DownloadStatus.COMPLETED -> {
                         Button(
-                            onClick = onOpenBook,
+                            onClick = onReadOffline,
                             shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             modifier = Modifier
@@ -1669,7 +1929,7 @@ private fun DownloadLibraryRow(
                         ) {
                             Icon(Icons.Outlined.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isBn) "পড়ুন" else "Read")
+                            Text(if (isBn) "পড়ুন (অফলাইন)" else "Read Offline")
                         }
                         IconButton(
                             onClick = onExport,

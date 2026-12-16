@@ -76,6 +76,7 @@ import com.example.openshelf.core.StagedUploadPdf
 import com.example.openshelf.data.DraftAutosaveStore
 import com.example.openshelf.data.UploadDraftSnapshot
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
@@ -112,6 +113,7 @@ import java.io.FileOutputStream
 fun UploadScreen(
     session: UserSession?,
     categories: List<Category>,
+    authors: List<AuthorSummary> = emptyList(),
     availableTags: List<BookTag>,
     quota: UserQuota?,
     lang: AppLang,
@@ -146,6 +148,7 @@ fun UploadScreen(
         precomputedHeadHex: String?,
         ownedByStaging: Boolean,
         pageCount: Int,
+        authorAvatarUrl: String?,
         onSuccess: () -> Unit,
     ) -> Unit,
     discardDraftToken: Int = 0,
@@ -178,6 +181,7 @@ fun UploadScreen(
     // Simple, zero-hardcode form fields
     var title by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
+    var selectedAuthorAvatarUrl by remember { mutableStateOf<String?>(null) }
     var nicheText by remember { mutableStateOf("") }
     var hashtagInput by remember { mutableStateOf("") }
     var hashtags by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -223,6 +227,7 @@ fun UploadScreen(
         pdfError = null
         title = ""
         author = ""
+        selectedAuthorAvatarUrl = null
         nicheText = ""
         hashtagInput = ""
         hashtags = emptyList()
@@ -916,21 +921,17 @@ fun UploadScreen(
                         .testTag("upload_title_input"),
                 )
 
-                OutlinedTextField(
-                    value = author,
-                    onValueChange = { author = it; onClearUploadError() },
-                    label = { Text(if (isBn) "লেখকের নাম (ঐচ্ছিক)" else "Author (Optional)") },
-                    placeholder = {
-                        Text(
-                            if (isBn) "থাকলে PDF থেকেই বসে যাবে, না থাকলেও সমস্যা নেই"
-                            else "Auto-filled if present in PDF",
-                        )
+                DynamicAuthorSelectorSection(
+                    authorText = author,
+                    selectedAvatarUrl = selectedAuthorAvatarUrl,
+                    onAuthorSelected = { name, avatar ->
+                        author = name
+                        selectedAuthorAvatarUrl = avatar
+                        onClearUploadError()
                     },
-                    singleLine = true,
+                    authors = authors,
                     enabled = !isUploading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("upload_author_input"),
+                    isBn = isBn,
                 )
 
                 DynamicNicheSelectorSection(
@@ -1160,6 +1161,9 @@ fun UploadScreen(
                         val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
                         val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
 
+                        val resolvedAvatar = selectedAuthorAvatarUrl
+                            ?: authors.firstOrNull { it.name.trim().equals(author.trim(), ignoreCase = true) }?.avatarUrl
+
                         val dispatchUpload: () -> Unit = {
                             onUploadBook(
                                 submitFile,
@@ -1178,6 +1182,7 @@ fun UploadScreen(
                                 if (!isOptimized) info.probe.headHex else null,
                                 if (isOptimized) true else info.ownedByStaging,
                                 pages,
+                                resolvedAvatar,
                             ) {
                                 resetFormAfterSuccess()
                             }

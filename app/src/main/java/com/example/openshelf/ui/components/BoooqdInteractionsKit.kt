@@ -3,6 +3,7 @@ package com.example.openshelf.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -370,7 +372,7 @@ fun SwappingStateText(
 }
 
 /**
- * #6. Icon Swap (simultaneous crossfade + API 31+ blur peak + gentle scale).
+ * #6. Icon Swap (smooth simultaneous crossfade + gentle scale).
  */
 @Composable
 fun BoooqdIconSwap(
@@ -380,16 +382,21 @@ fun BoooqdIconSwap(
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
 ) {
+    val animatedTint by animateColorAsState(
+        targetValue = tint,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "icon_swap_tint",
+    )
     AnimatedContent(
         targetState = icon,
         transitionSpec = {
-            (fadeIn(BoooqdMotion.entranceTween(160)) + scaleIn(
-                initialScale = 0.82f,
-                animationSpec = BoooqdMotion.entranceTween(160),
+            (fadeIn(tween(durationMillis = 210, easing = FastOutSlowInEasing)) + scaleIn(
+                initialScale = 0.86f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
             )).togetherWith(
-                fadeOut(BoooqdMotion.exitTween(160)) + scaleOut(
-                    targetScale = 0.82f,
-                    animationSpec = BoooqdMotion.exitTween(160),
+                fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)) + scaleOut(
+                    targetScale = 0.90f,
+                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                 ),
             )
         },
@@ -399,9 +406,97 @@ fun BoooqdIconSwap(
         Icon(
             imageVector = targetIcon,
             contentDescription = contentDescription,
-            tint = tint,
+            tint = animatedTint,
             modifier = Modifier.size(size),
         )
+    }
+}
+
+/**
+ * Slick, softly animated Material 3 navigation icon with gentle spring lift/scale,
+ * expanding M3 tonal pill backdrop, and silky outlined-to-filled morph transition.
+ */
+@Composable
+fun SlickAnimatedNavIcon(
+    selected: Boolean,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    contentDescription: String?,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 22.dp,
+    showActivePill: Boolean = true,
+) {
+    val animatedTint by animateColorAsState(
+        targetValue = tint,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "slick_nav_icon_tint",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.10f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 360f),
+        label = "slick_nav_icon_scale",
+    )
+    val iconLiftDp by animateDpAsState(
+        targetValue = if (selected) (-1).dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+        label = "slick_nav_icon_lift",
+    )
+    val pillWidth by animateDpAsState(
+        targetValue = if (selected && showActivePill) 42.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 380f),
+        label = "slick_nav_pill_width",
+    )
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (selected && showActivePill) 0.14f else 0f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "slick_nav_pill_alpha",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.height(28.dp),
+    ) {
+        if (showActivePill && pillWidth > 1.dp) {
+            Box(
+                modifier = Modifier
+                    .width(pillWidth)
+                    .height(26.dp)
+                    .clip(CircleShape)
+                    .background(animatedTint.copy(alpha = pillAlpha)),
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+                translationY = iconLiftDp.toPx()
+            },
+        ) {
+            AnimatedContent(
+                targetState = selected,
+                transitionSpec = {
+                    (fadeIn(tween(durationMillis = 230, easing = FastOutSlowInEasing)) + scaleIn(
+                        initialScale = 0.85f,
+                        animationSpec = spring(dampingRatio = 0.70f, stiffness = 380f),
+                    )).togetherWith(
+                        fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing)) + scaleOut(
+                            targetScale = 0.90f,
+                            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                        ),
+                    )
+                },
+                label = "slick_nav_icon_state",
+            ) { isSelected ->
+                Icon(
+                    imageVector = if (isSelected) selectedIcon else unselectedIcon,
+                    contentDescription = contentDescription,
+                    tint = animatedTint,
+                    modifier = Modifier.size(size),
+                )
+            }
+        }
     }
 }
 

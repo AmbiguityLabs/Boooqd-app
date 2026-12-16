@@ -39,22 +39,29 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mood
@@ -140,6 +147,8 @@ import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
+import com.example.openshelf.ui.components.OfflineStatusBanner
+import com.example.openshelf.ui.components.SlickAnimatedNavIcon
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.components.LocalUnsavedGuardController
@@ -185,7 +194,7 @@ private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
         tab = OpenShelfTab.HOME,
         labelEn = "Home",
         labelBn = "হোম",
-        selectedIcon = Icons.Rounded.Home,
+        selectedIcon = Icons.Filled.Home,
         unselectedIcon = Icons.Outlined.Home,
         tag = "nav_tab_home",
     ),
@@ -193,7 +202,7 @@ private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
         tab = OpenShelfTab.BROWSE,
         labelEn = "Explore",
         labelBn = "এক্সপ্লোর",
-        selectedIcon = Icons.Rounded.Explore,
+        selectedIcon = Icons.Filled.Explore,
         unselectedIcon = Icons.Outlined.Explore,
         tag = "nav_tab_browse",
     ),
@@ -201,24 +210,24 @@ private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
         tab = OpenShelfTab.UPLOAD,
         labelEn = "Upload",
         labelBn = "আপলোড",
-        selectedIcon = Icons.Rounded.CloudUpload,
-        unselectedIcon = Icons.Outlined.CloudUpload,
+        selectedIcon = Icons.Filled.AddCircle,
+        unselectedIcon = Icons.Outlined.AddCircleOutline,
         tag = "nav_tab_upload",
     ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.LIBRARY,
         labelEn = "Library",
         labelBn = "লাইব্রেরি",
-        selectedIcon = Icons.Rounded.Bookmarks,
-        unselectedIcon = Icons.Outlined.Bookmarks,
+        selectedIcon = Icons.Filled.LibraryBooks,
+        unselectedIcon = Icons.Outlined.LibraryBooks,
         tag = "nav_tab_library",
     ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.PROFILE,
-        labelEn = "Profile",
+        labelEn = "You",
         labelBn = "প্রোফাইল",
-        selectedIcon = Icons.Rounded.Person,
-        unselectedIcon = Icons.Outlined.Person,
+        selectedIcon = Icons.Filled.AccountCircle,
+        unselectedIcon = Icons.Outlined.AccountCircle,
         tag = "nav_tab_profile",
     ),
 )
@@ -548,11 +557,14 @@ fun OpenShelfApp(
                                             selected = selected,
                                             onClick = { guardedLeaveUpload(item.tab) { viewModel.selectTab(item.tab) } },
                                             icon = {
-                                                BoooqdIconSwap(
-                                                    icon = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                SlickAnimatedNavIcon(
+                                                    selected = selected,
+                                                    selectedIcon = item.selectedIcon,
+                                                    unselectedIcon = item.unselectedIcon,
                                                     contentDescription = label,
                                                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     size = 22.dp,
+                                                    showActivePill = false,
                                                 )
                                             },
                                             label = null,
@@ -564,11 +576,14 @@ fun OpenShelfApp(
                                         selected = settingsSel,
                                         onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                                         icon = {
-                                            BoooqdIconSwap(
-                                                icon = Icons.Rounded.Settings,
+                                            SlickAnimatedNavIcon(
+                                                selected = settingsSel,
+                                                selectedIcon = Icons.Filled.Settings,
+                                                unselectedIcon = Icons.Outlined.Settings,
                                                 contentDescription = if (isBn) "সেটিংস" else "Settings",
                                                 tint = if (settingsSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 size = 22.dp,
+                                                showActivePill = false,
                                             )
                                         },
                                         label = null,
@@ -579,11 +594,14 @@ fun OpenShelfApp(
                                         selected = hubSel,
                                         onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(3) } },
                                         icon = {
-                                            BoooqdIconSwap(
-                                                icon = Icons.Rounded.GridView,
+                                            SlickAnimatedNavIcon(
+                                                selected = hubSel,
+                                                selectedIcon = Icons.Filled.Apps,
+                                                unselectedIcon = Icons.Outlined.Apps,
                                                 contentDescription = if (isBn) "আরও" else "More",
                                                 tint = if (hubSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 size = 22.dp,
+                                                showActivePill = false,
                                             )
                                         },
                                         label = null,
@@ -595,11 +613,14 @@ fun OpenShelfApp(
                                             selected = adminSel,
                                             onClick = { guardedLeaveUpload(OpenShelfTab.ADMIN) { viewModel.selectTab(OpenShelfTab.ADMIN) } },
                                             icon = {
-                                                BoooqdIconSwap(
-                                                    icon = Icons.Rounded.AdminPanelSettings,
+                                                SlickAnimatedNavIcon(
+                                                    selected = adminSel,
+                                                    selectedIcon = Icons.Filled.AdminPanelSettings,
+                                                    unselectedIcon = Icons.Outlined.AdminPanelSettings,
                                                     contentDescription = if (isBn) "অ্যাডমিন" else "Admin",
                                                     tint = if (adminSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     size = 22.dp,
+                                                    showActivePill = false,
                                                 )
                                             },
                                             label = null,
@@ -635,6 +656,14 @@ fun OpenShelfApp(
                                             viewModel.setSpotlightOpen(true)
                                             viewModel.submitDatabaseSearch(q)
                                         },
+                                    )
+                                    OfflineStatusBanner(
+                                        visible = state.isOffline,
+                                        offlineBookCount = state.offlineReadyCount,
+                                        lang = state.prefs.lang,
+                                        useBnDigits = state.useBnDigits,
+                                        showAction = state.activeTab != OpenShelfTab.LIBRARY,
+                                        onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -723,6 +752,17 @@ fun OpenShelfApp(
                                         onSearchSubmit = { q ->
                                             viewModel.setSpotlightOpen(true)
                                             viewModel.submitDatabaseSearch(q)
+                                        },
+                                    )
+                                    OfflineStatusBanner(
+                                        visible = state.isOffline,
+                                        offlineBookCount = state.offlineReadyCount,
+                                        lang = state.prefs.lang,
+                                        useBnDigits = state.useBnDigits,
+                                        showAction = state.activeTab != OpenShelfTab.LIBRARY,
+                                        onOpenOfflineDownloads = {
+                                            hubMenuOpen = false
+                                            viewModel.openOfflineDownloads()
                                         },
                                     )
                                     Box(
@@ -1057,6 +1097,9 @@ fun OpenShelfApp(
                                     onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
                                     onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
                                     onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
+                                    userCreatedAuthorGroups = state.userCreatedAuthorGroups,
+                                    onToggleCollection = { colId, b -> viewModel.toggleBookInLocalCollection(colId, b) },
+                                    onCreateCollectionWithBook = { name, b -> viewModel.createBooklistAndAddBook(name, b) },
                                     downloadRecord = state.downloadRecords[selectedBook.id],
                                     onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
                                     onResumeDownload = { book -> viewModel.startOrResumeBookDownload(book) },
@@ -1067,6 +1110,7 @@ fun OpenShelfApp(
                                     },
                                     backAttemptToken = bookDetailBackAttemptToken,
                                     onHasUnsavedReviewChanged = { bookDetailHasUnsavedReview = it },
+                                    isOffline = state.isOffline,
                                 )
                             }
                         }
@@ -1415,6 +1459,7 @@ private fun SingleTabContent(
             onDismissAnnouncement = { viewModel.dismissAnnouncement() },
             onRetry = { viewModel.refreshHome(isUserPull = false) },
             onRefresh = { viewModel.refreshHome(isUserPull = true) },
+            onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
         )
 
         OpenShelfTab.BROWSE -> BrowseScreen(
@@ -1445,6 +1490,7 @@ private fun SingleTabContent(
             UploadScreen(
                 session = state.prefs.session,
                 categories = state.categories,
+                authors = state.authorDirectory,
                 availableTags = state.availableTags,
                 quota = state.userQuota,
                 lang = state.prefs.lang,
@@ -1462,12 +1508,13 @@ private fun SingleTabContent(
             onClearUploadError = { viewModel.clearUploadError() },
             onCancelUpload = { viewModel.cancelActiveUpload() },
             onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, onDone ->
+            onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, authorAvatarUrl, onDone ->
                 viewModel.uploadBook(
                     pdfFile = pdf,
                     coverFile = cover,
                     title = title,
                     author = author,
+                    authorAvatarUrl = authorAvatarUrl,
                     category = cat,
                     categoryId = catId,
                     language = langCode,
@@ -1503,6 +1550,9 @@ private fun SingleTabContent(
             onResumeDownload = { viewModel.startOrResumeBookDownload(it) },
             onDeleteDownload = { viewModel.deleteBookDownload(it) },
             onExportDownload = onExportBook,
+            onReadOffline = { viewModel.openBookInReader(it) },
+            requestedFeedId = state.requestedLibraryFeed,
+            onConsumeRequestedFeed = { viewModel.consumeRequestedLibraryFeed() },
         )
 
         OpenShelfTab.HUB -> ExploreHubScreen(

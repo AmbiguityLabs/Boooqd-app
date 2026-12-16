@@ -35,12 +35,16 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -107,6 +111,7 @@ fun HomeScreen(
     onDismissAnnouncement: () -> Unit,
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenOfflineDownloads: () -> Unit = {},
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -198,10 +203,26 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            if (state.isOffline) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier.size(44.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WifiOff,
+                                            contentDescription = if (isBn) "অফলাইন" else "Offline",
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = state.homeError.orEmpty(),
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.error,
+                                color = if (state.isOffline) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                                 textAlign = TextAlign.Center,
                             )
                             Button(
@@ -212,6 +233,29 @@ fun HomeScreen(
                                     .testTag("home_retry_button"),
                             ) {
                                 Text(if (isBn) "আবার চেষ্টা করুন" else "Try Again")
+                            }
+                            if (state.offlineReadyCount > 0) {
+                                FilledTonalButton(
+                                    onClick = onOpenOfflineDownloads,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("home_open_offline_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OfflinePin,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isBn) {
+                                            "অফলাইন বই দেখুন (${Formatters.number(state.offlineReadyCount, bnDigits)})"
+                                        } else {
+                                            "Open Offline Books (${state.offlineReadyCount})"
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

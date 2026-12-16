@@ -25,6 +25,7 @@ import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
+import com.example.openshelf.model.CreatedAuthorEntry
 import com.example.openshelf.model.ExploreFeedSectionId
 import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.FeedPreferences
@@ -737,6 +738,41 @@ class LocalShelfStore(private val context: Context) {
         scopedFile(userId, "local_collections.json").writeText(arr.toString())
     }
 
+    suspend fun loadCreatedAuthors(userId: String? = null): List<CreatedAuthorEntry> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "created_authors.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                if (name.isBlank()) return@mapNotNull null
+                CreatedAuthorEntry(
+                    name = name,
+                    avatarUrl = o.optString("avatarUrl").takeIf { it.isNotBlank() },
+                    bookCount = o.optInt("bookCount", 0),
+                    createdAtMillis = o.optLong("createdAtMillis", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveCreatedAuthors(authors: List<CreatedAuthorEntry>, userId: String? = null) = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        for (a in authors.distinctBy { it.name.trim().lowercase() }) {
+            if (a.name.isBlank()) continue
+            arr.put(
+                JSONObject().apply {
+                    put("name", a.name.trim())
+                    put("avatarUrl", a.avatarUrl ?: "")
+                    put("bookCount", a.bookCount)
+                    put("createdAtMillis", a.createdAtMillis)
+                },
+            )
+        }
+        scopedFile(userId, "created_authors.json").writeText(arr.toString())
+    }
+
     suspend fun loadAllShowcasePrefs(): Map<String, AuthorShowcasePrefs> = withContext(Dispatchers.IO) {
         val file = File(stateDir, "author_showcases.json")
         if (!file.exists()) return@withContext emptyMap()
@@ -822,17 +858,17 @@ class LocalShelfStore(private val context: Context) {
                 val rawStatus = runCatching {
                     DownloadStatus.valueOf(o.optString("status", "PAUSED"))
                 }.getOrDefault(DownloadStatus.PAUSED)
-                val normalizedStatus = if (rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED) {
-                    DownloadStatus.PAUSED
-                } else {
-                    rawStatus
-                }
                 val localPath = o.optString("localFilePath").takeIf { it.isNotBlank() }
                 val partPath = o.optString("partFilePath").takeIf { it.isNotBlank() }
-                val finalFile = localPath?.let(::File) ?: getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 100L }
-                val partFile = partPath?.let(::File) ?: getDownloadPartFile(book.id).takeIf { it.exists() }
-                if (normalizedStatus == DownloadStatus.COMPLETED && (finalFile == null || !finalFile.exists())) {
-                    return@mapNotNull null
+                val finalFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 100L }
+                    ?: getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 100L }
+                val partFile = partPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                    ?: getDownloadPartFile(book.id).takeIf { it.exists() && it.length() > 0L }
+                val normalizedStatus = when {
+                    finalFile != null -> DownloadStatus.COMPLETED
+                    rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED -> DownloadStatus.PAUSED
+                    rawStatus == DownloadStatus.COMPLETED -> return@mapNotNull null
+                    else -> rawStatus
                 }
                 BookDownloadRecord(
                     book = book,
@@ -842,7 +878,11 @@ class LocalShelfStore(private val context: Context) {
                         partFile != null && partFile.exists() -> partFile.length()
                         else -> o.optLong("downloadedBytes", 0L)
                     },
-                    totalBytes = o.optLong("totalBytes", book.sizeBytes),
+                    totalBytes = maxOf(
+                        o.optLong("totalBytes", book.sizeBytes),
+                        finalFile?.length() ?: 0L,
+                        book.sizeBytes,
+                    ),
                     localFilePath = finalFile?.takeIf { it.exists() }?.absolutePath,
                     partFilePath = partFile?.takeIf { it.exists() }?.absolutePath,
                     errorMessage = o.optString("errorMessage").takeIf { it.isNotBlank() },
@@ -879,8 +919,12 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun getPdfCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
         val persistentFiles = persistentDownloadsDir.listFiles()
-            ?.filter { it.isFile && (it.name.endsWith(".pdf") || it.name.endsWith(".part")) }.orEmpty()
-        val cacheFiles = pdfCacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }.orEmpty()
+            ?.filter { it.isFile && ((it.name.endsWith(".pdf") && it.length() > 100L) || (it.name.endsWith(".part") && it.length() > 0L)) }
+            .orEmpty()
+        val persistentNames = persistentFiles.map { it.name }.toSet()
+        val cacheFiles = pdfCacheDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".pdf") && it.length() > 100L && it.name !in persistentNames }
+            .orEmpty()
         val streamBlockBytes = pdfStreamBlocksDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val streamBookDirs = pdfStreamBlocksDir.listFiles()?.count { it.isDirectory } ?: 0
         val completedCount = persistentFiles.count { it.name.endsWith(".pdf") } + cacheFiles.size + streamBookDirs

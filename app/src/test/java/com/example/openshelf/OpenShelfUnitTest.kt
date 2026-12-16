@@ -1201,4 +1201,107 @@ class OpenShelfUnitTest {
         assertNull(OpenShelfApiClient.hexToBase64("255"))
         assertNull(OpenShelfApiClient.hexToBase64("ZZZZ"))
     }
+
+    @Test
+    fun apiClient_presignedPutMediaTypeIsNullUnlessSignedContentTypeHeaderExists() {
+        val api = OpenShelfApiClient(cacheDir = null)
+        assertNull(api.resolveTransferMediaType(emptyMap()))
+        assertNull(api.resolveTransferMediaType(mapOf("x-amz-acl" to "private")))
+        val pdfType = api.resolveTransferMediaType(mapOf("Content-Type" to "application/pdf"))
+        assertEquals("application/pdf", pdfType?.toString())
+
+        val tmp = File.createTempFile("presign_body_", ".pdf").apply {
+            writeBytes("%PDF-1.7\n%%EOF\n".toByteArray())
+            deleteOnExit()
+        }
+        val unsignedBody = OpenShelfApiClient.ProgressRequestBody(tmp, null) { _, _ -> }
+        assertNull(unsignedBody.contentType())
+        val signedBody = OpenShelfApiClient.ProgressRequestBody(tmp, pdfType) { _, _ -> }
+        assertEquals("application/pdf", signedBody.contentType()?.toString())
+    }
+
+    @Test
+    fun humanMessages_handlesNfdBengaliPdfMagicRejectionCleanly() {
+        // Worker uses NFD decomposed 'য়' (\u09AF\u09BC)
+        val nfdMessage = "এটি PDF ফাইল ন\u09AF\u09BC"
+        val translated = com.example.openshelf.data.HumanMessages.fromApiStatus(422, nfdMessage, AppLang.EN)
+        assertTrue("Expected English valid PDF hint, got: $translated", translated.contains("valid PDF", ignoreCase = true))
+    }
+
+    @Test
+    fun openShelfConfig_matchesAdminEmailCaseInsensitively() {
+        assertTrue(OpenShelfConfig.isAdminEmail("sb2127061@gmail.com"))
+        assertTrue(OpenShelfConfig.isAdminEmail("  SB2127061@GMAIL.COM "))
+        assertFalse(OpenShelfConfig.isAdminEmail("reader@boooqd.com"))
+        assertFalse(OpenShelfConfig.isAdminEmail(null))
+    }
+
+    @Test
+    fun uiState_authorDirectoryAndUserCreatedAuthorGroupsLoadPhotosAndBooks() {
+        val session = com.example.openshelf.model.UserSession(
+            accessToken = "tok",
+            userId = "user_1",
+            email = "user@boooqd.com",
+            displayName = "Reader",
+            refreshToken = "ref",
+        )
+        val book1 = Book(
+            id = "b_1",
+            title = "Quantum Notes",
+            author = "Dr. Hasan",
+            category = "Science",
+            authorAvatarUrl = "https://cdn.example.com/hasan.jpg",
+        )
+        val created = listOf(
+            com.example.openshelf.model.CreatedAuthorEntry(
+                name = "Dr. Hasan",
+                avatarUrl = "https://cdn.example.com/hasan.jpg",
+                bookCount = 1,
+            ),
+            com.example.openshelf.model.CreatedAuthorEntry(
+                name = "New Poet",
+                avatarUrl = "https://cdn.example.com/poet.jpg",
+                bookCount = 0,
+            ),
+        )
+        val signedInState = com.example.openshelf.ui.viewmodel.OpenShelfUiState(
+            prefs = com.example.openshelf.data.ShelfPrefs(session = session),
+            myUploads = listOf(book1),
+            createdAuthors = created,
+        )
+        assertTrue(signedInState.authorDirectory.any { it.name == "Dr. Hasan" && it.avatarUrl == "https://cdn.example.com/hasan.jpg" })
+        assertTrue(signedInState.authorDirectory.any { it.name == "New Poet" && it.avatarUrl == "https://cdn.example.com/poet.jpg" })
+
+        val groups = signedInState.userCreatedAuthorGroups
+        assertEquals(2, groups.size)
+        assertEquals("Dr. Hasan", groups[0].name)
+        assertEquals(listOf("b_1"), groups[0].books.map { it.id })
+        assertEquals("New Poet", groups[1].name)
+        assertTrue(groups[1].books.isEmpty())
+
+        val signedOutState = signedInState.copy(prefs = com.example.openshelf.data.ShelfPrefs(session = null))
+        assertTrue(signedOutState.userCreatedAuthorGroups.isEmpty())
+    }
+
+    @Test
+    fun uiState_offlineReadyCount_mergesCachedPdfIdsAndCompletedDownloadsOnly() {
+        val completedBook = Book(id = "b_done", title = "Done", author = "A", category = "C")
+        val pausedBook = Book(id = "b_pause", title = "Paused", author = "B", category = "C")
+        val state = com.example.openshelf.ui.viewmodel.OpenShelfUiState(
+            isOffline = true,
+            cachedPdfIds = setOf("b_done", "b_legacy_cached"),
+            downloadRecords = mapOf(
+                "b_done" to com.example.openshelf.model.BookDownloadRecord(
+                    book = completedBook,
+                    status = com.example.openshelf.model.DownloadStatus.COMPLETED,
+                ),
+                "b_pause" to com.example.openshelf.model.BookDownloadRecord(
+                    book = pausedBook,
+                    status = com.example.openshelf.model.DownloadStatus.PAUSED,
+                ),
+            ),
+        )
+        assertTrue(state.isOffline)
+        assertEquals(2, state.offlineReadyCount)
+    }
 }

@@ -24,6 +24,15 @@ object OpenShelfConfig {
     const val OAUTH_REDIRECT_URI = "$OAUTH_REDIRECT_SCHEME://$OAUTH_REDIRECT_HOST"
     const val MAX_UPLOAD_PDF_BYTES = 500L * 1024L * 1024L
 
+    val ADMIN_EMAILS: Set<String> = setOf(
+        "sb2127061@gmail.com",
+    )
+
+    fun isAdminEmail(email: String?): Boolean {
+        val clean = email?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return clean.isNotEmpty() && clean in ADMIN_EMAILS
+    }
+
     private val COVER_UUID_REGEX = Regex("""^/cover/[0-9a-f-]{36}$""", RegexOption.IGNORE_CASE)
 
     /**

@@ -324,6 +324,21 @@ data class AuthorSummary(
 )
 
 @Immutable
+data class CreatedAuthorEntry(
+    val name: String,
+    val avatarUrl: String? = null,
+    val bookCount: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Immutable
+data class CreatedAuthorWithBooks(
+    val name: String,
+    val avatarUrl: String?,
+    val books: List<Book>,
+)
+
+@Immutable
 data class TopUserSummary(
     val id: String,
     val displayName: String,
