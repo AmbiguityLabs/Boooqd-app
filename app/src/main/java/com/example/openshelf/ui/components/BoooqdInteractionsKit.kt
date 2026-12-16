@@ -116,7 +116,6 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -229,7 +228,7 @@ private class Boooqd3DTiltNode(
             val newlyHeld = !isHeld
             isHeld = true
             animJob?.cancel()
-            animJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            animJob = coroutineScope.launch {
                 try {
                     launch { rxAnim.snapTo(targetRx) }
                     launch { ryAnim.snapTo(targetRy) }
@@ -254,7 +253,7 @@ private class Boooqd3DTiltNode(
         isHeld = false
         animJob?.cancel()
         if (!isAttached) return
-        animJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+        animJob = coroutineScope.launch {
             try {
                 launch { rxAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
                 launch { ryAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
@@ -627,7 +626,7 @@ private class BoooqdErrorShakeNode(
         }
         if (policy.reducedMotion) return
         shakeJob?.cancel()
-        shakeJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+        shakeJob = coroutineScope.launch {
             try {
                 val stepMs = policy.scaleDuration(42)
                 val offsets = listOf(-18f, 18f, -12f, 12f, -6f, 4f, 0f)
@@ -807,7 +806,7 @@ private class BoooqdOrganicShimmerNode(
         }
         if (policy.reducedMotion) return
         frameJob?.cancel()
-        frameJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+        frameJob = coroutineScope.launch {
             try {
                 var lastNanos = 0L
                 while (isActive) {

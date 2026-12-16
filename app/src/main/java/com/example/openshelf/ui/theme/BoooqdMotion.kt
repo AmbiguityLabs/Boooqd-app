@@ -34,7 +34,6 @@ import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.CancellationException
@@ -377,7 +376,7 @@ private class BoooqdPressScaleNode(
 
     private fun startCollecting() {
         collectJob?.cancel()
-        collectJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+        collectJob = coroutineScope.launch {
             var pressedCount = 0
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
@@ -390,7 +389,7 @@ private class BoooqdPressScaleNode(
                 val target = if (pressed) pressedScale else 1f
                 val policy = readMotionPolicy()
                 animJob?.cancel()
-                animJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                animJob = coroutineScope.launch {
                     try {
                         if (policy.reducedMotion) {
                             scaleAnim.snapTo(target)
@@ -490,7 +489,7 @@ private class BoooqdStaggeredEntranceNode(
             BoooqdMotionPolicy()
         }
         enterJob?.cancel()
-        enterJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+        enterJob = coroutineScope.launch {
             try {
                 if (policy.reducedMotion) {
                     progress.snapTo(1f)

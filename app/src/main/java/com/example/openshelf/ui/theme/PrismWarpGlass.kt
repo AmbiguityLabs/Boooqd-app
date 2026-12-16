@@ -33,7 +33,6 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
-import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -252,7 +251,7 @@ private class PrismPointerWarpNode(
             if (!wasPressed) {
                 wasPressed = true
                 energyJob?.cancel()
-                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                energyJob = coroutineScope.launch {
                     try {
                         touchState.pressEnergy.animateTo(1f, tween(110))
                     } catch (e: CancellationException) {
@@ -264,7 +263,7 @@ private class PrismPointerWarpNode(
         } else if (wasPressed) {
             wasPressed = false
             energyJob?.cancel()
-            energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            energyJob = coroutineScope.launch {
                 try {
                     touchState.pressEnergy.animateTo(0f, tween(280))
                 } catch (e: CancellationException) {
@@ -280,7 +279,7 @@ private class PrismPointerWarpNode(
             wasPressed = false
             energyJob?.cancel()
             if (isAttached) {
-                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                energyJob = coroutineScope.launch {
                     try {
                         touchState.pressEnergy.animateTo(0f, tween(220))
                     } catch (e: CancellationException) {
@@ -486,7 +485,7 @@ private class BoooqdPrismLensNode(
             phaseRad = 0.65f
             return
         }
-        phaseJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+        phaseJob = coroutineScope.launch {
             try {
                 var lastNanos = 0L
                 while (isActive) {
@@ -525,7 +524,7 @@ private class BoooqdPrismLensNode(
             if (!wasPressed) {
                 wasPressed = true
                 energyJob?.cancel()
-                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                energyJob = coroutineScope.launch {
                     try {
                         touchState.pressEnergy.animateTo(1f, tween(110))
                     } catch (e: CancellationException) {
@@ -538,7 +537,7 @@ private class BoooqdPrismLensNode(
         } else if (wasPressed) {
             wasPressed = false
             energyJob?.cancel()
-            energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+            energyJob = coroutineScope.launch {
                 try {
                     touchState.pressEnergy.animateTo(0f, tween(280))
                 } catch (e: CancellationException) {
@@ -554,7 +553,7 @@ private class BoooqdPrismLensNode(
             wasPressed = false
             energyJob?.cancel()
             if (isAttached) {
-                energyJob = coroutineScope.launch(AndroidUiDispatcher.Main) {
+                energyJob = coroutineScope.launch {
                     try {
                         touchState.pressEnergy.animateTo(0f, tween(220))
                     } catch (e: CancellationException) {
