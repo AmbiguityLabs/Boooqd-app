@@ -22,17 +22,23 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -303,32 +309,114 @@ object BoooqdSharedKeys {
 }
 
 /**
- * 4. Press-to-0.97 scale feedback modifier (deferred strictly to graphicsLayer draw phase — zero recomposition per frame).
+ * 4. Press-to-0.97 scale feedback modifier built on zero-allocation `Modifier.Node`.
+ * Reads animated scale strictly inside `placeWithLayer` (zero recomposition and zero relayout per frame)
+ * and honors `LocalBoooqdMotionPolicy`.
  */
 fun Modifier.boooqdPressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = BoooqdMotion.PressScaleFactor,
-): Modifier = composed {
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scaleState = animateFloatAsState(
-        targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = tween(
-            durationMillis = if (isPressed) 85 else 150,
-            easing = BoooqdMotion.EaseOutCurve,
-        ),
-        label = "boooqd_press_scale",
-    )
-    graphicsLayer {
-        val s = scaleState.value
-        scaleX = s
-        scaleY = s
+): Modifier = this then BoooqdPressScaleElement(
+    interactionSource = interactionSource,
+    pressedScale = pressedScale,
+)
+
+private data class BoooqdPressScaleElement(
+    val interactionSource: InteractionSource,
+    val pressedScale: Float,
+) : ModifierNodeElement<BoooqdPressScaleNode>() {
+    override fun create(): BoooqdPressScaleNode = BoooqdPressScaleNode(interactionSource, pressedScale)
+
+    override fun update(node: BoooqdPressScaleNode) {
+        node.updateParams(interactionSource, pressedScale)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqdPressScale"
+        properties["pressedScale"] = pressedScale
+    }
+}
+
+private class BoooqdPressScaleNode(
+    private var interactionSource: InteractionSource,
+    private var pressedScale: Float,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val scaleAnim = Animatable(1f)
+    private var collectJob: Job? = null
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        startCollecting()
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+        animJob?.cancel()
+        animJob = null
+    }
+
+    fun updateParams(newSource: InteractionSource, newPressedScale: Float) {
+        val sourceChanged = interactionSource !== newSource
+        interactionSource = newSource
+        pressedScale = newPressedScale
+        if (sourceChanged && isAttached) {
+            startCollecting()
+        }
+    }
+
+    private fun startCollecting() {
+        collectJob?.cancel()
+        collectJob = coroutineScope.launch {
+            var pressedCount = 0
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> pressedCount++
+                    is PressInteraction.Release,
+                    is PressInteraction.Cancel,
+                    -> pressedCount = (pressedCount - 1).coerceAtLeast(0)
+                }
+                val pressed = pressedCount > 0
+                val target = if (pressed) pressedScale else 1f
+                val policy = currentValueOf(LocalBoooqdMotionPolicy)
+                animJob?.cancel()
+                animJob = coroutineScope.launch {
+                    if (policy.reducedMotion) {
+                        scaleAnim.snapTo(target)
+                    } else {
+                        val ms = policy.scaleDuration(if (pressed) 85 else 150)
+                        scaleAnim.animateTo(
+                            targetValue = target,
+                            animationSpec = tween(durationMillis = ms, easing = BoooqdMotion.EaseOutCurve),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val s = scaleAnim.value
+                if (s != 1f) {
+                    scaleX = s
+                    scaleY = s
+                }
+            }
+        }
     }
 }
 
 /**
- * 3 & 6. Smooth staggered row / detail settle entrance (`EaseOutCurve`).
- * Reads progress strictly inside `graphicsLayer` (zero per-frame recomposition) and skips
- * stagger past the initial visible viewport (index >= 6) so fast scrolling stays locked at 120fps.
+ * 3 & 6. Smooth staggered row / detail settle entrance (`EaseOutCurve`) using `Modifier.Node`.
+ * Reads progress strictly inside `placeWithLayer` (zero per-frame recomposition), skips stagger past
+ * the initial visible viewport (index >= 6), and honors `LocalBoooqdMotionPolicy`.
  */
 fun Modifier.boooqdStaggeredEntrance(
     index: Int,
@@ -336,20 +424,78 @@ fun Modifier.boooqdStaggeredEntrance(
     initialOffsetYPx: Float = 14f,
 ): Modifier {
     if (index >= 6) return this
-    return composed {
-        val progress = remember { Animatable(0f) }
-        LaunchedEffect(Unit) {
-            val delay = index.coerceIn(0, 5) * stepMs.coerceAtMost(24)
-            if (delay > 0) kotlinx.coroutines.delay(delay.toLong())
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = BoooqdMotion.entranceTween(durationMillis = 190),
-            )
+    return this then BoooqdStaggeredEntranceElement(
+        index = index,
+        stepMs = stepMs,
+        initialOffsetYPx = initialOffsetYPx,
+    )
+}
+
+private data class BoooqdStaggeredEntranceElement(
+    val index: Int,
+    val stepMs: Int,
+    val initialOffsetYPx: Float,
+) : ModifierNodeElement<BoooqdStaggeredEntranceNode>() {
+    override fun create(): BoooqdStaggeredEntranceNode = BoooqdStaggeredEntranceNode(
+        index = index,
+        stepMs = stepMs,
+        initialOffsetYPx = initialOffsetYPx,
+    )
+
+    override fun update(node: BoooqdStaggeredEntranceNode) {
+        node.index = index
+        node.stepMs = stepMs
+        node.initialOffsetYPx = initialOffsetYPx
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqdStaggeredEntrance"
+        properties["index"] = index
+        properties["stepMs"] = stepMs
+        properties["initialOffsetYPx"] = initialOffsetYPx
+    }
+}
+
+private class BoooqdStaggeredEntranceNode(
+    var index: Int,
+    var stepMs: Int,
+    var initialOffsetYPx: Float,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val progress = Animatable(0f)
+    private var hasAnimated = false
+
+    override fun onAttach() {
+        if (hasAnimated) return
+        hasAnimated = true
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        coroutineScope.launch {
+            if (policy.reducedMotion) {
+                progress.snapTo(1f)
+            } else {
+                val delayMs = index.coerceIn(0, 5) * stepMs.coerceAtMost(24)
+                if (delayMs > 0) delay(delayMs.toLong())
+                progress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = BoooqdMotion.entranceTween(durationMillis = policy.scaleDuration(190)),
+                )
+            }
         }
-        graphicsLayer {
-            val p = progress.value
-            alpha = p
-            translationY = (1f - p) * initialOffsetYPx
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val p = progress.value
+                if (p < 0.999f) {
+                    alpha = p
+                    translationY = (1f - p) * initialOffsetYPx
+                }
+            }
         }
     }
 }

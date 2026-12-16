@@ -1,27 +1,44 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Project-specific ProGuard / R8 rules for boooqd (OpenShelf)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Preserve clean, readable stack traces for release diagnostics
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
+-renamesourcefileattribute SourceFile
 
 # Keep Rust JNI native bridges and callback signatures intact
 -keep class com.example.engine.rust.NativeRustPdfBridge { *; }
 -keep interface com.example.engine.rust.RustProgressCallback { *; }
 -keep class com.example.openshelf.core.BoooqdNativeCore { *; }
 -keep class com.example.openshelf.core.PdfProbeReport { *; }
+
+# Keep Application, Activities, and WorkManager Worker entry points
+-keep class com.example.BoooqdApplication { *; }
+-keep class com.example.MainActivity { *; }
+-keep class com.example.PdfShareChooserActivity { *; }
+-keep class com.example.openshelf.data.BookUploadWorker { *; }
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Keep Credential Manager & Google Identity Services reflective classes
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.libraries.identity.googleid.**
+
+# OkHttp / Okio optional platform warnings
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# Coil reflection-safe decoders & ImageLoaderFactory
+-keep class coil.ImageLoaderFactory { *; }
+-keep class * implements coil.ImageLoaderFactory { *; }
+
+# Keep Kotlin Metadata & Coroutines internals safe under R8 full mode
+-keepclassmembers class kotlin.Metadata {
+    public <methods>;
+}
+-dontwarn kotlin.reflect.**

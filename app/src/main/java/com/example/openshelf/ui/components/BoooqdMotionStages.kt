@@ -71,7 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
@@ -743,11 +743,10 @@ fun CreatorHeroCard(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .alpha(0.32f)
-                                        .blur(4.dp),
+                                        .alpha(0.24f),
                                 ) {
                                     validCovers.forEach { cover ->
-                                        SubcomposeAsyncImage(
+                                        AsyncImage(
                                             model = cover,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
@@ -1243,27 +1242,23 @@ private fun CreatorAvatarCircle(
         modifier = Modifier.size(sizeDp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (!avatarUrl.isNullOrBlank()) {
-                SubcomposeAsyncImage(
-                    model = avatarUrl,
-                    contentDescription = fallbackLetter,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    error = {
-                        Text(
-                            text = fallbackLetter,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                )
-            } else {
+            val avatarLoaded = remember(avatarUrl) { mutableStateOf(false) }
+            if (!avatarLoaded.value || avatarUrl.isNullOrBlank()) {
                 Text(
                     text = fallbackLetter,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (!avatarUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = avatarUrl,
+                    contentDescription = fallbackLetter,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { avatarLoaded.value = true },
+                    onError = { avatarLoaded.value = false },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }

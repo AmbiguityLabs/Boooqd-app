@@ -64,7 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.engine.rust.NativeRustPdfBridge
 import com.example.engine.rust.RustCompressionConfig
 import com.example.engine.rust.RustCompressionMode
@@ -73,6 +73,8 @@ import com.example.engine.rust.RustCompressionResult
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.core.PdfUploadStaging
 import com.example.openshelf.core.StagedUploadPdf
+import com.example.openshelf.data.DraftAutosaveStore
+import com.example.openshelf.data.UploadDraftSnapshot
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
@@ -82,11 +84,14 @@ import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.AnimatedCheckToggle
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.BookUploadManuscriptCard
+import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
+import com.example.openshelf.ui.components.RegisterUnsavedGuard
+import com.example.openshelf.ui.components.UnsavedWarningContext
 import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -204,6 +209,9 @@ fun UploadScreen(
         pendingDispatchAction = null
     }
 
+    var restorableDraft by remember { mutableStateOf<UploadDraftSnapshot?>(null) }
+    var draftPromptResolved by remember { mutableStateOf(false) }
+
     fun clearDraft() {
         attemptedSubmit = false
         stagedPdf = null
@@ -223,6 +231,8 @@ fun UploadScreen(
         editionLabel = ""
         isPrivate = false
         rightsConfirmed = false
+        restorableDraft = null
+        scope.launch { DraftAutosaveStore.clearUploadDraft(context) }
         onClearUploadError()
     }
 
@@ -245,6 +255,56 @@ fun UploadScreen(
             publishedYearText.isNotBlank() ||
             editionLabel.isNotBlank()
         )
+
+    RegisterUnsavedGuard(
+        key = "upload_draft",
+        warningContext = UnsavedWarningContext.UPLOAD_DRAFT,
+        isDirty = hasUnsavedDraft,
+    )
+
+    // Check for crash-safe autosaved draft on mount
+    LaunchedEffect(session?.userId) {
+        if (session != null && !draftPromptResolved && !hasUnsavedDraft && pendingUploadSource == null) {
+            val saved = DraftAutosaveStore.loadUploadDraft(context)
+            if (saved != null) {
+                restorableDraft = saved
+            } else {
+                draftPromptResolved = true
+            }
+        }
+    }
+
+    // Debounced atomic autosave while editing
+    LaunchedEffect(
+        session?.userId,
+        isUploading,
+        restorableDraft,
+        title,
+        author,
+        nicheText,
+        hashtags,
+        description,
+        language,
+        publishedYearText,
+        editionLabel,
+        isPrivate,
+    ) {
+        if (session == null || isUploading || restorableDraft != null) return@LaunchedEffect
+        val snapshot = UploadDraftSnapshot(
+            title = title,
+            author = author,
+            nicheText = nicheText,
+            hashtags = hashtags,
+            description = description,
+            language = language,
+            publishedYearText = publishedYearText,
+            editionLabel = editionLabel,
+            isPrivate = isPrivate,
+        )
+        if (!snapshot.hasMeaningfulContent) return@LaunchedEffect
+        delay(500L)
+        DraftAutosaveStore.saveUploadDraft(context, snapshot)
+    }
 
     LaunchedEffect(hasUnsavedDraft) {
         onUnsavedDraftChanged(hasUnsavedDraft)
@@ -579,6 +639,48 @@ fun UploadScreen(
             }
         }
 
+        // Crash-safe autosaved draft recovery banner
+        val savedDraft = restorableDraft
+        if (savedDraft != null && !isUploading) {
+            item(key = "upload_restore_draft_banner") {
+                val previewLabel = savedDraft.title.ifBlank { savedDraft.nicheText.ifBlank { savedDraft.author } }
+                DraftRestoredBanner(
+                    titleEn = "Unfinished upload draft found",
+                    titleBn = "অসমাপ্ত আপলোড খসড়া পাওয়া গেছে",
+                    subtitleEn = if (previewLabel.isNotBlank()) {
+                        "Pick up where you left off on \"$previewLabel\"."
+                    } else {
+                        "We kept the book details you entered safe."
+                    },
+                    subtitleBn = if (previewLabel.isNotBlank()) {
+                        "\"$previewLabel\"-এর কাজ যেখান থেকে ছেড়েছিলেন সেখান থেকেই শুরু করুন।"
+                    } else {
+                        "আপনার লেখা বইয়ের তথ্যগুলো নিরাপদে সংরক্ষিত আছে।"
+                    },
+                    lang = lang,
+                    testTagPrefix = "upload_draft_restore",
+                    onRestore = {
+                        title = savedDraft.title
+                        author = savedDraft.author
+                        nicheText = savedDraft.nicheText
+                        hashtags = savedDraft.hashtags
+                        description = savedDraft.description
+                        language = savedDraft.language
+                        publishedYearText = savedDraft.publishedYearText
+                        editionLabel = savedDraft.editionLabel
+                        isPrivate = savedDraft.isPrivate
+                        restorableDraft = null
+                        draftPromptResolved = true
+                    },
+                    onDismiss = {
+                        restorableDraft = null
+                        draftPromptResolved = true
+                        scope.launch { DraftAutosaveStore.clearUploadDraft(context) }
+                    },
+                )
+            }
+        }
+
         // Compact PDF + Auto-Cover Card
         item(key = "upload_pdf_picker") {
             val showPdfMissing = attemptedSubmit && effectivePdfFile == null && !isStagingPdf
@@ -617,7 +719,7 @@ fun UploadScreen(
                             ) {
                                 when {
                                     customCoverUri != null -> {
-                                        SubcomposeAsyncImage(
+                                        AsyncImage(
                                             model = customCoverUri,
                                             contentDescription = if (isBn) "নির্বাচিত কভার" else "Selected cover",
                                             contentScale = ContentScale.Crop,

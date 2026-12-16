@@ -138,7 +138,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.model.AppLang
@@ -1030,7 +1030,7 @@ fun BoooqdSlideOverDrawer(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     if (!userProfile?.avatarUrl.isNullOrBlank()) {
-                                        SubcomposeAsyncImage(
+                                        AsyncImage(
                                             model = userProfile?.avatarUrl,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
@@ -1672,7 +1672,7 @@ fun BoooqdUpgradedBottomBar(
                                             shape = CircleShape,
                                             modifier = Modifier.size(if (showTabLabels) 22.dp else 26.dp),
                                         ) {
-                                            SubcomposeAsyncImage(
+                                            AsyncImage(
                                                 model = avatarUrl,
                                                 contentDescription = label,
                                                 contentScale = ContentScale.Crop,

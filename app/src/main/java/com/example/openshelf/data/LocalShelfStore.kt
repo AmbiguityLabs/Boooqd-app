@@ -3,6 +3,7 @@ package com.example.openshelf.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -60,6 +61,7 @@ import java.io.FileOutputStream
 
 private val Context.openShelfDataStore by preferencesDataStore(name = "openshelf_prefs_v1")
 
+@Immutable
 data class ShelfPrefs(
     val langSetting: AppLangSetting = AppLangSetting.SYSTEM,
     val lang: AppLang = resolveAppLang(langSetting),

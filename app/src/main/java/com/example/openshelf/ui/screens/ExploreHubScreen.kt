@@ -78,7 +78,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
@@ -803,7 +803,7 @@ private fun AuthorSpotlightModalSheet(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = author.avatarUrl,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Crop,

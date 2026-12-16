@@ -72,7 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.BookCollection
@@ -664,17 +664,20 @@ private fun BooklistHeroSpotlightCard(
                     .height(170.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                if (!collection.coverUrl.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = collection.coverUrl,
+                val colCoverUrl = collection.coverUrl
+                val colCoverLoaded = remember(colCoverUrl) { mutableStateOf(false) }
+                if (!colCoverLoaded.value || colCoverUrl.isNullOrBlank()) {
+                    CollectionSpineShelfGraphic(collection)
+                }
+                if (!colCoverUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = colCoverUrl,
                         contentDescription = collection.name,
                         contentScale = ContentScale.Crop,
+                        onSuccess = { colCoverLoaded.value = true },
+                        onError = { colCoverLoaded.value = false },
                         modifier = Modifier.fillMaxSize(),
-                        error = { CollectionSpineShelfGraphic(collection) },
-                        loading = { CollectionSpineShelfGraphic(collection) },
                     )
-                } else {
-                    CollectionSpineShelfGraphic(collection)
                 }
 
                 Box(
@@ -1027,11 +1030,10 @@ private fun AuthorDirectoryShowcaseCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .alpha(0.32f)
-                                .blur(3.dp),
+                                .alpha(0.24f),
                         ) {
                             validCovers.forEach { coverUrl ->
-                                SubcomposeAsyncImage(
+                                AsyncImage(
                                     model = coverUrl,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
@@ -1065,7 +1067,7 @@ private fun AuthorDirectoryShowcaseCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = author.avatarUrl,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Crop,

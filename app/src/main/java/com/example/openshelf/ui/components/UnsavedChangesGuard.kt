@@ -31,7 +31,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -363,3 +369,142 @@ fun UnsavedChangesDialog(
         }
     }
 }
+
+/**
+ * Centralized registry for active unsaved editors across the app.
+ * Screens or dialogs can register dirty state with `RegisterUnsavedGuard` without
+ * wiring ad-hoc boolean flags through parent navigation layers.
+ */
+@Stable
+class UnsavedGuardController {
+    private val dirtyContexts = mutableStateMapOf<String, UnsavedWarningContext>()
+
+    val hasAnyUnsaved: Boolean
+        get() = dirtyContexts.isNotEmpty()
+
+    val activeContexts: Collection<UnsavedWarningContext>
+        get() = dirtyContexts.values
+
+    fun setDirty(key: String, context: UnsavedWarningContext, dirty: Boolean) {
+        if (dirty) {
+            dirtyContexts[key] = context
+        } else {
+            dirtyContexts.remove(key)
+        }
+    }
+
+    fun isDirty(key: String): Boolean = dirtyContexts.containsKey(key)
+
+    fun clear(key: String) {
+        dirtyContexts.remove(key)
+    }
+}
+
+val LocalUnsavedGuardController = compositionLocalOf<UnsavedGuardController?> { null }
+
+@Composable
+fun RegisterUnsavedGuard(
+    key: String,
+    warningContext: UnsavedWarningContext,
+    isDirty: Boolean,
+) {
+    val controller = LocalUnsavedGuardController.current
+    DisposableEffect(controller, key, warningContext, isDirty) {
+        controller?.setDirty(key, warningContext, isDirty)
+        onDispose {
+            controller?.clear(key)
+        }
+    }
+}
+
+/**
+ * Warm, unobtrusive bilingual banner offered when a crash-safe autosaved draft is detected.
+ */
+@Composable
+fun DraftRestoredBanner(
+    titleEn: String,
+    titleBn: String,
+    subtitleEn: String,
+    subtitleBn: String,
+    lang: AppLang,
+    onRestore: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "draft_restore",
+) {
+    val isBn = lang == AppLang.BN
+    BoooqdGlassSurface(
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.SUBTLE,
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_banner"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Restore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isBn) titleBn else titleEn,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = if (isBn) subtitleBn else subtitleEn,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${testTagPrefix}_dismiss"),
+                ) {
+                    Text(if (isBn) "বাদ দিন" else "Dismiss")
+                }
+                FilledTonalButton(
+                    onClick = onRestore,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${testTagPrefix}_accept"),
+                ) {
+                    Text(
+                        text = if (isBn) "ফিরিয়ে আনুন" else "Restore draft",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+

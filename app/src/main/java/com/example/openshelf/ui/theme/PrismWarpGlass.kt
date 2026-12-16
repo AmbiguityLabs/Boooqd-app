@@ -17,19 +17,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.intellij.lang.annotations.Language
@@ -160,9 +168,11 @@ class PrismWarpTouchState {
 
 @Composable
 fun rememberPrismWarpPhase(animated: Boolean): State<Float> {
+    val policy = LocalBoooqdMotionPolicy.current
+    val effectiveAnimated = animated && policy.allowDecorativeEffects
     val phase = remember { mutableFloatStateOf(0.85f) }
-    LaunchedEffect(animated) {
-        if (!animated) return@LaunchedEffect
+    LaunchedEffect(effectiveAnimated) {
+        if (!effectiveAnimated) return@LaunchedEffect
         var lastNs = 0L
         while (isActive) {
             withFrameNanos { frameNs ->
@@ -180,37 +190,81 @@ fun rememberPrismWarpPhase(animated: Boolean): State<Float> {
 /**
  * Tracks touch contact without consuming gestures so clicking, holding, or sliding
  * shifts the optical glass catchlight gently toward the user's finger.
+ * Implemented with zero-allocation `Modifier.Node` (`PointerInputModifierNode`).
  */
 fun Modifier.prismPointerWarp(
     touchState: PrismWarpTouchState,
     enabled: Boolean = true,
-): Modifier = composed {
-    if (!enabled) return@composed this
-    val scope = rememberCoroutineScope()
-    pointerInput(touchState, enabled) {
-        awaitPointerEventScope {
-            var wasPressed = false
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val active = event.changes.firstOrNull { it.pressed }
-                if (active != null) {
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    val h = size.height.toFloat().coerceAtLeast(1f)
-                    touchState.pointerNorm = Offset(
-                        x = (active.position.x / w).coerceIn(0f, 1f),
-                        y = (active.position.y / h).coerceIn(0f, 1f),
-                    )
-                    if (!wasPressed) {
-                        wasPressed = true
-                        scope.launch {
-                            touchState.pressEnergy.animateTo(1f, tween(110))
-                        }
-                    }
-                } else if (wasPressed) {
-                    wasPressed = false
-                    scope.launch {
-                        touchState.pressEnergy.animateTo(0f, tween(280))
-                    }
+): Modifier = if (!enabled) {
+    this
+} else {
+    this then PrismPointerWarpElement(touchState = touchState, enabled = enabled)
+}
+
+private data class PrismPointerWarpElement(
+    val touchState: PrismWarpTouchState,
+    val enabled: Boolean,
+) : ModifierNodeElement<PrismPointerWarpNode>() {
+    override fun create(): PrismPointerWarpNode = PrismPointerWarpNode(touchState, enabled)
+
+    override fun update(node: PrismPointerWarpNode) {
+        node.touchState = touchState
+        node.enabled = enabled
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "prismPointerWarp"
+        properties["enabled"] = enabled
+    }
+}
+
+private class PrismPointerWarpNode(
+    var touchState: PrismWarpTouchState,
+    var enabled: Boolean,
+) : Modifier.Node(), PointerInputModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var wasPressed = false
+    private var energyJob: Job? = null
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (!enabled || pass != PointerEventPass.Initial) return
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!policy.allowDecorativeEffects) return
+        val active = pointerEvent.changes.firstOrNull { it.pressed }
+        if (active != null) {
+            val w = bounds.width.toFloat().coerceAtLeast(1f)
+            val h = bounds.height.toFloat().coerceAtLeast(1f)
+            touchState.pointerNorm = Offset(
+                x = (active.position.x / w).coerceIn(0f, 1f),
+                y = (active.position.y / h).coerceIn(0f, 1f),
+            )
+            if (!wasPressed) {
+                wasPressed = true
+                energyJob?.cancel()
+                energyJob = coroutineScope.launch {
+                    touchState.pressEnergy.animateTo(1f, tween(110))
+                }
+            }
+        } else if (wasPressed) {
+            wasPressed = false
+            energyJob?.cancel()
+            energyJob = coroutineScope.launch {
+                touchState.pressEnergy.animateTo(0f, tween(280))
+            }
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (wasPressed) {
+            wasPressed = false
+            energyJob?.cancel()
+            if (isAttached) {
+                energyJob = coroutineScope.launch {
+                    touchState.pressEnergy.animateTo(0f, tween(220))
                 }
             }
         }
@@ -300,53 +354,193 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
 }
 
 /**
- * Clean Apple-style Liquid Glass loupe modifier: crystal-clear optical interior with
- * luminous top & bottom specular arcs and zero wavy colored haze.
+ * Clean Apple-style Liquid Glass loupe modifier built on `Modifier.Node`: crystal-clear optical
+ * interior with luminous top & bottom specular arcs and zero `Modifier.composed` allocation.
  */
 fun Modifier.boooqdPrismLensEffect(
     cornerRadiusDp: Float = 32f,
     animated: Boolean = false,
     prismStrength: Float = 1.0f,
     borderWidthDp: Float = 1.25f,
-): Modifier = composed {
-    val glass = LocalBoooqdGlass.current
-    val phaseState = rememberPrismWarpPhase(animated = animated)
-    val touchState = remember { PrismWarpTouchState() }
-    val shader = remember { PrismRuntimeShaderBridge.createShaderOrNull() }
-    val borderBrush = remember(glass.isDark) {
-        val topAlpha = if (glass.isDark) 0.72f else 0.96f
-        val midAlpha = if (glass.isDark) 0.14f else 0.24f
-        val bottomAlpha = if (glass.isDark) 0.52f else 0.72f
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = topAlpha),
-                Color(0xFFE0EEFF).copy(alpha = midAlpha),
-                Color.White.copy(alpha = bottomAlpha),
-            ),
-        )
+): Modifier = this then BoooqdPrismLensElement(
+    cornerRadiusDp = cornerRadiusDp,
+    animated = animated,
+    prismStrength = prismStrength,
+    borderWidthDp = borderWidthDp,
+)
+
+private data class BoooqdPrismLensElement(
+    val cornerRadiusDp: Float,
+    val animated: Boolean,
+    val prismStrength: Float,
+    val borderWidthDp: Float,
+) : ModifierNodeElement<BoooqdPrismLensNode>() {
+    override fun create(): BoooqdPrismLensNode = BoooqdPrismLensNode(
+        cornerRadiusDp = cornerRadiusDp,
+        animated = animated,
+        prismStrength = prismStrength,
+        borderWidthDp = borderWidthDp,
+    )
+
+    override fun update(node: BoooqdPrismLensNode) {
+        node.updateParams(cornerRadiusDp, animated, prismStrength, borderWidthDp)
     }
 
-    this
-        .prismPointerWarp(touchState = touchState, enabled = animated)
-        .drawBehind {
-            val rPx = cornerRadiusDp * density
-            drawPrismWarpGlassInterior(
-                glass = glass,
-                cornerRadiusPx = rPx,
-                phaseRad = phaseState.value,
-                touchState = touchState,
-                prismStrength = prismStrength,
-                cachedShader = shader,
-            )
-            if (borderWidthDp > 0f && prismStrength > 0.01f) {
-                val strokePx = borderWidthDp * density
-                drawRoundRect(
-                    brush = borderBrush,
-                    cornerRadius = CornerRadius(rPx, rPx),
-                    style = Stroke(width = strokePx),
-                )
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqdPrismLensEffect"
+        properties["cornerRadiusDp"] = cornerRadiusDp
+        properties["animated"] = animated
+        properties["prismStrength"] = prismStrength
+        properties["borderWidthDp"] = borderWidthDp
+    }
+}
+
+private class BoooqdPrismLensNode(
+    private var cornerRadiusDp: Float,
+    private var animated: Boolean,
+    private var prismStrength: Float,
+    private var borderWidthDp: Float,
+) : Modifier.Node(), DrawModifierNode, PointerInputModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val touchState = PrismWarpTouchState()
+    private val shaderHandle: PrismShaderHandle? by lazy { PrismRuntimeShaderBridge.createShaderOrNull() }
+    private var phaseRad: Float = 0.65f
+    private var phaseJob: Job? = null
+    private var energyJob: Job? = null
+    private var wasPressed = false
+
+    private val lightBorderBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.96f),
+            Color(0xFFE0EEFF).copy(alpha = 0.24f),
+            Color.White.copy(alpha = 0.72f),
+        ),
+    )
+    private val darkBorderBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.72f),
+            Color(0xFFE0EEFF).copy(alpha = 0.14f),
+            Color.White.copy(alpha = 0.52f),
+        ),
+    )
+
+    override fun onAttach() {
+        syncPhaseLoop()
+    }
+
+    override fun onDetach() {
+        phaseJob?.cancel()
+        phaseJob = null
+        energyJob?.cancel()
+        energyJob = null
+    }
+
+    fun updateParams(
+        newCornerRadiusDp: Float,
+        newAnimated: Boolean,
+        newPrismStrength: Float,
+        newBorderWidthDp: Float,
+    ) {
+        val animChanged = animated != newAnimated
+        cornerRadiusDp = newCornerRadiusDp
+        animated = newAnimated
+        prismStrength = newPrismStrength
+        borderWidthDp = newBorderWidthDp
+        if (animChanged && isAttached) {
+            syncPhaseLoop()
+        }
+        if (isAttached) invalidateDraw()
+    }
+
+    private fun syncPhaseLoop() {
+        phaseJob?.cancel()
+        phaseJob = null
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!animated || !policy.allowDecorativeEffects) {
+            phaseRad = 0.65f
+            return
+        }
+        phaseJob = coroutineScope.launch {
+            var lastNanos = 0L
+            while (isActive) {
+                withFrameNanos { frameNanos ->
+                    if (lastNanos != 0L) {
+                        val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        phaseRad = (phaseRad + dtSec * 0.85f) % (PI.toFloat() * 2f)
+                        invalidateDraw()
+                    }
+                    lastNanos = frameNanos
+                }
             }
         }
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (!animated || pass != PointerEventPass.Initial) return
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!policy.allowDecorativeEffects) return
+        val active = pointerEvent.changes.firstOrNull { it.pressed }
+        if (active != null) {
+            val w = bounds.width.toFloat().coerceAtLeast(1f)
+            val h = bounds.height.toFloat().coerceAtLeast(1f)
+            touchState.pointerNorm = Offset(
+                x = (active.position.x / w).coerceIn(0f, 1f),
+                y = (active.position.y / h).coerceIn(0f, 1f),
+            )
+            if (!wasPressed) {
+                wasPressed = true
+                energyJob?.cancel()
+                energyJob = coroutineScope.launch {
+                    touchState.pressEnergy.animateTo(1f, tween(110))
+                }
+            }
+            invalidateDraw()
+        } else if (wasPressed) {
+            wasPressed = false
+            energyJob?.cancel()
+            energyJob = coroutineScope.launch {
+                touchState.pressEnergy.animateTo(0f, tween(280))
+            }
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (wasPressed) {
+            wasPressed = false
+            energyJob?.cancel()
+            if (isAttached) {
+                energyJob = coroutineScope.launch {
+                    touchState.pressEnergy.animateTo(0f, tween(220))
+                }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val glass = currentValueOf(LocalBoooqdGlass)
+        val rPx = cornerRadiusDp * density
+        drawPrismWarpGlassInterior(
+            glass = glass,
+            cornerRadiusPx = rPx,
+            phaseRad = phaseRad,
+            touchState = touchState,
+            prismStrength = prismStrength,
+            cachedShader = shaderHandle,
+        )
+        if (borderWidthDp > 0f && prismStrength > 0.01f) {
+            val strokePx = borderWidthDp * density
+            drawRoundRect(
+                brush = if (glass.isDark) darkBorderBrush else lightBorderBrush,
+                cornerRadius = CornerRadius(rPx, rPx),
+                style = Stroke(width = strokePx),
+            )
+        }
+        drawContent()
+    }
 }
 
 @Composable

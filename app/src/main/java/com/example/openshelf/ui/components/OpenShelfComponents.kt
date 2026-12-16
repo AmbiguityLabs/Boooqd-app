@@ -92,7 +92,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
@@ -216,17 +216,20 @@ fun BookCoverVisual(
             .clip(bookShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        if (!book.coverUrl.isNullOrBlank()) {
-            SubcomposeAsyncImage(
-                model = book.coverUrl,
+        val coverUrl = book.coverUrl
+        var coverLoaded by remember(coverUrl) { mutableStateOf(false) }
+        if (coverUrl.isNullOrBlank() || !coverLoaded) {
+            ArchivalTypographicCover(book, edition)
+        }
+        if (!coverUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = coverUrl,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
+                onSuccess = { coverLoaded = true },
+                onError = { coverLoaded = false },
                 modifier = Modifier.fillMaxSize(),
-                error = { ArchivalTypographicCover(book, edition) },
-                loading = { ArchivalTypographicCover(book, edition) },
             )
-        } else {
-            ArchivalTypographicCover(book, edition)
         }
 
         // Exact `.book-spine-effect` vertical lighting sheen along left spine
@@ -514,17 +517,20 @@ fun CollectionCardItem(
                     .height(142.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                if (!collection.coverUrl.isNullOrBlank()) {
-                    SubcomposeAsyncImage(
-                        model = collection.coverUrl,
+                val colCoverUrl = collection.coverUrl
+                var colCoverLoaded by remember(colCoverUrl) { mutableStateOf(false) }
+                if (colCoverUrl.isNullOrBlank() || !colCoverLoaded) {
+                    CollectionSpineShelfGraphic(collection)
+                }
+                if (!colCoverUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = colCoverUrl,
                         contentDescription = collection.name,
                         contentScale = ContentScale.Crop,
+                        onSuccess = { colCoverLoaded = true },
+                        onError = { colCoverLoaded = false },
                         modifier = Modifier.fillMaxSize(),
-                        error = { CollectionSpineShelfGraphic(collection) },
-                        loading = { CollectionSpineShelfGraphic(collection) },
                     )
-                } else {
-                    CollectionSpineShelfGraphic(collection)
                 }
 
                 // Bottom scrim + frosted dark pill badge (`X books`) matching web CollectionSpineStack
@@ -650,7 +656,7 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
                         ),
                 ) {
                     if (!coverUrl.isNullOrBlank()) {
-                        SubcomposeAsyncImage(
+                        AsyncImage(
                             model = coverUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,

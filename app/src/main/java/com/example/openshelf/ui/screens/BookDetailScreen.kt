@@ -70,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.openshelf.core.HashtagUtils
+import com.example.openshelf.data.BookReviewDraftSnapshot
+import com.example.openshelf.data.DraftAutosaveStore
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -99,12 +102,15 @@ import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
 import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.MaskedTextReveal
+import com.example.openshelf.ui.components.RegisterUnsavedGuard
 import com.example.openshelf.ui.components.SwappingStateText
+import com.example.openshelf.ui.components.UnsavedWarningContext
 import com.example.openshelf.ui.components.boooqd3DTilt
 import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.components.boooqdSharedBounds
@@ -119,6 +125,7 @@ import com.example.openshelf.ui.theme.boooqdChipBorder
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Exact native port of `BookvoidBd-main/src/components/screens/BookDetailScreen.tsx`:
@@ -167,6 +174,7 @@ fun BookDetailScreen(
     onHasUnsavedReviewChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isBn = lang == AppLang.BN
 
     val glass = LocalBoooqdGlass.current
@@ -179,8 +187,9 @@ fun BookDetailScreen(
     val cleanDescription = remember(book.description) {
         HashtagUtils.stripTrailingHashtagBlock(book.description)
     }
-    var reviewRating by remember { mutableIntStateOf(5) }
-    var reviewBody by remember { mutableStateOf("") }
+    var reviewRating by remember(book.id) { mutableIntStateOf(5) }
+    var reviewBody by remember(book.id) { mutableStateOf("") }
+    var restorableReviewDraft by remember(book.id) { mutableStateOf<BookReviewDraftSnapshot?>(null) }
     var reviewErrorShake by remember { mutableIntStateOf(0) }
     var reviewSubmittedCheck by remember { mutableStateOf(false) }
     var lastHandledBackAttempt by remember { mutableIntStateOf(backAttemptToken) }
@@ -191,6 +200,35 @@ fun BookDetailScreen(
     }
 
     BackHandler(onBack = ::attemptBack)
+
+    RegisterUnsavedGuard(
+        key = "book_review_${book.id}",
+        warningContext = UnsavedWarningContext.BOOK_REVIEW,
+        isDirty = hasUnsavedReview,
+    )
+
+    // Load any crash-safe saved review draft for this book
+    LaunchedEffect(book.id) {
+        val saved = DraftAutosaveStore.loadReviewDraft(context, book.id)
+        if (saved != null && reviewBody.isBlank()) {
+            restorableReviewDraft = saved
+        }
+    }
+
+    // Debounced atomic autosave while composing a review
+    LaunchedEffect(book.id, reviewRating, reviewBody, restorableReviewDraft) {
+        if (restorableReviewDraft != null) return@LaunchedEffect
+        if (reviewBody.isBlank()) return@LaunchedEffect
+        delay(500L)
+        DraftAutosaveStore.saveReviewDraft(
+            context,
+            BookReviewDraftSnapshot(
+                bookId = book.id,
+                rating = reviewRating,
+                body = reviewBody,
+            ),
+        )
+    }
 
     LaunchedEffect(hasUnsavedReview) {
         onHasUnsavedReviewChanged(hasUnsavedReview)
@@ -795,6 +833,27 @@ fun BookDetailScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(8.dp))
+                    val savedReview = restorableReviewDraft
+                    if (savedReview != null) {
+                        DraftRestoredBanner(
+                            titleEn = "Unfinished review draft",
+                            titleBn = "অসমাপ্ত রিভিউ খসড়া আছে",
+                            subtitleEn = "Restore what you started writing for this book?",
+                            subtitleBn = "এই বই নিয়ে আপনার আগের লেখাটি ফিরিয়ে আনবেন?",
+                            lang = lang,
+                            testTagPrefix = "review_draft_restore",
+                            onRestore = {
+                                reviewRating = savedReview.rating
+                                reviewBody = savedReview.body
+                                restorableReviewDraft = null
+                            },
+                            onDismiss = {
+                                restorableReviewDraft = null
+                                scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
+                            },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         for (s in 1..5) {
                             IconButton(onClick = { reviewRating = s }) {
@@ -830,6 +889,8 @@ fun BookDetailScreen(
                                 if (reviewBody.isNotBlank()) {
                                     onSubmitReview(reviewRating, reviewBody)
                                     reviewBody = ""
+                                    restorableReviewDraft = null
+                                    scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                                     reviewSubmittedCheck = true
                                     celebration?.fireConfetti()
                                 } else {
@@ -1017,6 +1078,8 @@ fun BookDetailScreen(
             onDiscard = {
                 showUnsavedReviewWarning = false
                 reviewBody = ""
+                restorableReviewDraft = null
+                scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                 onBack()
             },
             onSaveAndLeave = if (reviewBody.isNotBlank()) {
@@ -1024,6 +1087,8 @@ fun BookDetailScreen(
                     showUnsavedReviewWarning = false
                     onSubmitReview(reviewRating, reviewBody.trim())
                     reviewBody = ""
+                    restorableReviewDraft = null
+                    scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                     onBack()
                 }
             } else {

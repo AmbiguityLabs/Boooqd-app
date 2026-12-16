@@ -95,7 +95,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
@@ -1164,14 +1164,13 @@ private fun BrowseAuthorShowcaseRow(
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (!coverBackdrop.isNullOrBlank()) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = coverBackdrop,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .matchParentSize()
-                        .alpha(0.08f)
-                        .blur(6.dp),
+                        .alpha(0.08f),
                 )
             }
             Row(
@@ -1197,7 +1196,7 @@ private fun BrowseAuthorShowcaseRow(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = author.avatarUrl,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Crop,

@@ -1,5 +1,6 @@
 package com.example.openshelf.model
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import java.util.Locale
 
@@ -57,6 +58,7 @@ enum class MenuShortcutId {
     TOGGLE_THEME,
 }
 
+@Immutable
 data class FeedPreferences(
     val heroMode: HeroFeedMode = HeroFeedMode.MIXED,
     val showHomeAnnouncements: Boolean = true,
@@ -144,11 +146,13 @@ enum class InkPenStyle { PEN, FOUNTAIN, MARKER, PENCIL, CRAYON }
 enum class MarkShapeKind { LINE, ARROW, RECT, CIRCLE, TRIANGLE }
 enum class PageMarkKind { INK, SHAPE, HIGHLIGHT_RECT, TEXT, STICKY, SIGNATURE }
 
+@Immutable
 data class PageMarkPoint(
     val x: Float,
     val y: Float,
 )
 
+@Immutable
 data class PageMarkRect(
     val x: Float,
     val y: Float,
@@ -156,6 +160,7 @@ data class PageMarkRect(
     val height: Float,
 )
 
+@Immutable
 data class PageMark(
     val id: String,
     val pageIndex: Int, // 0-based
@@ -178,18 +183,21 @@ data class PageMark(
     val createdAtMillis: Long = System.currentTimeMillis(),
 )
 
+@Immutable
 data class PdfOutlineEntry(
     val title: String,
     val pageIndex: Int,
     val level: Int = 0,
 )
 
+@Immutable
 data class PdfSearchHit(
     val pageIndex: Int,
     val matchCount: Int,
     val snippet: String,
 )
 
+@Immutable
 data class NotebookWorkspacePrefs(
     val paperStyle: NotebookPaperStyle = NotebookPaperStyle.RULED,
     val paperTint: NotebookPaperTint = NotebookPaperTint.AUTO,
@@ -201,6 +209,7 @@ data class NotebookWorkspacePrefs(
     val customPaletteArgb: List<Long> = emptyList(),
 )
 
+@Immutable
 data class BookReaderAnnotations(
     val bookId: String,
     val marks: List<PageMark> = emptyList(),
@@ -209,6 +218,7 @@ data class BookReaderAnnotations(
     val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
+@Immutable
 data class MoodPreset(
     val id: String,
     val palette: BrandPalette,
@@ -238,6 +248,7 @@ enum class BookSort(val apiOrder: String) {
     MOST_VIEWED("view_count.desc"),
 }
 
+@Immutable
 data class Book(
     val id: String,
     val title: String,
@@ -267,6 +278,7 @@ data class Book(
     val localFilePath: String? = null,
 )
 
+@Immutable
 data class Category(
     val id: Int,
     val name: String,
@@ -275,6 +287,7 @@ data class Category(
     val sortOrder: Int = 0,
 )
 
+@Immutable
 data class BookTag(
     val id: Long = 0L,
     val slug: String,
@@ -282,6 +295,7 @@ data class BookTag(
     val kind: String = "general",
 )
 
+@Immutable
 data class BookCollection(
     val id: String,
     val name: String,
@@ -297,6 +311,7 @@ data class BookCollection(
     val bookCount: Int = 0,
 )
 
+@Immutable
 data class AuthorSummary(
     val name: String,
     val avatarUrl: String?,
@@ -308,6 +323,7 @@ data class AuthorSummary(
     val previewCovers: List<String?>,
 )
 
+@Immutable
 data class TopUserSummary(
     val id: String,
     val displayName: String,
@@ -333,6 +349,7 @@ enum class DownloadStatus {
     FAILED,
 }
 
+@Immutable
 data class BookDownloadRecord(
     val book: Book,
     val status: DownloadStatus = DownloadStatus.QUEUED,
@@ -357,6 +374,7 @@ enum class ShowcaseSection {
     BOOKLISTS,
 }
 
+@Immutable
 data class AuthorShowcasePrefs(
     val sectionOrder: List<ShowcaseSection> = listOf(
         ShowcaseSection.TOP_TEN,
@@ -373,11 +391,13 @@ enum class BooklistCandidateSource {
     CATALOG,
 }
 
+@Immutable
 data class BooklistSearchCandidate(
     val book: Book,
     val sources: Set<BooklistCandidateSource>,
 )
 
+@Immutable
 data class BookRequest(
     val id: String,
     val title: String,
@@ -390,6 +410,7 @@ data class BookRequest(
     val createdAt: String = "",
 )
 
+@Immutable
 data class BookReview(
     val id: String,
     val bookId: String,
@@ -399,6 +420,7 @@ data class BookReview(
     val createdAt: String = "",
 )
 
+@Immutable
 data class ReadingProgress(
     val bookId: String,
     val bookTitle: String,
@@ -413,6 +435,7 @@ data class ReadingProgress(
         get() = if (totalPages > 0) ((lastPage + 1).toFloat() / totalPages.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+@Immutable
 data class PageNote(
     val id: String,
     val bookId: String,
@@ -421,6 +444,7 @@ data class PageNote(
     val createdAtMillis: Long,
 )
 
+@Immutable
 data class UserSession(
     val accessToken: String,
     val userId: String,
@@ -429,6 +453,7 @@ data class UserSession(
     val refreshToken: String = "",
 )
 
+@Immutable
 data class PdfTicket(
     val url: String,
     val scope: String,
@@ -442,6 +467,7 @@ data class PdfTicket(
     val token: String? = null,
 )
 
+@Immutable
 data class UserProfile(
     val id: String,
     val displayName: String,
@@ -455,11 +481,13 @@ data class UserProfile(
         get() = role.equals("admin", ignoreCase = true) || role.equals("moderator", ignoreCase = true)
 }
 
+@Immutable
 data class QuotaBucket(
     val used: Int = 0,
     val limit: Int = 0,
 )
 
+@Immutable
 data class UserQuota(
     val downloads: QuotaBucket = QuotaBucket(),
     val views: QuotaBucket = QuotaBucket(),
@@ -467,6 +495,7 @@ data class UserQuota(
     val unlimited: Boolean = false,
 )
 
+@Immutable
 data class Announcement(
     val id: String,
     val title: String,
@@ -474,6 +503,7 @@ data class Announcement(
     val kind: String = "info",
 )
 
+@Immutable
 data class AppNotification(
     val id: String,
     val title: String,
@@ -482,6 +512,7 @@ data class AppNotification(
     val createdAt: String = "",
 )
 
+@Immutable
 data class BookReport(
     val id: String,
     val bookId: String,

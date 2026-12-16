@@ -147,7 +147,9 @@ import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
+import com.example.openshelf.ui.components.LocalUnsavedGuardController
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
+import com.example.openshelf.ui.components.UnsavedGuardController
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
@@ -166,9 +168,11 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.OpenShelfTheme
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.theme.rememberBoooqdMotionPolicy
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
@@ -265,6 +269,8 @@ fun OpenShelfApp(
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
     val celebrationController = remember { BoooqdCelebrationController() }
+    val unsavedGuardController = remember { UnsavedGuardController() }
+    val motionPolicy = rememberBoooqdMotionPolicy()
 
     val systemLanguage = remember(configuration) {
         configuration.locales.get(0)?.language ?: Locale.getDefault().language
@@ -418,6 +424,8 @@ fun OpenShelfApp(
         CompositionLocalProvider(
             LocalBoooqdScrollCollapse provides scrollCollapseState,
             LocalBoooqdCelebration provides celebrationController,
+            LocalBoooqdMotionPolicy provides motionPolicy,
+            LocalUnsavedGuardController provides unsavedGuardController,
         ) {
             BoooqdAtmosphericBackdrop {
                 val isSignedIn = state.prefs.session != null
@@ -1019,6 +1027,7 @@ fun OpenShelfApp(
                                     }
                                 },
                             ) {
+                                val pdfPrepareProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
                                 BookDetailScreen(
                                     book = selectedBook,
                                     isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
@@ -1029,7 +1038,7 @@ fun OpenShelfApp(
                                     localCollections = state.localCollections,
                                     bookmarkedIds = state.bookmarkedIds,
                                     isPreparingPdf = state.isPreparingPdf,
-                                    pdfDownloadProgress = state.pdfDownloadProgress,
+                                    pdfDownloadProgress = pdfPrepareProgress,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
                                     onBack = { viewModel.closeBookDetail() },
@@ -1071,9 +1080,10 @@ fun OpenShelfApp(
                     // Live Book Read Opening Stage
                     val prepBook = state.preparingBook
                     if (state.isPreparingPdf && !state.isPreparingForDownload && prepBook != null) {
+                        val openingProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
                         BookReadOpeningStageOverlay(
                             book = prepBook,
-                            progress = state.pdfDownloadProgress,
+                            progress = openingProgress,
                             lang = state.prefs.lang,
                             useBnDigits = state.useBnDigits,
                         )
@@ -1115,6 +1125,7 @@ fun OpenShelfApp(
                     state.activeReader?.let { readerSession ->
                         val isReaderBookCached = state.cachedPdfIds.contains(readerSession.book.id) ||
                             !readerSession.book.localFilePath.isNullOrBlank()
+                        val readerOfflineProgress by viewModel.readerOfflineSaveProgressFlow.collectAsStateWithLifecycle()
                         EdgeSwipeBackWrapper(onBack = { viewModel.closeReader() }) {
                             PdfReaderScreen(
                                 session = readerSession,
@@ -1128,7 +1139,7 @@ fun OpenShelfApp(
                                 keepScreenOn = state.prefs.readerKeepScreenOn,
                                 isCachedOffline = isReaderBookCached,
                                 isSavingOffline = state.isSavingReaderOffline,
-                                offlineSaveProgress = state.readerOfflineSaveProgress,
+                                offlineSaveProgress = readerOfflineProgress,
                                 notebookPrefs = state.prefs.notebookPrefs,
                                 annotations = state.activeBookAnnotations,
                                 canUndo = state.canUndoMark,
@@ -1434,15 +1445,17 @@ private fun SingleTabContent(
             onRefresh = { viewModel.refreshBrowse() },
         )
 
-        OpenShelfTab.UPLOAD -> UploadScreen(
-            session = state.prefs.session,
-            categories = state.categories,
-            availableTags = state.availableTags,
-            quota = state.userQuota,
-            lang = state.prefs.lang,
-            useBnDigits = state.useBnDigits,
-            isUploading = state.isUploadingBook,
-            uploadProgress = state.uploadProgress,
+        OpenShelfTab.UPLOAD -> {
+            val liveUploadProgress by viewModel.uploadProgressFlow.collectAsStateWithLifecycle()
+            UploadScreen(
+                session = state.prefs.session,
+                categories = state.categories,
+                availableTags = state.availableTags,
+                quota = state.userQuota,
+                lang = state.prefs.lang,
+                useBnDigits = state.useBnDigits,
+                isUploading = state.isUploadingBook,
+                uploadProgress = liveUploadProgress,
             uploadError = state.uploadError,
             activeUploadTitle = state.activeUploadTitle,
             activeUploadAuthor = state.activeUploadAuthor,
@@ -1477,7 +1490,8 @@ private fun SingleTabContent(
             },
             discardDraftToken = discardUploadDraftToken,
             onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
-        )
+            )
+        }
 
         OpenShelfTab.LIBRARY -> LibraryScreen(
             state = state,

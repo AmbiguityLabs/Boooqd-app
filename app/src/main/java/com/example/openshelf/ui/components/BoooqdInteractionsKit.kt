@@ -73,11 +73,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -96,25 +95,41 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
@@ -122,10 +137,14 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.ui.theme.MonoFontFamily
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -134,67 +153,118 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * #1. 3D Tilt interaction on touch/pointer movement.
- * Zero tween lag while finger is held (`Don't tween while held`), glides smoothly back on release.
+ * #1. 3D Tilt interaction on touch/pointer movement built on zero-allocation `Modifier.Node`.
+ * Zero tween lag while finger is held (`Don't tween while held`), glides smoothly back on release,
+ * and disables automatically under Reduced Motion / Low-RAM policy.
  */
 fun Modifier.boooqd3DTilt(
     maxAngleDeg: Float = 10f,
     enabled: Boolean = true,
-): Modifier = composed {
-    if (!enabled) return@composed this
-    val density = LocalDensity.current.density
-    var isHeld by remember { mutableStateOf(false) }
-    var targetRx by remember { mutableFloatStateOf(0f) }
-    var targetRy by remember { mutableFloatStateOf(0f) }
+): Modifier = if (!enabled) {
+    this
+} else {
+    this then Boooqd3DTiltElement(maxAngleDeg = maxAngleDeg, enabled = enabled)
+}
 
-    val rxState = animateFloatAsState(
-        targetValue = targetRx,
-        animationSpec = if (isHeld) tween(durationMillis = 16) else BoooqdMotion.playfulSpring(),
-        label = "tilt_rx",
-    )
-    val ryState = animateFloatAsState(
-        targetValue = targetRy,
-        animationSpec = if (isHeld) tween(durationMillis = 16) else BoooqdMotion.playfulSpring(),
-        label = "tilt_ry",
-    )
-    val holdScaleState = animateFloatAsState(
-        targetValue = if (isHeld) 1.02f else 1f,
-        animationSpec = BoooqdMotion.entranceTween(140),
-        label = "tilt_scale",
-    )
+private data class Boooqd3DTiltElement(
+    val maxAngleDeg: Float,
+    val enabled: Boolean,
+) : ModifierNodeElement<Boooqd3DTiltNode>() {
+    override fun create(): Boooqd3DTiltNode = Boooqd3DTiltNode(maxAngleDeg, enabled)
 
-    pointerInput(enabled) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+    override fun update(node: Boooqd3DTiltNode) {
+        node.maxAngleDeg = maxAngleDeg
+        node.enabled = enabled
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqd3DTilt"
+        properties["maxAngleDeg"] = maxAngleDeg
+        properties["enabled"] = enabled
+    }
+}
+
+private class Boooqd3DTiltNode(
+    var maxAngleDeg: Float,
+    var enabled: Boolean,
+) : Modifier.Node(), LayoutModifierNode, PointerInputModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val rxAnim = Animatable(0f)
+    private val ryAnim = Animatable(0f)
+    private val scaleAnim = Animatable(1f)
+    private var isHeld = false
+    private var animJob: Job? = null
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+    }
+
+    override fun onPointerEvent(
+        pointerEvent: PointerEvent,
+        pass: PointerEventPass,
+        bounds: IntSize,
+    ) {
+        if (!enabled || pass != PointerEventPass.Main) return
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (!policy.allowDecorativeEffects) return
+        val change = pointerEvent.changes.firstOrNull() ?: return
+        if (change.pressed && !change.changedToUpIgnoreConsumed()) {
+            val w = bounds.width.toFloat().coerceAtLeast(1f)
+            val h = bounds.height.toFloat().coerceAtLeast(1f)
+            val nx = ((change.position.x / w) - 0.5f).coerceIn(-0.5f, 0.5f) * 2f
+            val ny = ((change.position.y / h) - 0.5f).coerceIn(-0.5f, 0.5f) * 2f
+            val targetRy = nx * maxAngleDeg
+            val targetRx = -ny * maxAngleDeg
+            val newlyHeld = !isHeld
             isHeld = true
-            fun updateTilt(pos: Offset) {
-                val w = size.width.toFloat().coerceAtLeast(1f)
-                val h = size.height.toFloat().coerceAtLeast(1f)
-                val nx = ((pos.x / w) - 0.5f).coerceIn(-0.5f, 0.5f) * 2f
-                val ny = ((pos.y / h) - 0.5f).coerceIn(-0.5f, 0.5f) * 2f
-                targetRy = nx * maxAngleDeg
-                targetRx = -ny * maxAngleDeg
-            }
-            updateTilt(down.position)
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull() ?: break
-                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                    isHeld = false
-                    targetRx = 0f
-                    targetRy = 0f
-                    break
+            animJob?.cancel()
+            animJob = coroutineScope.launch {
+                launch { rxAnim.snapTo(targetRx) }
+                launch { ryAnim.snapTo(targetRy) }
+                if (newlyHeld) {
+                    launch { scaleAnim.animateTo(1.02f, BoooqdMotion.entranceTween(140)) }
                 }
-                updateTilt(change.position)
+            }
+        } else if (isHeld) {
+            releaseTilt()
+        }
+    }
+
+    override fun onCancelPointerInput() {
+        if (isHeld) releaseTilt()
+    }
+
+    private fun releaseTilt() {
+        isHeld = false
+        animJob?.cancel()
+        if (!isAttached) return
+        animJob = coroutineScope.launch {
+            launch { rxAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
+            launch { ryAnim.animateTo(0f, BoooqdMotion.playfulSpring()) }
+            launch { scaleAnim.animateTo(1f, BoooqdMotion.entranceTween(160)) }
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val rx = rxAnim.value
+                val ry = ryAnim.value
+                val s = scaleAnim.value
+                if (rx != 0f || ry != 0f || s != 1f) {
+                    cameraDistance = 12f * density
+                    rotationX = rx
+                    rotationY = ry
+                    scaleX = s
+                    scaleY = s
+                }
             }
         }
-    }.graphicsLayer {
-        cameraDistance = 12f * density
-        rotationX = rxState.value
-        rotationY = ryState.value
-        val s = holdScaleState.value
-        scaleX = s
-        scaleY = s
     }
 }
 
@@ -480,19 +550,75 @@ fun AnimatedSuccessCheck(
 }
 
 /**
- * #10. Error State Shake Modifier (horizontal damped sine oscillation).
+ * #10. Error State Shake Modifier (horizontal damped oscillation) built on `Modifier.Node`.
  */
-fun Modifier.boooqdErrorShake(shakeTrigger: Int): Modifier = composed {
-    val offsetPx = remember { Animatable(0f) }
-    LaunchedEffect(shakeTrigger) {
-        if (shakeTrigger > 0) {
+fun Modifier.boooqdErrorShake(shakeTrigger: Int): Modifier =
+    this then BoooqdErrorShakeElement(shakeTrigger = shakeTrigger)
+
+private data class BoooqdErrorShakeElement(
+    val shakeTrigger: Int,
+) : ModifierNodeElement<BoooqdErrorShakeNode>() {
+    override fun create(): BoooqdErrorShakeNode = BoooqdErrorShakeNode(shakeTrigger)
+
+    override fun update(node: BoooqdErrorShakeNode) {
+        node.onTriggerChanged(shakeTrigger)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqdErrorShake"
+        properties["shakeTrigger"] = shakeTrigger
+    }
+}
+
+private class BoooqdErrorShakeNode(
+    private var lastTrigger: Int,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private val offsetPx = Animatable(0f)
+    private var shakeJob: Job? = null
+
+    override fun onAttach() {
+        if (lastTrigger > 0) runShake()
+    }
+
+    override fun onDetach() {
+        shakeJob?.cancel()
+        shakeJob = null
+    }
+
+    fun onTriggerChanged(newTrigger: Int) {
+        if (newTrigger == lastTrigger) return
+        lastTrigger = newTrigger
+        if (newTrigger > 0 && isAttached) {
+            runShake()
+        }
+    }
+
+    private fun runShake() {
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (policy.reducedMotion) return
+        shakeJob?.cancel()
+        shakeJob = coroutineScope.launch {
+            val stepMs = policy.scaleDuration(42)
             val offsets = listOf(-18f, 18f, -12f, 12f, -6f, 4f, 0f)
             offsets.forEach { target ->
-                offsetPx.animateTo(target, tween(durationMillis = 42, easing = LinearEasing))
+                offsetPx.animateTo(target, tween(durationMillis = stepMs, easing = LinearEasing))
             }
         }
     }
-    graphicsLayer { translationX = offsetPx.value }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val tx = offsetPx.value
+                if (tx != 0f) translationX = tx
+            }
+        }
+    }
 }
 
 /**
@@ -600,40 +726,88 @@ fun DissolvingSearchInput(
 }
 
 /**
- * #12 & #15. Organic Shimmer & Skeleton Loader Cards.
+ * #12 & #15. Organic Shimmer & Skeleton Loader Cards built on zero-allocation `Modifier.Node`.
+ * Automatically renders a calm static skeleton under Reduced Motion / Battery Saver mode.
  */
 fun Modifier.boooqdOrganicShimmer(
     baseColor: Color? = null,
     highlightColor: Color? = null,
-): Modifier = composed {
-    val glass = LocalBoooqdGlass.current
-    val primary = MaterialTheme.colorScheme.primary
-    val base = baseColor ?: glass.cardSubtleBg
-    val highlight = highlightColor ?: primary.copy(alpha = if (glass.isDark) 0.16f else 0.11f)
-    val transition = rememberInfiniteTransition(label = "organic_shimmer")
-    val phaseState = transition.animateFloat(
-        initialValue = -0.4f,
-        targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "organic_shimmer_phase",
-    )
-    val breathState = transition.animateFloat(
-        initialValue = 0.72f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1300, easing = BoooqdMotion.EaseInOutCurve),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "organic_shimmer_breath",
-    )
+): Modifier = this then BoooqdOrganicShimmerElement(
+    baseColor = baseColor,
+    highlightColor = highlightColor,
+)
 
-    drawWithContent {
+private data class BoooqdOrganicShimmerElement(
+    val baseColor: Color?,
+    val highlightColor: Color?,
+) : ModifierNodeElement<BoooqdOrganicShimmerNode>() {
+    override fun create(): BoooqdOrganicShimmerNode = BoooqdOrganicShimmerNode(baseColor, highlightColor)
+
+    override fun update(node: BoooqdOrganicShimmerNode) {
+        node.baseColor = baseColor
+        node.highlightColor = highlightColor
+        if (node.isAttached) node.invalidateDraw()
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqdOrganicShimmer"
+        properties["baseColor"] = baseColor
+        properties["highlightColor"] = highlightColor
+    }
+}
+
+private class BoooqdOrganicShimmerNode(
+    var baseColor: Color?,
+    var highlightColor: Color?,
+) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var elapsedMs: Float = 0f
+    private var frameJob: Job? = null
+
+    override fun onAttach() {
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        if (policy.reducedMotion) return
+        frameJob?.cancel()
+        frameJob = coroutineScope.launch {
+            var lastNanos = 0L
+            while (isActive) {
+                withFrameNanos { nanos ->
+                    if (lastNanos != 0L) {
+                        val dtMs = ((nanos - lastNanos) / 1_000_000f).coerceIn(0f, 50f)
+                        elapsedMs = (elapsedMs + dtMs) % 16500f
+                        invalidateDraw()
+                    }
+                    lastNanos = nanos
+                }
+            }
+        }
+    }
+
+    override fun onDetach() {
+        frameJob?.cancel()
+        frameJob = null
+    }
+
+    override fun ContentDrawScope.draw() {
         drawContent()
-        val phase = phaseState.value
-        val breath = breathState.value
+        val glass = currentValueOf(LocalBoooqdGlass)
+        val policy = currentValueOf(LocalBoooqdMotionPolicy)
+        val base = baseColor ?: glass.cardSubtleBg
+        val highlight = highlightColor ?: glass.auraPrimary.copy(alpha = if (glass.isDark) 0.24f else 0.16f)
+
+        if (policy.reducedMotion) {
+            drawRect(color = base.copy(alpha = base.alpha * 0.88f))
+            return
+        }
+
+        val rawPhase = (elapsedMs % 1650f) / 1650f
+        val easedPhase = FastOutSlowInEasing.transform(rawPhase)
+        val phase = -0.4f + easedPhase * 1.8f
+
+        val breathCycle = (elapsedMs % 2600f) / 1300f
+        val breathT = if (breathCycle <= 1f) breathCycle else (2f - breathCycle)
+        val breath = 0.72f + 0.28f * BoooqdMotion.EaseInOutCurve.transform(breathT.coerceIn(0f, 1f))
+
         val w = size.width
         val h = size.height
         val xStart = w * phase - w * 0.35f
@@ -855,7 +1029,7 @@ fun AvatarStackGroup(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
-                            SubcomposeAsyncImage(
+                            AsyncImage(
                                 model = author.avatarUrl,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Crop,
@@ -1445,14 +1619,13 @@ fun InteractiveBookCardStack(
             modifier = Modifier.fillMaxSize(),
         ) { coverUrl ->
             if (!coverUrl.isNullOrBlank()) {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = coverUrl,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .blur(18.dp)
-                        .graphicsLayer { alpha = if (glass.isDark) 0.16f else 0.10f },
+                        .graphicsLayer { alpha = if (glass.isDark) 0.14f else 0.08f },
                 )
             }
         }

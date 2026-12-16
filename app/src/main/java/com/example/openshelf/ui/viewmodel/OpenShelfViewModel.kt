@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import androidx.compose.runtime.Stable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.Constraints
@@ -100,11 +101,13 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, SETTINGS, ADMIN }
 
+@Stable
 data class OpenedPdfDescriptor(
     val pfd: ParcelFileDescriptor,
     val streamCloser: Closeable? = null,
 )
 
+@Stable
 data class ActiveReaderSession(
     val book: Book,
     val localPdfFile: File? = null,
@@ -118,11 +121,13 @@ data class ActiveReaderSession(
         get() = localPdfFile == null
 }
 
+@Stable
 sealed class PendingUploadSource(val token: Long = System.nanoTime()) {
     data class SharedUri(val uri: Uri, val displayName: String? = null) : PendingUploadSource()
     data class LocalFile(val file: File, val displayName: String) : PendingUploadSource()
 }
 
+@Stable
 data class OpenShelfUiState(
     val prefs: ShelfPrefs = ShelfPrefs(),
     val activeTab: OpenShelfTab = OpenShelfTab.HOME,
@@ -261,6 +266,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _uiState = MutableStateFlow(OpenShelfUiState())
     val uiState: StateFlow<OpenShelfUiState> = _uiState.asStateFlow()
+
+    // Dedicated high-frequency progress slices so streaming byte/upload ticks never force
+    // root OpenShelfApp or sibling tabs to recompose.
+    private val _pdfPrepareProgressFlow = MutableStateFlow(0f)
+    val pdfPrepareProgressFlow: StateFlow<Float> = _pdfPrepareProgressFlow.asStateFlow()
+
+    private val _readerOfflineSaveProgressFlow = MutableStateFlow(0f)
+    val readerOfflineSaveProgressFlow: StateFlow<Float> = _readerOfflineSaveProgressFlow.asStateFlow()
+
+    private val _uploadProgressFlow = MutableStateFlow(0f)
+    val uploadProgressFlow: StateFlow<Float> = _uploadProgressFlow.asStateFlow()
 
     private var spotlightJob: Job? = null
     private var booklistSearchJob: Job? = null
@@ -408,7 +424,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         resumeFromBytes: Long = 0L,
         onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit = { prog ->
-            _uiState.update { it.copy(pdfDownloadProgress = prog) }
+            _pdfPrepareProgressFlow.value = prog
         },
     ): PdfTicket {
         var activeTicket = initialTicket
@@ -1689,24 +1705,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (session != null) {
                     val stageStartedMs = System.currentTimeMillis()
+                    _pdfPrepareProgressFlow.value = 0.22f
                     _uiState.update {
                         it.copy(
                             isPreparingPdf = true,
                             preparingBook = book,
                             isPreparingForDownload = false,
-                            pdfDownloadProgress = 0.22f,
                         )
                     }
                     try {
                         val ticket = getOrRequestPdfTicket(book.id, "read")
                         val initialPage = if (savedPage == 0 && ticket.lastPage > 1) ticket.lastPage - 1 else savedPage
-                        _uiState.update { it.copy(pdfDownloadProgress = 0.72f) }
+                        _pdfPrepareProgressFlow.value = 0.72f
                         loadAnnotationsForBook(book.id)
                         val elapsed = System.currentTimeMillis() - stageStartedMs
                         val remaining = 520L - elapsed
                         if (remaining > 0L) delay(remaining)
-                        _uiState.update { it.copy(pdfDownloadProgress = 1f) }
+                        _pdfPrepareProgressFlow.value = 1f
                         delay(120L)
+                        _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(
                                 isPreparingPdf = false,
@@ -1723,6 +1740,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         return@launch
                     } catch (e: SessionExpiredException) {
+                        _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(
                                 isPreparingPdf = false,
@@ -1737,6 +1755,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     } catch (e: OpenShelfApiException) {
                         val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
                         val lang = _uiState.value.prefs.lang
+                        _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(
                                 isPreparingPdf = false,
@@ -1755,6 +1774,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         return@launch
                     } catch (e: Exception) {
                         val lang = _uiState.value.prefs.lang
+                        _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(
                                 isPreparingPdf = false,
@@ -1767,20 +1787,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         return@launch
                     }
                 } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                    _pdfPrepareProgressFlow.value = 0.28f
                     _uiState.update {
                         it.copy(
                             isPreparingPdf = true,
                             preparingBook = book,
                             isPreparingForDownload = false,
-                            pdfDownloadProgress = 0.28f,
                         )
                     }
                     loadAnnotationsForBook(book.id)
                     delay(260L)
-                    _uiState.update { it.copy(pdfDownloadProgress = 0.78f) }
+                    _pdfPrepareProgressFlow.value = 0.78f
                     delay(260L)
-                    _uiState.update { it.copy(pdfDownloadProgress = 1f) }
+                    _pdfPrepareProgressFlow.value = 1f
                     delay(110L)
+                    _pdfPrepareProgressFlow.value = 0f
                     _uiState.update {
                         it.copy(
                             isPreparingPdf = false,
@@ -1809,12 +1830,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             // 3. Fallback for legacy Android 7.x (API 24–25) where ProxyFileDescriptorCallback is unavailable
+            _pdfPrepareProgressFlow.value = 0.05f
             _uiState.update {
                 it.copy(
                     isPreparingPdf = true,
                     preparingBook = book,
                     isPreparingForDownload = false,
-                    pdfDownloadProgress = 0.05f,
                 )
             }
             try {
@@ -1827,7 +1848,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
                     api.downloadPdfToFile(book.fileUrl, cachedFile) { prog ->
-                        _uiState.update { it.copy(pdfDownloadProgress = prog) }
+                        _pdfPrepareProgressFlow.value = prog
                     }
                 } else {
                     throw OpenShelfApiException(
@@ -1838,6 +1859,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 refreshCacheStats()
                 loadAnnotationsForBook(book.id)
+                _pdfPrepareProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -1852,6 +1874,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } catch (e: SessionExpiredException) {
+                _pdfPrepareProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -1865,6 +1888,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (e: OpenShelfApiException) {
                 val promptSignIn = e.statusCode == 401 && shouldPromptSignInOn401()
                 val lang = _uiState.value.prefs.lang
+                _pdfPrepareProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -1877,6 +1901,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } catch (e: Exception) {
                 val lang = _uiState.value.prefs.lang
+                _pdfPrepareProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isPreparingPdf = false,
@@ -1908,7 +1933,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val lang = _uiState.value.prefs.lang
             val isBn = lang == AppLang.BN
-            _uiState.update { it.copy(isSavingReaderOffline = true, readerOfflineSaveProgress = 0.05f) }
+            _readerOfflineSaveProgressFlow.value = 0.05f
+            _uiState.update { it.copy(isSavingReaderOffline = true) }
             try {
                 val session = _uiState.value.prefs.session
                 if (session != null) {
@@ -1922,11 +1948,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         targetFile = cachedFile,
                         accessToken = session.accessToken,
                     ) { prog ->
-                        _uiState.update { it.copy(readerOfflineSaveProgress = prog) }
+                        _readerOfflineSaveProgressFlow.value = prog
                     }
                 } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
                     api.downloadPdfToFile(book.fileUrl, cachedFile) { prog ->
-                        _uiState.update { it.copy(readerOfflineSaveProgress = prog) }
+                        _readerOfflineSaveProgressFlow.value = prog
                     }
                 } else {
                     throw OpenShelfApiException(
@@ -1946,6 +1972,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     updatedAtMillis = System.currentTimeMillis(),
                 )
                 var updatedMap: Map<String, BookDownloadRecord> = emptyMap()
+                _readerOfflineSaveProgressFlow.value = 0f
                 _uiState.update {
                     updatedMap = it.downloadRecords + (book.id to completedRecord)
                     it.copy(
@@ -1958,6 +1985,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 persistDownloadRecordsAsync(updatedMap)
                 refreshCacheStats()
             } catch (e: Exception) {
+                _readerOfflineSaveProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isSavingReaderOffline = false,
@@ -3167,6 +3195,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         WorkManager.getInstance(getApplication()).cancelUniqueWork(BookUploadWorker.UNIQUE_WORK_NAME)
         pendingUploadSuccessCallback = null
         val isBn = _uiState.value.prefs.lang == AppLang.BN
+        _uploadProgressFlow.value = 0f
         _uiState.update {
             it.copy(
                 isUploadingBook = false,
@@ -3266,6 +3295,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             .build()
 
         activeUploadWorkId = request.id
+        _uploadProgressFlow.value = 0.05f
         _uiState.update {
             it.copy(
                 isUploadingBook = true,
@@ -3293,24 +3323,33 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             WorkInfo.State.BLOCKED,
             -> {
                 activeUploadWorkId = info.id
-                val prog = info.progress.getFloat(BookUploadWorker.KEY_PROGRESS, _uiState.value.uploadProgress)
+                val prog = info.progress.getFloat(BookUploadWorker.KEY_PROGRESS, _uploadProgressFlow.value)
                     .coerceIn(0.05f, 0.99f)
+                _uploadProgressFlow.value = prog
                 val title = info.progress.getString(BookUploadWorker.KEY_TITLE)?.takeIf { it.isNotBlank() }
                     ?: _uiState.value.activeUploadTitle
                 val author = info.progress.getString(BookUploadWorker.KEY_AUTHOR)
                     ?: _uiState.value.activeUploadAuthor
                 val bytes = info.progress.getLong(BookUploadWorker.KEY_BYTES_TOTAL, _uiState.value.activeUploadBytes)
                 val pages = info.progress.getInt(BookUploadWorker.KEY_PAGE_COUNT, _uiState.value.activeUploadPages)
-                _uiState.update {
-                    it.copy(
-                        isUploadingBook = true,
-                        uploadProgress = prog,
-                        uploadError = null,
-                        activeUploadTitle = title,
-                        activeUploadAuthor = author,
-                        activeUploadBytes = bytes,
-                        activeUploadPages = pages,
-                    )
+                val current = _uiState.value
+                if (!current.isUploadingBook ||
+                    current.uploadError != null ||
+                    current.activeUploadTitle != title ||
+                    current.activeUploadAuthor != author ||
+                    current.activeUploadBytes != bytes ||
+                    current.activeUploadPages != pages
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            isUploadingBook = true,
+                            uploadError = null,
+                            activeUploadTitle = title,
+                            activeUploadAuthor = author,
+                            activeUploadBytes = bytes,
+                            activeUploadPages = pages,
+                        )
+                    }
                 }
             }
 
@@ -3322,6 +3361,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 activeUploadWorkId = null
                 val cb = pendingUploadSuccessCallback
                 pendingUploadSuccessCallback = null
+                _uploadProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
@@ -3350,6 +3390,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val msg = info.outputData.getString(BookUploadWorker.KEY_ERROR)?.takeIf { it.isNotBlank() }
                     ?: if (isBn) "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।" else "Couldn't upload your book right now. Please try again."
                 val expired = info.outputData.getBoolean(BookUploadWorker.KEY_SESSION_EXPIRED, false)
+                _uploadProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
@@ -3368,6 +3409,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 if (!isOurActiveWork) return
                 activeUploadWorkId = null
                 pendingUploadSuccessCallback = null
+                _uploadProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
