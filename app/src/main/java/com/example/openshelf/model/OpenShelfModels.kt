@@ -311,6 +311,136 @@ data class BookCollection(
     val bookCount: Int = 0,
 )
 
+object BooklistAssignmentLogic {
+    const val MAX_PREVIEW_COVERS = 8
+
+    fun booksInAnyListIds(collections: List<BookCollection>): Set<String> {
+        if (collections.isEmpty()) return emptySet()
+        val ids = HashSet<String>()
+        for (col in collections) {
+            ids.addAll(col.bookIds)
+        }
+        return ids
+    }
+
+    fun isBookNewToLists(bookId: String, collections: List<BookCollection>): Boolean {
+        val cleanId = bookId.trim()
+        if (cleanId.isEmpty()) return false
+        return collections.none { col -> col.bookIds.contains(cleanId) }
+    }
+
+    fun buildPreviewCovers(
+        bookIds: List<String>,
+        coverLookup: Map<String, String?> = emptyMap(),
+        fallbackExistingCovers: List<String?> = emptyList(),
+        removedUrls: Set<String> = emptySet(),
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        for (id in bookIds) {
+            val url = coverLookup[id]?.trim()
+            if (!url.isNullOrEmpty() && !removedUrls.contains(url)) {
+                ordered.add(url)
+                if (ordered.size >= MAX_PREVIEW_COVERS) return ordered.toList()
+            }
+        }
+        for (raw in fallbackExistingCovers) {
+            val url = raw?.trim()
+            if (!url.isNullOrEmpty() && !removedUrls.contains(url)) {
+                ordered.add(url)
+                if (ordered.size >= MAX_PREVIEW_COVERS) return ordered.toList()
+            }
+        }
+        return ordered.toList()
+    }
+
+    fun toggleBooksInCollection(
+        collection: BookCollection,
+        books: List<Book>,
+        coverLookup: Map<String, String?> = emptyMap(),
+    ): Pair<BookCollection, Boolean> {
+        val distinctBooks = books.distinctBy { it.id }
+        if (distinctBooks.isEmpty()) return collection to false
+
+        val targetIds = distinctBooks.map { it.id }
+        val targetIdSet = targetIds.toSet()
+        val allPresent = targetIds.all { collection.bookIds.contains(it) }
+
+        val mergedLookup = LinkedHashMap<String, String?>(coverLookup.size + distinctBooks.size)
+        mergedLookup.putAll(coverLookup)
+        for (b in distinctBooks) {
+            if (!b.coverUrl.isNullOrBlank()) {
+                mergedLookup[b.id] = b.coverUrl
+            }
+        }
+
+        return if (allPresent) {
+            val newIds = collection.bookIds.filterNot { it in targetIdSet }
+            val removedUrls = distinctBooks
+                .mapNotNull { it.coverUrl?.trim()?.takeIf(String::isNotEmpty) }
+                .filter { url -> newIds.none { remainingId -> mergedLookup[remainingId]?.trim() == url } }
+                .toSet()
+            val updatedCovers = buildPreviewCovers(
+                bookIds = newIds,
+                coverLookup = mergedLookup,
+                fallbackExistingCovers = collection.previewCovers,
+                removedUrls = removedUrls,
+            )
+            collection.copy(
+                bookIds = newIds,
+                bookCount = newIds.size,
+                previewCovers = updatedCovers,
+            ) to false
+        } else {
+            val newIds = (collection.bookIds + targetIds).distinct()
+            val updatedCovers = buildPreviewCovers(
+                bookIds = newIds,
+                coverLookup = mergedLookup,
+                fallbackExistingCovers = collection.previewCovers,
+            )
+            collection.copy(
+                bookIds = newIds,
+                bookCount = newIds.size,
+                previewCovers = updatedCovers,
+            ) to true
+        }
+    }
+
+    fun assignBooksToMultipleCollections(
+        collections: List<BookCollection>,
+        books: List<Book>,
+        selectedCollectionIds: Set<String>,
+        coverLookup: Map<String, String?> = emptyMap(),
+    ): List<BookCollection> {
+        val distinctBooks = books.distinctBy { it.id }
+        if (distinctBooks.isEmpty() || selectedCollectionIds.isEmpty()) return collections
+        val targetIds = distinctBooks.map { it.id }
+        val mergedLookup = LinkedHashMap<String, String?>(coverLookup.size + distinctBooks.size)
+        mergedLookup.putAll(coverLookup)
+        for (b in distinctBooks) {
+            if (!b.coverUrl.isNullOrBlank()) {
+                mergedLookup[b.id] = b.coverUrl
+            }
+        }
+        return collections.map { col ->
+            if (col.id in selectedCollectionIds) {
+                val newIds = (col.bookIds + targetIds).distinct()
+                val updatedCovers = buildPreviewCovers(
+                    bookIds = newIds,
+                    coverLookup = mergedLookup,
+                    fallbackExistingCovers = col.previewCovers,
+                )
+                col.copy(
+                    bookIds = newIds,
+                    bookCount = newIds.size,
+                    previewCovers = updatedCovers,
+                )
+            } else {
+                col
+            }
+        }
+    }
+}
+
 @Immutable
 data class AuthorSummary(
     val name: String,

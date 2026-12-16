@@ -105,6 +105,7 @@ import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.BookCardItem
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
+import com.example.openshelf.ui.components.BooklistMultiAssignDialog
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
@@ -173,6 +174,13 @@ fun BookDetailScreen(
     userCreatedAuthorGroups: List<CreatedAuthorWithBooks> = emptyList(),
     onToggleCollection: (String, Book) -> Unit = { colId, b -> onAddToCollection(colId, b) },
     onCreateCollectionWithBook: (String, Book) -> Unit = { _, _ -> },
+    candidateBooksForBooklist: List<Book> = emptyList(),
+    onToggleCollectionBooks: (String, List<Book>) -> Unit = { colId, books ->
+        books.forEach { onToggleCollection(colId, it) }
+    },
+    onCreateCollectionWithBooks: (String, List<Book>) -> Unit = { name, books ->
+        books.firstOrNull()?.let { onCreateCollectionWithBook(name, it) }
+    },
     downloadRecord: BookDownloadRecord? = null,
     onPauseDownload: (Book) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
@@ -698,10 +706,14 @@ fun BookDetailScreen(
                             onClick = { onToggleBookmark(book) },
                             modifier = Modifier.testTag("detail_bookmark_button"),
                         )
+                        val inListCount = localCollections.count { it.bookIds.contains(book.id) }
                         DetailActionPill(
                             icon = Icons.Outlined.PlaylistAdd,
-                            label = if (isBn) "তালিকায়" else "Add to List",
-                            active = false,
+                            label = when {
+                                inListCount > 0 -> if (isBn) "লিস্ট (${Formatters.number(inListCount, useBnDigits)})" else "In $inListCount List${if (inListCount > 1) "s" else ""}"
+                                else -> if (isBn) "তালিকায়" else "Add to List"
+                            },
+                            active = inListCount > 0,
                             onClick = { showAddToColDialog = true },
                             modifier = Modifier.testTag("detail_add_collection_button"),
                         )
@@ -984,365 +996,19 @@ fun BookDetailScreen(
     }
 
     if (showAddToColDialog) {
-        var activeBookForList by remember(book.id, showAddToColDialog) { mutableStateOf(book) }
-        var newPlaylistName by remember(showAddToColDialog) { mutableStateOf("") }
-
-        AlertDialog(
-            onDismissRequest = { showAddToColDialog = false },
-            containerColor = glass.sheetBg,
-            title = {
-                Text(
-                    text = if (isBn) "বুকলিস্টে যোগ করুন" else "Add to Booklist",
-                    fontWeight = FontWeight.Bold,
-                )
-            },
-            text = {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 460.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    item(key = "active_target_book") {
-                        BoooqdGlassSurface(
-                            shape = RoundedCornerShape(14.dp),
-                            tone = BoooqdGlassTone.SUBTLE,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                BookCoverVisual(
-                                    book = activeBookForList,
-                                    modifier = Modifier.width(36.dp),
-                                    cornerRadius = 5.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isBn) "নির্বাচিত বই" else "Adding book",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = activeBookForList.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = activeBookForList.author,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    item(key = "quick_create_playlist") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OutlinedTextField(
-                                value = newPlaylistName,
-                                onValueChange = { newPlaylistName = it },
-                                placeholder = {
-                                    Text(
-                                        text = if (isBn) "নতুন প্লেলিস্টের নাম..." else "New playlist name...",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("booklist_quick_create_input"),
-                            )
-                            FilledTonalButton(
-                                onClick = {
-                                    val clean = newPlaylistName.trim()
-                                    if (clean.isNotEmpty()) {
-                                        onCreateCollectionWithBook(clean, activeBookForList)
-                                        celebration?.fireConfetti()
-                                        newPlaylistName = ""
-                                    }
-                                },
-                                enabled = newPlaylistName.trim().isNotEmpty(),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("booklist_quick_create_button"),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(if (isBn) "তৈরি" else "Create")
-                            }
-                        }
-                    }
-
-                    item(key = "playlists_header") {
-                        Text(
-                            text = if (isBn) {
-                                "আপনার প্লেলিস্ট (চেকমার্কে ট্যাপ করলেই যোগ হবে)"
-                            } else {
-                                "Your Playlists (tap a checkmark to add)"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-
-                    if (localCollections.isEmpty()) {
-                        item(key = "playlists_empty") {
-                            Text(
-                                text = if (isBn) {
-                                    "উপরে নাম লিখে প্রথম প্লেলিস্ট তৈরি করুন, অথবা নিচের যেকোনো বইয়ে \"Add to booklist\" ট্যাপ করুন।"
-                                } else {
-                                    "Create a playlist above, or tap \"Add to booklist\" on any of your books below."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        itemsIndexed(localCollections, key = { _, col -> "chk_${col.id}" }) { _, col ->
-                            val isChecked = col.bookIds.contains(activeBookForList.id)
-                            BoooqdGlassSurface(
-                                onClick = {
-                                    onToggleCollection(col.id, activeBookForList)
-                                    if (!isChecked) celebration?.fireConfetti()
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                tone = if (isChecked) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("booklist_row_${col.id}"),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = col.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = if (isBn) {
-                                                "${Formatters.number(col.bookCount, useBnDigits)}টি বই"
-                                            } else {
-                                                "${col.bookCount} books"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            onToggleCollection(col.id, activeBookForList)
-                                            if (!isChecked) celebration?.fireConfetti()
-                                        },
-                                        modifier = Modifier.testTag("booklist_checkmark_${col.id}"),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isChecked) Icons.Rounded.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                                            contentDescription = if (isChecked) {
-                                                if (isBn) "${col.name} থেকে সরান" else "Added to ${col.name}"
-                                            } else {
-                                                if (isBn) "${col.name}-এ যোগ করুন" else "Add to ${col.name}"
-                                            },
-                                            tint = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(24.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (userCreatedAuthorGroups.isNotEmpty()) {
-                        item(key = "created_authors_header") {
-                            Spacer(Modifier.height(4.dp))
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = if (isBn) {
-                                    "আপনার তৈরি লেখক ও তাদের বই"
-                                } else {
-                                    "Your Created Authors & Their Books"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-
-                        itemsIndexed(userCreatedAuthorGroups, key = { idx, g -> "grp_${idx}_${g.name}" }) { _, group ->
-                            BoooqdGlassSurface(
-                                shape = RoundedCornerShape(14.dp),
-                                tone = BoooqdGlassTone.CARD,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(30.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            val avatarUrl = OpenShelfConfig.normalizeWorkerCoverUrl(group.avatarUrl)
-                                            if (!avatarUrl.isNullOrBlank()) {
-                                                AsyncImage(
-                                                    model = avatarUrl,
-                                                    contentDescription = group.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = group.name.take(1).uppercase(),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = group.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = if (isBn) {
-                                                "${Formatters.number(group.books.size, useBnDigits)} বই"
-                                            } else {
-                                                "${group.books.size} books"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-
-                                    if (group.books.isEmpty()) {
-                                        Text(
-                                            text = if (isBn) {
-                                                "এই লেখকের অধীনে এখনো কোনো বই নেই।"
-                                            } else {
-                                                "No books uploaded under this author yet."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    } else {
-                                        group.books.forEach { authorBook ->
-                                            val isCurrentTarget = activeBookForList.id == authorBook.id
-                                            val isInAnyList = localCollections.any { it.bookIds.contains(authorBook.id) }
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(
-                                                        if (isCurrentTarget) {
-                                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                                        } else {
-                                                            Color.Transparent
-                                                        },
-                                                    )
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            ) {
-                                                BookCoverVisual(
-                                                    book = authorBook,
-                                                    modifier = Modifier.width(30.dp),
-                                                    cornerRadius = 4.dp,
-                                                )
-                                                Text(
-                                                    text = authorBook.title,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f),
-                                                )
-                                                FilledTonalButton(
-                                                    onClick = {
-                                                        activeBookForList = authorBook
-                                                        if (localCollections.isEmpty()) {
-                                                            onCreateCollectionWithBook(
-                                                                if (isBn) "আমার বুকলিস্ট" else "My Booklist",
-                                                                authorBook,
-                                                            )
-                                                            celebration?.fireConfetti()
-                                                        } else {
-                                                            val firstUnchecked = localCollections.firstOrNull {
-                                                                !it.bookIds.contains(authorBook.id)
-                                                            }
-                                                            if (firstUnchecked != null) {
-                                                                onAddToCollection(firstUnchecked.id, authorBook)
-                                                                celebration?.fireConfetti()
-                                                            }
-                                                        }
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                    shape = CircleShape,
-                                                    modifier = Modifier
-                                                        .minimumInteractiveComponentSize()
-                                                        .testTag("created_author_add_book_${authorBook.id}"),
-                                                ) {
-                                                    Text(
-                                                        text = if (isBn) {
-                                                            if (isInAnyList) "তালিকায় আছে" else "Add to booklist"
-                                                        } else {
-                                                            "Add to booklist"
-                                                        },
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        maxLines = 1,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { showAddToColDialog = false },
-                    modifier = Modifier.testTag("booklist_dialog_done"),
-                ) {
-                    Text(if (isBn) "সম্পন্ন" else "Done")
-                }
-            },
+        val poolForDialog = remember(book, relatedBooks, candidateBooksForBooklist) {
+            (listOf(book) + relatedBooks + candidateBooksForBooklist).distinctBy { it.id }
+        }
+        BooklistMultiAssignDialog(
+            initialBook = book,
+            localCollections = localCollections,
+            candidateBooks = poolForDialog,
+            userCreatedAuthorGroups = userCreatedAuthorGroups,
+            lang = lang,
+            useBnDigits = useBnDigits,
+            onToggleBooksInCollection = onToggleCollectionBooks,
+            onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onDismiss = { showAddToColDialog = false },
         )
     }
 

@@ -106,12 +106,14 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookDownloadRecord
+import com.example.openshelf.model.BooklistAssignmentLogic
 import com.example.openshelf.model.BooklistCandidateSource
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.LibraryFeedId
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BooklistMultiAssignDialog
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.GooeyPlusActionCluster
@@ -154,6 +156,8 @@ fun LibraryScreen(
     onBooklistSearchQueryChange: (String) -> Unit,
     onOpenUpload: () -> Unit,
     onClearHistory: () -> Unit,
+    onToggleCollectionBooks: (collectionId: String, books: List<Book>) -> Unit = { _, _ -> },
+    onCreateCollectionWithBooks: (name: String, books: List<Book>) -> Unit = { _, _ -> },
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
     onDeleteDownload: (String) -> Unit = {},
@@ -190,9 +194,14 @@ fun LibraryScreen(
 
     var builderCollection by remember { mutableStateOf<BookCollection?>(null) }
     var showBuilderDialog by remember { mutableStateOf(false) }
+    var quickAssignBook by remember { mutableStateOf<Book?>(null) }
+    var showMultiAssignDialog by remember { mutableStateOf(false) }
     var gooeyExpanded by remember { mutableStateOf(false) }
     var colScope by remember { mutableStateOf("all") } // all, mine, public
     var colKind by remember { mutableStateOf("all") }
+    val booksInAnyListIds = remember(state.localCollections) {
+        BooklistAssignmentLogic.booksInAnyListIds(state.localCollections)
+    }
 
     val listStates = remember { LibraryFeedId.entries.associateWith { androidx.compose.foundation.lazy.LazyListState() } }
     val scrollCollapse = LocalBoooqdScrollCollapse.current
@@ -474,7 +483,23 @@ fun LibraryScreen(
                                     .horizontalScroll(rememberScrollState())
                                     .padding(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        quickAssignBook = null
+                                        showMultiAssignDialog = true
+                                    },
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("library_batch_add_booklist"),
+                                ) {
+                                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (isBn) "বই যোগ করুন" else "Add Books", style = MaterialTheme.typography.labelMedium)
+                                }
                                 listOf(
                                     "all" to (if (isBn) "সব" else "All"),
                                     "mine" to (if (isBn) "আমার বুকলিস্ট" else "My Lists"),
@@ -655,6 +680,11 @@ fun LibraryScreen(
                                         book = book,
                                         lang = lang,
                                         useBnDigits = bnDigits,
+                                        isNewToBooklists = !booksInAnyListIds.contains(book.id),
+                                        onAddToBooklist = {
+                                            quickAssignBook = book
+                                            showMultiAssignDialog = true
+                                        },
                                         onClick = { onSelectBook(book) },
                                         modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
@@ -691,6 +721,11 @@ fun LibraryScreen(
                                         book = book,
                                         lang = lang,
                                         useBnDigits = bnDigits,
+                                        isNewToBooklists = !booksInAnyListIds.contains(book.id),
+                                        onAddToBooklist = {
+                                            quickAssignBook = book
+                                            showMultiAssignDialog = true
+                                        },
                                         onClick = { onSelectBook(book) },
                                         modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
@@ -716,6 +751,11 @@ fun LibraryScreen(
                                     UploadLibraryRow(
                                         book = book,
                                         isBn = isBn,
+                                        isNewToBooklists = !booksInAnyListIds.contains(book.id),
+                                        onAddToBooklist = {
+                                            quickAssignBook = book
+                                            showMultiAssignDialog = true
+                                        },
                                         onClick = { onSelectBook(book) },
                                         modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
@@ -831,6 +871,27 @@ fun LibraryScreen(
                 onBooklistSearchQueryChange("")
                 showBuilderDialog = false
                 builderCollection = null
+            },
+        )
+    }
+
+    if (showMultiAssignDialog) {
+        val candidates = remember(state.history, state.bookmarks, state.myUploads, state.allCachedBooks, state.browseResults) {
+            (state.history + state.bookmarks + state.myUploads + state.allCachedBooks + state.browseResults)
+                .distinctBy { it.id }
+        }
+        BooklistMultiAssignDialog(
+            initialBook = quickAssignBook,
+            localCollections = state.localCollections,
+            candidateBooks = candidates,
+            userCreatedAuthorGroups = state.userCreatedAuthorGroups,
+            lang = lang,
+            useBnDigits = bnDigits,
+            onToggleBooksInCollection = onToggleCollectionBooks,
+            onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onDismiss = {
+                showMultiAssignDialog = false
+                quickAssignBook = null
             },
         )
     }
@@ -1496,9 +1557,12 @@ private fun ShelfBookRow(
     book: Book,
     lang: AppLang,
     useBnDigits: Boolean,
+    isNewToBooklists: Boolean = false,
+    onAddToBooklist: (() -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isBn = lang == AppLang.BN
     val rowInteraction = remember { MutableInteractionSource() }
     BoooqdGlassSurface(
         onClick = onClick,
@@ -1526,7 +1590,38 @@ private fun ShelfBookRow(
                     }
                     if (isEmpty()) append(Formatters.langLabel(book.language, lang))
                 }
-                Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    if (isNewToBooklists) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                        ) {
+                            Text(
+                                text = if (isBn) "নতুন" else "New",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            if (onAddToBooklist != null) {
+                IconButton(
+                    onClick = onAddToBooklist,
+                    modifier = Modifier.testTag("shelf_add_booklist_${book.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlaylistAdd,
+                        contentDescription = if (isBn) "বুকলিস্টে যোগ করুন" else "Add to booklist",
+                        tint = if (isNewToBooklists) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
         }
     }
@@ -1536,6 +1631,8 @@ private fun ShelfBookRow(
 private fun UploadLibraryRow(
     book: Book,
     isBn: Boolean,
+    isNewToBooklists: Boolean = false,
+    onAddToBooklist: (() -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1577,6 +1674,20 @@ private fun UploadLibraryRow(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
+                    if (isNewToBooklists) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                        ) {
+                            Text(
+                                text = if (isBn) "নতুন" else "New",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         Icon(
                             imageVector = if (book.isPrivate) Icons.Filled.Lock else Icons.Rounded.Public,
@@ -1590,6 +1701,18 @@ private fun UploadLibraryRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                }
+            }
+            if (onAddToBooklist != null) {
+                IconButton(
+                    onClick = onAddToBooklist,
+                    modifier = Modifier.testTag("upload_add_booklist_${book.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlaylistAdd,
+                        contentDescription = if (isBn) "বুকলিস্টে যোগ করুন" else "Add to booklist",
+                        tint = if (isNewToBooklists) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
         }

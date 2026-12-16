@@ -1304,4 +1304,98 @@ class OpenShelfUnitTest {
         assertTrue(state.isOffline)
         assertEquals(2, state.offlineReadyCount)
     }
+
+    @Test
+    fun apiClient_usesMinimalColumnProjectionsWithoutWildcards() {
+        assertEquals("id,cover_url", OpenShelfApiClient.BOOK_COVER_SELECT_COLUMNS)
+        assertEquals(8, OpenShelfApiClient.COLLECTION_PREVIEW_COVER_LIMIT)
+
+        val listCols = OpenShelfApiClient.BOOK_LIST_SELECT_COLUMNS.split(",").toSet()
+        assertFalse(listCols.contains("*"))
+        assertFalse(listCols.contains("description"))
+        assertFalse(listCols.contains("file_url"))
+        assertFalse(listCols.contains("rejection_reason"))
+        assertFalse(listCols.contains("bookmark_count"))
+        assertTrue(listCols.contains("id"))
+        assertTrue(listCols.contains("cover_url"))
+
+        val detailCols = OpenShelfApiClient.BOOK_DETAIL_SELECT_COLUMNS.split(",").toSet()
+        assertTrue(detailCols.contains("description"))
+        assertTrue(detailCols.contains("file_url"))
+        assertTrue(detailCols.contains("status"))
+
+        val allQueries = listOf(
+            OpenShelfApiClient.BOOK_COVER_SELECT_COLUMNS,
+            OpenShelfApiClient.BOOK_LIST_SELECT_COLUMNS,
+            OpenShelfApiClient.BOOK_UPLOADER_SELECT_COLUMNS,
+            OpenShelfApiClient.BOOK_DETAIL_SELECT_COLUMNS,
+            OpenShelfApiClient.PROFILE_SELECT_COLUMNS,
+            OpenShelfApiClient.CATEGORY_SELECT_COLUMNS,
+            OpenShelfApiClient.NOTIFICATION_SELECT_COLUMNS,
+            OpenShelfApiClient.REPORT_SELECT_COLUMNS,
+            OpenShelfApiClient.COLLECTION_SELECT_COLUMNS,
+            OpenShelfApiClient.COLLECTION_BOOK_SELECT_COLUMNS,
+        )
+        allQueries.forEach { q ->
+            assertFalse("Query must not use wildcard *: $q", q.contains("*"))
+        }
+    }
+
+    @Test
+    fun booklistAssignmentLogic_handlesNewBooksMultiSelectMultiListAndEightCovers() {
+        val books = (1..10).map { i ->
+            Book(
+                id = "b$i",
+                title = "Book $i",
+                author = "Author $i",
+                category = "Fiction",
+                coverUrl = "https://api.boooqd.com/cover/b$i",
+            )
+        }
+        val listA = com.example.openshelf.model.BookCollection(
+            id = "col_a",
+            name = "Favorites",
+            isLocal = true,
+            bookIds = listOf("b1"),
+            previewCovers = listOf("https://api.boooqd.com/cover/b1"),
+            bookCount = 1,
+        )
+        val listB = com.example.openshelf.model.BookCollection(
+            id = "col_b",
+            name = "Weekend",
+            isLocal = true,
+        )
+
+        // New book check
+        assertFalse(com.example.openshelf.model.BooklistAssignmentLogic.isBookNewToLists("b1", listOf(listA, listB)))
+        assertTrue(com.example.openshelf.model.BooklistAssignmentLogic.isBookNewToLists("b2", listOf(listA, listB)))
+
+        // Place one book on multiple lists cleanly
+        val assignedSingleToBoth = com.example.openshelf.model.BooklistAssignmentLogic.assignBooksToMultipleCollections(
+            collections = listOf(listA, listB),
+            books = listOf(books[1]),
+            selectedCollectionIds = setOf("col_a", "col_b"),
+        )
+        assertEquals(listOf("b1", "b2"), assignedSingleToBoth[0].bookIds)
+        assertEquals(listOf("b2"), assignedSingleToBoth[1].bookIds)
+
+        // Select 10 books at once -> preserves up to 8 preview covers (not capped at 3 or 4)
+        val (toggledBatch, added) = com.example.openshelf.model.BooklistAssignmentLogic.toggleBooksInCollection(
+            collection = listB,
+            books = books,
+        )
+        assertTrue(added)
+        assertEquals(10, toggledBatch.bookCount)
+        assertEquals(8, toggledBatch.previewCovers.size)
+        assertEquals("https://api.boooqd.com/cover/b8", toggledBatch.previewCovers.last())
+
+        // Toggling the same batch when all 10 are already present removes them cleanly
+        val (afterRemove, removedAdded) = com.example.openshelf.model.BooklistAssignmentLogic.toggleBooksInCollection(
+            collection = toggledBatch,
+            books = books,
+        )
+        assertFalse(removedAdded)
+        assertEquals(0, afterRemove.bookCount)
+        assertTrue(afterRemove.bookIds.isEmpty())
+    }
 }

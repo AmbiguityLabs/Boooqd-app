@@ -67,9 +67,11 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,6 +106,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -117,7 +120,9 @@ import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.example.R
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
@@ -129,6 +134,7 @@ import com.example.openshelf.ui.components.AuthModalDialog
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
+import com.example.openshelf.ui.components.BooklistMultiAssignDialog
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
 import com.example.openshelf.ui.components.BoooqdGlassToastHost
@@ -1023,10 +1029,23 @@ fun OpenShelfApp(
                     ) {
                         state.selectedCollection?.let { collection ->
                             EdgeSwipeBackWrapper(onBack = { viewModel.closeCollection() }) {
+                                val candidatePool = remember(
+                                    state.history,
+                                    state.bookmarks,
+                                    state.myUploads,
+                                    state.allCachedBooks,
+                                    state.browseResults,
+                                ) {
+                                    (state.history + state.bookmarks + state.myUploads + state.allCachedBooks + state.browseResults)
+                                        .distinctBy { it.id }
+                                }
                                 CollectionDetailOverlay(
                                     collection = collection,
                                     books = state.selectedCollectionBooks,
                                     isLoading = state.isLoadingCollectionBooks,
+                                    localCollections = state.localCollections,
+                                    candidateBooks = candidatePool,
+                                    userCreatedAuthorGroups = state.userCreatedAuthorGroups,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
                                     onBack = { viewModel.closeCollection() },
@@ -1035,6 +1054,12 @@ fun OpenShelfApp(
                                     onExploreAuthor = { author -> viewModel.openAuthorMiniApp(author) },
                                     onRemoveBookFromLocal = { bookId ->
                                         viewModel.removeBookFromLocalCollection(collection.id, bookId)
+                                    },
+                                    onToggleCollectionBooks = { colId, books ->
+                                        viewModel.toggleBooksInLocalCollection(colId, books)
+                                    },
+                                    onCreateCollectionWithBooks = { name, books ->
+                                        viewModel.createBooklistAndAddBooks(name, books)
                                     },
                                     onDeleteLocalCollection = {
                                         viewModel.deleteLocalCollection(collection.id)
@@ -1100,6 +1125,21 @@ fun OpenShelfApp(
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
                                     onToggleCollection = { colId, b -> viewModel.toggleBookInLocalCollection(colId, b) },
                                     onCreateCollectionWithBook = { name, b -> viewModel.createBooklistAndAddBook(name, b) },
+                                    candidateBooksForBooklist = remember(
+                                        state.history,
+                                        state.bookmarks,
+                                        state.myUploads,
+                                        state.allCachedBooks,
+                                    ) {
+                                        (state.history + state.bookmarks + state.myUploads + state.allCachedBooks)
+                                            .distinctBy { it.id }
+                                    },
+                                    onToggleCollectionBooks = { colId, books ->
+                                        viewModel.toggleBooksInLocalCollection(colId, books)
+                                    },
+                                    onCreateCollectionWithBooks = { name, books ->
+                                        viewModel.createBooklistAndAddBooks(name, books)
+                                    },
                                     downloadRecord = state.downloadRecords[selectedBook.id],
                                     onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
                                     onResumeDownload = { book -> viewModel.startOrResumeBookDownload(book) },
@@ -1546,6 +1586,12 @@ private fun SingleTabContent(
             onBooklistSearchQueryChange = { viewModel.onBooklistSearchQueryChanged(it) },
             onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onClearHistory = { viewModel.clearHistory() },
+            onToggleCollectionBooks = { colId, books ->
+                viewModel.toggleBooksInLocalCollection(colId, books)
+            },
+            onCreateCollectionWithBooks = { name, books ->
+                viewModel.createBooklistAndAddBooks(name, books)
+            },
             onPauseDownload = { viewModel.pauseBookDownload(it) },
             onResumeDownload = { viewModel.startOrResumeBookDownload(it) },
             onDeleteDownload = { viewModel.deleteBookDownload(it) },
@@ -1669,6 +1715,9 @@ private fun CollectionDetailOverlay(
     collection: BookCollection,
     books: List<Book>,
     isLoading: Boolean,
+    localCollections: List<BookCollection>,
+    candidateBooks: List<Book>,
+    userCreatedAuthorGroups: List<com.example.openshelf.model.CreatedAuthorWithBooks>,
     lang: AppLang,
     useBnDigits: Boolean,
     onBack: () -> Unit,
@@ -1676,11 +1725,14 @@ private fun CollectionDetailOverlay(
     onQuickRead: (Book) -> Unit,
     onExploreAuthor: (String) -> Unit,
     onRemoveBookFromLocal: (String) -> Unit,
+    onToggleCollectionBooks: (String, List<Book>) -> Unit,
+    onCreateCollectionWithBooks: (String, List<Book>) -> Unit,
     onDeleteLocalCollection: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
+    var showAddBooksDialog by remember { mutableStateOf(false) }
 
     BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -1714,6 +1766,16 @@ private fun CollectionDetailOverlay(
                 )
                 if (collection.isLocal) {
                     IconButton(
+                        onClick = { showAddBooksDialog = true },
+                        modifier = Modifier.testTag("collection_top_add_books_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAdd,
+                            contentDescription = if (isBn) "বই যোগ করুন" else "Add books to booklist",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    IconButton(
                         onClick = onDeleteLocalCollection,
                         modifier = Modifier.testTag("collection_delete_button"),
                     ) {
@@ -1743,7 +1805,21 @@ private fun CollectionDetailOverlay(
                                     .fillMaxWidth()
                                     .height(164.dp),
                             ) {
-                                CollectionSpineShelfGraphic(collection)
+                                val normalizedCover = OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
+                                var coverLoaded by remember(normalizedCover) { mutableStateOf(false) }
+                                if (normalizedCover.isNullOrBlank() || !coverLoaded) {
+                                    CollectionSpineShelfGraphic(collection)
+                                }
+                                if (!normalizedCover.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = normalizedCover,
+                                        contentDescription = collection.name,
+                                        contentScale = ContentScale.Crop,
+                                        onSuccess = { coverLoaded = true },
+                                        onError = { coverLoaded = false },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                             Column(
                                 modifier = Modifier.padding(14.dp),
@@ -1768,21 +1844,46 @@ private fun CollectionDetailOverlay(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (books.isNotEmpty()) {
-                                    val playInteraction = remember { MutableInteractionSource() }
+                                if (books.isNotEmpty() || collection.isLocal) {
                                     Spacer(Modifier.height(4.dp))
-                                    Button(
-                                        onClick = { onQuickRead(books.first()) },
-                                        interactionSource = playInteraction,
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .boooqdPressScale(playInteraction)
-                                            .fillMaxWidth()
-                                            .height(48.dp),
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(if (isBn) "প্রথম বই থেকে পড়া শুরু করুন" else "Start Reading Playlist")
+                                        if (books.isNotEmpty()) {
+                                            val playInteraction = remember { MutableInteractionSource() }
+                                            Button(
+                                                onClick = { onQuickRead(books.first()) },
+                                                interactionSource = playInteraction,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .boooqdPressScale(playInteraction)
+                                                    .weight(1f)
+                                                    .height(48.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = if (isBn) "পড়া শুরু করুন" else "Start Reading",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (collection.isLocal) {
+                                            FilledTonalButton(
+                                                onClick = { showAddBooksDialog = true },
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .then(if (books.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                                                    .height(48.dp)
+                                                    .testTag("collection_add_books_button"),
+                                            ) {
+                                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (isBn) "বই যোগ করুন" else "Add Books")
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1897,5 +1998,20 @@ private fun CollectionDetailOverlay(
                 }
             }
         }
+    }
+
+    if (showAddBooksDialog) {
+        BooklistMultiAssignDialog(
+            initialBook = null,
+            localCollections = localCollections,
+            candidateBooks = candidateBooks,
+            userCreatedAuthorGroups = userCreatedAuthorGroups,
+            lang = lang,
+            useBnDigits = useBnDigits,
+            preselectedCollectionId = collection.id,
+            onToggleBooksInCollection = onToggleCollectionBooks,
+            onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onDismiss = { showAddBooksDialog = false },
+        )
     }
 }

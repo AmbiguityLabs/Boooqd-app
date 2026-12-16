@@ -53,6 +53,7 @@ import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BookTag
+import com.example.openshelf.model.BooklistAssignmentLogic
 import com.example.openshelf.model.BooklistCandidateSource
 import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.BrandPalette
@@ -64,6 +65,7 @@ import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.ExploreFeedSectionId
 import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.FeedPreferences
+import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.HeroFeedMode
 import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.LegalDocKind
@@ -1128,16 +1130,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isRefreshingHub = true) }
             try {
                 supervisorScope {
-                    val trendingDef = async { runCatching { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }.getOrNull() }
-                    val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrNull() }
+                    val snapshot = _uiState.value
+                    val trendingDef = if (snapshot.trendingBooks.isEmpty()) {
+                        async { runCatching { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }.getOrNull() }
+                    } else null
+                    val newestDef = if (snapshot.newestBooks.isEmpty()) {
+                        async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrNull() }
+                    } else null
+                    val catsDef = if (snapshot.categories.isEmpty()) {
+                        async { runCatching { api.fetchCategories() }.getOrNull() }
+                    } else null
                     val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrNull() }
-                    val catsDef = async { runCatching { api.fetchCategories() }.getOrNull() }
                     val topUsersDef = async { runCatching { api.fetchTopUsers(20) }.getOrNull() }
 
-                    val trending = trendingDef.await() ?: _uiState.value.trendingBooks
-                    val newest = newestDef.await() ?: _uiState.value.newestBooks
+                    val trending = trendingDef?.await() ?: _uiState.value.trendingBooks
+                    val newest = newestDef?.await() ?: _uiState.value.newestBooks
                     val reqs = reqsDef.await() ?: _uiState.value.bookRequests
-                    val cats = catsDef.await() ?: _uiState.value.categories
+                    val cats = catsDef?.await() ?: _uiState.value.categories
                     val topUsers = topUsersDef.await() ?: _uiState.value.topUsers
 
                     val mergedMap = LinkedHashMap<String, Book>()
@@ -1448,18 +1457,40 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
         recordHistory(book)
         if (offlineNow) return
+        val needsFullDetail = book.description == null || book.fileUrl.isBlank()
         viewModelScope.launch {
             supervisorScope {
+                val detailDeferred = if (needsFullDetail) {
+                    async { runCatching { api.fetchBookById(book.id) }.getOrNull() }
+                } else null
                 val relatedDeferred = async {
                     runCatching { api.fetchRelatedBooks(book) }.getOrDefault(emptyList())
                 }
                 val reviewsDeferred = async {
                     runCatching { api.fetchReviews(book.id) }.getOrDefault(emptyList())
                 }
+                val fetchedDetail = detailDeferred?.await()
                 val related = relatedDeferred.await()
                 val reviews = reviewsDeferred.await()
-                _uiState.update {
-                    it.copy(
+                val resolvedBook = fetchedDetail?.copy(
+                    localFilePath = fetchedDetail.localFilePath ?: book.localFilePath,
+                )
+                _uiState.update { cur ->
+                    val updatedCatalog = if (resolvedBook != null) {
+                        val replaced = cur.allCachedBooks.map {
+                            if (it.id == resolvedBook.id) resolvedBook.copy(localFilePath = resolvedBook.localFilePath ?: it.localFilePath) else it
+                        }
+                        if (replaced.any { it.id == resolvedBook.id }) replaced else listOf(resolvedBook) + replaced
+                    } else cur.allCachedBooks
+                    val updatedBookmarks = if (resolvedBook != null) {
+                        cur.bookmarks.map {
+                            if (it.id == resolvedBook.id) resolvedBook.copy(localFilePath = resolvedBook.localFilePath ?: it.localFilePath) else it
+                        }
+                    } else cur.bookmarks
+                    cur.copy(
+                        selectedBook = if (cur.selectedBook?.id == book.id && resolvedBook != null) resolvedBook else cur.selectedBook,
+                        allCachedBooks = updatedCatalog,
+                        bookmarks = updatedBookmarks,
                         relatedBooks = related,
                         bookReviews = reviews,
                         isLoadingDetail = false,
@@ -1475,14 +1506,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openCollection(collection: BookCollection) {
         val state = _uiState.value
-        val pool = (state.allCachedBooks + state.bookmarks + state.history + state.browseResults)
+        val pool = (state.allCachedBooks + state.bookmarks + state.history + state.browseResults + state.myUploads + state.trendingBooks + state.newestBooks)
             .associateBy { it.id }
         val localMatches = collection.bookIds.mapNotNull { pool[it] }
         val missingIds = collection.bookIds.filterNot { pool.containsKey(it) }
+        val hydratedInitialCovers = BooklistAssignmentLogic.buildPreviewCovers(
+            bookIds = collection.bookIds,
+            coverLookup = pool.mapValues { it.value.coverUrl },
+            fallbackExistingCovers = collection.previewCovers,
+        )
+        val initialCollection = if (hydratedInitialCovers.size > collection.previewCovers.filterNotNull().size) {
+            collection.copy(previewCovers = hydratedInitialCovers)
+        } else {
+            collection
+        }
 
         _uiState.update {
             it.copy(
-                selectedCollection = collection,
+                selectedCollection = initialCollection,
                 selectedCollectionBooks = localMatches,
                 isLoadingCollectionBooks = missingIds.isNotEmpty(),
             )
@@ -1490,14 +1531,26 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
         if (missingIds.isNotEmpty()) {
             viewModelScope.launch {
-                val fetched = runCatching { api.fetchBooksByIds(collection.bookIds) }
-                    .getOrDefault(localMatches)
+                val fetchedMissing = runCatching { api.fetchBooksByIds(missingIds) }
+                    .getOrDefault(emptyList())
                 _uiState.update { cur ->
                     if (cur.selectedCollection?.id == collection.id) {
-                        val mergedCatalog = (cur.allCachedBooks + fetched).distinctBy { it.id }
+                        val combinedPool = LinkedHashMap<String, Book>().apply {
+                            localMatches.forEach { put(it.id, it) }
+                            fetchedMissing.forEach { put(it.id, it) }
+                        }
+                        val orderedBooks = collection.bookIds.mapNotNull { combinedPool[it] }
+                        val mergedCatalog = (cur.allCachedBooks + fetchedMissing).distinctBy { it.id }
+                        val updatedCovers = BooklistAssignmentLogic.buildPreviewCovers(
+                            bookIds = collection.bookIds,
+                            coverLookup = combinedPool.mapValues { it.value.coverUrl },
+                            fallbackExistingCovers = collection.previewCovers,
+                        )
+                        val refreshedCol = cur.selectedCollection.copy(previewCovers = updatedCovers)
                         cur.copy(
                             allCachedBooks = mergedCatalog,
-                            selectedCollectionBooks = fetched,
+                            selectedCollection = refreshedCol,
+                            selectedCollectionBooks = orderedBooks,
                             isLoadingCollectionBooks = false,
                         )
                     } else cur
@@ -1594,7 +1647,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val cleanDesc = description.trim().ifBlank { null }
             val distinctBooks = orderedBooks.distinctBy { it.id }
             val bookIds = distinctBooks.map { it.id }
-            val previewCovers = distinctBooks.mapNotNull { it.coverUrl }.take(4)
+            val previewCovers = distinctBooks
+                .mapNotNull { it.coverUrl?.takeIf(String::isNotBlank) }
+                .distinct()
+                .take(BooklistAssignmentLogic.MAX_PREVIEW_COVERS)
             val isBn = _uiState.value.prefs.lang == AppLang.BN
 
             val current = _uiState.value.localCollections
@@ -1728,16 +1784,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }.take(24)
     }
 
+    private fun coverLookupFromState(state: OpenShelfUiState): Map<String, String?> {
+        val map = LinkedHashMap<String, String?>()
+        (state.allCachedBooks + state.bookmarks + state.history + state.myUploads + state.browseResults + state.trendingBooks + state.newestBooks)
+            .forEach { b ->
+                if (!b.coverUrl.isNullOrBlank()) {
+                    map[b.id] = b.coverUrl
+                }
+            }
+        return map
+    }
+
     fun addBookToLocalCollection(collectionId: String, book: Book) {
         viewModelScope.launch {
-            val updated = _uiState.value.localCollections.map { col ->
+            val stateSnap = _uiState.value
+            val lookup = coverLookupFromState(stateSnap) + (book.id to book.coverUrl)
+            val updated = stateSnap.localCollections.map { col ->
                 if (col.id == collectionId && !col.bookIds.contains(book.id)) {
-                    val newIds = col.bookIds + book.id
-                    col.copy(
-                        bookIds = newIds,
-                        bookCount = newIds.size,
-                        previewCovers = (col.previewCovers + book.coverUrl).filterNotNull().distinct().take(4),
-                    )
+                    BooklistAssignmentLogic.toggleBooksInCollection(col, listOf(book), lookup).first
                 } else col
             }
             store.saveLocalCollections(updated, currentUserId())
@@ -1752,32 +1816,29 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleBookInLocalCollection(collectionId: String, book: Book) {
+        toggleBooksInLocalCollection(collectionId, listOf(book))
+    }
+
+    fun toggleBooksInLocalCollection(collectionId: String, books: List<Book>) {
+        val distinctBooks = books.distinctBy { it.id }
+        if (distinctBooks.isEmpty()) return
         viewModelScope.launch {
+            val stateSnap = _uiState.value
+            val lookup = coverLookupFromState(stateSnap)
             var wasAdded = false
             var targetName = ""
-            val updated = _uiState.value.localCollections.map { col ->
+            val updated = stateSnap.localCollections.map { col ->
                 if (col.id == collectionId) {
                     targetName = col.name
-                    if (col.bookIds.contains(book.id)) {
-                        val newIds = col.bookIds.filterNot { it == book.id }
-                        col.copy(
-                            bookIds = newIds,
-                            bookCount = newIds.size,
-                            previewCovers = col.previewCovers.filterNot { it == book.coverUrl }.take(4),
-                        )
-                    } else {
-                        wasAdded = true
-                        val newIds = col.bookIds + book.id
-                        col.copy(
-                            bookIds = newIds,
-                            bookCount = newIds.size,
-                            previewCovers = (col.previewCovers + book.coverUrl).filterNotNull().distinct().take(4),
-                        )
-                    }
+                    val (nextCol, added) = BooklistAssignmentLogic.toggleBooksInCollection(col, distinctBooks, lookup)
+                    wasAdded = added
+                    nextCol
                 } else col
             }
             store.saveLocalCollections(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
+            val removedIds = distinctBooks.map { it.id }.toSet()
+            val count = distinctBooks.size
             _uiState.update { state ->
                 val activeCol = state.selectedCollection
                 state.copy(
@@ -1786,14 +1847,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         updated.firstOrNull { it.id == collectionId }
                     } else activeCol,
                     selectedCollectionBooks = if (activeCol?.id == collectionId && !wasAdded) {
-                        state.selectedCollectionBooks.filterNot { it.id == book.id }
+                        state.selectedCollectionBooks.filterNot { it.id in removedIds }
                     } else if (activeCol?.id == collectionId && wasAdded) {
-                        (state.selectedCollectionBooks + book).distinctBy { it.id }
+                        (state.selectedCollectionBooks + distinctBooks).distinctBy { it.id }
                     } else state.selectedCollectionBooks,
                     snackbarMessage = if (wasAdded) {
-                        if (isBn) "\"$targetName\" বুকলিস্টে যোগ হয়েছে" else "Added to \"$targetName\""
+                        if (count == 1) {
+                            if (isBn) "\"$targetName\" বুকলিস্টে যোগ হয়েছে" else "Added to \"$targetName\""
+                        } else {
+                            if (isBn) "${Formatters.number(count, state.useBnDigits)}টি বই \"$targetName\"-এ যোগ হয়েছে" else "Added $count books to \"$targetName\""
+                        }
                     } else {
-                        if (isBn) "\"$targetName\" থেকে সরানো হয়েছে" else "Removed from \"$targetName\""
+                        if (count == 1) {
+                            if (isBn) "\"$targetName\" থেকে সরানো হয়েছে" else "Removed from \"$targetName\""
+                        } else {
+                            if (isBn) "${Formatters.number(count, state.useBnDigits)}টি বই \"$targetName\" থেকে সরানো হয়েছে" else "Removed $count books from \"$targetName\""
+                        }
                     },
                 )
             }
@@ -1801,9 +1870,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun createBooklistAndAddBook(name: String, book: Book) {
+        createBooklistAndAddBooks(name, listOf(book))
+    }
+
+    fun createBooklistAndAddBooks(name: String, books: List<Book>) {
         val clean = name.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
+            val distinctBooks = books.distinctBy { it.id }
             val existing = _uiState.value.localCollections
             val created = BookCollection(
                 id = "local_${UUID.randomUUID()}",
@@ -1813,17 +1887,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 accentTone = "evergreen",
                 isPublic = false,
                 isLocal = true,
-                bookIds = listOf(book.id),
-                previewCovers = listOfNotNull(book.coverUrl),
-                bookCount = 1,
+                bookIds = distinctBooks.map { it.id },
+                previewCovers = distinctBooks
+                    .mapNotNull { it.coverUrl?.takeIf(String::isNotBlank) }
+                    .distinct()
+                    .take(BooklistAssignmentLogic.MAX_PREVIEW_COVERS),
+                bookCount = distinctBooks.size,
             )
             val updated = listOf(created) + existing
             store.saveLocalCollections(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
-            _uiState.update {
-                it.copy(
+            val count = distinctBooks.size
+            _uiState.update { state ->
+                state.copy(
                     localCollections = updated,
-                    snackbarMessage = if (isBn) "\"$clean\" তৈরি হয়ে বইটি যোগ হয়েছে" else "Created \"$clean\" & added book",
+                    snackbarMessage = when {
+                        count == 0 -> if (isBn) "\"$clean\" বুকলিস্ট তৈরি হয়েছে" else "Created \"$clean\""
+                        count == 1 -> if (isBn) "\"$clean\" তৈরি হয়ে বইটি যোগ হয়েছে" else "Created \"$clean\" & added book"
+                        else -> if (isBn) "\"$clean\" তৈরি হয়ে ${Formatters.number(count, state.useBnDigits)}টি বই যোগ হয়েছে" else "Created \"$clean\" & added $count books"
+                    },
                 )
             }
         }
@@ -1831,10 +1913,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun removeBookFromLocalCollection(collectionId: String, bookId: String) {
         viewModelScope.launch {
-            val updated = _uiState.value.localCollections.map { col ->
+            val stateSnap = _uiState.value
+            val lookup = coverLookupFromState(stateSnap)
+            val updated = stateSnap.localCollections.map { col ->
                 if (col.id == collectionId) {
                     val newIds = col.bookIds.filterNot { it == bookId }
-                    col.copy(bookIds = newIds, bookCount = newIds.size)
+                    val updatedCovers = BooklistAssignmentLogic.buildPreviewCovers(
+                        bookIds = newIds,
+                        coverLookup = lookup,
+                        fallbackExistingCovers = col.previewCovers,
+                    )
+                    col.copy(
+                        bookIds = newIds,
+                        bookCount = newIds.size,
+                        previewCovers = updatedCovers,
+                    )
                 } else col
             }
             store.saveLocalCollections(updated, currentUserId())
@@ -2091,6 +2184,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             val session = _uiState.value.prefs.session
+            val resolvedBook = if (session == null && book.fileUrl.isBlank()) {
+                val fetched = runCatching { api.fetchBookById(book.id) }.getOrNull()
+                if (fetched != null) {
+                    fetched.copy(localFilePath = book.localFilePath ?: fetched.localFilePath)
+                } else book
+            } else book
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (session != null) {
@@ -2098,15 +2197,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     _uiState.update {
                         it.copy(
                             isPreparingPdf = true,
-                            preparingBook = book,
+                            preparingBook = resolvedBook,
                             isPreparingForDownload = false,
                         )
                     }
                     try {
-                        val ticket = getOrRequestPdfTicket(book.id, "read")
+                        val ticket = getOrRequestPdfTicket(resolvedBook.id, "read")
                         val initialPage = if (savedPage == 0 && ticket.lastPage > 1) ticket.lastPage - 1 else savedPage
                         _pdfPrepareProgressFlow.value = 0.85f
-                        loadAnnotationsForBook(book.id)
+                        loadAnnotationsForBook(resolvedBook.id)
                         _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(
@@ -2115,7 +2214,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 isPreparingForDownload = false,
                                 pdfDownloadProgress = 0f,
                                 activeReader = ActiveReaderSession(
-                                    book = book,
+                                    book = resolvedBook,
                                     localPdfFile = null,
                                     streamTicket = ticket,
                                     initialPage = initialPage,
@@ -2170,16 +2269,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         return@launch
                     }
-                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
                     _pdfPrepareProgressFlow.value = 0.28f
                     _uiState.update {
                         it.copy(
                             isPreparingPdf = true,
-                            preparingBook = book,
+                            preparingBook = resolvedBook,
                             isPreparingForDownload = false,
                         )
                     }
-                    loadAnnotationsForBook(book.id)
+                    loadAnnotationsForBook(resolvedBook.id)
                     delay(260L)
                     _pdfPrepareProgressFlow.value = 0.78f
                     delay(260L)
@@ -2193,9 +2292,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             isPreparingForDownload = false,
                             pdfDownloadProgress = 0f,
                             activeReader = ActiveReaderSession(
-                                book = book,
+                                book = resolvedBook,
                                 localPdfFile = null,
-                                directStreamUrl = book.fileUrl,
+                                directStreamUrl = resolvedBook.fileUrl,
                                 initialPage = savedPage,
                             ),
                         )
@@ -2218,20 +2317,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     isPreparingPdf = true,
-                    preparingBook = book,
+                    preparingBook = resolvedBook,
                     isPreparingForDownload = false,
                 )
             }
             try {
                 var initialPage = savedPage
                 if (session != null) {
-                    val initialTicket = getOrRequestPdfTicket(book.id, "read")
-                    val usedTicket = downloadWithTicketRetry(book.id, initialTicket, cachedFile)
+                    val initialTicket = getOrRequestPdfTicket(resolvedBook.id, "read")
+                    val usedTicket = downloadWithTicketRetry(resolvedBook.id, initialTicket, cachedFile)
                     if (initialPage == 0 && usedTicket.lastPage > 1) {
                         initialPage = usedTicket.lastPage - 1
                     }
-                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
-                    api.downloadPdfToFile(book.fileUrl, cachedFile) { prog ->
+                } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
+                    api.downloadPdfToFile(resolvedBook.fileUrl, cachedFile) { prog ->
                         _pdfPrepareProgressFlow.value = prog
                     }
                 } else {
@@ -2322,11 +2421,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isSavingReaderOffline = true) }
             try {
                 val session = _uiState.value.prefs.session
+                val resolvedBook = if (session == null && book.fileUrl.isBlank()) {
+                    val fetched = runCatching { api.fetchBookById(book.id) }.getOrNull()
+                    if (fetched != null) {
+                        fetched.copy(localFilePath = book.localFilePath ?: fetched.localFilePath)
+                    } else book
+                } else book
                 if (session != null) {
                     val ticket = try {
-                        getOrRequestPdfTicket(book.id, "download")
+                        getOrRequestPdfTicket(resolvedBook.id, "download")
                     } catch (e: OpenShelfApiException) {
-                        if (e.statusCode == 403) getOrRequestPdfTicket(book.id, "read") else throw e
+                        if (e.statusCode == 403) getOrRequestPdfTicket(resolvedBook.id, "read") else throw e
                     }
                     api.downloadPdfWithTicket(
                         ticket = ticket,
@@ -2335,8 +2440,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     ) { prog ->
                         _readerOfflineSaveProgressFlow.value = prog
                     }
-                } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
-                    api.downloadPdfToFile(book.fileUrl, cachedFile) { prog ->
+                } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
+                    api.downloadPdfToFile(resolvedBook.fileUrl, cachedFile) { prog ->
                         _readerOfflineSaveProgressFlow.value = prog
                     }
                 } else {
@@ -2534,27 +2639,33 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
                 try {
                     val session = _uiState.value.prefs.session
+                    val resolvedBook = if (session == null && book.fileUrl.isBlank()) {
+                        val fetched = runCatching { api.fetchBookById(book.id) }.getOrNull()
+                        if (fetched != null) {
+                            fetched.copy(localFilePath = book.localFilePath ?: fetched.localFilePath)
+                        } else book
+                    } else book
                     if (session != null) {
                         val ticket = try {
-                            getOrRequestPdfTicket(book.id, "download")
+                            getOrRequestPdfTicket(resolvedBook.id, "download")
                         } catch (e: OpenShelfApiException) {
                             if (e.statusCode == 403) {
-                                getOrRequestPdfTicket(book.id, "read")
+                                getOrRequestPdfTicket(resolvedBook.id, "read")
                             } else {
                                 throw e
                             }
                         }
                         downloadWithTicketRetry(
-                            bookId = book.id,
+                            bookId = resolvedBook.id,
                             initialTicket = ticket,
                             targetFile = targetFile,
                             resumeFromBytes = resumeBytes,
                             onByteProgress = onByteProgress,
                             onProgress = {},
                         )
-                    } else if (book.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(book.fileUrl)) {
+                    } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
                         api.downloadPdfToFile(
-                            url = book.fileUrl,
+                            url = resolvedBook.fileUrl,
                             targetFile = targetFile,
                             resumeFromBytes = resumeBytes,
                             onByteProgress = onByteProgress,

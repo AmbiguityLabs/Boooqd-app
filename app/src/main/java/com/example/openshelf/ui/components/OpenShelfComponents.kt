@@ -97,12 +97,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BOOOQD_MOOD_PRESETS
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BooklistAssignmentLogic
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.Formatters
@@ -181,7 +183,9 @@ private val VOLUME_HEIGHT_CADENCE = listOf(0.94f, 0.82f, 0.90f, 0.78f, 0.96f, 0.
 
 private fun collectionAccentGlow(tone: String): List<Color> = when (tone.lowercase(Locale.US)) {
     "rust" -> listOf(Color(0xFF9A3412).copy(alpha = 0.14f), Color.Transparent, Color(0xFF5C1D09).copy(alpha = 0.12f))
+    "cobalt" -> listOf(Color(0xFF0369A1).copy(alpha = 0.15f), Color.Transparent, Color(0xFF0C4A6E).copy(alpha = 0.12f))
     "indigo" -> listOf(Color(0xFF364FC7).copy(alpha = 0.14f), Color.Transparent, Color(0xFF1C2866).copy(alpha = 0.12f))
+    "plum" -> listOf(Color(0xFF6D28D9).copy(alpha = 0.15f), Color.Transparent, Color(0xFF4C1D95).copy(alpha = 0.12f))
     "amber" -> listOf(Color(0xFF92400E).copy(alpha = 0.14f), Color.Transparent, Color(0xFF451A03).copy(alpha = 0.12f))
     "crimson" -> listOf(Color(0xFF881337).copy(alpha = 0.14f), Color.Transparent, Color(0xFF4C0519).copy(alpha = 0.12f))
     else -> listOf(Color(0xFF0F5E54).copy(alpha = 0.14f), Color.Transparent, Color(0xFF08342F).copy(alpha = 0.12f))
@@ -520,7 +524,7 @@ fun CollectionCardItem(
                     .height(142.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                val colCoverUrl = collection.coverUrl
+                val colCoverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
                 var colCoverLoaded by remember(colCoverUrl) { mutableStateOf(false) }
                 if (colCoverUrl.isNullOrBlank() || !colCoverLoaded) {
                     CollectionSpineShelfGraphic(collection)
@@ -615,8 +619,19 @@ fun CollectionCardItem(
 @Composable
 fun CollectionSpineShelfGraphic(collection: BookCollection) {
     val glow = collectionAccentGlow(collection.accentTone)
-    val covers = collection.previewCovers.filterNotNull().filter { it.isNotBlank() }
-    val slotCount = maxOf(covers.size, collection.bookCount.coerceAtMost(10), 5).coerceIn(5, 10)
+    val covers = remember(collection.previewCovers) {
+        collection.previewCovers
+            .mapNotNull { OpenShelfConfig.normalizeWorkerCoverUrl(it) }
+            .distinct()
+            .take(BooklistAssignmentLogic.MAX_PREVIEW_COVERS)
+    }
+    val effectiveCount = maxOf(covers.size, collection.bookCount, collection.bookIds.size)
+    val slotCount = if (covers.isNotEmpty()) {
+        maxOf(covers.size, effectiveCount.coerceAtMost(BooklistAssignmentLogic.MAX_PREVIEW_COVERS))
+            .coerceIn(3, BooklistAssignmentLogic.MAX_PREVIEW_COVERS)
+    } else {
+        effectiveCount.coerceIn(4, 7)
+    }
 
     Box(
         modifier = Modifier
@@ -641,9 +656,10 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
         ) {
             for (idx in 0 until slotCount) {
                 val heightFraction = VOLUME_HEIGHT_CADENCE[idx % VOLUME_HEIGHT_CADENCE.size]
-                val (bg, _) = SPINE_CLOTH_COLORS[idx % SPINE_CLOTH_COLORS.size]
+                val (bg, foil) = SPINE_CLOTH_COLORS[idx % SPINE_CLOTH_COLORS.size]
                 val isLeaningLast = idx == slotCount - 1 && slotCount >= 5
                 val coverUrl = covers.getOrNull(idx)
+                var spineCoverLoaded by remember(coverUrl) { mutableStateOf(false) }
 
                 Box(
                     modifier = Modifier
@@ -658,11 +674,40 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
                             RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp),
                         ),
                 ) {
+                    if (coverUrl.isNullOrBlank() || !spineCoverLoaded) {
+                        // Archival linen-bound spine details (foil bands + center emblem) when no cover image is rendered
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                                .height(2.dp)
+                                .align(Alignment.TopCenter)
+                                .background(foil.copy(alpha = 0.55f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 5.dp)
+                                .height(1.dp)
+                                .align(Alignment.Center)
+                                .background(foil.copy(alpha = 0.35f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 10.dp)
+                                .height(2.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(foil.copy(alpha = 0.45f)),
+                        )
+                    }
                     if (!coverUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = coverUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
+                            onSuccess = { spineCoverLoaded = true },
+                            onError = { spineCoverLoaded = false },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
