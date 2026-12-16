@@ -406,7 +406,7 @@ fun BookUploadManuscriptCard(
     val effectiveStream = if (policy.allowDecorativeEffects) counterStream else 0.35f
 
     BoooqdGlassSurface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(22.dp),
         tone = BoooqdGlassTone.CARD,
         borderColor = primaryColor.copy(alpha = 0.38f),
         borderWidth = 1.dp,
@@ -453,9 +453,9 @@ fun BookUploadManuscriptCard(
                     modifier = Modifier
                         .width(42.dp)
                         .height(54.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(containerColor.copy(alpha = 0.55f))
-                        .border(0.75.dp, primaryColor.copy(alpha = 0.28f), RoundedCornerShape(6.dp)),
+                        .border(0.75.dp, primaryColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 5.dp, vertical = 4.dp)) {

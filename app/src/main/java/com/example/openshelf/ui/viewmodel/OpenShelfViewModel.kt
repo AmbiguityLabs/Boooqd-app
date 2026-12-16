@@ -232,6 +232,8 @@ data class OpenShelfUiState(
     val isUploadingBook: Boolean = false,
     val uploadProgress: Float = 0f,
     val uploadError: String? = null,
+    val existingDuplicateBook: Book? = null,
+    val isCheckingDuplicatePdf: Boolean = false,
     val activeUploadTitle: String? = null,
     val activeUploadAuthor: String? = null,
     val activeUploadBytes: Long = 0L,
@@ -402,6 +404,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var activeUploadWorkId: UUID? = null
     private var handledUploadWorkId: UUID? = null
     private var pendingUploadSuccessCallback: (() -> Unit)? = null
+    private var duplicateCheckJob: Job? = null
+    private var lastCheckedUploadSha256: String? = null
 
     private fun currentUserId(): String? = _uiState.value.prefs.session?.userId?.takeIf { it.isNotBlank() }
 
@@ -1461,7 +1465,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             supervisorScope {
                 val detailDeferred = if (needsFullDetail) {
-                    async { runCatching { api.fetchBookById(book.id) }.getOrNull() }
+                    val tok = _uiState.value.prefs.session?.accessToken
+                    async { runCatching { api.fetchBookById(book.id, tok) }.getOrNull() }
                 } else null
                 val relatedDeferred = async {
                     runCatching { api.fetchRelatedBooks(book) }.getOrDefault(emptyList())
@@ -3721,6 +3726,48 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(uploadError = null) }
     }
 
+    fun clearExistingDuplicateBook() {
+        duplicateCheckJob?.cancel()
+        _uiState.update { it.copy(existingDuplicateBook = null, isCheckingDuplicatePdf = false) }
+    }
+
+    fun checkExistingBookByPdfHash(
+        sha256: String?,
+        titleGuess: String? = null,
+        authorGuess: String? = null,
+    ) {
+        duplicateCheckJob?.cancel()
+        val cleanSha = sha256?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.length == 64 }
+        lastCheckedUploadSha256 = cleanSha
+        if (cleanSha == null) {
+            _uiState.update { it.copy(existingDuplicateBook = null, isCheckingDuplicatePdf = false) }
+            return
+        }
+        duplicateCheckJob = viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingDuplicatePdf = true, existingDuplicateBook = null) }
+            val tok = _uiState.value.prefs.session?.accessToken
+            val found = runCatching {
+                api.findExistingBookBySha256OrMetadata(
+                    sha256 = cleanSha,
+                    title = titleGuess,
+                    author = authorGuess,
+                    accessToken = tok,
+                    allowTitleFallback = false,
+                )
+            }.getOrNull()
+            _uiState.update { state ->
+                val updatedCache = if (found != null && state.allCachedBooks.none { it.id == found.id }) {
+                    (listOf(found) + state.allCachedBooks).distinctBy { it.id }
+                } else state.allCachedBooks
+                state.copy(
+                    isCheckingDuplicatePdf = false,
+                    existingDuplicateBook = found,
+                    allCachedBooks = updatedCache,
+                )
+            }
+        }
+    }
+
     fun receiveSharedPdfForUpload(uri: Uri, displayName: String? = null) {
         _uiState.update {
             it.copy(
@@ -3730,6 +3777,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedCollection = null,
                 showSpotlightSearch = false,
                 uploadError = null,
+                existingDuplicateBook = null,
                 pendingUploadSource = PendingUploadSource.SharedUri(uri, displayName),
             )
         }
@@ -3743,6 +3791,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedBook = null,
                 selectedCollection = null,
                 uploadError = null,
+                existingDuplicateBook = null,
                 pendingUploadSource = PendingUploadSource.LocalFile(file, displayName),
             )
         }
@@ -3898,6 +3947,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             )
             .build()
 
+        precomputedSha256?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.length == 64 }?.let {
+            lastCheckedUploadSha256 = it
+        }
         activeUploadWorkId = request.id
         _uploadProgressFlow.value = 0.05f
         _uiState.update {
@@ -3905,6 +3957,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 isUploadingBook = true,
                 uploadProgress = 0.05f,
                 uploadError = null,
+                existingDuplicateBook = null,
                 activeUploadTitle = title.trim(),
                 activeUploadAuthor = cleanAuthor,
                 activeUploadBytes = pdfFile.length(),
@@ -3972,6 +4025,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         isUploadingBook = false,
                         uploadProgress = 0f,
                         uploadError = null,
+                        existingDuplicateBook = null,
                         activeUploadTitle = null,
                         activeUploadAuthor = null,
                         activeUploadBytes = 0L,
@@ -3995,20 +4049,63 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val isOurActiveWork = activeUploadWorkId == info.id || _uiState.value.isUploadingBook
                 handledUploadWorkId = info.id
                 if (!isOurActiveWork) return
+                val activeTitle = _uiState.value.activeUploadTitle
+                val activeAuthor = _uiState.value.activeUploadAuthor
                 activeUploadWorkId = null
                 pendingUploadSuccessCallback = null
                 val msg = info.outputData.getString(BookUploadWorker.KEY_ERROR)?.takeIf { it.isNotBlank() }
                     ?: if (isBn) "বইটি আপলোড করা যায়নি। আবার চেষ্টা করুন।" else "Couldn't upload your book right now. Please try again."
                 val expired = info.outputData.getBoolean(BookUploadWorker.KEY_SESSION_EXPIRED, false)
+                val existingBookId = info.outputData.getString(BookUploadWorker.KEY_EXISTING_BOOK_ID)
+                    ?.takeIf { it.isNotBlank() }
+                val cachedMatch = existingBookId?.let { targetId ->
+                    val s = _uiState.value
+                    (s.allCachedBooks + s.myUploads + s.bookmarks + s.trendingBooks + s.newestBooks + s.browseResults)
+                        .firstOrNull { it.id == targetId }
+                }
                 _uploadProgressFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         isUploadingBook = false,
                         uploadProgress = 0f,
                         uploadError = msg,
+                        existingDuplicateBook = cachedMatch ?: it.existingDuplicateBook,
                         showAuthDialog = it.showAuthDialog || expired,
                         snackbarMessage = msg,
                     )
+                }
+                val looksDuplicate = existingBookId != null ||
+                    msg.contains("already", ignoreCase = true) ||
+                    msg.contains("duplicate", ignoreCase = true) ||
+                    msg.contains("database", ignoreCase = true) ||
+                    msg.contains("ইতিমধ্যেই") ||
+                    msg.contains("ডাটাবেসে")
+                if (looksDuplicate) {
+                    viewModelScope.launch {
+                        val tok = _uiState.value.prefs.session?.accessToken
+                        val resolved = existingBookId?.let { id ->
+                            runCatching { api.fetchBookById(id, tok) }.getOrNull()
+                        } ?: runCatching {
+                            api.findExistingBookBySha256OrMetadata(
+                                sha256 = lastCheckedUploadSha256,
+                                title = activeTitle,
+                                author = activeAuthor,
+                                accessToken = tok,
+                                allowTitleFallback = true,
+                            )
+                        }.getOrNull()
+                        if (resolved != null) {
+                            _uiState.update { state ->
+                                val mergedCache = if (state.allCachedBooks.none { it.id == resolved.id }) {
+                                    (listOf(resolved) + state.allCachedBooks).distinctBy { it.id }
+                                } else state.allCachedBooks
+                                state.copy(
+                                    existingDuplicateBook = resolved,
+                                    allCachedBooks = mergedCache,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

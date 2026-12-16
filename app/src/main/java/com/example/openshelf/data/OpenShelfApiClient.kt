@@ -55,6 +55,13 @@ import kotlin.coroutines.cancellation.CancellationException
 
 class OpenShelfApiException(val statusCode: Int, message: String) : Exception(message)
 
+class DuplicateBookUploadException(
+    val existingBookId: String?,
+    val existingBook: Book?,
+    val statusCode: Int = 409,
+    message: String,
+) : Exception(message)
+
 sealed class AuthRefreshResult {
     data class Success(val session: UserSession) : AuthRefreshResult()
     data class InvalidToken(val message: String) : AuthRefreshResult()
@@ -541,14 +548,55 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         parseBookList(arr).filterNot { it.isPrivate }
     }
 
-    suspend fun fetchBookById(bookId: String): Book? = withContext(Dispatchers.IO) {
+    suspend fun fetchBookById(bookId: String, accessToken: String? = null): Book? = withContext(Dispatchers.IO) {
         val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
             .addQueryParameter("select", BOOK_DETAIL_SELECT_COLUMNS)
             .addQueryParameter("id", "eq.$bookId")
             .addQueryParameter("limit", "1")
             .build().toString()
-        val arr = executeSupabaseGetArray(url)
+        val arr = executeSupabaseGetArray(url, accessToken)
         if (arr.length() > 0) parseBook(arr.getJSONObject(0)) else null
+    }
+
+    suspend fun findExistingBookBySha256OrMetadata(
+        sha256: String?,
+        title: String? = null,
+        author: String? = null,
+        accessToken: String? = null,
+        allowTitleFallback: Boolean = false,
+    ): Book? = withContext(Dispatchers.IO) {
+        val cleanSha = sha256?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (cleanSha.length == 64 && cleanSha.all { it in '0'..'9' || it in 'a'..'f' }) {
+            val shaUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+                .addQueryParameter("select", BOOK_DETAIL_SELECT_COLUMNS)
+                .addQueryParameter("sha256", "eq.$cleanSha")
+                .addQueryParameter("limit", "1")
+                .build().toString()
+            val bySha = runCatching { executeSupabaseGetArray(shaUrl, accessToken) }.getOrNull()
+                ?: if (!accessToken.isNullOrBlank()) {
+                    runCatching { executeSupabaseGetArray(shaUrl, null) }.getOrNull()
+                } else null
+            if (bySha != null && bySha.length() > 0) {
+                return@withContext parseBook(bySha.getJSONObject(0))
+            }
+        }
+
+        val cleanTitle = title?.trim()?.replace(",", " ")?.replace("(", "")?.replace(")", "").orEmpty()
+        if (allowTitleFallback && cleanTitle.length >= 2) {
+            val cleanAuthor = author?.trim()?.replace(",", " ")?.replace("(", "")?.replace(")", "").orEmpty()
+            val builder = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+                .addQueryParameter("select", BOOK_DETAIL_SELECT_COLUMNS)
+                .addQueryParameter("title", "ilike.$cleanTitle")
+                .addQueryParameter("limit", "1")
+            if (cleanAuthor.length >= 2 && !cleanAuthor.equals("Unknown", ignoreCase = true)) {
+                builder.addQueryParameter("author", "ilike.*$cleanAuthor*")
+            }
+            val exactArr = runCatching { executeSupabaseGetArray(builder.build().toString(), accessToken) }.getOrNull()
+            if (exactArr != null && exactArr.length() > 0) {
+                return@withContext parseBook(exactArr.getJSONObject(0))
+            }
+        }
+        null
     }
 
     suspend fun fetchBooksByIds(bookIds: List<String>): List<Book> = withContext(Dispatchers.IO) {
@@ -1751,11 +1799,12 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
 
     // --- Helpers ---
 
-    private fun executeSupabaseGetArray(url: String): JSONArray {
+    private fun executeSupabaseGetArray(url: String, accessToken: String? = null): JSONArray {
+        val authToken = accessToken?.takeIf { it.isNotBlank() } ?: OpenShelfConfig.SUPABASE_ANON_KEY
         val req = Request.Builder()
             .url(url)
             .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-            .header("Authorization", "Bearer ${OpenShelfConfig.SUPABASE_ANON_KEY}")
+            .header("Authorization", "Bearer $authToken")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -2215,7 +2264,30 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             val initJson = uploadControlClient.newCall(initReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    throw OpenShelfApiException(resp.code, parseErrorBody(body, "Upload init failed (${resp.code})"))
+                    val errMsg = parseErrorBody(body, "Upload init failed (${resp.code})")
+                    if (isDuplicateBookResponse(resp.code, errMsg, body)) {
+                        val embedded = extractBookFromJson(body)
+                        val existingId = embedded?.id?.takeIf { it.isNotBlank() }
+                            ?: extractBookIdFromJson(body)
+                        val resolved = embedded?.takeIf { it.id.isNotBlank() && it.title.isNotBlank() }
+                            ?: existingId?.let { runCatching { fetchBookById(it, initToken) }.getOrNull() }
+                            ?: runCatching {
+                                findExistingBookBySha256OrMetadata(
+                                    sha256 = sha256,
+                                    title = title,
+                                    author = safeAuthor,
+                                    accessToken = initToken,
+                                    allowTitleFallback = true,
+                                )
+                            }.getOrNull()
+                        throw DuplicateBookUploadException(
+                            existingBookId = resolved?.id ?: existingId,
+                            existingBook = resolved,
+                            statusCode = resp.code,
+                            message = errMsg,
+                        )
+                    }
+                    throw OpenShelfApiException(resp.code, errMsg)
                 }
                 JSONObject(body)
             }
@@ -2430,7 +2502,30 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         val bookId = uploadControlClient.newCall(completeReq).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
-                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Upload completion failed"))
+                val errMsg = parseErrorBody(body, "Upload completion failed")
+                if (isDuplicateBookResponse(resp.code, errMsg, body)) {
+                    val embedded = extractBookFromJson(body)
+                    val existingId = embedded?.id?.takeIf { it.isNotBlank() }
+                        ?: extractBookIdFromJson(body)
+                    val resolved = embedded?.takeIf { it.id.isNotBlank() && it.title.isNotBlank() }
+                        ?: existingId?.let { runCatching { fetchBookById(it, completeToken) }.getOrNull() }
+                        ?: runCatching {
+                            findExistingBookBySha256OrMetadata(
+                                sha256 = sha256,
+                                title = title,
+                                author = safeAuthor,
+                                accessToken = completeToken,
+                                allowTitleFallback = true,
+                            )
+                        }.getOrNull()
+                    throw DuplicateBookUploadException(
+                        existingBookId = resolved?.id ?: existingId,
+                        existingBook = resolved,
+                        statusCode = resp.code,
+                        message = errMsg,
+                    )
+                }
+                throw OpenShelfApiException(resp.code, errMsg)
             }
             val j = JSONObject(body)
             j.optString("book_id").ifBlank { j.optJSONObject("book")?.optString("id").orEmpty() }
@@ -2951,6 +3046,54 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 fallback
             }
         }
+    }
+
+    private fun isDuplicateBookResponse(statusCode: Int, parsedMessage: String?, rawBody: String?): Boolean {
+        if (statusCode == 409) return true
+        val combined = "${parsedMessage.orEmpty()}\n${rawBody.orEmpty()}".lowercase(java.util.Locale.ROOT)
+        return combined.contains("already exist") ||
+            combined.contains("duplicate") ||
+            combined.contains("already uploaded") ||
+            combined.contains("already in library") ||
+            combined.contains("already in database") ||
+            combined.contains("same sha") ||
+            combined.contains("আগেই") ||
+            combined.contains("ইতিমধ্যেই")
+    }
+
+    private fun extractBookIdFromJson(rawBody: String?): String? {
+        val trimmed = rawBody?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            val j = JSONObject(trimmed)
+            fun probe(obj: JSONObject?): String? {
+                if (obj == null) return null
+                return obj.optNullableString("existing_book_id")
+                    ?: obj.optNullableString("existingBookId")
+                    ?: obj.optNullableString("book_id")
+                    ?: obj.optNullableString("bookId")
+                    ?: obj.optJSONObject("existing_book")?.optNullableString("id")
+                    ?: obj.optJSONObject("existingBook")?.optNullableString("id")
+                    ?: obj.optJSONObject("book")?.optNullableString("id")
+                    ?: obj.optNullableString("id")
+            }
+            probe(j) ?: probe(j.optJSONObject("data"))
+        }.getOrNull()
+    }
+
+    private fun extractBookFromJson(rawBody: String?): Book? {
+        val trimmed = rawBody?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return runCatching {
+            val j = JSONObject(trimmed)
+            val candidate = j.optJSONObject("existing_book")
+                ?: j.optJSONObject("existingBook")
+                ?: j.optJSONObject("book")
+                ?: j.optJSONObject("data")?.optJSONObject("book")
+                ?: j.takeIf { it.has("id") && it.has("title") }
+            candidate?.takeIf { !it.optNullableString("id").isNullOrBlank() && !it.optNullableString("title").isNullOrBlank() }
+                ?.let(::parseBook)
+        }.getOrNull()
     }
 
     private fun JSONObject.optNullableString(key: String): String? = optNullableStringInternal(key)

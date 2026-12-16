@@ -66,6 +66,14 @@ object HumanMessages {
         val isBn = lang == AppLang.BN
         if (throwable == null) return if (isBn) fallbackBn else fallbackEn
 
+        if (throwable is DuplicateBookUploadException) {
+            return if (isBn) {
+                "এই বইটি ইতিমধ্যেই ডাটাবেসে রয়েছে। নিচে থেকে সরাসরি খুলুন ও পড়ুন।"
+            } else {
+                "This book is already in the database. Open or read it directly below."
+            }
+        }
+
         if (throwable is OpenShelfApiException) {
             return fromApiStatus(throwable.statusCode, throwable.message, lang, fallbackEn, fallbackBn)
         }
@@ -142,6 +150,18 @@ object HumanMessages {
                 "অ্যাকাউন্ট তৈরি হয়েছে! ইনবক্স থেকে ইমেইল ভেরিফাই করে সাইন ইন করুন।"
             } else {
                 "Account created! Please check your inbox to verify your email, then sign in."
+            }
+        }
+        if ((low.contains("already exists") || low.contains("already exist") || low.contains("duplicate") || statusCode == 409) &&
+            !low.contains("email") &&
+            !low.contains("account") &&
+            !low.contains("user") &&
+            !low.contains("already registered")
+        ) {
+            return if (isBn) {
+                "এই বইটি ইতিমধ্যেই ডাটাবেসে রয়েছে। নিচে থেকে সরাসরি খুলুন ও পড়ুন।"
+            } else {
+                "This book is already in the database. Open or read it directly below."
             }
         }
         if (low.contains("already registered") || low.contains("already exists")) {

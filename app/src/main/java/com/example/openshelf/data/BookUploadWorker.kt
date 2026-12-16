@@ -60,6 +60,7 @@ class BookUploadWorker(
 
         const val KEY_PROGRESS = "progress"
         const val KEY_BOOK_ID = "book_id"
+        const val KEY_EXISTING_BOOK_ID = "existing_book_id"
         const val KEY_ERROR = "error"
         const val KEY_SESSION_EXPIRED = "session_expired"
         const val KEY_AUTO_APPROVED = "auto_approved"
@@ -326,6 +327,24 @@ class BookUploadWorker(
         } catch (e: Exception) {
             val isSessionExpired = e.message == "SESSION_EXPIRED"
             val lang = if (isBn) AppLang.BN else AppLang.EN
+            val dupException = e as? DuplicateBookUploadException
+            val looksDuplicate = dupException != null ||
+                (e as? OpenShelfApiException)?.statusCode == 409 ||
+                e.message.orEmpty().contains("already exist", ignoreCase = true) ||
+                e.message.orEmpty().contains("duplicate", ignoreCase = true)
+            val resolvedExistingBookId = dupException?.existingBookId?.takeIf { it.isNotBlank() }
+                ?: if (looksDuplicate) {
+                    val tok = runCatching { resolveFreshAccessToken(forceRefresh = false) }.getOrNull()
+                    runCatching {
+                        api.findExistingBookBySha256OrMetadata(
+                            sha256 = sha256,
+                            title = title,
+                            author = author,
+                            accessToken = tok,
+                            allowTitleFallback = true,
+                        )?.id
+                    }.getOrNull()
+                } else null
             val msg = if (isSessionExpired) {
                 if (isBn) "আপনার সেশনের মেয়াদ শেষ হয়েছে। আবার সাইন ইন করে চেষ্টা করুন।"
                 else "Your session expired. Please sign in again to retry."
@@ -348,6 +367,7 @@ class BookUploadWorker(
                     KEY_ERROR to msg,
                     KEY_TITLE to title,
                     KEY_SESSION_EXPIRED to isSessionExpired,
+                    KEY_EXISTING_BOOK_ID to (resolvedExistingBookId ?: ""),
                 ),
             )
         }

@@ -78,6 +78,7 @@ import com.example.openshelf.data.DraftAutosaveStore
 import com.example.openshelf.data.UploadDraftSnapshot
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
+import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
@@ -122,6 +123,8 @@ fun UploadScreen(
     isUploading: Boolean,
     uploadProgress: Float,
     uploadError: String? = null,
+    existingDuplicateBook: Book? = null,
+    isCheckingDuplicatePdf: Boolean = false,
     activeUploadTitle: String? = null,
     activeUploadAuthor: String? = null,
     activeUploadBytes: Long = 0L,
@@ -129,6 +132,10 @@ fun UploadScreen(
     uploadSuccessToken: Int = 0,
     pendingUploadSource: PendingUploadSource? = null,
     onConsumePendingUploadSource: (Long) -> Unit = {},
+    onCheckDuplicatePdf: (sha256: String?, titleGuess: String?, authorGuess: String?) -> Unit = { _, _, _ -> },
+    onClearExistingDuplicateBook: () -> Unit = {},
+    onOpenExistingBook: (Book) -> Unit = {},
+    onReadExistingBook: (Book) -> Unit = {},
     onClearUploadError: () -> Unit = {},
     onCancelUpload: () -> Unit = {},
     onOpenAuth: () -> Unit,
@@ -240,6 +247,7 @@ fun UploadScreen(
         restorableDraft = null
         scope.launch { DraftAutosaveStore.clearUploadDraft(context) }
         onClearUploadError()
+        onClearExistingDuplicateBook()
     }
 
     fun resetFormAfterSuccess() {
@@ -354,6 +362,7 @@ fun UploadScreen(
             author = info.autoFill.author
         }
         language = info.autoFill.language
+        onCheckDuplicatePdf(info.probe.sha256Hex, info.autoFill.title, info.autoFill.author)
     }
 
     fun stageFromUri(uri: Uri, fallbackName: String?, replaceTitleAuthor: Boolean) {
@@ -363,6 +372,7 @@ fun UploadScreen(
         stagingTotalBytes = 0L
         pdfError = null
         onClearUploadError()
+        onClearExistingDuplicateBook()
         optimizedResult = null
         optimizedFile = null
         optimizeProgress = null
@@ -398,6 +408,7 @@ fun UploadScreen(
         stagingTotalBytes = file.length()
         pdfError = null
         onClearUploadError()
+        onClearExistingDuplicateBook()
         optimizedResult = null
         optimizedFile = null
         optimizeProgress = null
@@ -463,7 +474,7 @@ fun UploadScreen(
             contentAlignment = Alignment.Center,
         ) {
             BoooqdGlassSurface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(24.dp),
                 tone = BoooqdGlassTone.CARD,
             ) {
                 Column(
@@ -473,7 +484,7 @@ fun UploadScreen(
                 ) {
                     if (pendingUploadSource != null) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
                         ) {
                             Text(
@@ -492,7 +503,7 @@ fun UploadScreen(
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -520,7 +531,7 @@ fun UploadScreen(
                     )
                     Button(
                         onClick = onOpenAuth,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -628,7 +639,7 @@ fun UploadScreen(
                     )
                     OutlinedButton(
                         onClick = onCancelUpload,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -692,10 +703,10 @@ fun UploadScreen(
             }
         }
 
-        // Editorial PDF Manuscript Selector (flat, sharp 8.dp architectural strip)
+        // Editorial PDF Manuscript Selector (soft rounded surface)
         item(key = "upload_pdf_picker") {
             val showPdfMissing = attemptedSubmit && effectivePdfFile == null && !isStagingPdf
-            val stripShape = RoundedCornerShape(8.dp)
+            val stripShape = RoundedCornerShape(22.dp)
             BoooqdGlassSurface(
                 onClick = { pdfPicker.launch(arrayOf("*/*")) },
                 enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
@@ -725,7 +736,7 @@ fun UploadScreen(
                                 modifier = Modifier
                                     .width(50.dp)
                                     .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -758,9 +769,9 @@ fun UploadScreen(
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .width(42.dp)
+                                    .width(44.dp)
                                     .height(54.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         if (showPdfMissing) {
                                             MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
@@ -772,7 +783,7 @@ fun UploadScreen(
                                         0.75.dp,
                                         if (showPdfMissing) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                                         else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                                        RoundedCornerShape(6.dp),
+                                        RoundedCornerShape(16.dp),
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -842,6 +853,8 @@ fun UploadScreen(
                                     customCoverFile = null
                                     customCoverUri = null
                                     pdfError = null
+                                    onClearExistingDuplicateBook()
+                                    onClearUploadError()
                                 },
                                 modifier = Modifier.testTag("upload_clear_pdf_button"),
                             ) {
@@ -891,7 +904,7 @@ fun UploadScreen(
                                     )
                                 },
                                 enabled = !isUploading,
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("upload_pick_cover_button"),
@@ -916,6 +929,32 @@ fun UploadScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+            AnimatedVisibility(visible = existingDuplicateBook != null && !isUploading) {
+                existingDuplicateBook?.let { match ->
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        ExistingDatabaseBookCard(
+                            book = match,
+                            currentUserId = session.userId,
+                            lang = lang,
+                            useBnDigits = useBnDigits,
+                            onReadNow = { onReadExistingBook(match) },
+                            onOpenDetails = { onOpenExistingBook(match) },
+                            testTagPrefix = "upload_existing_book",
+                        )
+                    }
+                }
+            }
+            AnimatedVisibility(visible = isCheckingDuplicatePdf && existingDuplicateBook == null && !isUploading) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (isBn) "ডাটাবেসে বইটি আগে থেকে আছে কিনা যাচাই হচ্ছে..." else "Checking if this book already exists in database...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -1066,7 +1105,7 @@ fun UploadScreen(
         item(key = "upload_rights") {
             val showRightsMissing = attemptedSubmit && !rightsConfirmed
             BoooqdGlassSurface(
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(20.dp),
                 tone = BoooqdGlassTone.SUBTLE,
                 borderColor = if (showRightsMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                 borderWidth = if (showRightsMissing) 1.dp else 0.75.dp,
@@ -1107,9 +1146,24 @@ fun UploadScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AnimatedVisibility(visible = !activeBannerError.isNullOrBlank()) {
+                AnimatedVisibility(visible = !uploadError.isNullOrBlank() && existingDuplicateBook != null) {
+                    existingDuplicateBook?.let { match ->
+                        ExistingDatabaseBookCard(
+                            book = match,
+                            currentUserId = session.userId,
+                            lang = lang,
+                            useBnDigits = useBnDigits,
+                            onReadNow = { onReadExistingBook(match) },
+                            onOpenDetails = { onOpenExistingBook(match) },
+                            testTagPrefix = "upload_error_existing_book",
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !activeBannerError.isNullOrBlank() && (uploadError.isNullOrBlank() || existingDuplicateBook == null),
+                ) {
                     BoooqdGlassSurface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(20.dp),
                         tone = BoooqdGlassTone.SUBTLE,
                         borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
                         borderWidth = 0.9.dp,
@@ -1221,7 +1275,7 @@ fun UploadScreen(
                     },
                     enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
                     interactionSource = submitInteraction,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .boooqdErrorShake(submitErrorShake)
                         .boooqdPressScale(submitInteraction)

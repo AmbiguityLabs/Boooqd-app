@@ -22,16 +22,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,11 +67,13 @@ import com.example.engine.rust.RustPdfTriageReport
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
+import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.AnimatedStretchSwitch
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
+import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.ShimmerSweepText
 import com.example.openshelf.ui.theme.BoooqdFilterChip
@@ -76,7 +82,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 
-internal val UploadEditorialFieldShape = RoundedCornerShape(8.dp)
+internal val UploadEditorialFieldShape = RoundedCornerShape(20.dp)
 
 @Composable
 internal fun uploadEditorialFieldColors(): TextFieldColors {
@@ -213,7 +219,7 @@ internal fun DynamicAuthorSelectorSection(
             BoooqdGlassSurface(
                 onClick = { onAuthorSelected(cleanQuery, null) },
                 enabled = enabled,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 tone = BoooqdGlassTone.SUBTLE,
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                 borderWidth = 1.dp,
@@ -415,7 +421,7 @@ internal fun DynamicNicheSelectorSection(
             BoooqdGlassSurface(
                 onClick = { onNicheTextChange(cleanQuery) },
                 enabled = enabled,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(18.dp),
                 tone = BoooqdGlassTone.SUBTLE,
                 borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                 borderWidth = 1.dp,
@@ -793,7 +799,7 @@ internal fun UploadMoreOptionsContent(
             } else if (optimizedResult != null) {
                 val saved = (optimizedResult.originalBytes - optimizedResult.compressedBytes).coerceAtLeast(0L)
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -824,7 +830,7 @@ internal fun UploadMoreOptionsContent(
                 OutlinedButton(
                     onClick = onRunOptimization,
                     enabled = enabled,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -848,3 +854,215 @@ internal fun UploadMoreOptionsContent(
 internal fun TriageBadgePill(label: String) {
     BoooqdPill(label = label)
 }
+
+@Composable
+internal fun ExistingDatabaseBookCard(
+    book: Book,
+    currentUserId: String?,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onReadNow: () -> Unit,
+    onOpenDetails: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "upload_existing_book",
+) {
+    val isBn = lang == AppLang.BN
+    val primaryColor = MaterialTheme.colorScheme.primary
+
+    val catalogSection = when {
+        book.isPrivate -> if (isBn) "প্রাইভেট শেলফ (লাইব্রেরি)" else "Private Shelf (Library)"
+        book.status.equals("pending", ignoreCase = true) ->
+            if (isBn) "অনুমোদনের অপেক্ষায় (আপনার আপলোড)" else "Pending Review Queue"
+        book.status.equals("rejected", ignoreCase = true) ->
+            if (isBn) "প্রত্যাখ্যাত তালিকা" else "Rejected Archive"
+        else -> if (isBn) "পাবলিক লাইব্রেরি" else "Public Library"
+    }
+    val categoryPart = book.category.trim().takeIf { it.isNotBlank() }
+    val ownerPart = if (!currentUserId.isNullOrBlank() && book.uploaderId == currentUserId) {
+        if (isBn) "আপনার আপলোড" else "Your Uploads"
+    } else null
+
+    val locationPath = buildString {
+        append(catalogSection)
+        if (categoryPart != null) {
+            append(" › ")
+            append(categoryPart)
+        }
+        if (ownerPart != null) {
+            append(" • ")
+            append(ownerPart)
+        }
+    }
+
+    val metaSummary = buildList {
+        book.pages?.takeIf { it > 0 }?.let { pages ->
+            val p = Formatters.digits(pages.toString(), useBnDigits)
+            add(if (isBn) "$p পৃষ্ঠা" else "$p pages")
+        }
+        if (book.sizeBytes > 0L) {
+            add(Formatters.fileSize(book.sizeBytes, useBnDigits))
+        }
+        if (book.language.isNotBlank()) {
+            add(Formatters.langLabel(book.language, lang))
+        }
+    }.joinToString(" • ")
+
+    BoooqdGlassSurface(
+        shape = RoundedCornerShape(22.dp),
+        tone = BoooqdGlassTone.CARD,
+        borderColor = primaryColor.copy(alpha = 0.45f),
+        borderWidth = 1.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${testTagPrefix}_card"),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = primaryColor,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = if (isBn) "বইটি ইতিমধ্যেই ডাটাবেসে রয়েছে" else "Already Available in Database",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryColor,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                BookCoverVisual(
+                    book = book,
+                    cornerRadius = 10.dp,
+                    useBnDigits = useBnDigits,
+                    modifier = Modifier.width(58.dp),
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = book.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (book.author.isNotBlank()) {
+                        Text(
+                            text = book.author,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (metaSummary.isNotBlank()) {
+                        Text(
+                            text = metaSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_location"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = primaryColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = if (isBn) "ডাটাবেস অবস্থান" else "Where it is",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                        )
+                        Text(
+                            text = locationPath,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onReadNow,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("${testTagPrefix}_read_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.MenuBook,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isBn) "এখনই পড়ুন" else "Read Now",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onOpenDetails,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(48.dp)
+                        .testTag("${testTagPrefix}_open_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isBn) "বিস্তারিত" else "Open Book",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
