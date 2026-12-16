@@ -600,6 +600,7 @@ private fun ContinueReadingRowCard(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         tone = BoooqdGlassTone.SUBTLE,
+        borderWidth = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(

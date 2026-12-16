@@ -28,13 +28,14 @@ enum class LegalDocKind { PRIVACY, DMCA, TERMS }
 enum class HeroFeedMode { MIXED, TRENDING, NEWEST }
 enum class FeedLangFilter { ALL, BN, EN }
 enum class HomeFeedSectionId { HERO_POSTER, TOP_TEN, CONTINUE_READING }
-enum class ExploreFeedSectionId { NEWLY_ADDED, REQUESTS, TOPICS, BOOKLISTS, AUTHORS, BOOKSHELF_FEED }
+enum class ExploreFeedSectionId { NEWLY_ADDED, REQUESTS, TOPICS, BOOKLISTS, AUTHORS, TOP_USERS, BOOKSHELF_FEED }
 enum class LibraryFeedId(val legacyIndex: Int) {
     BOOKLISTS(0),
     READING(1),
     BOOKMARKS(2),
     HISTORY(3),
     UPLOADS(4),
+    DOWNLOADS(5),
 }
 
 enum class MenuShortcutId {
@@ -52,6 +53,7 @@ enum class MenuShortcutId {
     MOOD,
     NOTIFICATIONS,
     CONTINUE_READING,
+    APPEARANCE_THEMES,
     TOGGLE_THEME,
 }
 
@@ -298,6 +300,49 @@ data class AuthorSummary(
     val categories: List<String>,
     val previewCovers: List<String?>,
 )
+
+data class TopUserSummary(
+    val id: String,
+    val displayName: String,
+    val username: String? = null,
+    val avatarUrl: String? = null,
+    val bio: String? = null,
+    val role: String = "reader",
+    val bookCount: Int = 0,
+    val totalDownloads: Int = 0,
+    val totalViews: Int = 0,
+    val totalLikes: Int = 0,
+    val avgRating: Double = 0.0,
+) {
+    val impactScore: Int
+        get() = (bookCount * 120) + (totalDownloads * 2) + (totalViews / 4) + (totalLikes * 5)
+}
+
+enum class DownloadStatus {
+    QUEUED,
+    DOWNLOADING,
+    PAUSED,
+    COMPLETED,
+    FAILED,
+}
+
+data class BookDownloadRecord(
+    val book: Book,
+    val status: DownloadStatus = DownloadStatus.QUEUED,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val localFilePath: String? = null,
+    val partFilePath: String? = null,
+    val errorMessage: String? = null,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+) {
+    val progressFraction: Float
+        get() = when {
+            status == DownloadStatus.COMPLETED -> 1f
+            totalBytes > 0L -> (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            else -> 0f
+        }
+}
 
 enum class ShowcaseSection {
     TOP_TEN,

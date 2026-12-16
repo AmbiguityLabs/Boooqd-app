@@ -114,8 +114,7 @@ fun AppUpdateAvailableDialog(
     }
 
     val canDownloadInApp = updateInfo.hasDirectApkAsset ||
-        updateInfo.apkDownloadUrl.endsWith(".apk", ignoreCase = true) ||
-        updateInfo.apkDownloadUrl.contains(".apk?", ignoreCase = true)
+        com.example.openshelf.data.AppUpdateChecker.isLikelyDirectApkUrl(updateInfo.apkDownloadUrl)
 
     AlertDialog(
         onDismissRequest = onDismissClose,

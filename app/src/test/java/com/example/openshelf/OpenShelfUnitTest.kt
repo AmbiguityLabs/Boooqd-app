@@ -1092,4 +1092,71 @@ class OpenShelfUnitTest {
         assertTrue(parsedFeed.hasDirectApkAsset)
         assertEquals(21, parsedFeed.latestVersionCode)
     }
+
+    @Test
+    fun appUpdateChecker_resolvesRelativeAssetUrlsAndDirectApkDetection() {
+        val feedWithRelativeUrl = """
+            {
+              "versionCode": 25,
+              "versionName": "1.2.0",
+              "apkDownloadUrl": "/app/latest.apk",
+              "releasePageUrl": "/releases/v1.2.0"
+            }
+        """.trimIndent()
+        val parsed = com.example.openshelf.data.AppUpdateChecker.parseCustomFeedPayload(
+            payload = feedWithRelativeUrl,
+            installedVersionCode = 20,
+            installedVersionName = "1.1.0",
+            installedCertSha256 = null,
+            sourceUrl = "https://api.boooqd.com/app/latest",
+        )!!
+        assertEquals("https://api.boooqd.com/app/latest.apk", parsed.apkDownloadUrl)
+        assertEquals("https://api.boooqd.com/releases/v1.2.0", parsed.releasePageUrl)
+        assertTrue(com.example.openshelf.data.AppUpdateChecker.isLikelyDirectApkUrl("https://api.boooqd.com/app/latest.apk"))
+        assertTrue(com.example.openshelf.data.AppUpdateChecker.isLikelyDirectApkUrl("https://github.com/AmbiguityLabs/Boooqd-app/releases/download/v1.2.0/app-release.apk"))
+    }
+
+    @Test
+    fun openShelfConfig_supports500MbUploads() {
+        assertEquals(500L * 1024L * 1024L, OpenShelfConfig.MAX_UPLOAD_PDF_BYTES)
+    }
+
+    @Test
+    fun feedPreferences_normalizedIncludesTopUsersDownloadsAndAppearanceThemes() {
+        val prefs = com.example.openshelf.model.FeedPreferences()
+        assertTrue(com.example.openshelf.model.ExploreFeedSectionId.TOP_USERS in prefs.visibleExploreSections)
+        assertTrue(com.example.openshelf.model.LibraryFeedId.DOWNLOADS in prefs.visibleLibraryFeeds)
+        assertTrue(com.example.openshelf.model.MenuShortcutId.APPEARANCE_THEMES in prefs.visibleMenuShortcuts)
+
+        val upgradedExplore = com.example.openshelf.model.FeedPreferences.normalizeOrder(
+            listOf(com.example.openshelf.model.ExploreFeedSectionId.NEWLY_ADDED),
+            com.example.openshelf.model.ExploreFeedSectionId.entries,
+        )
+        assertTrue(com.example.openshelf.model.ExploreFeedSectionId.TOP_USERS in upgradedExplore)
+    }
+
+    @Test
+    fun bookDownloadRecord_progressFractionAndTopUserImpactScore() {
+        val sampleBook = Book(id = "b1", title = "Sample", author = "Author", category = "Fiction", sizeBytes = 1000L)
+        val partial = com.example.openshelf.model.BookDownloadRecord(
+            book = sampleBook,
+            status = com.example.openshelf.model.DownloadStatus.PAUSED,
+            downloadedBytes = 250L,
+            totalBytes = 1000L,
+        )
+        assertEquals(0.25f, partial.progressFraction, 0.001f)
+
+        val done = partial.copy(status = com.example.openshelf.model.DownloadStatus.COMPLETED)
+        assertEquals(1f, done.progressFraction, 0.001f)
+
+        val user = com.example.openshelf.model.TopUserSummary(
+            id = "u1",
+            displayName = "Reader One",
+            bookCount = 4,
+            totalDownloads = 120,
+            totalViews = 500,
+            totalLikes = 40,
+        )
+        assertTrue(user.impactScore > 0L)
+    }
 }

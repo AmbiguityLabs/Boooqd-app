@@ -56,14 +56,17 @@ object AppUpdateChecker {
             .build()
     }
 
-    private val versionCodeRegex = Regex("""VERSION_CODE:(\d+)""")
+    private val versionCodeRegex = Regex("""(?:VERSION_CODE\s*[:=]\s*|"versionCode"\s*:\s*)(\d+)""")
+    private val tagBuildNumRegex = Regex("""(?:build|vc|r)[_-]?(\d+)$""", RegexOption.IGNORE_CASE)
     private val certShaRegex = Regex("""CERT_SHA256:([A-Fa-f0-9:]+)""")
     private val apkShaRegex = Regex("""APK_SHA256:([A-Fa-f0-9]{64})""")
     private val htmlCommentRegex = Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL))
     private val safeFileCharsRegex = Regex("""[^A-Za-z0-9._-]""")
 
     fun isConfigured(): Boolean =
-        BuildConfig.UPDATE_REPO.isNotBlank() || BuildConfig.UPDATE_FEED_URL.isNotBlank()
+        BuildConfig.UPDATE_REPO.isNotBlank() ||
+            BuildConfig.UPDATE_FEED_URL.isNotBlank() ||
+            OpenShelfConfig.WORKER_BASE_URL.isNotBlank()
 
     fun compareSemVer(remoteVersion: String, localVersion: String): Int {
         fun splitParts(raw: String): Pair<List<Int>, String> {
@@ -98,12 +101,53 @@ object AppUpdateChecker {
         remoteVersionCode: Int,
         remoteVersionName: String,
     ): Boolean {
-        val semCmp = compareSemVer(remoteVersionName, installedVersionName)
-        return when {
-            semCmp > 0 -> true
-            semCmp == 0 -> remoteVersionCode > installedVersionCode
-            else -> false
+        if (remoteVersionCode > 0 && installedVersionCode > 0 && remoteVersionCode != installedVersionCode) {
+            return remoteVersionCode > installedVersionCode
         }
+        return compareSemVer(remoteVersionName, installedVersionName) > 0
+    }
+
+    private fun extractFallbackVersionCode(rawVersion: String): Int {
+        return rawVersion.substringAfterLast('.').toIntOrNull()
+            ?: tagBuildNumRegex.find(rawVersion)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: 0
+    }
+
+    private fun resolveRelativeUrl(rawUrl: String, baseFeedUrl: String): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return ""
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        if (baseFeedUrl.isBlank()) return trimmed
+        return runCatching {
+            val base = java.net.URI(baseFeedUrl)
+            base.resolve(trimmed).toString()
+        }.getOrDefault(trimmed)
+    }
+
+    internal fun isLikelyDirectApkUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        if (lower.isBlank()) return false
+        return lower.endsWith(".apk") ||
+            lower.contains(".apk?") ||
+            lower.contains("/app/latest.apk") ||
+            lower.contains("/app/apk") ||
+            lower.contains("/download")
+    }
+
+    internal fun compareReleaseInfos(a: AppUpdateInfo, b: AppUpdateInfo): Int {
+        if (a.latestVersionCode > 0 && b.latestVersionCode > 0 && a.latestVersionCode != b.latestVersionCode) {
+            return a.latestVersionCode.compareTo(b.latestVersionCode)
+        }
+        val semCmp = compareSemVer(a.latestVersionName, b.latestVersionName)
+        if (semCmp != 0) return semCmp
+        if (a.latestVersionCode != b.latestVersionCode) {
+            return a.latestVersionCode.compareTo(b.latestVersionCode)
+        }
+        val pubCmp = a.publishedAt.compareTo(b.publishedAt)
+        if (pubCmp != 0) return pubCmp
+        return a.hasDirectApkAsset.compareTo(b.hasDirectApkAsset)
     }
 
     fun installedSigningSha256(context: Context): String? {
@@ -144,6 +188,7 @@ object AppUpdateChecker {
         installedVersionCode: Int,
         installedVersionName: String,
         installedCertSha256: String?,
+        sourceUrl: String = "",
     ): AppUpdateInfo? {
         val obj = JsonLite.parseObject(payload) ?: return null
 
@@ -156,12 +201,12 @@ object AppUpdateChecker {
         if (rawVersionName.isBlank()) return null
 
         val remoteVc = obj.int("versionCode", 0).takeIf { it > 0 }
-            ?: rawVersionName.substringAfterLast('.').toIntOrNull()
-            ?: 0
-        val apkUrl = obj.str("apkDownloadUrl")
+            ?: extractFallbackVersionCode(rawVersionName)
+        val rawApkUrl = obj.str("apkDownloadUrl")
             .ifBlank { obj.str("apkUrl") }
             .trim()
-        val pageUrl = obj.str("releasePageUrl").trim()
+        val apkUrl = resolveRelativeUrl(rawApkUrl, sourceUrl)
+        val pageUrl = resolveRelativeUrl(obj.str("releasePageUrl").trim(), sourceUrl)
         val expectedCertSha = obj.str("certSha256").trim()
         val apkSha256 = obj.str("apkSha256").trim()
         val apkSizeBytes = obj.long("apkSizeBytes", 0L).coerceAtLeast(0L)
@@ -175,10 +220,7 @@ object AppUpdateChecker {
             true
         }
         val hasDirectApk = apkUrl.isNotBlank() && (
-            apkUrl.endsWith(".apk", ignoreCase = true) ||
-                apkUrl.contains(".apk?", ignoreCase = true) ||
-                apkUrl.contains("/app/latest.apk", ignoreCase = true) ||
-                apkUrl.contains("/download", ignoreCase = true)
+            isLikelyDirectApkUrl(apkUrl) || apkUrl != pageUrl
             )
         val isUpdate = isReleaseNewer(
             installedVersionCode = installedVersionCode,
@@ -221,8 +263,7 @@ object AppUpdateChecker {
         val body = obj.str("body")
 
         val parsedVc = versionCodeRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            ?: cleanVersionName.substringAfterLast('.').toIntOrNull()
-            ?: 0
+            ?: extractFallbackVersionCode(cleanVersionName)
         val expectedSha = certShaRegex.find(body)?.groupValues?.getOrNull(1).orEmpty()
         val parsedApkSha = apkShaRegex.find(body)?.groupValues?.getOrNull(1).orEmpty()
 
@@ -342,15 +383,7 @@ object AppUpdateChecker {
             else -> candidates
         }
 
-        return pool.maxWithOrNull { a, b ->
-            val semCmp = compareSemVer(a.info.latestVersionName, b.info.latestVersionName)
-            if (semCmp != 0) {
-                semCmp
-            } else {
-                val vcCmp = a.info.latestVersionCode.compareTo(b.info.latestVersionCode)
-                if (vcCmp != 0) vcCmp else a.info.publishedAt.compareTo(b.info.publishedAt)
-            }
-        }
+        return pool.maxWithOrNull { a, b -> compareReleaseInfos(a.info, b.info) }
     }
 
     private fun fetchNoCacheString(url: String, acceptHeader: String): Pair<Int, String?> {
@@ -367,13 +400,68 @@ object AppUpdateChecker {
         }
     }
 
+    private fun mergeCandidateWithVersionJson(
+        candidate: ParsedReleaseCandidate,
+        installedVersionCode: Int,
+        installedVersionName: String,
+        installedCertSha256: String?,
+    ): AppUpdateInfo {
+        var info = candidate.info
+        if (candidate.versionJsonUrl.isBlank()) return info
+
+        val (_, vjBody) = runCatching {
+            fetchNoCacheString(candidate.versionJsonUrl, "application/json")
+        }.getOrDefault(0 to null)
+        if (vjBody.isNullOrBlank()) return info
+
+        val vjInfo = parseCustomFeedPayload(
+            payload = vjBody,
+            installedVersionCode = installedVersionCode,
+            installedVersionName = installedVersionName,
+            installedCertSha256 = installedCertSha256,
+            sourceUrl = candidate.versionJsonUrl,
+        ) ?: return info
+
+        val resolvedVc = maxOf(info.latestVersionCode, vjInfo.latestVersionCode)
+        val resolvedVersionName = vjInfo.latestVersionName.ifBlank { info.latestVersionName }
+        val resolvedCert = info.expectedCertSha256.ifBlank { vjInfo.expectedCertSha256 }
+        val certMatches = if (resolvedCert.isNotBlank() && !installedCertSha256.isNullOrBlank()) {
+            resolvedCert.equals(installedCertSha256, ignoreCase = true)
+        } else {
+            info.certMatches
+        }
+        val resolvedApkUrl = info.apkDownloadUrl.takeIf { info.hasDirectApkAsset && it.isNotBlank() }
+            ?: vjInfo.apkDownloadUrl.ifBlank { info.apkDownloadUrl }
+        val resolvedHasDirectApk = info.hasDirectApkAsset || vjInfo.hasDirectApkAsset
+
+        return info.copy(
+            latestVersionName = resolvedVersionName,
+            latestVersionCode = resolvedVc,
+            apkDownloadUrl = resolvedApkUrl,
+            apkSha256 = info.apkSha256.ifBlank { vjInfo.apkSha256 },
+            apkSizeBytes = if (info.apkSizeBytes > 0L) info.apkSizeBytes else vjInfo.apkSizeBytes,
+            expectedCertSha256 = resolvedCert,
+            certMatches = certMatches,
+            releaseNotes = info.releaseNotes.ifBlank { vjInfo.releaseNotes },
+            publishedAt = info.publishedAt.ifBlank { vjInfo.publishedAt },
+            hasDirectApkAsset = resolvedHasDirectApk,
+            isUpdateAvailable = isReleaseNewer(
+                installedVersionCode = installedVersionCode,
+                installedVersionName = installedVersionName,
+                remoteVersionCode = resolvedVc,
+                remoteVersionName = resolvedVersionName,
+            ),
+        )
+    }
+
     suspend fun checkLatestRelease(context: Context): Result<AppUpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val installedSha = installedSigningSha256(context)
             val installedVc = BuildConfig.VERSION_CODE
             val installedVn = BuildConfig.VERSION_NAME
+            val discovered = mutableListOf<AppUpdateInfo>()
 
-            // 1. Dedicated update feed URL first when configured (supports private repos cleanly)
+            // 1. Dedicated update feed URL when configured
             val configuredFeedUrl = BuildConfig.UPDATE_FEED_URL.trim()
             if (configuredFeedUrl.isNotBlank()) {
                 val (_, feedBody) = runCatching {
@@ -385,67 +473,14 @@ object AppUpdateChecker {
                         installedVersionCode = installedVc,
                         installedVersionName = installedVn,
                         installedCertSha256 = installedSha,
-                    )?.let { return@runCatching it }
+                        sourceUrl = configuredFeedUrl,
+                    )?.let { discovered += it }
                 }
             }
 
-            // 2. Query GitHub Releases list (non-cached, bypasses /latest lag & prerelease edge cases)
-            val repo = BuildConfig.UPDATE_REPO.trim()
-            check(repo.isNotBlank()) { "Updates are not available for this version." }
-
-            val listUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
-            val (code, body) = fetchNoCacheString(listUrl, "application/vnd.github+json")
-            if (code in 200..299 && !body.isNullOrBlank()) {
-                val candidate = selectBestGitHubRelease(
-                    payload = body,
-                    installedVersionCode = installedVc,
-                    installedVersionName = installedVn,
-                    installedCertSha256 = installedSha,
-                )
-                if (candidate != null) {
-                    var info = candidate.info
-                    if (
-                        candidate.versionJsonUrl.isNotBlank() &&
-                        (info.latestVersionCode <= 0 || info.apkSha256.isBlank())
-                    ) {
-                        val (_, vjBody) = runCatching {
-                            fetchNoCacheString(candidate.versionJsonUrl, "application/json")
-                        }.getOrDefault(0 to null)
-                        if (!vjBody.isNullOrBlank()) {
-                            parseCustomFeedPayload(
-                                payload = vjBody,
-                                installedVersionCode = installedVc,
-                                installedVersionName = installedVn,
-                                installedCertSha256 = installedSha,
-                            )?.let { vjInfo ->
-                                val resolvedVc = maxOf(info.latestVersionCode, vjInfo.latestVersionCode)
-                                info = info.copy(
-                                    latestVersionCode = resolvedVc,
-                                    apkSha256 = info.apkSha256.ifBlank { vjInfo.apkSha256 },
-                                    apkSizeBytes = if (info.apkSizeBytes > 0L) info.apkSizeBytes else vjInfo.apkSizeBytes,
-                                    expectedCertSha256 = info.expectedCertSha256.ifBlank { vjInfo.expectedCertSha256 },
-                                    certMatches = if (vjInfo.expectedCertSha256.isNotBlank() && !installedSha.isNullOrBlank()) {
-                                        vjInfo.expectedCertSha256.equals(installedSha, ignoreCase = true)
-                                    } else {
-                                        info.certMatches
-                                    },
-                                    isUpdateAvailable = isReleaseNewer(
-                                        installedVersionCode = installedVc,
-                                        installedVersionName = installedVn,
-                                        remoteVersionCode = resolvedVc,
-                                        remoteVersionName = info.latestVersionName,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    return@runCatching info
-                }
-            }
-
-            // 3. Fallback to worker release feed if repository became private (401/403/404)
-            if (code == 401 || code == 403 || code == 404 || body.isNullOrBlank()) {
-                val workerFeedUrl = "${OpenShelfConfig.WORKER_BASE_URL}/app/latest"
+            // 2. Worker update endpoint (seamless once GitHub repo switches to private)
+            if (OpenShelfConfig.WORKER_BASE_URL.isNotBlank()) {
+                val workerFeedUrl = "${OpenShelfConfig.WORKER_BASE_URL.trimEnd('/')}/app/latest"
                 val (_, workerBody) = runCatching {
                     fetchNoCacheString(workerFeedUrl, "application/json")
                 }.getOrDefault(0 to null)
@@ -455,11 +490,71 @@ object AppUpdateChecker {
                         installedVersionCode = installedVc,
                         installedVersionName = installedVn,
                         installedCertSha256 = installedSha,
-                    )?.let { return@runCatching it }
+                        sourceUrl = workerFeedUrl,
+                    )?.let { discovered += it }
                 }
             }
 
-            error("Couldn't check for updates right now. Please try again later.")
+            // 3. GitHub Releases API + direct version.json (bypasses API rate-limits on public repos)
+            val repo = BuildConfig.UPDATE_REPO.trim()
+            if (repo.isNotBlank()) {
+                val directVersionJsonUrl = "https://github.com/$repo/releases/latest/download/version.json"
+                val (_, directVjBody) = runCatching {
+                    fetchNoCacheString(directVersionJsonUrl, "application/json")
+                }.getOrDefault(0 to null)
+                if (!directVjBody.isNullOrBlank()) {
+                    parseCustomFeedPayload(
+                        payload = directVjBody,
+                        installedVersionCode = installedVc,
+                        installedVersionName = installedVn,
+                        installedCertSha256 = installedSha,
+                        sourceUrl = directVersionJsonUrl,
+                    )?.let { discovered += it }
+                }
+
+                val listUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
+                val (listCode, listBody) = runCatching {
+                    fetchNoCacheString(listUrl, "application/vnd.github+json")
+                }.getOrDefault(0 to null)
+                if (listCode in 200..299 && !listBody.isNullOrBlank()) {
+                    selectBestGitHubRelease(
+                        payload = listBody,
+                        installedVersionCode = installedVc,
+                        installedVersionName = installedVn,
+                        installedCertSha256 = installedSha,
+                    )?.let { candidate ->
+                        discovered += mergeCandidateWithVersionJson(
+                            candidate = candidate,
+                            installedVersionCode = installedVc,
+                            installedVersionName = installedVn,
+                            installedCertSha256 = installedSha,
+                        )
+                    }
+                } else {
+                    val latestUrl = "https://api.github.com/repos/$repo/releases/latest"
+                    val (latestCode, latestBody) = runCatching {
+                        fetchNoCacheString(latestUrl, "application/vnd.github+json")
+                    }.getOrDefault(0 to null)
+                    if (latestCode in 200..299 && !latestBody.isNullOrBlank()) {
+                        selectBestGitHubRelease(
+                            payload = latestBody,
+                            installedVersionCode = installedVc,
+                            installedVersionName = installedVn,
+                            installedCertSha256 = installedSha,
+                        )?.let { candidate ->
+                            discovered += mergeCandidateWithVersionJson(
+                                candidate = candidate,
+                                installedVersionCode = installedVc,
+                                installedVersionName = installedVn,
+                                installedCertSha256 = installedSha,
+                            )
+                        }
+                    }
+                }
+            }
+
+            discovered.maxWithOrNull { a, b -> compareReleaseInfos(a, b) }
+                ?: error("Couldn't check for updates right now. Please try again later.")
         }
     }
 
@@ -529,11 +624,7 @@ object AppUpdateChecker {
             val url = info.apkDownloadUrl.trim()
             check(url.isNotBlank()) { "Update download link is unavailable." }
             check(
-                info.hasDirectApkAsset ||
-                    url.endsWith(".apk", ignoreCase = true) ||
-                    url.contains(".apk?", ignoreCase = true) ||
-                    url.contains("/app/latest.apk", ignoreCase = true) ||
-                    url.contains("/download", ignoreCase = true),
+                info.hasDirectApkAsset || isLikelyDirectApkUrl(url),
             ) {
                 "Direct package link is missing for this release."
             }

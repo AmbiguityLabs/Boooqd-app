@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -150,6 +151,7 @@ fun BrowseScreen(
     onOpenUpload: () -> Unit = {},
     onLoadMoreHomeFeed: () -> Unit = {},
     onRetryHomeFeed: () -> Unit = {},
+    onOpenPublicProfile: (String) -> Unit = {},
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
 ) {
@@ -278,7 +280,6 @@ fun BrowseScreen(
                         interactionSource = exploreInteraction,
                         shape = CircleShape,
                         color = if (exploreActive) glass.lensBg else Color.Transparent,
-                        border = if (exploreActive) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .boooqdPressScale(exploreInteraction)
                             .testTag("browse_mode_explore"),
@@ -312,7 +313,6 @@ fun BrowseScreen(
                         interactionSource = booksInteraction,
                         shape = CircleShape,
                         color = if (booksActive) glass.lensBg else Color.Transparent,
-                        border = if (booksActive) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .boooqdPressScale(booksInteraction)
                             .testTag("browse_mode_books"),
@@ -346,7 +346,6 @@ fun BrowseScreen(
                         interactionSource = authorsInteraction,
                         shape = CircleShape,
                         color = if (authorsActive) glass.lensBg else Color.Transparent,
-                        border = if (authorsActive) BorderStroke(1.dp, glass.lensBorder) else null,
                         modifier = Modifier
                             .boooqdPressScale(authorsInteraction)
                             .testTag("browse_mode_authors"),
@@ -589,6 +588,7 @@ fun BrowseScreen(
                             onOpenAuthorsHub = onOpenAuthorsHub,
                             onOpenUpload = onOpenUpload,
                             onRetryHomeFeed = onRetryHomeFeed,
+                            onOpenPublicProfile = onOpenPublicProfile,
                             quickLangFilter = quickLangFilter,
                         )
                     }
@@ -636,6 +636,11 @@ fun BrowseScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = onClearAuthor,
+                                    border = null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = glass.orbBg,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    ),
                                     label = { Text(state.browseAuthor) },
                                     trailingIcon = {
                                         Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -648,6 +653,11 @@ fun BrowseScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = { onCategorySelect(null) },
+                                    border = null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = glass.orbBg,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    ),
                                     label = { Text(state.browseCategory) },
                                     trailingIcon = {
                                         Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -660,6 +670,11 @@ fun BrowseScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = { onLanguageSelect(null) },
+                                    border = null,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = glass.orbBg,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    ),
                                     label = { Text(Formatters.langLabel(state.browseLanguage, lang)) },
                                     trailingIcon = {
                                         Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -677,6 +692,11 @@ fun BrowseScreen(
                             FilterChip(
                                 selected = state.browseSort == sort,
                                 onClick = { onSortSelect(sort) },
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = glass.orbBg,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
                                 label = { Text(label) },
                             )
                         }
@@ -890,16 +910,31 @@ fun BrowseScreen(
                     FilterChip(
                         selected = state.browseLanguage == null,
                         onClick = { onLanguageSelect(null) },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = { Text(if (isBn) "সব ভাষা" else "All") },
                     )
                     FilterChip(
                         selected = state.browseLanguage == "bn",
                         onClick = { onLanguageSelect(if (state.browseLanguage == "bn") null else "bn") },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = { Text(if (isBn) "বাংলা" else "Bengali") },
                     )
                     FilterChip(
                         selected = state.browseLanguage == "en",
                         onClick = { onLanguageSelect(if (state.browseLanguage == "en") null else "en") },
+                        border = null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = glass.orbBg,
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        ),
                         label = { Text(if (isBn) "ইংরেজি" else "English") },
                     )
                 }
@@ -920,6 +955,11 @@ fun BrowseScreen(
                         FilterChip(
                             selected = state.browseCategory == null,
                             onClick = { onCategorySelect(null) },
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = glass.orbBg,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                             label = { Text(if (isBn) "সব বিষয়" else "All Topics") },
                         )
                         state.categories.forEach { cat ->
@@ -928,6 +968,11 @@ fun BrowseScreen(
                                 onClick = {
                                     onCategorySelect(if (state.browseCategory == cat.name) null else cat.name)
                                 },
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = glass.orbBg,
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
                                 label = { Text(cat.name) },
                             )
                         }

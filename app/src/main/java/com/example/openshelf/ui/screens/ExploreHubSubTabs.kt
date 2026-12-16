@@ -1133,7 +1133,7 @@ private fun AuthorDirectoryShowcaseCard(
                 BoooqdGlassSurface(
                     shape = RoundedCornerShape(16.dp),
                     tone = BoooqdGlassTone.SUBTLE,
-                    borderWidth = 0.75.dp,
+                    borderWidth = 0.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -1237,14 +1237,6 @@ internal fun ExploreSegmentedChip(
         } else {
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
         },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            },
-        ),
         modifier = modifier.minimumInteractiveComponentSize(),
     ) {
         Text(

@@ -45,10 +45,15 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,7 +88,9 @@ import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReview
+import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.AnimatedLikePill
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
@@ -92,6 +99,7 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
+import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.MaskedTextReveal
@@ -148,6 +156,10 @@ fun BookDetailScreen(
     onSubmitReview: (Int, String) -> Unit,
     onOpenPublicProfile: (String) -> Unit,
     onReportBook: (String, String, String) -> Unit,
+    downloadRecord: BookDownloadRecord? = null,
+    onPauseDownload: (Book) -> Unit = {},
+    onResumeDownload: (Book) -> Unit = {},
+    onDeleteDownload: (Book) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -455,8 +467,18 @@ fun BookDetailScreen(
                         }
 
                         val dlInteraction = remember { MutableInteractionSource() }
+                        val dlStatus = downloadRecord?.status
+                        val isActivelyDownloading = dlStatus == DownloadStatus.DOWNLOADING || dlStatus == DownloadStatus.QUEUED
+                        val isPausedDownload = dlStatus == DownloadStatus.PAUSED
+                        val isFailedDownload = dlStatus == DownloadStatus.FAILED
                         OutlinedButton(
-                            onClick = { onDownloadPdf(book) },
+                            onClick = {
+                                when {
+                                    isActivelyDownloading -> onPauseDownload(book)
+                                    isPausedDownload || isFailedDownload -> onResumeDownload(book)
+                                    else -> onDownloadPdf(book)
+                                }
+                            },
                             enabled = !isPreparingPdf,
                             interactionSource = dlInteraction,
                             shape = CircleShape,
@@ -467,36 +489,58 @@ fun BookDetailScreen(
                                 .testTag("detail_download_pdf_button"),
                         ) {
                             BoooqdIconSwap(
-                                icon = if (isCachedOffline) Icons.Filled.DownloadDone else Icons.Outlined.Download,
+                                icon = when {
+                                    isActivelyDownloading -> Icons.Rounded.Pause
+                                    isPausedDownload -> Icons.Rounded.PlayArrow
+                                    isFailedDownload -> Icons.Rounded.Refresh
+                                    isCachedOffline -> Icons.Filled.DownloadDone
+                                    else -> Icons.Outlined.Download
+                                },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 size = 18.dp,
                             )
                             Spacer(Modifier.width(6.dp))
                             SwappingStateText(
-                                text = if (isCachedOffline) {
-                                    if (isBn) "এক্সপোর্ট" else "Export PDF"
-                                } else {
-                                    if (isBn) "ডাউনলোড" else "Download"
+                                text = when {
+                                    isActivelyDownloading -> if (isBn) "পজ" else "Pause"
+                                    isPausedDownload -> if (isBn) "চালু" else "Resume"
+                                    isFailedDownload -> if (isBn) "পুনরায়" else "Retry"
+                                    isCachedOffline -> if (isBn) "এক্সপোর্ট" else "Export PDF"
+                                    else -> if (isBn) "ডাউনলোড" else "Download"
                                 },
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
 
-                    // Live Material You Download Progress Stage
+                    // Live Material You Download Progress + Pause / Resume / Delete Storage Card
                     AnimatedVisibility(
-                        visible = isPreparingPdf && pdfDownloadProgress > 0f,
+                        visible = downloadRecord != null || isCachedOffline || (isPreparingPdf && pdfDownloadProgress > 0f),
                         enter = BoooqdMotion.expandPanelEnter(),
                         exit = BoooqdMotion.collapsePanelExit(),
                     ) {
-                        BookDownloadSignatureCard(
-                            bookTitle = book.title,
-                            progress = pdfDownloadProgress,
-                            totalBytes = book.sizeBytes,
-                            lang = lang,
-                            useBnDigits = useBnDigits,
-                        )
+                        val rec = downloadRecord
+                        if (rec != null || isCachedOffline) {
+                            BookDownloadControlCard(
+                                book = book,
+                                record = rec,
+                                isCachedOffline = isCachedOffline,
+                                lang = lang,
+                                useBnDigits = useBnDigits,
+                                onPause = { onPauseDownload(book) },
+                                onResume = { onResumeDownload(book) },
+                                onDelete = { onDeleteDownload(book) },
+                            )
+                        } else if (isPreparingPdf && pdfDownloadProgress > 0f) {
+                            BookDownloadSignatureCard(
+                                bookTitle = book.title,
+                                progress = pdfDownloadProgress,
+                                totalBytes = book.sizeBytes,
+                                lang = lang,
+                                useBnDigits = useBnDigits,
+                            )
+                        }
                     }
 
                     // Secondary Icon-First Pill Row (Bookmark, Add to List, AnimatedLikePill, Share, Web)
@@ -843,6 +887,11 @@ fun BookDetailScreen(
                         FilterChip(
                             selected = selectedReason == key,
                             onClick = { selectedReason = key },
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = glass.orbBg,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                             label = { Text(label) },
                         )
                     }
@@ -874,6 +923,164 @@ fun BookDetailScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun BookDownloadControlCard(
+    book: Book,
+    record: BookDownloadRecord?,
+    isCachedOffline: Boolean,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val isBn = lang == AppLang.BN
+    val status = record?.status ?: if (isCachedOffline) DownloadStatus.COMPLETED else DownloadStatus.PAUSED
+    val totalBytes = maxOf(record?.totalBytes ?: 0L, book.sizeBytes)
+    val downloadedBytes = record?.downloadedBytes ?: if (status == DownloadStatus.COMPLETED) totalBytes else 0L
+    val progress = record?.progressFraction ?: if (status == DownloadStatus.COMPLETED) 1f else 0f
+
+    val statusLabel = when (status) {
+        DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> if (isBn) "ডাউনলোড হচ্ছে" else "Downloading"
+        DownloadStatus.PAUSED -> if (isBn) "পজ করা আছে" else "Paused"
+        DownloadStatus.COMPLETED -> if (isBn) "অফলাইনে সংরক্ষিত" else "Saved Offline"
+        DownloadStatus.FAILED -> if (isBn) "ব্যর্থ হয়েছে" else "Failed"
+    }
+    val statusColor = when (status) {
+        DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> MaterialTheme.colorScheme.primary
+        DownloadStatus.PAUSED -> MaterialTheme.colorScheme.tertiary
+        DownloadStatus.COMPLETED -> MaterialTheme.colorScheme.primary
+        DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
+    }
+
+    BoooqdGlassSurface(
+        shape = RoundedCornerShape(18.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("detail_download_status_card"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                    )
+                    val bytesText = buildString {
+                        if (downloadedBytes > 0L) {
+                            append(Formatters.fileSize(downloadedBytes, useBnDigits))
+                            if (totalBytes > 0L && totalBytes >= downloadedBytes && status != DownloadStatus.COMPLETED) {
+                                append(" / ")
+                                append(Formatters.fileSize(totalBytes, useBnDigits))
+                            }
+                        } else if (totalBytes > 0L) {
+                            append(Formatters.fileSize(totalBytes, useBnDigits))
+                        }
+                    }
+                    if (bytesText.isNotBlank()) {
+                        Text(
+                            text = bytesText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!record?.errorMessage.isNullOrBlank() && status == DownloadStatus.FAILED) {
+                        Text(
+                            text = record?.errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (status == DownloadStatus.DOWNLOADING || status == DownloadStatus.QUEUED) {
+                        OutlinedButton(
+                            onClick = onPause,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_download_pause_button"),
+                        ) {
+                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isBn) "পজ" else "Pause")
+                        }
+                    } else if (status == DownloadStatus.PAUSED || status == DownloadStatus.FAILED) {
+                        Button(
+                            onClick = onResume,
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("detail_download_resume_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (status == DownloadStatus.FAILED) Icons.Rounded.Refresh else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (status == DownloadStatus.FAILED) {
+                                    if (isBn) "পুনরায়" else "Retry"
+                                } else {
+                                    if (isBn) "চালু করুন" else "Resume"
+                                }
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onDelete,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("detail_download_delete_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isBn) "মুছুন" else "Delete",
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+
+            if (status == DownloadStatus.DOWNLOADING || status == DownloadStatus.QUEUED || status == DownloadStatus.PAUSED) {
+                M3ExpressiveLinearProgress(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 

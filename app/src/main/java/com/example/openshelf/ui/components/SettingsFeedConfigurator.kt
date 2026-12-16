@@ -510,6 +510,7 @@ fun ExploreFeedConfiguratorCard(
                         ExploreFeedSectionId.TOPICS -> if (isBn) "বিষয়ভিত্তিক তালিকা" else "Explore Topics"
                         ExploreFeedSectionId.BOOKLISTS -> if (isBn) "নির্বাচিত বুকলিস্ট" else "Curated Booklists"
                         ExploreFeedSectionId.AUTHORS -> if (isBn) "জনপ্রিয় লেখকবৃন্দ" else "Featured Authors"
+                        ExploreFeedSectionId.TOP_USERS -> if (isBn) "শীর্ষ অবদানকারী" else "Top Contributors"
                         ExploreFeedSectionId.BOOKSHELF_FEED -> if (isBn) "আরও বইয়ের শেল্ফ" else "Bookshelf Feed"
                     }
                     SettingsOrderRow(
@@ -602,6 +603,7 @@ fun LibraryFeedConfiguratorCard(
                         LibraryFeedId.BOOKMARKS -> if (isBn) "বুকমার্ক" else "Bookmarks"
                         LibraryFeedId.HISTORY -> if (isBn) "ইতিহাস" else "History"
                         LibraryFeedId.UPLOADS -> if (isBn) "আমার আপলোড" else "Uploads"
+                        LibraryFeedId.DOWNLOADS -> if (isBn) "ডাউনলোড ও অফলাইন" else "Downloads & Offline"
                     }
                     SettingsOrderRow(
                         position = idx,
@@ -912,6 +914,7 @@ fun MenuShortcutId.localizedLabel(isBn: Boolean): String = when (this) {
     MenuShortcutId.NOTIFICATIONS -> if (isBn) "নোটিফিকেশন" else "Notifications"
     MenuShortcutId.CONTINUE_READING -> if (isBn) "সর্বশেষ বই পড়া চালান" else "Resume Last Book"
     MenuShortcutId.TOGGLE_THEME -> if (isBn) "হালকা / ডার্ক থিম বদলান" else "Switch Light / Dark"
+    MenuShortcutId.APPEARANCE_THEMES -> if (isBn) "রূপ ও থিম স্টুডিও" else "Appearance & Themes"
 }
 
 @Composable
@@ -960,9 +963,9 @@ fun MenuShortcutsConfiguratorCard(
                         )
                         Text(
                             text = if (isBn) {
-                                "সাইড মেনু ও থ্রি-ডট শর্টকাটে যা দেখাতে চান তা সাজান ও চালু/বন্ধ করুন"
+                                "সাইড মেনু ও দ্রুত অ্যাকশনে যা দেখাতে চান তা সাজান ও চালু/বন্ধ করুন"
                             } else {
-                                "Choose & reorder shortcuts shown in your Menu and top 3-dots catalog"
+                                "Choose & reorder shortcuts shown in your slide-over Menu"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

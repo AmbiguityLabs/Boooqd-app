@@ -113,11 +113,16 @@ fun BookReadOpeningStageOverlay(
 ) {
     val isBn = lang == AppLang.BN
     val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0.06f, 1f),
+        targetValue = progress.coerceIn(0.08f, 1f),
         animationSpec = BoooqdMotion.effectsSpring(),
         label = "read_open_progress",
     )
-    val pct = (progress.coerceIn(0f, 1f) * 100f).toInt()
+    val pct = (animatedProgress.coerceIn(0f, 1f) * 100f).toInt()
+    val statusText = when {
+        animatedProgress < 0.35f -> if (isBn) "আর্কাইভের সাথে সংযুক্ত হচ্ছে..." else "Connecting to Archive..."
+        animatedProgress < 0.72f -> if (isBn) "বইয়ের পাতা প্রস্তুত হচ্ছে..." else "Preparing Secure Stream..."
+        else -> if (isBn) "রিডার খোলা হচ্ছে..." else "Opening Manuscript..."
+    }
 
     Dialog(
         onDismissRequest = { onDismiss?.invoke() },
@@ -140,29 +145,20 @@ fun BookReadOpeningStageOverlay(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(96.dp),
+                    modifier = Modifier.size(124.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(64.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoStories,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(30.dp),
-                            )
-                        }
-                    }
                     CircularProgressIndicator(
                         progress = { animatedProgress },
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
                         strokeWidth = 4.dp,
                         strokeCap = StrokeCap.Round,
+                    )
+                    BookCoverVisual(
+                        book = book,
+                        modifier = Modifier.width(66.dp),
+                        cornerRadius = 10.dp,
                     )
                 }
 
@@ -171,7 +167,7 @@ fun BookReadOpeningStageOverlay(
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     ShimmerSweepText(
-                        text = if (isBn) "বইটি খোলা হচ্ছে..." else "Opening Manuscript...",
+                        text = statusText,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         baseColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         highlightColor = MaterialTheme.colorScheme.primary,
@@ -197,13 +193,14 @@ fun BookReadOpeningStageOverlay(
 
                 M3ExpressiveLinearProgress(
                     progress = { animatedProgress },
+                    wavy = true,
                     modifier = Modifier.fillMaxWidth(),
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     RollingNumberText(
                         text = Formatters.digits("$pct%", useBnDigits),
@@ -1147,7 +1144,7 @@ fun CreatorHeroCard(
                                             BoooqdGlassSurface(
                                                 shape = RoundedCornerShape(12.dp),
                                                 tone = BoooqdGlassTone.SUBTLE,
-                                                borderWidth = 0.75.dp,
+                                                borderWidth = 0.dp,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .boooqdStaggeredEntrance(bIdx),

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -86,6 +87,7 @@ import com.example.openshelf.model.Category
 import com.example.openshelf.model.ExploreFeedSectionId
 import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.TopUserSummary
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -101,6 +103,7 @@ class ExploreDirectoryFoldState {
     var topicsExpanded by mutableStateOf(false)
     var collectionsExpanded by mutableStateOf(false)
     var authorsExpanded by mutableStateOf(false)
+    var topUsersExpanded by mutableStateOf(false)
 }
 
 @Composable
@@ -131,6 +134,7 @@ fun LazyListScope.exploreDirectoryItems(
     onOpenAuthorsHub: () -> Unit,
     onOpenUpload: () -> Unit,
     onRetryHomeFeed: () -> Unit,
+    onOpenPublicProfile: (String) -> Unit = {},
     quickLangFilter: FeedLangFilter? = null,
 ) {
     val lang = state.prefs.lang
@@ -467,7 +471,7 @@ fun LazyListScope.exploreDirectoryItems(
                                             onClick = onOpenDemandHub,
                                             shape = RoundedCornerShape(14.dp),
                                             tone = BoooqdGlassTone.SUBTLE,
-                                            borderWidth = 0.75.dp,
+                                            borderWidth = 0.dp,
                                             modifier = Modifier.fillMaxWidth(),
                                         ) {
                                             Row(
@@ -591,6 +595,89 @@ fun LazyListScope.exploreDirectoryItems(
                                         useBnDigits = bnDigits,
                                         onClick = { onSelectAuthor(author.name) },
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ExploreFeedSectionId.TOP_USERS -> {
+                if (state.topUsers.isNotEmpty()) {
+                    item(key = "top_users_section") {
+                        val userList = state.topUsers.take(15)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(animationSpec = BoooqdMotion.spatialSpring())
+                                .testTag("home_section_top_users"),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            ExploreEditorialSectionHeader(
+                                title = if (isBn) "শীর্ষ অবদানকারী" else "Top Contributors",
+                                subtitle = if (isBn) "কমিউনিটি র‍্যাংকিং ও সক্রিয় আপলোডার" else "Community leaderboard ranked by uploads & downloads",
+                                countText = Formatters.number(state.topUsers.size, bnDigits),
+                                icon = Icons.Filled.WorkspacePremium,
+                                iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                secondaryToggleText = if (foldState.topUsersExpanded) {
+                                    if (isBn) "স্লাইড" else "Rail"
+                                } else {
+                                    if (isBn) "গ্রিড" else "Grid"
+                                },
+                                onSecondaryToggle = { foldState.topUsersExpanded = !foldState.topUsersExpanded },
+                                actionText = if (isBn) "সবাই" else "Browse",
+                                onAction = onOpenAuthorsHub,
+                            )
+
+                            if (!foldState.topUsersExpanded) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(userList.size, key = { idx -> "top_user_${userList[idx].id}" }) { idx ->
+                                        val topUser = userList[idx]
+                                        TopContributorCard(
+                                            rank = idx + 1,
+                                            user = topUser,
+                                            lang = lang,
+                                            useBnDigits = bnDigits,
+                                            onClick = { onOpenPublicProfile(topUser.id) },
+                                        )
+                                    }
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    userList.take(8).chunked(2).forEachIndexed { pairIdx, pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            TopContributorCard(
+                                                rank = pairIdx * 2 + 1,
+                                                user = pair[0],
+                                                lang = lang,
+                                                useBnDigits = bnDigits,
+                                                onClick = { onOpenPublicProfile(pair[0].id) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (pair.size > 1) {
+                                                TopContributorCard(
+                                                    rank = pairIdx * 2 + 2,
+                                                    user = pair[1],
+                                                    lang = lang,
+                                                    useBnDigits = bnDigits,
+                                                    onClick = { onOpenPublicProfile(pair[1].id) },
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            } else {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1301,6 +1388,135 @@ fun FeaturedAuthorVerticalCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopContributorCard(
+    rank: Int,
+    user: TopUserSummary,
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isBn = lang == AppLang.BN
+    val badgeBg = when (rank) {
+        1 -> Color(0xFFF59E0B)
+        2 -> Color(0xFF94A3B8)
+        3 -> Color(0xFFD97706)
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val badgeFg = if (rank <= 3) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+    val isVerified = user.role.equals("admin", ignoreCase = true) ||
+        user.role.equals("moderator", ignoreCase = true) ||
+        user.bookCount >= 3
+
+    BoooqdGlassSurface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = modifier
+            .width(156.dp)
+            .testTag("top_user_card_${user.id}"),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = badgeBg,
+                ) {
+                    Text(
+                        text = "#${Formatters.number(rank, useBnDigits)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                if (isVerified) {
+                    Icon(
+                        imageVector = Icons.Filled.Verified,
+                        contentDescription = if (isBn) "যাচাইকৃত" else "Verified",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(52.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (!user.avatarUrl.isNullOrBlank()) {
+                        SubcomposeAsyncImage(
+                            model = user.avatarUrl,
+                            contentDescription = user.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = user.displayName.take(1).uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = user.displayName,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+                if (!user.username.isNullOrBlank()) {
+                    Text(
+                        text = "@${user.username}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            ) {
+                Text(
+                    text = "${Formatters.number(user.bookCount, useBnDigits)} ${if (isBn) "বই" else "books"} · " +
+                        "${Formatters.number(user.totalDownloads, useBnDigits)} ${if (isBn) "ডা." else "dl"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
             }
         }
     }

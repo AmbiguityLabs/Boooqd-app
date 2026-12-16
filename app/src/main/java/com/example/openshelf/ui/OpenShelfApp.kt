@@ -643,6 +643,16 @@ fun OpenShelfApp(
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
                                             onResumeReading = resumeReadingAction,
+                                            onExportBook = { book ->
+                                                viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
+                                                    val safeName = readyBook.title
+                                                        .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
+                                                        .trim()
+                                                        .ifBlank { "boooqd_book" }
+                                                        .take(60)
+                                                    exportPdfLauncher.launch("$safeName.pdf")
+                                                }
+                                            },
                                         )
                                         if (state.showSpotlightSearch) {
                                             Box(
@@ -755,6 +765,14 @@ fun OpenShelfApp(
                                                 }
                                             },
                                     ) {
+                                        val launchPdfExport: (Book) -> Unit = { readyBook ->
+                                            val safeName = readyBook.title
+                                                .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
+                                                .trim()
+                                                .ifBlank { "boooqd_book" }
+                                                .take(60)
+                                            exportPdfLauncher.launch("$safeName.pdf")
+                                        }
                                         TabHostContainer(
                                             state = state,
                                             viewModel = viewModel,
@@ -762,6 +780,9 @@ fun OpenShelfApp(
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
                                             onResumeReading = resumeReadingAction,
+                                            onExportBook = { book ->
+                                                viewModel.downloadBookForOfflineOrExport(book, launchPdfExport)
+                                            },
                                         )
                                         // Dismiss active top search or hub popover when tapping below the header
                                         if (state.showSpotlightSearch || hubMenuOpen) {
@@ -1011,6 +1032,10 @@ fun OpenShelfApp(
                                     onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
                                     onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
                                     onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
+                                    downloadRecord = state.downloadRecords[selectedBook.id],
+                                    onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
+                                    onResumeDownload = { book -> viewModel.startOrResumeBookDownload(book) },
+                                    onDeleteDownload = { book -> viewModel.deleteBookDownload(book.id) },
                                 )
                             }
                         }
@@ -1142,6 +1167,7 @@ fun OpenShelfApp(
                         onOpenAuth = { viewModel.setAuthDialogOpen(true) },
                         onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
+                        onOpenThemes = { viewModel.setThemeDialogOpen(true) },
                         onCustomizeMenu = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
                     )
 
@@ -1258,6 +1284,7 @@ private fun TabHostContainer(
     mainTabs: List<CapsuleTabItemSpec>,
     pagerState: androidx.compose.foundation.pager.PagerState,
     onResumeReading: (ReadingProgress) -> Unit,
+    onExportBook: (Book) -> Unit,
 ) {
     val targetPair = isOnMainCapsuleTab to (if (isOnMainCapsuleTab) null else state.activeTab)
     AnimatedContent(
@@ -1288,6 +1315,7 @@ private fun TabHostContainer(
                         state = state,
                         viewModel = viewModel,
                         onResumeReading = onResumeReading,
+                        onExportBook = onExportBook,
                     )
                 }
             }
@@ -1302,6 +1330,7 @@ private fun TabHostContainer(
                     state = state,
                     viewModel = viewModel,
                     onResumeReading = onResumeReading,
+                    onExportBook = onExportBook,
                 )
             }
         }
@@ -1314,6 +1343,7 @@ private fun SingleTabContent(
     state: OpenShelfUiState,
     viewModel: OpenShelfViewModel,
     onResumeReading: (ReadingProgress) -> Unit,
+    onExportBook: (Book) -> Unit,
 ) {
     when (targetTab) {
         OpenShelfTab.HOME -> HomeScreen(
@@ -1344,6 +1374,7 @@ private fun SingleTabContent(
             onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
             onRetryHomeFeed = { viewModel.retryHomeFeed() },
+            onOpenPublicProfile = { viewModel.openPublicProfile(it) },
             onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
             onRefresh = { viewModel.refreshBrowse() },
         )
@@ -1373,6 +1404,10 @@ private fun SingleTabContent(
             onBooklistSearchQueryChange = { viewModel.onBooklistSearchQueryChanged(it) },
             onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onClearHistory = { viewModel.clearHistory() },
+            onPauseDownload = { viewModel.pauseBookDownload(it) },
+            onResumeDownload = { viewModel.startOrResumeBookDownload(it) },
+            onDeleteDownload = { viewModel.deleteBookDownload(it) },
+            onExportDownload = onExportBook,
         )
 
         OpenShelfTab.HUB -> ExploreHubScreen(
@@ -1392,6 +1427,7 @@ private fun SingleTabContent(
             onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
             onRetryHomeFeed = { viewModel.retryHomeFeed() },
+            onOpenPublicProfile = { viewModel.openPublicProfile(it) },
             onRefresh = { viewModel.refreshHub() },
         )
 

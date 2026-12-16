@@ -483,7 +483,7 @@ fun SettingsScreen(
 
                     // Group 1: Direct Theme & Palette + Personalization
                     item(key = "settings_group_personalization") {
-                        SettingsGroupSectionLabel(if (isBn) "থিম ও ব্যক্তিগতকরণ" else "THEME & PERSONALIZATION")
+                        SettingsGroupSectionLabel(if (isBn) "রূপ ও থিম স্টুডিও" else "APPEARANCE & STUDIO THEMES")
                         Spacer(Modifier.height(6.dp))
                         Box(modifier = Modifier.testTag("settings_inline_theme")) {
                             AppearanceSettingsBranch(

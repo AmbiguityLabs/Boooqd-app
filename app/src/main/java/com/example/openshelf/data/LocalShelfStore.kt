@@ -16,10 +16,12 @@ import com.example.openshelf.model.AuthorShowcasePrefs
 import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BrandPalette
+import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.ExploreFeedSectionId
@@ -126,6 +128,9 @@ class LocalShelfStore(private val context: Context) {
         val FEED_PREFERRED_CATEGORIES = stringPreferencesKey("feed_preferred_categories")
         val DISMISSED_UPDATE_VC = intPreferencesKey("dismissed_update_vc")
     }
+
+    val persistentDownloadsDir: File
+        get() = File(context.filesDir, "openshelf_downloads").apply { mkdirs() }
 
     val pdfCacheDir: File
         get() = File(context.cacheDir, "openshelf_pdfs").apply { mkdirs() }
@@ -804,23 +809,121 @@ class LocalShelfStore(private val context: Context) {
         File(stateDir, "author_showcases.json").writeText(root.toString())
     }
 
-    fun getCachedPdfFile(bookId: String): File = File(pdfCacheDir, "book_$bookId.pdf")
+    fun getCachedPdfFile(bookId: String): File {
+        val persistentFile = File(persistentDownloadsDir, "book_$bookId.pdf")
+        if (!persistentFile.exists()) {
+            val legacyCacheFile = File(pdfCacheDir, "book_$bookId.pdf")
+            if (legacyCacheFile.exists() && legacyCacheFile.length() > 100L) {
+                runCatching {
+                    if (!legacyCacheFile.renameTo(persistentFile)) {
+                        legacyCacheFile.copyTo(persistentFile, overwrite = true)
+                        legacyCacheFile.delete()
+                    }
+                }
+            }
+        }
+        return persistentFile
+    }
+
+    fun getDownloadPartFile(bookId: String): File =
+        File(persistentDownloadsDir, "book_$bookId.pdf.part")
+
+    suspend fun deleteBookDownloadFiles(bookId: String) = withContext(Dispatchers.IO) {
+        File(persistentDownloadsDir, "book_$bookId.pdf").delete()
+        File(persistentDownloadsDir, "book_$bookId.pdf.part").delete()
+        File(pdfCacheDir, "book_$bookId.pdf").delete()
+        File(pdfCacheDir, "book_$bookId.pdf.part").delete()
+    }
+
+    suspend fun loadDownloadRecords(): List<BookDownloadRecord> = withContext(Dispatchers.IO) {
+        val file = File(stateDir, "downloads_manifest.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val bookObj = o.optJSONObject("book") ?: return@mapNotNull null
+                val book = decodeSingleBook(bookObj)
+                if (book.id.isBlank()) return@mapNotNull null
+                val rawStatus = runCatching {
+                    DownloadStatus.valueOf(o.optString("status", "PAUSED"))
+                }.getOrDefault(DownloadStatus.PAUSED)
+                val normalizedStatus = if (rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED) {
+                    DownloadStatus.PAUSED
+                } else {
+                    rawStatus
+                }
+                val localPath = o.optString("localFilePath").takeIf { it.isNotBlank() }
+                val partPath = o.optString("partFilePath").takeIf { it.isNotBlank() }
+                val finalFile = localPath?.let(::File) ?: getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 100L }
+                val partFile = partPath?.let(::File) ?: getDownloadPartFile(book.id).takeIf { it.exists() }
+                if (normalizedStatus == DownloadStatus.COMPLETED && (finalFile == null || !finalFile.exists())) {
+                    return@mapNotNull null
+                }
+                BookDownloadRecord(
+                    book = book,
+                    status = normalizedStatus,
+                    downloadedBytes = when {
+                        normalizedStatus == DownloadStatus.COMPLETED && finalFile != null -> finalFile.length()
+                        partFile != null && partFile.exists() -> partFile.length()
+                        else -> o.optLong("downloadedBytes", 0L)
+                    },
+                    totalBytes = o.optLong("totalBytes", book.sizeBytes),
+                    localFilePath = finalFile?.takeIf { it.exists() }?.absolutePath,
+                    partFilePath = partFile?.takeIf { it.exists() }?.absolutePath,
+                    errorMessage = o.optString("errorMessage").takeIf { it.isNotBlank() },
+                    updatedAtMillis = o.optLong("updatedAtMillis", System.currentTimeMillis()),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveDownloadRecords(records: List<BookDownloadRecord>) = withContext(Dispatchers.IO) {
+        runCatching {
+            val arr = JSONArray()
+            for (rec in records) {
+                arr.put(
+                    JSONObject().apply {
+                        put("book", encodeSingleBook(rec.book))
+                        put("status", rec.status.name)
+                        put("downloadedBytes", rec.downloadedBytes)
+                        put("totalBytes", rec.totalBytes)
+                        put("localFilePath", rec.localFilePath ?: "")
+                        put("partFilePath", rec.partFilePath ?: "")
+                        put("errorMessage", rec.errorMessage ?: "")
+                        put("updatedAtMillis", rec.updatedAtMillis)
+                    }
+                )
+            }
+            val tmp = File(stateDir, "downloads_manifest.json.tmp")
+            val dest = File(stateDir, "downloads_manifest.json")
+            tmp.writeText(arr.toString())
+            if (dest.exists()) dest.delete()
+            tmp.renameTo(dest)
+        }
+    }
 
     suspend fun getPdfCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
-        val files = pdfCacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }.orEmpty()
+        val persistentFiles = persistentDownloadsDir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".pdf") || it.name.endsWith(".part")) }.orEmpty()
+        val cacheFiles = pdfCacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }.orEmpty()
         val streamBlockBytes = pdfStreamBlocksDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
         val streamBookDirs = pdfStreamBlocksDir.listFiles()?.count { it.isDirectory } ?: 0
-        (files.size + streamBookDirs) to (files.sumOf { it.length() } + streamBlockBytes)
+        val completedCount = persistentFiles.count { it.name.endsWith(".pdf") } + cacheFiles.size + streamBookDirs
+        val totalBytes = persistentFiles.sumOf { it.length() } +
+            cacheFiles.sumOf { it.length() } +
+            streamBlockBytes
+        completedCount to totalBytes
     }
 
     suspend fun clearPdfCache(): Int = withContext(Dispatchers.IO) {
-        val files = pdfCacheDir.listFiles()?.filter { it.isFile }.orEmpty()
         var deleted = 0
-        files.forEach { if (it.delete()) deleted++ }
-        val streamDirs = pdfStreamBlocksDir.listFiles().orEmpty()
-        streamDirs.forEach { dir ->
+        persistentDownloadsDir.listFiles()?.forEach { if (it.isFile && it.delete()) deleted++ }
+        pdfCacheDir.listFiles()?.filter { it.isFile }?.forEach { if (it.delete()) deleted++ }
+        pdfStreamBlocksDir.listFiles().orEmpty().forEach { dir ->
             if (dir.deleteRecursively()) deleted++
         }
+        File(stateDir, "downloads_manifest.json").delete()
         deleted
     }
 
@@ -1037,61 +1140,62 @@ class LocalShelfStore(private val context: Context) {
         }.getOrNull()
     }
 
+    private fun encodeSingleBook(b: Book): JSONObject = JSONObject().apply {
+        put("id", b.id)
+        put("title", b.title)
+        put("author", b.author)
+        put("category", b.category)
+        put("description", b.description ?: "")
+        put("language", b.language)
+        put("pages", b.pages ?: 0)
+        put("sizeBytes", b.sizeBytes)
+        put("fileUrl", b.fileUrl)
+        put("coverUrl", b.coverUrl ?: "")
+        put("isFeatured", b.isFeatured)
+        put("viewCount", b.viewCount)
+        put("downloadCount", b.downloadCount)
+        put("likeCount", b.likeCount)
+        put("ratingCount", b.ratingCount)
+        put("ratingAvg", b.ratingAvg)
+        put("publishedYear", b.publishedYear ?: 0)
+        put("editionLabel", b.editionLabel ?: "")
+        put("authorAvatarUrl", b.authorAvatarUrl ?: "")
+        put("createdAt", b.createdAt)
+    }
+
+    private fun decodeSingleBook(o: JSONObject): Book = Book(
+        id = o.optString("id"),
+        title = o.optString("title"),
+        author = o.optString("author"),
+        category = o.optString("category"),
+        description = o.optString("description").takeIf { it.isNotBlank() },
+        language = o.optString("language", "bn"),
+        pages = o.optInt("pages", 0).takeIf { it > 0 },
+        sizeBytes = o.optLong("sizeBytes", 0L),
+        fileUrl = o.optString("fileUrl"),
+        coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+        isFeatured = o.optBoolean("isFeatured", false),
+        viewCount = o.optInt("viewCount", 0),
+        downloadCount = o.optInt("downloadCount", 0),
+        likeCount = o.optInt("likeCount", 0),
+        ratingCount = o.optInt("ratingCount", 0),
+        ratingAvg = o.optDouble("ratingAvg", 0.0),
+        publishedYear = o.optInt("publishedYear", 0).takeIf { it > 0 },
+        editionLabel = o.optString("editionLabel").takeIf { it.isNotBlank() },
+        authorAvatarUrl = o.optString("authorAvatarUrl").takeIf { it.isNotBlank() },
+        createdAt = o.optString("createdAt"),
+    )
+
     private fun encodeBooksArray(books: List<Book>): JSONArray = JSONArray().apply {
         for (b in books) {
-            put(
-                JSONObject().apply {
-                    put("id", b.id)
-                    put("title", b.title)
-                    put("author", b.author)
-                    put("category", b.category)
-                    put("description", b.description ?: "")
-                    put("language", b.language)
-                    put("pages", b.pages ?: 0)
-                    put("sizeBytes", b.sizeBytes)
-                    put("fileUrl", b.fileUrl)
-                    put("coverUrl", b.coverUrl ?: "")
-                    put("isFeatured", b.isFeatured)
-                    put("viewCount", b.viewCount)
-                    put("downloadCount", b.downloadCount)
-                    put("likeCount", b.likeCount)
-                    put("ratingCount", b.ratingCount)
-                    put("ratingAvg", b.ratingAvg)
-                    put("publishedYear", b.publishedYear ?: 0)
-                    put("editionLabel", b.editionLabel ?: "")
-                    put("authorAvatarUrl", b.authorAvatarUrl ?: "")
-                    put("createdAt", b.createdAt)
-                }
-            )
+            put(encodeSingleBook(b))
         }
     }
 
     private fun decodeBooksArray(arr: JSONArray?): List<Book> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            Book(
-                id = o.optString("id"),
-                title = o.optString("title"),
-                author = o.optString("author"),
-                category = o.optString("category"),
-                description = o.optString("description").takeIf { it.isNotBlank() },
-                language = o.optString("language", "bn"),
-                pages = o.optInt("pages", 0).takeIf { it > 0 },
-                sizeBytes = o.optLong("sizeBytes", 0L),
-                fileUrl = o.optString("fileUrl"),
-                coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
-                isFeatured = o.optBoolean("isFeatured", false),
-                viewCount = o.optInt("viewCount", 0),
-                downloadCount = o.optInt("downloadCount", 0),
-                likeCount = o.optInt("likeCount", 0),
-                ratingCount = o.optInt("ratingCount", 0),
-                ratingAvg = o.optDouble("ratingAvg", 0.0),
-                publishedYear = o.optInt("publishedYear", 0).takeIf { it > 0 },
-                editionLabel = o.optString("editionLabel").takeIf { it.isNotBlank() },
-                authorAvatarUrl = o.optString("authorAvatarUrl").takeIf { it.isNotBlank() },
-                createdAt = o.optString("createdAt"),
-            )
+            decodeSingleBook(arr.getJSONObject(i))
         }
     }
 }

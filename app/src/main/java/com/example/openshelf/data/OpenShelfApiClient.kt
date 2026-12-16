@@ -11,22 +11,29 @@ import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.QuotaBucket
+import com.example.openshelf.model.TopUserSummary
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import java.io.FileInputStream
 import java.net.URLEncoder
 import java.security.MessageDigest
 import org.json.JSONArray
@@ -34,6 +41,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 class OpenShelfApiException(val statusCode: Int, message: String) : Exception(message)
 
@@ -216,6 +224,44 @@ class OpenShelfApiClient(cacheDir: File? = null) {
 
     internal val httpClient: OkHttpClient
         get() = client
+
+    private val largeTransferClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .cache(null)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.MINUTES)
+            .writeTimeout(15, TimeUnit.MINUTES)
+            .callTimeout(45, TimeUnit.MINUTES)
+            .build()
+    }
+
+    private class ProgressRequestBody(
+        private val file: File,
+        private val mediaType: MediaType,
+        private val onBytesWritten: (written: Long, total: Long) -> Unit,
+    ) : RequestBody() {
+        override fun contentType(): MediaType = mediaType
+        override fun contentLength(): Long = file.length()
+        override fun writeTo(sink: BufferedSink) {
+            val total = file.length().coerceAtLeast(1L)
+            val buffer = ByteArray(131072)
+            var written = 0L
+            var lastNotify = 0L
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    sink.write(buffer, 0, read)
+                    written += read
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotify >= 80L || written >= total) {
+                        lastNotify = now
+                        onBytesWritten(written, total)
+                    }
+                }
+            }
+        }
+    }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
@@ -431,6 +477,83 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             )
         }
         out
+    }
+
+    suspend fun fetchTopUsers(limit: Int = 20): List<TopUserSummary> = withContext(Dispatchers.IO) {
+        val booksUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "uploader_id,download_count,view_count,like_count,rating_avg,rating_count")
+            .addQueryParameter("status", "eq.approved")
+            .addQueryParameter("is_private", "eq.false")
+            .addQueryParameter("uploader_id", "not.is.null")
+            .addQueryParameter("order", "download_count.desc")
+            .addQueryParameter("limit", "400")
+            .build().toString()
+
+        val booksArr = runCatching { executeSupabaseGetArray(booksUrl) }.getOrElse { JSONArray() }
+        data class UserAgg(
+            var books: Int = 0,
+            var downloads: Int = 0,
+            var views: Int = 0,
+            var likes: Int = 0,
+            var ratingWeightedSum: Double = 0.0,
+            var ratingWeightTotal: Int = 0,
+        )
+
+        val statsByUid = LinkedHashMap<String, UserAgg>()
+        for (i in 0 until booksArr.length()) {
+            val o = booksArr.getJSONObject(i)
+            val uid = o.optNullableString("uploader_id") ?: continue
+            val agg = statsByUid.getOrPut(uid) { UserAgg() }
+            agg.books += 1
+            agg.downloads += o.optInt("download_count", 0)
+            agg.views += o.optInt("view_count", 0)
+            agg.likes += o.optInt("like_count", 0)
+            val rCount = o.optInt("rating_count", 0)
+            val rAvg = o.optDouble("rating_avg", 0.0)
+            if (rCount > 0 && rAvg > 0.0) {
+                agg.ratingWeightedSum += rAvg * rCount
+                agg.ratingWeightTotal += rCount
+            }
+        }
+
+        if (statsByUid.isEmpty()) return@withContext emptyList()
+
+        val rankedUids = statsByUid.entries
+            .sortedByDescending { (_, a) -> (a.books * 120) + (a.downloads * 2) + (a.views / 4) + (a.likes * 5) }
+            .take(limit.coerceIn(5, 40))
+            .map { it.key }
+
+        val inClause = rankedUids.joinToString(",")
+        val profilesUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "id,display_name,username,bio,avatar_url,role")
+            .addQueryParameter("id", "in.($inClause)")
+            .addQueryParameter("limit", rankedUids.size.toString())
+            .build().toString()
+
+        val profArr = runCatching { executeSupabaseGetArray(profilesUrl) }.getOrElse { JSONArray() }
+        val profileById = HashMap<String, UserProfile>(profArr.length())
+        for (i in 0 until profArr.length()) {
+            val p = parseProfile(profArr.getJSONObject(i))
+            if (p.id.isNotBlank()) profileById[p.id] = p
+        }
+
+        rankedUids.mapNotNull { uid ->
+            val agg = statsByUid[uid] ?: return@mapNotNull null
+            val prof = profileById[uid] ?: return@mapNotNull null
+            TopUserSummary(
+                id = prof.id,
+                displayName = prof.displayName,
+                username = prof.username,
+                avatarUrl = prof.avatarUrl,
+                bio = prof.bio,
+                role = prof.role,
+                bookCount = agg.books,
+                totalDownloads = agg.downloads,
+                totalViews = agg.views,
+                totalLikes = agg.likes,
+                avgRating = if (agg.ratingWeightTotal > 0) agg.ratingWeightedSum / agg.ratingWeightTotal else 0.0,
+            )
+        }
     }
 
     // --- Authenticated Write Operations (Supabase PostgREST) ---
@@ -836,6 +959,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         ticket: PdfTicket,
         targetFile: File,
         accessToken: String? = null,
+        resumeFromBytes: Long = 0L,
+        onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val resolvedRawUrl = resolveWorkerUrl(ticket.url)
@@ -852,6 +977,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 targetUrl = cleanReq.cleanUrl,
                 headers = primaryHeaders,
                 targetFile = targetFile,
+                resumeFromBytes = resumeFromBytes,
+                onByteProgress = onByteProgress,
                 onProgress = onProgress,
             )
         } catch (e: OpenShelfApiException) {
@@ -872,6 +999,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 targetUrl = resolvedRawUrl,
                 headers = fallbackHeaders,
                 targetFile = targetFile,
+                resumeFromBytes = resumeFromBytes,
+                onByteProgress = onByteProgress,
                 onProgress = onProgress,
             )
         }
@@ -882,6 +1011,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         targetUrl: String,
         headers: Map<String, String>,
         targetFile: File,
+        resumeFromBytes: Long = 0L,
+        onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): File {
         if (!ticket.readStrict && ticket.scope != "read") {
@@ -890,6 +1021,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                     url = targetUrl,
                     targetFile = targetFile,
                     headers = headers,
+                    resumeFromBytes = resumeFromBytes,
+                    onByteProgress = onByteProgress,
                     onProgress = onProgress,
                 )
             } catch (e: OpenShelfApiException) {
@@ -903,34 +1036,48 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             knownSizeBytes = ticket.sizeBytes,
             maxChunkBytes = ticket.maxChunkBytes,
             targetFile = targetFile,
+            resumeFromBytes = resumeFromBytes,
+            onByteProgress = onByteProgress,
             onProgress = onProgress,
         )
     }
 
-    private fun downloadPdfInRangeChunks(
+    private suspend fun downloadPdfInRangeChunks(
         url: String,
         headers: Map<String, String>,
         knownSizeBytes: Long?,
         maxChunkBytes: Long,
         targetFile: File,
+        resumeFromBytes: Long = 0L,
+        onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): File {
         val step = maxChunkBytes.coerceIn(64L * 1024L, 1024L * 1024L)
         targetFile.parentFile?.mkdirs()
         val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
-        if (tempFile.exists()) tempFile.delete()
+        val canResume = resumeFromBytes > 0L && tempFile.exists() && tempFile.length() > 0L
+        var offset = if (canResume) tempFile.length() else 0L
+        if (!canResume && tempFile.exists()) {
+            tempFile.delete()
+        }
 
         // Avoid sending un-ranged HEAD requests (triggers Worker READ_STRICT_RANGE 403);
         // Content-Range on chunk 0 provides totalBytes automatically when knownSizeBytes is null.
         var totalBytes = knownSizeBytes?.takeIf { it > 0L }
+        if (offset > 0L && totalBytes != null) {
+            onByteProgress?.invoke(offset, totalBytes)
+            onProgress((offset.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+        }
 
         var succeeded = false
+        var wasCancelled = false
         try {
-            FileOutputStream(tempFile).use { output ->
+            FileOutputStream(tempFile, canResume).use { output ->
                 val buf = ByteArray(131072)
-                var offset = 0L
+                var lastProgressTick = 0L
 
                 while (totalBytes == null || offset < totalBytes) {
+                    currentCoroutineContext().ensureActive()
                     val end = if (totalBytes != null) {
                         minOf(offset + step - 1L, totalBytes - 1L)
                     } else {
@@ -941,8 +1088,8 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                         .header("Range", "bytes=$offset-$end")
                     headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
-                    client.newCall(reqBuilder.build()).execute().use { resp ->
-                        if (resp.code == 416 && offset > 0L && totalBytes == null) {
+                    largeTransferClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.code == 416 && offset > 0L && (totalBytes == null || offset >= (totalBytes ?: 0L))) {
                             totalBytes = offset
                             return@use
                         }
@@ -957,12 +1104,18 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                             body.byteStream().use { input ->
                                 var written = 0L
                                 while (true) {
+                                    currentCoroutineContext().ensureActive()
                                     val n = input.read(buf)
                                     if (n <= 0) break
                                     output.write(buf, 0, n)
                                     written += n
-                                    if (fullLen > 0L) {
-                                        onProgress((written.toFloat() / fullLen.toFloat()).coerceIn(0f, 1f))
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastProgressTick >= 80L) {
+                                        lastProgressTick = now
+                                        onByteProgress?.invoke(written, fullLen.coerceAtLeast(0L))
+                                        if (fullLen > 0L) {
+                                            onProgress((written.toFloat() / fullLen.toFloat()).coerceIn(0f, 1f))
+                                        }
                                     }
                                 }
                                 offset = written
@@ -978,6 +1131,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                         var chunkWritten = 0L
                         body.byteStream().use { input ->
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val n = input.read(buf)
                                 if (n <= 0) break
                                 output.write(buf, 0, n)
@@ -995,9 +1149,15 @@ class OpenShelfApiClient(cacheDir: File? = null) {
 
                         offset += chunkWritten
                         val knownTotal = totalBytes
-                        if (knownTotal != null && knownTotal > 0L) {
-                            onProgress((offset.toFloat() / knownTotal.toFloat()).coerceIn(0f, 1f))
-                        } else if (chunkWritten < (end - (offset - chunkWritten) + 1L)) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastProgressTick >= 80L || (knownTotal != null && offset >= knownTotal)) {
+                            lastProgressTick = now
+                            onByteProgress?.invoke(offset, knownTotal ?: 0L)
+                            if (knownTotal != null && knownTotal > 0L) {
+                                onProgress((offset.toFloat() / knownTotal.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                        if (knownTotal == null && chunkWritten < (end - (offset - chunkWritten) + 1L)) {
                             totalBytes = offset
                         }
                     }
@@ -1013,10 +1173,16 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 tempFile.delete()
             }
             succeeded = true
+            val finalSize = targetFile.length()
+            onByteProgress?.invoke(finalSize, finalSize)
             onProgress(1f)
             return targetFile
+        } catch (ce: CancellationException) {
+            wasCancelled = true
+            throw ce
         } finally {
-            if (!succeeded && tempFile.exists()) {
+            // Preserve partial file on pause/cancellation or when valid bytes were already written for retry
+            if (!succeeded && !wasCancelled && tempFile.exists() && tempFile.length() == 0L) {
                 tempFile.delete()
             }
         }
@@ -1026,34 +1192,63 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         url: String,
         targetFile: File,
         headers: Map<String, String> = emptyMap(),
+        resumeFromBytes: Long = 0L,
+        onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): File = withContext(Dispatchers.IO) {
+        targetFile.parentFile?.mkdirs()
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+        val existingOffset = if (resumeFromBytes > 0L && tempFile.exists() && tempFile.length() > 0L) {
+            tempFile.length()
+        } else {
+            if (tempFile.exists()) tempFile.delete()
+            0L
+        }
+
         val reqBuilder = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw OpenShelfApiException(
-                    resp.code,
-                    parseErrorBody(resp.body?.string(), "Couldn't download this book right now."),
-                )
-            }
-            val body = resp.body ?: throw OpenShelfApiException(500, "Couldn't load the book content.")
-            val total = body.contentLength()
-            targetFile.parentFile?.mkdirs()
-            val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
-            var succeeded = false
-            try {
+        if (existingOffset > 0L) {
+            reqBuilder.header("Range", "bytes=$existingOffset-")
+        }
+
+        var succeeded = false
+        var wasCancelled = false
+        try {
+            largeTransferClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw OpenShelfApiException(
+                        resp.code,
+                        parseErrorBody(resp.body?.string(), "Couldn't download this book right now."),
+                    )
+                }
+                val body = resp.body ?: throw OpenShelfApiException(500, "Couldn't load the book content.")
+                val isAppending = resp.code == 206 && existingOffset > 0L
+                val startingBytes = if (isAppending) existingOffset else 0L
+                val total = if (isAppending) {
+                    parseContentRangeTotal(resp.header("Content-Range"))
+                        ?: (body.contentLength().takeIf { it > 0L }?.let { startingBytes + it } ?: 0L)
+                } else {
+                    body.contentLength().coerceAtLeast(0L)
+                }
+
                 body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
+                    FileOutputStream(tempFile, isAppending).use { output ->
                         val buf = ByteArray(131072)
-                        var readTotal = 0L
+                        var readTotal = startingBytes
+                        var lastProgressTick = 0L
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val n = input.read(buf)
                             if (n <= 0) break
                             output.write(buf, 0, n)
                             readTotal += n
-                            if (total > 0L) {
-                                onProgress((readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                            val now = System.currentTimeMillis()
+                            if (now - lastProgressTick >= 80L || (total > 0L && readTotal >= total)) {
+                                lastProgressTick = now
+                                onByteProgress?.invoke(readTotal, total)
+                                if (total > 0L) {
+                                    onProgress((readTotal.toFloat() / total.toFloat()).coerceIn(0f, 1f))
+                                }
                             }
                         }
                     }
@@ -1064,12 +1259,17 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                     tempFile.delete()
                 }
                 succeeded = true
+                val finalSize = targetFile.length()
+                onByteProgress?.invoke(finalSize, finalSize)
                 onProgress(1f)
                 targetFile
-            } finally {
-                if (!succeeded && tempFile.exists()) {
-                    tempFile.delete()
-                }
+            }
+        } catch (ce: CancellationException) {
+            wasCancelled = true
+            throw ce
+        } finally {
+            if (!succeeded && !wasCancelled && tempFile.exists() && tempFile.length() == 0L) {
+                tempFile.delete()
             }
         }
     }
@@ -1470,7 +1670,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
         val plan = initJson.optJSONObject("plan")
         val mode = plan?.optString("mode").orEmpty()
         val etags = mutableListOf<String>()
-        onProgress(0.32f)
+        onProgress(0.24f)
 
         if (mode != "dedup" && plan != null) {
             val directUrl = plan.optString("url")
@@ -1479,10 +1679,14 @@ class OpenShelfApiClient(cacheDir: File? = null) {
             val canProxy = plan.optBoolean("canProxy", false)
 
             if (directUrl.isNotBlank()) {
-                val putBody = pdfFile.asRequestBody("application/pdf".toMediaType())
+                val pdfMediaType = "application/pdf".toMediaType()
+                val putBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
+                    val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                    onProgress(0.24f + frac * 0.62f)
+                }
                 val directReq = Request.Builder().url(directUrl).put(putBody).build()
                 val directOk = runCatching {
-                    client.newCall(directReq).execute().use { r ->
+                    largeTransferClient.newCall(directReq).execute().use { r ->
                         r.header("ETag")?.let { etags.add(it.trim('"')) }
                         r.isSuccessful
                     }
@@ -1495,12 +1699,16 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                     val encUrl = URLEncoder.encode(directUrl, "UTF-8")
                     val encSig = URLEncoder.encode(proxySig, "UTF-8")
                     val proxyUrl = "${OpenShelfConfig.WORKER_BASE_URL}/upload/part?u=$encUrl&s=$encSig&e=$proxyExp"
+                    val proxyBody = ProgressRequestBody(pdfFile, pdfMediaType) { written, total ->
+                        val frac = if (total > 0L) (written.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                        onProgress(0.24f + frac * 0.62f)
+                    }
                     val proxyReq = Request.Builder()
                         .url(proxyUrl)
                         .header("Authorization", "Bearer $accessToken")
-                        .put(pdfFile.asRequestBody("application/pdf".toMediaType()))
+                        .put(proxyBody)
                         .build()
-                    client.newCall(proxyReq).execute().use { r ->
+                    largeTransferClient.newCall(proxyReq).execute().use { r ->
                         if (!r.isSuccessful) {
                             val msg = if (r.code == 413) {
                                 "File exceeds 95 MB Cloudflare proxy limit (HTTP 413)"
@@ -1516,7 +1724,7 @@ class OpenShelfApiClient(cacheDir: File? = null) {
                 }
             }
         }
-        onProgress(0.78f)
+        onProgress(0.86f)
 
         val completePayload = JSONObject().apply {
             put("token", uploadToken)

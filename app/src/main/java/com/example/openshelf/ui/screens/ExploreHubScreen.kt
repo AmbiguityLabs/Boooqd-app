@@ -140,6 +140,7 @@ fun ExploreHubScreen(
     onOpenUpload: () -> Unit = {},
     onLoadMoreHomeFeed: () -> Unit = {},
     onRetryHomeFeed: () -> Unit = {},
+    onOpenPublicProfile: (String) -> Unit = {},
     onRefresh: () -> Unit,
 ) {
     val lang = state.prefs.lang
@@ -226,7 +227,6 @@ fun ExploreHubScreen(
                         interactionSource = tabInteraction,
                         shape = CircleShape,
                         color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)) else null,
                         modifier = Modifier
                             .weight(1f)
                             .boooqdPressScale(tabInteraction)
@@ -363,6 +363,7 @@ fun ExploreHubScreen(
                                     onOpenAuthorsHub = { onSelectSection(2) },
                                     onOpenUpload = onOpenUpload,
                                     onRetryHomeFeed = onRetryHomeFeed,
+                                    onOpenPublicProfile = onOpenPublicProfile,
                                     quickLangFilter = quickLangFilter,
                                 )
                             }
@@ -577,7 +578,7 @@ internal fun ExploreDiscoveryHeroBento(
                 onClick = onExploreAllBooks,
                 shape = CircleShape,
                 tone = BoooqdGlassTone.BAR,
-                borderWidth = 1.dp,
+                borderWidth = 0.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -650,7 +651,7 @@ internal fun ExploreDiscoveryHeroBento(
                     onClick = { onSelectBook(surpriseBook) },
                     shape = RoundedCornerShape(18.dp),
                     tone = BoooqdGlassTone.SUBTLE,
-                    borderWidth = 0.8.dp,
+                    borderWidth = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("explore_surprise_pick_card"),

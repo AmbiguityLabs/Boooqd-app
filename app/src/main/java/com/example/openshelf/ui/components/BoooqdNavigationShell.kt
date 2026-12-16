@@ -847,6 +847,7 @@ private fun iconForShortcut(id: MenuShortcutId): ImageVector = when (id) {
     MenuShortcutId.NOTIFICATIONS -> Icons.Rounded.Notifications
     MenuShortcutId.CONTINUE_READING -> Icons.Rounded.PlayArrow
     MenuShortcutId.TOGGLE_THEME -> Icons.Rounded.DarkMode
+    MenuShortcutId.APPEARANCE_THEMES -> Icons.Rounded.Palette
 }
 
 private fun isShortcutSelected(
@@ -891,6 +892,7 @@ fun BoooqdSlideOverDrawer(
     onOpenAuth: () -> Unit,
     onQuickContinueReading: () -> Unit = {},
     onToggleDarkLight: () -> Unit = {},
+    onOpenThemes: () -> Unit = {},
     onCustomizeMenu: () -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
@@ -919,6 +921,7 @@ fun BoooqdSlideOverDrawer(
             MenuShortcutId.NOTIFICATIONS -> onOpenNotifications()
             MenuShortcutId.CONTINUE_READING -> onQuickContinueReading()
             MenuShortcutId.TOGGLE_THEME -> onToggleDarkLight()
+            MenuShortcutId.APPEARANCE_THEMES -> onOpenThemes()
         }
     }
 

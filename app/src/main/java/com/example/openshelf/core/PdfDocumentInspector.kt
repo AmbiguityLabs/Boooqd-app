@@ -85,7 +85,7 @@ object PdfDocumentInspector {
         pageCount: Int,
         maxHits: Int = 80,
     ): List<PdfSearchHit> {
-        if (!pdfFile.exists() || pdfFile.length() > 120L * 1024L * 1024L) return emptyList()
+        if (!pdfFile.exists() || pdfFile.length() > 500L * 1024L * 1024L) return emptyList()
         val lowerQ = query.trim().lowercase()
         if (lowerQ.isEmpty() || pageCount <= 0) return emptyList()
 
@@ -176,10 +176,10 @@ object PdfDocumentInspector {
 
     /**
      * Extracts `/Outlines` / Bookmark tree entries (`Title` + target page index) from a local PDF file
-     * using zero-copy streaming so large PDFs (15–150 MB) never spike heap memory.
+     * using zero-copy streaming so large PDFs (up to 500 MB) never spike heap memory.
      */
     suspend fun extractOutlines(pdfFile: File, pageCount: Int): List<PdfOutlineEntry> = withContext(Dispatchers.IO) {
-        if (!pdfFile.exists() || pageCount <= 0 || pdfFile.length() > 150L * 1024L * 1024L) {
+        if (!pdfFile.exists() || pageCount <= 0 || pdfFile.length() > 500L * 1024L * 1024L) {
             return@withContext emptyList()
         }
 

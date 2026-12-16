@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         PdfIntentBus.emitFromIntent(intent)
         configureFastCoverImageLoader()
+        com.example.openshelf.data.BatteryAwareSyncScheduler.schedulePeriodicSync(applicationContext)
         enableEdgeToEdge()
         setContent {
             OpenShelfApp()

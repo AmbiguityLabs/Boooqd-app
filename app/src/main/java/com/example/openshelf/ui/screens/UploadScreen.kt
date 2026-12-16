@@ -203,12 +203,26 @@ fun UploadScreen(
                     val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
                     val displayName = queryDisplayName(context, uri) ?: "book_${System.currentTimeMillis()}.pdf"
                     val target = File(stagingDir, "staged_${System.currentTimeMillis()}.pdf")
+                    val maxBytes = 500L * 1024L * 1024L
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         FileOutputStream(target).use { out ->
-                            val buf = ByteArray(65536)
+                            val buf = ByteArray(131072)
+                            var copied = 0L
                             while (true) {
                                 val n = input.read(buf)
                                 if (n <= 0) break
+                                copied += n
+                                if (copied > maxBytes) {
+                                    out.close()
+                                    target.delete()
+                                    error(
+                                        if (isBn) {
+                                            "ফাইলের সাইজ সর্বোচ্চ ৫০০ এমবি সীমা অতিক্রম করেছে"
+                                        } else {
+                                            "File exceeds the 500 MB upload limit"
+                                        },
+                                    )
+                                }
                                 out.write(buf, 0, n)
                             }
                         }
@@ -491,7 +505,7 @@ fun UploadScreen(
                                 val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
                                 val readyTag = if (isBn) "যাচাই সম্পন্ন" else "Verified"
                                 "$sizeStr • $ver$pagesStr • $readyTag"
-                            } ?: if (isBn) "সর্বোচ্চ ১৫০ এমবি • পাসওয়ার্ড ছাড়া PDF" else "Up to 150 MB • Unencrypted PDF",
+                            } ?: if (isBn) "সর্বোচ্চ ৫০০ এমবি • পাসওয়ার্ড ছাড়া PDF" else "Up to 500 MB • Unencrypted PDF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

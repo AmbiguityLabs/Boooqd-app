@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -1342,7 +1343,7 @@ fun ThemeCustomizationDialog(
                         }
                         Column {
                             Text(
-                                text = if (isBn) "থিম ও ভাষা কাস্টমাইজ করুন" else "Customize Theme",
+                                text = if (isBn) "রূপ ও থিম স্টুডিও" else "Appearance & Studio Themes",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -1378,6 +1379,11 @@ fun ThemeCustomizationDialog(
                             FilterChip(
                                 selected = themeSetting == mode,
                                 onClick = { onSelectTheme(mode) },
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
                                 leadingIcon = {
                                     Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
@@ -1476,6 +1482,11 @@ fun ThemeCustomizationDialog(
                             FilterChip(
                                 selected = colorTone == tone,
                                 onClick = { onSelectColorTone(tone) },
+                                border = null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                ),
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("theme_tone_${tone.name.lowercase()}"),
                             )
@@ -1499,18 +1510,33 @@ fun ThemeCustomizationDialog(
                         FilterChip(
                             selected = langSetting == AppLangSetting.SYSTEM,
                             onClick = { onSelectLangSetting(AppLangSetting.SYSTEM) },
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                             label = { Text(if (isBn) "সিস্টেম" else "System") },
                             modifier = Modifier.testTag("theme_lang_system"),
                         )
                         FilterChip(
                             selected = langSetting == AppLangSetting.EN,
                             onClick = { onSelectLangSetting(AppLangSetting.EN) },
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                             label = { Text("English") },
                             modifier = Modifier.testTag("theme_lang_en"),
                         )
                         FilterChip(
                             selected = langSetting == AppLangSetting.BN,
                             onClick = { onSelectLangSetting(AppLangSetting.BN) },
+                            border = null,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            ),
                             label = { Text("বাংলা") },
                             modifier = Modifier.testTag("theme_lang_bn"),
                         )
