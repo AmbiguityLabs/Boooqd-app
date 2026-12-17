@@ -1,9 +1,5 @@
 package com.example.openshelf.ui.reader
 
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Path as AndroidPath
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -15,14 +11,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
-import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.InkPenStyle
 import com.example.openshelf.model.MarkShapeKind
 import com.example.openshelf.model.NotebookPaperStyle
+import com.example.openshelf.model.NotebookPaperTint
 import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
+import com.example.openshelf.model.ReaderTheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -38,61 +35,140 @@ data class TimedLaserPoint(
     val timestampMs: Long,
 )
 
-/**
- * Shared Compose Canvas & Android Bitmap renderer for vector strokes, geometric shapes,
- * highlight rectangles, signatures, laser pointer trails, and paper backgrounds.
- */
-object AnnotationCanvasRenderer {
+data class PaperSurfaceColors(
+    val background: Color,
+    val line: Color,
+    val margin: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val isDark: Boolean,
+)
 
-    private val SELECTION_BOX_STROKE = Stroke(width = 2.5f)
-    private val ERASER_RING_STROKE = Stroke(width = 2f)
-    private val CORNER_6 = CornerRadius(6f, 6f)
-    private val CORNER_10 = CornerRadius(10f, 10f)
-    private val CORNER_4 = CornerRadius(4f, 4f)
-    private val ERASER_RED = Color(0xFFEF4444)
-    private val SELECTION_BLUE = Color(0xFF0284C7)
+data class ReaderStudyTemplate(
+    val labelEn: String,
+    val labelBn: String,
+    val prefix: String,
+    val tintArgb: Long,
+)
 
-    private data class CachedStrokePath(
-        val wBits: Int,
-        val hBits: Int,
-        val count: Int,
-        val firstXBits: Int,
-        val firstYBits: Int,
-        val lastXBits: Int,
-        val lastYBits: Int,
-        val path: Path,
+object ReaderPaletteTheme {
+    val APPLE_COLOR_GRID: List<Long> = listOf(
+        0xFF0F172A, 0xFF475569, 0xFF94A3B8, 0xFFF8FAFC, 0xFF991B1B, 0xFFDC2626,
+        0xFFEA580C, 0xFFF59E0B, 0xFFEAB308, 0xFF84CC16, 0xFF16A34A, 0xFF0D9488,
+        0xFF06B6D4, 0xFF0284C7, 0xFF2563EB, 0xFF4F46E5, 0xFF7C3AED, 0xFF9333EA,
+        0xFFC026D3, 0xFFDB2777, 0xFFF43F5E, 0xFFFB7185, 0xFFFDBA74, 0xFFFDE047,
+        0xFFBEF264, 0xFF86EFAC, 0xFF5EEAD4, 0xFF7DD3FC, 0xFFA5B4FC, 0xFFF0ABFC,
     )
 
-    private val strokePathCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, CachedStrokePath>(128, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStrokePath>?): Boolean = size > 128
-        },
+    val MATH_SYMBOLS: List<String> = listOf(
+        "∑", "∫", "√", "π", "θ", "α", "β", "Δ", "≠", "≈", "≤", "≥", "∞", "→", "⇒", "∈", "±", "°",
     )
-    private val strokeStyleCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<Long, Stroke>(64, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Stroke>?): Boolean = size > 64
-        },
-    )
-    private val activeScratchPath = Path()
-    private val triangleScratchPath = Path()
 
-    private fun cachedStroke(width: Float, cap: StrokeCap, join: StrokeJoin): Stroke {
-        val quarterWidth = (width * 4f).roundToInt().coerceAtLeast(1)
-        val capOrd = when (cap) {
-            StrokeCap.Butt -> 0
-            StrokeCap.Round -> 1
-            else -> 2
+    val STUDY_TEMPLATES: List<ReaderStudyTemplate> = listOf(
+        ReaderStudyTemplate("Key Formula", "মূল সূত্র", "Formula: ", 0xFFFEF3C7),
+        ReaderStudyTemplate("Definition", "সংজ্ঞা", "Definition: ", 0xFFDBEAFE),
+        ReaderStudyTemplate("Takeaway", "মূল কথা", "Key Takeaway: ", 0xFFDCFCE7),
+        ReaderStudyTemplate("Question", "প্রশ্ন", "Question: ", 0xFFFCE7F3),
+        ReaderStudyTemplate("Checklist", "চেকলিস্ট", "- [ ] ", 0xFFEDE9FE),
+    )
+
+    fun resolvePaperColors(
+        tint: NotebookPaperTint,
+        readerTheme: ReaderTheme,
+        highContrast: Boolean,
+    ): PaperSurfaceColors {
+        val resolvedTint = when (tint) {
+            NotebookPaperTint.AUTO -> when (readerTheme) {
+                ReaderTheme.PAPER -> NotebookPaperTint.CREAM
+                ReaderTheme.SEPIA -> NotebookPaperTint.PARCHMENT
+                ReaderTheme.SLATE -> NotebookPaperTint.SLATE
+                ReaderTheme.DARK -> NotebookPaperTint.NIGHT
+            }
+            else -> tint
         }
-        val joinOrd = when (join) {
-            StrokeJoin.Miter -> 0
-            StrokeJoin.Round -> 1
-            else -> 2
-        }
-        val key = (quarterWidth.toLong() shl 4) or (capOrd.toLong() shl 2) or joinOrd.toLong()
-        return strokeStyleCache.getOrPut(key) {
-            Stroke(width = quarterWidth / 4f, cap = cap, join = join)
+        val lineAlpha = if (highContrast) 0.34f else 0.16f
+        return when (resolvedTint) {
+            NotebookPaperTint.WHITE, NotebookPaperTint.AUTO -> PaperSurfaceColors(
+                background = Color(0xFFFFFFFF),
+                line = Color(0xFF94A3B8).copy(alpha = lineAlpha),
+                margin = Color(0xFFF43F5E),
+                primaryText = Color(0xFF0F172A),
+                secondaryText = Color(0xFF475569),
+                isDark = false,
+            )
+            NotebookPaperTint.CREAM -> PaperSurfaceColors(
+                background = Color(0xFFFFFDF7),
+                line = Color(0xFF94A3B8).copy(alpha = lineAlpha),
+                margin = Color(0xFFF43F5E),
+                primaryText = Color(0xFF1E293B),
+                secondaryText = Color(0xFF64748B),
+                isDark = false,
+            )
+            NotebookPaperTint.PARCHMENT -> PaperSurfaceColors(
+                background = Color(0xFFFBF3E2),
+                line = Color(0xFF92400E).copy(alpha = lineAlpha),
+                margin = Color(0xFFD97706),
+                primaryText = Color(0xFF3E2723),
+                secondaryText = Color(0xFF795548),
+                isDark = false,
+            )
+            NotebookPaperTint.SLATE -> PaperSurfaceColors(
+                background = Color(0xFF1E2430),
+                line = Color(0xFFCBD5E1).copy(alpha = lineAlpha),
+                margin = Color(0xFF60A5FA),
+                primaryText = Color(0xFFF1F5F9),
+                secondaryText = Color(0xFF94A3B8),
+                isDark = true,
+            )
+            NotebookPaperTint.NIGHT -> PaperSurfaceColors(
+                background = Color(0xFF0B0F17),
+                line = Color(0xFF94A3B8).copy(alpha = lineAlpha),
+                margin = Color(0xFF38BDF8),
+                primaryText = Color(0xFFF8FAFC),
+                secondaryText = Color(0xFF94A3B8),
+                isDark = true,
+            )
         }
     }
+
+    fun argbToHsv(argb: Long): FloatArray {
+        val c = Color(argb)
+        val r = c.red
+        val g = c.green
+        val b = c.blue
+        val max = maxOf(r, g, b)
+        val min = minOf(r, g, b)
+        val delta = max - min
+        val h = when {
+            delta < 1e-5f -> 0f
+            max == r -> 60f * (((g - b) / delta) % 6f)
+            max == g -> 60f * (((b - r) / delta) + 2f)
+            else -> 60f * (((r - g) / delta) + 4f)
+        }.let { if (it < 0f) it + 360f else it }
+        val s = if (max < 1e-5f) 0f else delta / max
+        return floatArrayOf(h, s, max)
+    }
+
+    fun hsvToArgb(h: Float, s: Float, v: Float): Long {
+        val c = Color.hsv(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))
+        val r = (c.red * 255f).roundToInt().toLong() and 0xFFL
+        val g = (c.green * 255f).roundToInt().toLong() and 0xFFL
+        val b = (c.blue * 255f).roundToInt().toLong() and 0xFFL
+        return (0xFFL shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
+    fun argbToHex(argb: Long): String {
+        val rgb = (argb and 0xFFFFFFL).toInt()
+        return String.format("#%06X", rgb)
+    }
+}
+
+object AnnotationCanvasRenderer {
+    private val CORNER_6 = CornerRadius(6f, 6f)
+    private val CORNER_4 = CornerRadius(4f, 4f)
+    private val ERASER_RED = Color(0xFFEF4444)
+    private val ERASER_RING_STROKE = Stroke(width = 2f)
+    private val triangleScratchPath = Path()
 
     private fun populateBezierPath(path: Path, points: List<PageMarkPoint>, w: Float, h: Float) {
         path.reset()
@@ -108,56 +184,10 @@ object AnnotationCanvasRenderer {
         path.lineTo(last.x * w, last.y * h)
     }
 
-    private fun obtainStrokePath(markId: String?, points: List<PageMarkPoint>, w: Float, h: Float): Path {
-        if (markId == null) {
-            populateBezierPath(activeScratchPath, points, w, h)
-            return activeScratchPath
-        }
-        val wBits = w.roundToInt()
-        val hBits = h.roundToInt()
-        val n = points.size
-        val first = points[0]
-        val last = points[n - 1]
-        val fxBits = java.lang.Float.floatToRawIntBits(first.x)
-        val fyBits = java.lang.Float.floatToRawIntBits(first.y)
-        val lxBits = java.lang.Float.floatToRawIntBits(last.x)
-        val lyBits = java.lang.Float.floatToRawIntBits(last.y)
-
-        synchronized(strokePathCache) {
-            val cached = strokePathCache[markId]
-            if (cached != null &&
-                cached.wBits == wBits &&
-                cached.hBits == hBits &&
-                cached.count == n &&
-                cached.firstXBits == fxBits &&
-                cached.firstYBits == fyBits &&
-                cached.lastXBits == lxBits &&
-                cached.lastYBits == lyBits
-            ) {
-                return cached.path
-            }
-        }
-        val built = Path()
-        populateBezierPath(built, points, w, h)
-        synchronized(strokePathCache) {
-            strokePathCache[markId] = CachedStrokePath(
-                wBits = wBits,
-                hBits = hBits,
-                count = n,
-                firstXBits = fxBits,
-                firstYBits = fyBits,
-                lastXBits = lxBits,
-                lastYBits = lyBits,
-                path = built,
-            )
-        }
-        return built
-    }
-
     fun drawPaperBackground(
         drawScope: DrawScope,
         style: NotebookPaperStyle,
-        surface: NotebookGeometry.PaperSurfaceColors,
+        surface: PaperSurfaceColors,
     ) = with(drawScope) {
         drawRect(color = surface.background)
         val w = size.width
@@ -167,59 +197,27 @@ object AnnotationCanvasRenderer {
         when (style) {
             NotebookPaperStyle.RULED -> {
                 val step = (h / 20f).coerceIn(24f, 52f)
-                val startY = step * 1.6f
-                var y = startY
+                var y = step * 1.6f
                 while (y < h - step * 0.4f) {
-                    drawLine(
-                        color = surface.line,
-                        start = Offset(0f, y),
-                        end = Offset(w, y),
-                        strokeWidth = 1.2f,
-                    )
+                    drawLine(surface.line, Offset(0f, y), Offset(w, y), strokeWidth = 1.2f)
                     y += step
                 }
                 val marginX = w * 0.11f
-                drawLine(
-                    color = surface.margin.copy(alpha = 0.55f),
-                    start = Offset(marginX, 0f),
-                    end = Offset(marginX, h),
-                    strokeWidth = 1.6f,
-                )
+                drawLine(surface.margin.copy(alpha = 0.55f), Offset(marginX, 0f), Offset(marginX, h), strokeWidth = 1.6f)
             }
             NotebookPaperStyle.CORNELL -> {
                 val headerY = h * 0.10f
                 val summaryY = h * 0.82f
                 val cueX = w * 0.28f
                 val step = (h / 22f).coerceIn(22f, 46f)
-
                 var y = headerY + step
                 while (y < summaryY - 8f) {
-                    drawLine(
-                        color = surface.line.copy(alpha = 0.72f),
-                        start = Offset(cueX + 4f, y),
-                        end = Offset(w - 10f, y),
-                        strokeWidth = 1.1f,
-                    )
+                    drawLine(surface.line.copy(alpha = 0.72f), Offset(cueX + 4f, y), Offset(w - 10f, y), strokeWidth = 1.1f)
                     y += step
                 }
-                drawLine(
-                    color = surface.margin.copy(alpha = 0.65f),
-                    start = Offset(0f, headerY),
-                    end = Offset(w, headerY),
-                    strokeWidth = 2f,
-                )
-                drawLine(
-                    color = surface.margin.copy(alpha = 0.65f),
-                    start = Offset(cueX, headerY),
-                    end = Offset(cueX, summaryY),
-                    strokeWidth = 2f,
-                )
-                drawLine(
-                    color = surface.margin.copy(alpha = 0.65f),
-                    start = Offset(0f, summaryY),
-                    end = Offset(w, summaryY),
-                    strokeWidth = 2f,
-                )
+                drawLine(surface.margin.copy(alpha = 0.65f), Offset(0f, headerY), Offset(w, headerY), strokeWidth = 2f)
+                drawLine(surface.margin.copy(alpha = 0.65f), Offset(cueX, headerY), Offset(cueX, summaryY), strokeWidth = 2f)
+                drawLine(surface.margin.copy(alpha = 0.65f), Offset(0f, summaryY), Offset(w, summaryY), strokeWidth = 2f)
             }
             NotebookPaperStyle.GRID -> {
                 val step = (w / 24f).coerceIn(20f, 44f)
@@ -240,11 +238,7 @@ object AnnotationCanvasRenderer {
                 while (y < h - 8f) {
                     var x = step
                     while (x < w - 8f) {
-                        drawCircle(
-                            color = surface.line.copy(alpha = 0.9f),
-                            radius = 1.9f,
-                            center = Offset(x, y),
-                        )
+                        drawCircle(color = surface.line.copy(alpha = 0.9f), radius = 1.9f, center = Offset(x, y))
                         x += step
                     }
                     y += step
@@ -279,14 +273,10 @@ object AnnotationCanvasRenderer {
             when (mark.kind) {
                 PageMarkKind.HIGHLIGHT_RECT -> {
                     val r = mark.rect ?: continue
-                    val left = min(r.x, r.x + r.width) * w
-                    val top = min(r.y, r.y + r.height) * h
-                    val rw = abs(r.width) * w
-                    val rh = abs(r.height) * h
                     drawRoundRect(
                         color = Color(mark.colorArgb).copy(alpha = mark.opacity.coerceIn(0.15f, 0.55f)),
-                        topLeft = Offset(left, top),
-                        size = Size(rw, rh),
+                        topLeft = Offset(min(r.x, r.x + r.width) * w, min(r.y, r.y + r.height) * h),
+                        size = Size(abs(r.width) * w, abs(r.height) * h),
                         cornerRadius = CORNER_6,
                     )
                 }
@@ -297,7 +287,6 @@ object AnnotationCanvasRenderer {
                         opacity = mark.opacity,
                         strokePx = (mark.strokeWidth * w).coerceIn(1.5f, 64f),
                         penStyle = mark.penStyle,
-                        markId = mark.id,
                     )
                 }
                 PageMarkKind.SHAPE -> {
@@ -311,26 +300,10 @@ object AnnotationCanvasRenderer {
                         filled = mark.filled,
                     )
                 }
-                PageMarkKind.TEXT, PageMarkKind.STICKY -> {
-                    // Handled by interactive NotebookNoteCard / PdfTextBadge overlay
-                }
-            }
-
-            if (mark.id == selectedMarkId) {
-                NotebookGeometry.boundingBoxOfMark(mark)?.let { box ->
-                    val pad = 8f
-                    drawRoundRect(
-                        color = SELECTION_BLUE,
-                        topLeft = Offset(box.x * w - pad, box.y * h - pad),
-                        size = Size(box.width * w + pad * 2f, box.height * h + pad * 2f),
-                        cornerRadius = CORNER_10,
-                        style = SELECTION_BOX_STROKE,
-                    )
-                }
+                PageMarkKind.TEXT, PageMarkKind.STICKY -> Unit
             }
         }
 
-        // Active live drawing stroke
         if (activePoints.isNotEmpty()) {
             drawInkStroke(
                 points = activePoints,
@@ -338,11 +311,8 @@ object AnnotationCanvasRenderer {
                 opacity = activeOpacity,
                 strokePx = (activeStrokeWidthNorm * w).coerceIn(1.5f, 64f),
                 penStyle = activePenStyle,
-                markId = null,
             )
         }
-
-        // Active live shape drag preview
         if (activeShapeKind != null && activeShapeRect != null) {
             drawShapeMark(
                 shapeKind = activeShapeKind,
@@ -352,73 +322,32 @@ object AnnotationCanvasRenderer {
                 filled = false,
             )
         }
-
-        // Active box highlight drag preview
         if (activeHighlightRect != null) {
-            val left = min(activeHighlightRect.x, activeHighlightRect.x + activeHighlightRect.width) * w
-            val top = min(activeHighlightRect.y, activeHighlightRect.y + activeHighlightRect.height) * h
             drawRoundRect(
                 color = Color(activeColorArgb).copy(alpha = 0.34f),
-                topLeft = Offset(left, top),
+                topLeft = Offset(
+                    min(activeHighlightRect.x, activeHighlightRect.x + activeHighlightRect.width) * w,
+                    min(activeHighlightRect.y, activeHighlightRect.y + activeHighlightRect.height) * h,
+                ),
                 size = Size(abs(activeHighlightRect.width) * w, abs(activeHighlightRect.height) * h),
                 cornerRadius = CORNER_6,
                 style = Fill,
             )
         }
-
-        // Eraser visual capsule ring
         if (eraserCursor != null) {
             val center = Offset(eraserCursor.x * w, eraserCursor.y * h)
             val radPx = (eraserRadiusNorm * w).coerceIn(10f, 96f)
-            drawCircle(
-                color = ERASER_RED.copy(alpha = 0.14f),
-                radius = radPx,
-                center = center,
-            )
-            drawCircle(
-                color = ERASER_RED.copy(alpha = 0.85f),
-                radius = radPx,
-                center = center,
-                style = ERASER_RING_STROKE,
-            )
+            drawCircle(color = ERASER_RED.copy(alpha = 0.14f), radius = radPx, center = center)
+            drawCircle(color = ERASER_RED.copy(alpha = 0.85f), radius = radPx, center = center, style = ERASER_RING_STROKE)
         }
-
-        // Fading Laser Pointer trail
         if (laserTrail.size >= 2) {
             for (i in 1 until laserTrail.size) {
                 val p0 = laserTrail[i - 1]
                 val p1 = laserTrail[i]
-                val ageMs = (nowMs - p1.timestampMs).coerceAtLeast(0L)
-                val life = (1f - ageMs / 1350f).coerceIn(0f, 1f)
+                val life = (1f - (nowMs - p1.timestampMs).coerceAtLeast(0L) / 1350f).coerceIn(0f, 1f)
                 if (life <= 0f) continue
-                drawLine(
-                    color = Color(0xFFEF4444).copy(alpha = life * 0.4f),
-                    start = Offset(p0.x * w, p0.y * h),
-                    end = Offset(p1.x * w, p1.y * h),
-                    strokeWidth = 14f * life + 3f,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color(0xFFFFFFFF).copy(alpha = life * 0.92f),
-                    start = Offset(p0.x * w, p0.y * h),
-                    end = Offset(p1.x * w, p1.y * h),
-                    strokeWidth = 5f * life + 1.5f,
-                    cap = StrokeCap.Round,
-                )
-            }
-            val head = laserTrail.last()
-            val headLife = (1f - (nowMs - head.timestampMs) / 1350f).coerceIn(0f, 1f)
-            if (headLife > 0f) {
-                drawCircle(
-                    color = Color(0xFFEF4444).copy(alpha = 0.35f * headLife),
-                    radius = 18f,
-                    center = Offset(head.x * w, head.y * h),
-                )
-                drawCircle(
-                    color = Color(0xFFDC2626).copy(alpha = headLife),
-                    radius = 7f,
-                    center = Offset(head.x * w, head.y * h),
-                )
+                drawLine(Color(0xFFEF4444).copy(alpha = life * 0.4f), Offset(p0.x * w, p0.y * h), Offset(p1.x * w, p1.y * h), strokeWidth = 14f * life + 3f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = life * 0.92f), Offset(p0.x * w, p0.y * h), Offset(p1.x * w, p1.y * h), strokeWidth = 5f * life + 1.5f, cap = StrokeCap.Round)
             }
         }
     }
@@ -429,65 +358,25 @@ object AnnotationCanvasRenderer {
         opacity: Float,
         strokePx: Float,
         penStyle: InkPenStyle,
-        markId: String? = null,
     ) {
         if (points.isEmpty()) return
         val w = size.width
         val h = size.height
-
         if (points.size == 1) {
-            drawCircle(
-                color = color.copy(alpha = opacity),
-                radius = strokePx / 2f,
-                center = Offset(points[0].x * w, points[0].y * h),
-            )
+            drawCircle(color = color.copy(alpha = opacity), radius = strokePx / 2f, center = Offset(points[0].x * w, points[0].y * h))
             return
         }
-
-        val path = obtainStrokePath(markId = markId, points = points, w = w, h = h)
-
+        val path = Path()
+        populateBezierPath(path, points, w, h)
         when (penStyle) {
-            InkPenStyle.MARKER -> {
-                drawPath(
-                    path = path,
-                    color = color.copy(alpha = (opacity * 0.42f).coerceIn(0.15f, 0.55f)),
-                    style = cachedStroke(strokePx * 2.6f, StrokeCap.Square, StrokeJoin.Round),
-                    blendMode = BlendMode.SrcOver,
-                )
-            }
+            InkPenStyle.MARKER -> drawPath(path, color.copy(alpha = (opacity * 0.42f).coerceIn(0.15f, 0.55f)), style = Stroke(strokePx * 2.6f, cap = StrokeCap.Square, join = StrokeJoin.Round), blendMode = BlendMode.SrcOver)
             InkPenStyle.FOUNTAIN -> {
-                drawPath(
-                    path = path,
-                    color = color.copy(alpha = (opacity * 0.25f).coerceIn(0.1f, 0.4f)),
-                    style = cachedStroke(strokePx * 1.45f, StrokeCap.Round, StrokeJoin.Round),
-                )
-                drawPath(
-                    path = path,
-                    color = color.copy(alpha = opacity),
-                    style = cachedStroke(strokePx * 0.92f, StrokeCap.Butt, StrokeJoin.Round),
-                )
+                drawPath(path, color.copy(alpha = (opacity * 0.25f).coerceIn(0.1f, 0.4f)), style = Stroke(strokePx * 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, color.copy(alpha = opacity), style = Stroke(strokePx * 0.92f, cap = StrokeCap.Butt, join = StrokeJoin.Round))
             }
-            InkPenStyle.PENCIL -> {
-                drawPath(
-                    path = path,
-                    color = color.copy(alpha = (opacity * 0.72f).coerceIn(0.2f, 0.85f)),
-                    style = cachedStroke(strokePx * 0.88f, StrokeCap.Round, StrokeJoin.Round),
-                )
-            }
-            InkPenStyle.CRAYON -> {
-                drawPath(
-                    path = path,
-                    color = color.copy(alpha = (opacity * 0.78f).coerceIn(0.25f, 0.9f)),
-                    style = cachedStroke(strokePx * 1.6f, StrokeCap.Round, StrokeJoin.Round),
-                )
-            }
-            InkPenStyle.PEN -> {
-                drawPath(
-                    path = path,
-                    color = color.copy(alpha = opacity),
-                    style = cachedStroke(strokePx, StrokeCap.Round, StrokeJoin.Round),
-                )
-            }
+            InkPenStyle.PENCIL -> drawPath(path, color.copy(alpha = (opacity * 0.72f).coerceIn(0.2f, 0.85f)), style = Stroke(strokePx * 0.88f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            InkPenStyle.CRAYON -> drawPath(path, color.copy(alpha = (opacity * 0.78f).coerceIn(0.25f, 0.9f)), style = Stroke(strokePx * 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            InkPenStyle.PEN -> drawPath(path, color.copy(alpha = opacity), style = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 
@@ -510,47 +399,29 @@ object AnnotationCanvasRenderer {
         val rh = abs(y2 - y1)
 
         when (shapeKind) {
-            MarkShapeKind.LINE -> {
-                drawLine(color, Offset(x1, y1), Offset(x2, y2), strokeWidth = strokePx, cap = StrokeCap.Round)
-            }
+            MarkShapeKind.LINE -> drawLine(color, Offset(x1, y1), Offset(x2, y2), strokeWidth = strokePx, cap = StrokeCap.Round)
             MarkShapeKind.ARROW -> {
                 drawLine(color, Offset(x1, y1), Offset(x2, y2), strokeWidth = strokePx, cap = StrokeCap.Round)
                 val angle = atan2(y2 - y1, x2 - x1)
                 val head = min(hypot(x2 - x1, y2 - y1) * 0.35f, strokePx * 5.2f).coerceAtLeast(14f)
                 val a1 = angle - (PI / 6.0).toFloat()
                 val a2 = angle + (PI / 6.0).toFloat()
-                drawLine(
-                    color,
-                    Offset(x2, y2),
-                    Offset(x2 - head * cos(a1), y2 - head * sin(a1)),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color,
-                    Offset(x2, y2),
-                    Offset(x2 - head * cos(a2), y2 - head * sin(a2)),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round,
-                )
+                drawLine(color, Offset(x2, y2), Offset(x2 - head * cos(a1), y2 - head * sin(a1)), strokeWidth = strokePx, cap = StrokeCap.Round)
+                drawLine(color, Offset(x2, y2), Offset(x2 - head * cos(a2), y2 - head * sin(a2)), strokeWidth = strokePx, cap = StrokeCap.Round)
             }
-            MarkShapeKind.RECT -> {
-                drawRoundRect(
-                    color = if (filled) color.copy(alpha = color.alpha * 0.25f) else color,
-                    topLeft = Offset(left, top),
-                    size = Size(rw, rh),
-                    cornerRadius = CORNER_4,
-                    style = if (filled) Fill else cachedStroke(strokePx, StrokeCap.Butt, StrokeJoin.Round),
-                )
-            }
-            MarkShapeKind.CIRCLE -> {
-                drawOval(
-                    color = if (filled) color.copy(alpha = color.alpha * 0.25f) else color,
-                    topLeft = Offset(left, top),
-                    size = Size(rw, rh),
-                    style = if (filled) Fill else cachedStroke(strokePx, StrokeCap.Butt, StrokeJoin.Miter),
-                )
-            }
+            MarkShapeKind.RECT -> drawRoundRect(
+                color = if (filled) color.copy(alpha = color.alpha * 0.25f) else color,
+                topLeft = Offset(left, top),
+                size = Size(rw, rh),
+                cornerRadius = CORNER_4,
+                style = if (filled) Fill else Stroke(strokePx, cap = StrokeCap.Butt, join = StrokeJoin.Round),
+            )
+            MarkShapeKind.CIRCLE -> drawOval(
+                color = if (filled) color.copy(alpha = color.alpha * 0.25f) else color,
+                topLeft = Offset(left, top),
+                size = Size(rw, rh),
+                style = if (filled) Fill else Stroke(strokePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter),
+            )
             MarkShapeKind.TRIANGLE -> {
                 triangleScratchPath.reset()
                 triangleScratchPath.moveTo((left + left + rw) * 0.5f, top)
@@ -560,187 +431,9 @@ object AnnotationCanvasRenderer {
                 drawPath(
                     path = triangleScratchPath,
                     color = if (filled) color.copy(alpha = color.alpha * 0.25f) else color,
-                    style = if (filled) Fill else cachedStroke(strokePx, StrokeCap.Butt, StrokeJoin.Round),
+                    style = if (filled) Fill else Stroke(strokePx, cap = StrokeCap.Butt, join = StrokeJoin.Round),
                 )
             }
         }
-    }
-
-    /**
-     * Renders a PDF page bitmap OR custom Teacher Notebook sheet + all vector marks & note cards into
-     * a crisp 2x HiDPI PNG bitmap ready for FileProvider sharing.
-     */
-    fun renderExportBitmap(
-        baseBitmap: Bitmap?,
-        marks: List<PageMark>,
-        paperSurface: NotebookGeometry.PaperSurfaceColors? = null,
-        paperStyle: NotebookPaperStyle? = null,
-        targetWidthPx: Int = 1600,
-    ): Bitmap {
-        val safeBase = baseBitmap?.takeIf { !it.isRecycled }
-        val outW = targetWidthPx.coerceIn(960, 2200)
-        val outH = if (safeBase != null) {
-            ((safeBase.height.toFloat() / safeBase.width.coerceAtLeast(1).toFloat()) * outW).roundToInt()
-        } else {
-            (outW * 1.32f).roundToInt()
-        }.coerceIn(720, 3200)
-
-        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val canvas = AndroidCanvas(out)
-
-        if (safeBase != null) {
-            canvas.drawBitmap(
-                safeBase,
-                null,
-                android.graphics.Rect(0, 0, outW, outH),
-                null,
-            )
-        } else if (paperSurface != null) {
-            canvas.drawColor(paperSurface.background.toIntArgb())
-            val linePaint = AndroidPaint().apply {
-                color = paperSurface.line.toIntArgb()
-                strokeWidth = 2f
-            }
-            val marginPaint = AndroidPaint().apply {
-                color = paperSurface.margin.copy(alpha = 0.6f).toIntArgb()
-                strokeWidth = 3f
-            }
-            when (paperStyle) {
-                NotebookPaperStyle.RULED -> {
-                    val step = outH / 20f
-                    var y = step * 1.6f
-                    while (y < outH - step * 0.4f) {
-                        canvas.drawLine(0f, y, outW.toFloat(), y, linePaint)
-                        y += step
-                    }
-                    canvas.drawLine(outW * 0.11f, 0f, outW * 0.11f, outH.toFloat(), marginPaint)
-                }
-                NotebookPaperStyle.GRID -> {
-                    val step = outW / 24f
-                    var x = step
-                    while (x < outW) {
-                        canvas.drawLine(x, 0f, x, outH.toFloat(), linePaint)
-                        x += step
-                    }
-                    var y = step
-                    while (y < outH) {
-                        canvas.drawLine(0f, y, outW.toFloat(), y, linePaint)
-                        y += step
-                    }
-                }
-                NotebookPaperStyle.CORNELL -> {
-                    val headerY = outH * 0.10f
-                    val summaryY = outH * 0.82f
-                    val cueX = outW * 0.28f
-                    val step = outH / 22f
-                    var y = headerY + step
-                    while (y < summaryY) {
-                        canvas.drawLine(cueX + 6f, y, outW - 12f, y, linePaint)
-                        y += step
-                    }
-                    canvas.drawLine(0f, headerY, outW.toFloat(), headerY, marginPaint)
-                    canvas.drawLine(cueX, headerY, cueX, summaryY, marginPaint)
-                    canvas.drawLine(0f, summaryY, outW.toFloat(), summaryY, marginPaint)
-                }
-                else -> Unit
-            }
-        } else {
-            canvas.drawColor(android.graphics.Color.WHITE)
-        }
-
-        val strokePaint = AndroidPaint().apply {
-            isAntiAlias = true
-            style = AndroidPaint.Style.STROKE
-            strokeCap = AndroidPaint.Cap.ROUND
-            strokeJoin = AndroidPaint.Join.ROUND
-        }
-        val fillPaint = AndroidPaint().apply {
-            isAntiAlias = true
-            style = AndroidPaint.Style.FILL
-        }
-
-        for (mark in marks) {
-            val baseColor = Color(mark.colorArgb)
-            when (mark.kind) {
-                PageMarkKind.HIGHLIGHT_RECT -> {
-                    val r = mark.rect ?: continue
-                    fillPaint.color = baseColor.copy(alpha = 0.35f).toIntArgb()
-                    canvas.drawRect(
-                        min(r.x, r.x + r.width) * outW,
-                        min(r.y, r.y + r.height) * outH,
-                        maxOf(r.x, r.x + r.width) * outW,
-                        maxOf(r.y, r.y + r.height) * outH,
-                        fillPaint,
-                    )
-                }
-                PageMarkKind.INK, PageMarkKind.SIGNATURE -> {
-                    if (mark.points.size < 2) continue
-                    val path = AndroidPath()
-                    path.moveTo(mark.points[0].x * outW, mark.points[0].y * outH)
-                    for (i in 1 until mark.points.size - 1) {
-                        val x0 = mark.points[i].x * outW
-                        val y0 = mark.points[i].y * outH
-                        val x1 = mark.points[i + 1].x * outW
-                        val y1 = mark.points[i + 1].y * outH
-                        path.quadTo(x0, y0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f)
-                    }
-                    path.lineTo(mark.points.last().x * outW, mark.points.last().y * outH)
-                    val mult = if (mark.penStyle == InkPenStyle.MARKER) 2.5f else 1f
-                    val alpha = if (mark.penStyle == InkPenStyle.MARKER) 0.42f else mark.opacity
-                    strokePaint.color = baseColor.copy(alpha = alpha).toIntArgb()
-                    strokePaint.strokeWidth = (mark.strokeWidth * outW * mult).coerceIn(2f, 80f)
-                    canvas.drawPath(path, strokePaint)
-                }
-                PageMarkKind.SHAPE -> {
-                    val r = mark.rect ?: continue
-                    val sk = mark.shapeKind ?: continue
-                    strokePaint.color = baseColor.copy(alpha = mark.opacity).toIntArgb()
-                    strokePaint.strokeWidth = (mark.strokeWidth * outW).coerceIn(3f, 52f)
-                    val pts = NotebookGeometry.shapeToPolyline(sk, r)
-                    if (pts.size >= 2) {
-                        val p = AndroidPath()
-                        p.moveTo(pts[0].x * outW, pts[0].y * outH)
-                        for (i in 1 until pts.size) p.lineTo(pts[i].x * outW, pts[i].y * outH)
-                        canvas.drawPath(p, strokePaint)
-                    }
-                }
-                PageMarkKind.TEXT, PageMarkKind.STICKY -> {
-                    val r = mark.rect ?: continue
-                    val txt = mark.text?.takeIf { it.isNotBlank() } ?: continue
-                    val left = r.x * outW
-                    val top = r.y * outH
-                    val cardPaint = AndroidPaint().apply {
-                        isAntiAlias = true
-                        color = if (mark.kind == PageMarkKind.STICKY) {
-                            baseColor.copy(alpha = 0.9f).toIntArgb()
-                        } else {
-                            android.graphics.Color.argb(240, 255, 255, 255)
-                        }
-                    }
-                    val txtPaint = AndroidPaint().apply {
-                        isAntiAlias = true
-                        color = android.graphics.Color.rgb(15, 23, 42)
-                        textSize = 28f
-                    }
-                    val lines = txt.lines().take(8)
-                    val boxW = (outW * 0.48f)
-                    val boxH = lines.size * 38f + 34f
-                    canvas.drawRoundRect(left, top, left + boxW, top + boxH, 16f, 16f, cardPaint)
-                    lines.forEachIndexed { idx, line ->
-                        canvas.drawText(line.take(48), left + 18f, top + 40f + idx * 36f, txtPaint)
-                    }
-                }
-            }
-        }
-        return out
-    }
-
-    private fun Color.toIntArgb(): Int {
-        return android.graphics.Color.argb(
-            (alpha * 255f).roundToInt().coerceIn(0, 255),
-            (red * 255f).roundToInt().coerceIn(0, 255),
-            (green * 255f).roundToInt().coerceIn(0, 255),
-            (blue * 255f).roundToInt().coerceIn(0, 255),
-        )
     }
 }

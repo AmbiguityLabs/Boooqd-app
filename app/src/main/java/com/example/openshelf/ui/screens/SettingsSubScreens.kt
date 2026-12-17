@@ -63,8 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
-import com.example.openshelf.data.ExternalFileActionPref
-import com.example.openshelf.data.OpenShelfConfig
+import com.example.openshelf.ui.viewmodel.ExternalFileActionPref
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
@@ -1316,9 +1315,7 @@ internal fun UpdatesAndAboutBranch(
                     icon = Icons.Rounded.Public,
                     title = if (isBn) "ওয়েবসাইট ভিজিট করুন" else "Visit boooqd.com",
                     trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                    onClick = {
-                        OpenShelfConfig.openExternalWebsite(context, OpenShelfConfig.WEB_BASE_URL)
-                    },
+                    onClick = {},
                 )
                 HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(horizontal = 16.dp))
                 AboutActionRow(

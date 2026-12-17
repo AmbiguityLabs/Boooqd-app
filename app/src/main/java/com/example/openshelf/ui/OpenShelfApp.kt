@@ -7,8 +7,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -132,13 +130,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.openshelf.data.CrashLogEntry
-import com.example.openshelf.data.CrashLogStore
-import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
@@ -146,8 +139,8 @@ import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BooklistAssignmentLogic
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ReadingProgress
+import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.ui.components.AnimatedBottomNavUploadIcon
-import com.example.openshelf.ui.components.AppUpdateAvailableDialog
 import com.example.openshelf.ui.components.AuthModalDialog
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
@@ -164,7 +157,6 @@ import com.example.openshelf.ui.components.CapsuleTabItemSpec
 import com.example.openshelf.ui.components.CollectionSpineShelfGraphic
 import com.example.openshelf.ui.components.CollapsingLiquidHeader
 import com.example.openshelf.ui.components.ConfettiBurstOverlay
-import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
@@ -179,7 +171,6 @@ import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.components.LocalUnsavedGuardController
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
-import com.example.openshelf.ui.components.UnreadCrashPromptDialog
 import com.example.openshelf.ui.components.UnsavedGuardController
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
@@ -206,13 +197,9 @@ import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.rememberBoooqdMotionPolicy
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
-import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.Locale
-
-private val SAFE_EXPORT_FILENAME_REGEX = Regex("""[^\p{L}\p{N}._\- ]""")
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -290,10 +277,9 @@ private fun titleForTab(tab: OpenShelfTab, lang: AppLang): String {
 }
 
 @Composable
-fun OpenShelfApp(
-    viewModel: OpenShelfViewModel = viewModel(),
-) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+fun OpenShelfApp() {
+    var state by remember { mutableStateOf(OpenShelfUiState(isLoadingHome = false)) }
+    val uploadProgressFlow = remember { MutableStateFlow(0f) }
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val view = LocalView.current
@@ -301,47 +287,14 @@ fun OpenShelfApp(
     var hubMenuOpen by remember { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
     var activeToastMessage by remember { mutableStateOf<String?>(null) }
-    var showCrashLogsDialog by remember { mutableStateOf(false) }
-    var unreadCrashPromptEntry by remember { mutableStateOf<CrashLogEntry?>(null) }
-    var crashLogCount by remember { mutableIntStateOf(0) }
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
     val celebrationController = remember { BoooqdCelebrationController() }
     val unsavedGuardController = remember { UnsavedGuardController() }
     val motionPolicy = rememberBoooqdMotionPolicy()
 
-    LaunchedEffect(Unit) {
-        val savedLogs = withContext(Dispatchers.IO) { CrashLogStore.loadLogs(context) }
-        crashLogCount = savedLogs.size
-        unreadCrashPromptEntry = savedLogs.firstOrNull { it.isUnread }
-    }
-
-    LaunchedEffect(
-        state.activeTab,
-        state.activeHubSection,
-        state.selectedBook?.id,
-        state.selectedCollection?.id,
-        state.activeReader?.book?.id,
-        state.activeAuthorMiniApp,
-        state.publicProfile?.id,
-    ) {
-        val activeScreenLabel = when {
-            state.activeReader != null -> "Reader: ${state.activeReader?.book?.id ?: "unknown"}"
-            state.selectedBook != null -> "BookDetail: ${state.selectedBook?.id ?: "unknown"}"
-            state.selectedCollection != null -> "Collection: ${state.selectedCollection?.id ?: "unknown"}"
-            state.activeAuthorMiniApp != null -> "AuthorMiniApp: ${state.activeAuthorMiniApp}"
-            state.publicProfile != null -> "PublicProfile: ${state.publicProfile?.id}"
-            state.activeTab == OpenShelfTab.HUB -> "Tab: HUB (section=${state.activeHubSection})"
-            else -> "Tab: ${state.activeTab.name}"
-        }
-        CrashLogStore.updateLastScreen(activeScreenLabel)
-    }
-
     val systemLanguage = remember(configuration) {
         configuration.locales.get(0)?.language ?: Locale.getDefault().language
-    }
-    LaunchedEffect(systemLanguage) {
-        viewModel.syncSystemLanguage(systemLanguage)
     }
 
     LaunchedEffect(state.activeTab, state.prefs.lang) {
@@ -350,7 +303,7 @@ fun OpenShelfApp(
 
     LaunchedEffect(scrollCollapseState.isActivelyScrolling) {
         while (scrollCollapseState.isActivelyScrolling) {
-            kotlinx.coroutines.delay(65L)
+            delay(65L)
             val elapsed = SystemClock.uptimeMillis() - scrollCollapseState.lastScrollDeltaAtMs
             if (elapsed >= 130L) {
                 scrollCollapseState.onVerticalScrollStopped()
@@ -379,40 +332,6 @@ fun OpenShelfApp(
         }
     }
 
-    val exportPdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("*/*"),
-    ) { uri ->
-        viewModel.exportPendingBookToUri(uri)
-    }
-
-    // Celebrate milestone actions (sign in, upload success, collection created, booklist approved)
-    var wasSignedIn by remember { mutableStateOf(state.prefs.session != null) }
-    LaunchedEffect(state.prefs.session) {
-        val nowSignedIn = state.prefs.session != null
-        if (!wasSignedIn && nowSignedIn) {
-            celebrationController.fireConfetti()
-        }
-        wasSignedIn = nowSignedIn
-    }
-
-    LaunchedEffect(state.snackbarMessage) {
-        val msg = state.snackbarMessage
-        if (!msg.isNullOrBlank()) {
-            activeToastMessage = msg
-            val low = msg.lowercase()
-            if (low.contains("uploaded") || low.contains("approved") || low.contains("created") ||
-                low.contains("welcome") || low.contains("আপলোড") || low.contains("তৈরি")
-            ) {
-                celebrationController.fireConfetti()
-            }
-            delay(2700L)
-            if (activeToastMessage == msg) {
-                activeToastMessage = null
-                viewModel.clearSnackbar()
-            }
-        }
-    }
-
     var hasUnsavedUploadDraft by remember { mutableStateOf(false) }
     var discardUploadDraftToken by remember { mutableIntStateOf(0) }
     var pendingUploadExitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -435,7 +354,7 @@ fun OpenShelfApp(
         drawerOpen = false
     }
     BackHandler(enabled = !drawerOpen && state.showSpotlightSearch) {
-        viewModel.setSpotlightOpen(false)
+        state = state.copy(showSpotlightSearch = false)
     }
     BackHandler(enabled = !drawerOpen && !state.showSpotlightSearch && hubMenuOpen) {
         hubMenuOpen = false
@@ -458,20 +377,7 @@ fun OpenShelfApp(
             !state.showNotificationsDialog &&
             !state.showUpdateDialog,
     ) {
-        guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
-    }
-
-    val resumeReadingAction: (ReadingProgress) -> Unit = { prog ->
-        val pool = state.allCachedBooks + state.bookmarks + state.history + state.browseResults
-        val book = pool.firstOrNull { it.id == prog.bookId } ?: Book(
-            id = prog.bookId,
-            title = prog.bookTitle,
-            author = prog.bookAuthor,
-            category = "",
-            coverUrl = prog.coverUrl,
-            localFilePath = prog.localFilePath,
-        )
-        viewModel.openBookInReader(book)
+        guardedLeaveUpload(OpenShelfTab.HOME) { state = state.copy(activeTab = OpenShelfTab.HOME) }
     }
 
     OpenShelfTheme(
@@ -522,12 +428,9 @@ fun OpenShelfApp(
                 )
                 val showDimScrim by remember { derivedStateOf { dimAlphaState.value > 0.005f } }
 
-                val quickContinueReading: () -> Unit = {
-                    val latest = state.readingProgress.firstOrNull()
-                    if (latest != null) resumeReadingAction(latest)
-                }
                 val toggleDarkLight: () -> Unit = {
-                    viewModel.setTheme(if (glass.isDark) AppThemeSetting.LIGHT else AppThemeSetting.DARK)
+                    val next = if (glass.isDark) AppThemeSetting.LIGHT else AppThemeSetting.DARK
+                    state = state.copy(prefs = state.prefs.copy(themeSetting = next))
                 }
 
                 // Synchronized HorizontalPager for main bottom-capsule tabs (#6 Swipe to switch tabs)
@@ -558,7 +461,7 @@ fun OpenShelfApp(
                                 lastSyncedPagerIdx = settled
                                 val target = mainTabs[settled.coerceIn(0, mainTabs.lastIndex)].tab
                                 if (target != state.activeTab) {
-                                    viewModel.selectTab(target)
+                                    state = state.copy(activeTab = target)
                                 }
                             }
                         }
@@ -591,7 +494,6 @@ fun OpenShelfApp(
 
                         if (isWide) {
                             Row(modifier = Modifier.fillMaxSize()) {
-                                // Tab Idea #8: Bar becomes a menu (adaptive NavigationRail on wide displays)
                                 NavigationRail(
                                     containerColor = glass.barBg,
                                     modifier = Modifier
@@ -605,7 +507,7 @@ fun OpenShelfApp(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .clickable { guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) } },
+                                            .clickable { guardedLeaveUpload(OpenShelfTab.HOME) { state = state.copy(activeTab = OpenShelfTab.HOME) } },
                                     ) {
                                         BoooqdBrandLogo(modifier = Modifier.size(30.dp))
                                     }
@@ -624,12 +526,12 @@ fun OpenShelfApp(
                                         val label = if (isBn) item.labelBn else item.labelEn
                                         NavigationRailItem(
                                             selected = selected,
-                                            onClick = { guardedLeaveUpload(item.tab) { viewModel.selectTab(item.tab) } },
+                                            onClick = { guardedLeaveUpload(item.tab) { state = state.copy(activeTab = item.tab) } },
                                             icon = {
                                                 if (item.tab == OpenShelfTab.UPLOAD) {
                                                     AnimatedBottomNavUploadIcon(
                                                         isUploading = state.isUploadingBook,
-                                                        uploadProgressFlow = viewModel.uploadProgressFlow,
+                                                        uploadProgressFlow = uploadProgressFlow,
                                                         selected = selected,
                                                         selectedIcon = item.selectedIcon,
                                                         unselectedIcon = item.unselectedIcon,
@@ -657,7 +559,7 @@ fun OpenShelfApp(
                                     val settingsSel = state.activeTab == OpenShelfTab.SETTINGS
                                     NavigationRailItem(
                                         selected = settingsSel,
-                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { state = state.copy(activeTab = OpenShelfTab.SETTINGS) } },
                                         icon = {
                                             SlickAnimatedNavIcon(
                                                 selected = settingsSel,
@@ -675,7 +577,11 @@ fun OpenShelfApp(
                                     val hubSel = state.activeTab == OpenShelfTab.HUB
                                     NavigationRailItem(
                                         selected = hubSel,
-                                        onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(3) } },
+                                        onClick = {
+                                            guardedLeaveUpload(OpenShelfTab.HUB) {
+                                                state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 3)
+                                            }
+                                        },
                                         icon = {
                                             SlickAnimatedNavIcon(
                                                 selected = hubSel,
@@ -694,7 +600,7 @@ fun OpenShelfApp(
                                         val adminSel = state.activeTab == OpenShelfTab.ADMIN
                                         NavigationRailItem(
                                             selected = adminSel,
-                                            onClick = { guardedLeaveUpload(OpenShelfTab.ADMIN) { viewModel.selectTab(OpenShelfTab.ADMIN) } },
+                                            onClick = { guardedLeaveUpload(OpenShelfTab.ADMIN) { state = state.copy(activeTab = OpenShelfTab.ADMIN) } },
                                             icon = {
                                                 SlickAnimatedNavIcon(
                                                     selected = adminSel,
@@ -712,7 +618,7 @@ fun OpenShelfApp(
                                     Spacer(Modifier.weight(1f))
                                     NavigationRailItem(
                                         selected = state.showSpotlightSearch,
-                                        onClick = { viewModel.setSpotlightOpen(!state.showSpotlightSearch) },
+                                        onClick = { state = state.copy(showSpotlightSearch = !state.showSpotlightSearch) },
                                         icon = {
                                             Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.action_search), modifier = Modifier.size(22.dp))
                                         },
@@ -732,13 +638,10 @@ fun OpenShelfApp(
                                         onOpenDrawer = {
                                             drawerOpen = true
                                         },
-                                        onBrandClick = { guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) } },
-                                        onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
-                                        onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
-                                        onSearchSubmit = { q ->
-                                            viewModel.setSpotlightOpen(true)
-                                            viewModel.submitDatabaseSearch(q)
-                                        },
+                                        onBrandClick = { guardedLeaveUpload(OpenShelfTab.HOME) { state = state.copy(activeTab = OpenShelfTab.HOME) } },
+                                        onSetSearchOpen = { state = state.copy(showSpotlightSearch = it) },
+                                        onSearchQueryChange = { state = state.copy(spotlightQuery = it) },
+                                        onSearchSubmit = { state = state.copy(showSpotlightSearch = true) },
                                     )
                                     OfflineStatusBanner(
                                         visible = state.isOffline,
@@ -746,7 +649,7 @@ fun OpenShelfApp(
                                         lang = state.prefs.lang,
                                         useBnDigits = state.useBnDigits,
                                         showAction = state.activeTab != OpenShelfTab.LIBRARY,
-                                        onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
+                                        onOpenOfflineDownloads = { state = state.copy(activeTab = OpenShelfTab.LIBRARY) },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -756,26 +659,15 @@ fun OpenShelfApp(
                                     ) {
                                         TabHostContainer(
                                             state = state,
-                                            viewModel = viewModel,
+                                            onUpdateState = { state = it },
+                                            uploadProgressFlow = uploadProgressFlow,
+                                            systemLanguage = systemLanguage,
                                             isOnMainCapsuleTab = isOnMainCapsuleTab,
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
-                                            crashLogCount = crashLogCount,
-                                            onOpenCrashLogs = { showCrashLogsDialog = true },
                                             onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
-                                            onResumeReading = resumeReadingAction,
-                                            onExportBook = { book ->
-                                                viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
-                                                    val safeName = readyBook.title
-                                                        .replace(SAFE_EXPORT_FILENAME_REGEX, "")
-                                                        .trim()
-                                                        .ifBlank { "boooqd_book" }
-                                                        .take(60)
-                                                    exportPdfLauncher.launch("$safeName.pdf")
-                                                }
-                                            },
                                         )
                                         if (state.showSpotlightSearch) {
                                             Box(
@@ -785,7 +677,7 @@ fun OpenShelfApp(
                                                     .clickable(
                                                         interactionSource = remember { MutableInteractionSource() },
                                                         indication = null,
-                                                        onClick = { viewModel.setSpotlightOpen(false) },
+                                                        onClick = { state = state.copy(showSpotlightSearch = false) },
                                                     ),
                                             )
                                         }
@@ -796,12 +688,14 @@ fun OpenShelfApp(
                                             results = state.spotlightResults,
                                             isSearching = state.isSpotlightSearching,
                                             lang = state.prefs.lang,
-                                            onSelectBook = { viewModel.openBookDetail(it) },
-                                            onQuickRead = { book ->
-                                                viewModel.setSpotlightOpen(false)
-                                                viewModel.openBookInReader(book)
+                                            onSelectBook = {},
+                                            onQuickRead = { state = state.copy(showSpotlightSearch = false) },
+                                            onViewAll = {
+                                                state = state.copy(
+                                                    showSpotlightSearch = false,
+                                                    activeTab = OpenShelfTab.BROWSE,
+                                                )
                                             },
-                                            onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
                                                 .padding(top = 6.dp, start = 14.dp, end = 14.dp)
@@ -827,17 +721,14 @@ fun OpenShelfApp(
                                         },
                                         onBrandClick = {
                                             hubMenuOpen = false
-                                            guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
+                                            guardedLeaveUpload(OpenShelfTab.HOME) { state = state.copy(activeTab = OpenShelfTab.HOME) }
                                         },
                                         onSetSearchOpen = { open ->
                                             hubMenuOpen = false
-                                            viewModel.setSpotlightOpen(open)
+                                            state = state.copy(showSpotlightSearch = open)
                                         },
-                                        onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
-                                        onSearchSubmit = { q ->
-                                            viewModel.setSpotlightOpen(true)
-                                            viewModel.submitDatabaseSearch(q)
-                                        },
+                                        onSearchQueryChange = { state = state.copy(spotlightQuery = it) },
+                                        onSearchSubmit = { state = state.copy(showSpotlightSearch = true) },
                                     )
                                     OfflineStatusBanner(
                                         visible = state.isOffline,
@@ -847,7 +738,7 @@ fun OpenShelfApp(
                                         showAction = state.activeTab != OpenShelfTab.LIBRARY,
                                         onOpenOfflineDownloads = {
                                             hubMenuOpen = false
-                                            viewModel.openOfflineDownloads()
+                                            state = state.copy(activeTab = OpenShelfTab.LIBRARY)
                                         },
                                     )
                                     Box(
@@ -899,31 +790,17 @@ fun OpenShelfApp(
                                                 }
                                             },
                                     ) {
-                                        val launchPdfExport: (Book) -> Unit = remember(exportPdfLauncher) {
-                                            { readyBook ->
-                                                val safeName = readyBook.title
-                                                    .replace(SAFE_EXPORT_FILENAME_REGEX, "")
-                                                    .trim()
-                                                    .ifBlank { "boooqd_book" }
-                                                    .take(60)
-                                                exportPdfLauncher.launch("$safeName.pdf")
-                                            }
-                                        }
                                         TabHostContainer(
                                             state = state,
-                                            viewModel = viewModel,
+                                            onUpdateState = { state = it },
+                                            uploadProgressFlow = uploadProgressFlow,
+                                            systemLanguage = systemLanguage,
                                             isOnMainCapsuleTab = isOnMainCapsuleTab,
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
-                                            crashLogCount = crashLogCount,
-                                            onOpenCrashLogs = { showCrashLogsDialog = true },
                                             onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
-                                            onResumeReading = resumeReadingAction,
-                                            onExportBook = { book ->
-                                                viewModel.downloadBookForOfflineOrExport(book, launchPdfExport)
-                                            },
                                         )
                                         // Dismiss active top search or hub popover when tapping below the header
                                         if (state.showSpotlightSearch || hubMenuOpen) {
@@ -935,7 +812,7 @@ fun OpenShelfApp(
                                                         interactionSource = remember { MutableInteractionSource() },
                                                         indication = null,
                                                         onClick = {
-                                                            if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                                            if (state.showSpotlightSearch) state = state.copy(showSpotlightSearch = false)
                                                             if (hubMenuOpen) hubMenuOpen = false
                                                         },
                                                     ),
@@ -948,12 +825,14 @@ fun OpenShelfApp(
                                             results = state.spotlightResults,
                                             isSearching = state.isSpotlightSearching,
                                             lang = state.prefs.lang,
-                                            onSelectBook = { viewModel.openBookDetail(it) },
-                                            onQuickRead = { book ->
-                                                viewModel.setSpotlightOpen(false)
-                                                viewModel.openBookInReader(book)
+                                            onSelectBook = {},
+                                            onQuickRead = { state = state.copy(showSpotlightSearch = false) },
+                                            onViewAll = {
+                                                state = state.copy(
+                                                    showSpotlightSearch = false,
+                                                    activeTab = OpenShelfTab.BROWSE,
+                                                )
                                             },
-                                            onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
                                             modifier = Modifier
                                                 .align(Alignment.TopCenter)
                                                 .padding(top = 6.dp, start = 14.dp, end = 14.dp)
@@ -977,7 +856,7 @@ fun OpenShelfApp(
                                     },
                                     onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
                                     isUploadingBook = state.isUploadingBook,
-                                    uploadProgressFlow = viewModel.uploadProgressFlow,
+                                    uploadProgressFlow = uploadProgressFlow,
                                     avatarUrl = state.userProfile?.avatarUrl,
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
@@ -987,60 +866,60 @@ fun OpenShelfApp(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "বুকলিস্ট" else "Booklists",
                                                     icon = Icons.Rounded.CollectionsBookmark,
-                                                    onClick = { viewModel.selectHubSection(1) },
+                                                    onClick = { state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 1) },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "মুড চেক-ইন" else "Mood Check-In",
                                                     icon = Icons.Rounded.Mood,
-                                                    onClick = { viewModel.setMoodModalOpen(true) },
+                                                    onClick = { state = state.copy(showMoodModal = true) },
                                                 ),
                                             )
                                             OpenShelfTab.BROWSE -> listOf(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "বইয়ের চাহিদা" else "Requests",
                                                     icon = Icons.Rounded.LocalFireDepartment,
-                                                    onClick = { viewModel.selectHubSection(0) },
+                                                    onClick = { state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 0) },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "লেখক" else "Authors",
                                                     icon = Icons.Rounded.Group,
-                                                    onClick = { viewModel.selectHubSection(2) },
+                                                    onClick = { state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 2) },
                                                 ),
                                             )
                                             OpenShelfTab.UPLOAD -> listOf(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
                                                     icon = Icons.Rounded.Explore,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { state = state.copy(activeTab = OpenShelfTab.BROWSE) } },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "সেটিংস" else "Settings",
                                                     icon = Icons.Rounded.Settings,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { state = state.copy(activeTab = OpenShelfTab.SETTINGS) } },
                                                 ),
                                             )
                                             OpenShelfTab.LIBRARY -> listOf(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "বুকলিস্ট" else "Booklists",
                                                     icon = Icons.Rounded.CollectionsBookmark,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(1) } },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 1) } },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
                                                     icon = Icons.Rounded.Explore,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { state = state.copy(activeTab = OpenShelfTab.BROWSE) } },
                                                 ),
                                             )
                                             OpenShelfTab.PROFILE -> listOf(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "সেটিংস" else "Settings",
                                                     icon = Icons.Rounded.Settings,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { state = state.copy(activeTab = OpenShelfTab.SETTINGS) } },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "নোটিফিকেশন" else "Notifications",
                                                     icon = Icons.Rounded.Notifications,
-                                                    onClick = { viewModel.setNotificationsOpen(true) },
+                                                    onClick = { state = state.copy(showNotificationsDialog = true) },
                                                 ),
                                             )
                                             else -> emptyList()
@@ -1048,20 +927,20 @@ fun OpenShelfApp(
                                     },
                                     onSelectMainTab = { tab ->
                                         hubMenuOpen = false
-                                        guardedLeaveUpload(tab) { viewModel.selectTab(tab) }
+                                        guardedLeaveUpload(tab) { state = state.copy(activeTab = tab) }
                                     },
                                     onToggleHubMenu = {
-                                        if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                        if (state.showSpotlightSearch) state = state.copy(showSpotlightSearch = false)
                                         hubMenuOpen = !hubMenuOpen
                                     },
                                     onHubAction = { action ->
                                         hubMenuOpen = false
                                         when (action) {
                                             is HubDestinationAction.Section -> guardedLeaveUpload(OpenShelfTab.HUB) {
-                                                viewModel.selectHubSection(action.index)
+                                                state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = action.index)
                                             }
                                             is HubDestinationAction.Tab -> guardedLeaveUpload(action.tab) {
-                                                viewModel.selectTab(action.tab)
+                                                state = state.copy(activeTab = action.tab)
                                             }
                                         }
                                     },
@@ -1082,13 +961,13 @@ fun OpenShelfApp(
                         exit = BoooqdMotion.overlayExit(),
                     ) {
                         state.activeAuthorMiniApp?.let { authorName ->
-                            val key = viewModel.showcaseKeyForAuthor(authorName)
+                            val key = "author_${authorName.trim().lowercase()}"
                             val showcasePrefs = state.showcasePrefsMap[key] ?: com.example.openshelf.model.AuthorShowcasePrefs()
                             val normAuthorKey = com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey(authorName)
                             val authorMetaEntry = (state.remoteAuthors + state.createdAuthors).firstOrNull {
                                 com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey(it.name) == normAuthorKey
                             }
-                            EdgeSwipeBackWrapper(onBack = { viewModel.closeAuthorMiniApp() }) {
+                            EdgeSwipeBackWrapper(onBack = { state = state.copy(activeAuthorMiniApp = null) }) {
                                 AuthorMiniAppScreen(
                                     authorName = authorName,
                                     books = state.activeAuthorMiniAppBooks,
@@ -1100,111 +979,66 @@ fun OpenShelfApp(
                                     bookmarkedIds = state.bookmarkedIds,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
-                                    onSelectTab = { viewModel.selectAuthorMiniAppTab(it) },
-                                    onSaveShowcasePrefs = { updated -> viewModel.saveShowcasePrefs(key, updated) },
-                                    onSelectBook = { book -> viewModel.openBookDetail(book) },
-                                    onQuickRead = { book -> viewModel.openBookInReader(book) },
-                                    onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
-                                    onSelectCollection = { col -> viewModel.openCollection(col) },
-                                    onBack = { viewModel.closeAuthorMiniApp() },
+                                    onSelectTab = { state = state.copy(activeAuthorMiniAppTab = it) },
+                                    onSaveShowcasePrefs = {},
+                                    onSelectBook = {},
+                                    onQuickRead = {},
+                                    onToggleBookmark = {},
+                                    onSelectCollection = {},
+                                    onBack = { state = state.copy(activeAuthorMiniApp = null) },
                                     authorBio = authorMetaEntry?.bio,
                                     authorAvatarOverride = authorMetaEntry?.avatarUrl,
                                     isFollowing = normAuthorKey in state.followedAuthors,
                                     isNotifying = normAuthorKey in state.notifiedAuthors,
-                                    canEditAuthorMeta = state.prefs.session != null,
-                                    onToggleFollow = { viewModel.toggleAuthorFollow(authorName) },
-                                    onToggleNotify = { viewModel.toggleAuthorNotify(authorName) },
-                                    onSaveAuthorMeta = { av, bio -> viewModel.saveAuthorBioAndPhoto(authorName, av, bio) },
+                                    canEditAuthorMeta = false,
+                                    onToggleFollow = {},
+                                    onToggleNotify = {},
+                                    onSaveAuthorMeta = { _, _ -> },
                                 )
                             }
                         }
                     }
 
-                    // Full-screen Collection Detail overlay wrapped in EdgeSwipeBackWrapper (#10 Swipe back anywhere)
+                    // Full-screen Collection Detail overlay wrapped in EdgeSwipeBackWrapper
                     AnimatedVisibility(
                         visible = state.selectedCollection != null,
                         enter = BoooqdMotion.overlayEnter(),
                         exit = BoooqdMotion.overlayExit(),
                     ) {
                         state.selectedCollection?.let { collection ->
-                            EdgeSwipeBackWrapper(onBack = { viewModel.closeCollection() }) {
-                                val candidatePool = remember(
-                                    state.history,
-                                    state.bookmarks,
-                                    state.myUploads,
-                                    state.allCachedBooks,
-                                    state.browseResults,
-                                ) {
-                                    (state.history + state.bookmarks + state.myUploads + state.allCachedBooks + state.browseResults)
-                                        .distinctBy { it.id }
-                                }
+                            EdgeSwipeBackWrapper(onBack = { state = state.copy(selectedCollection = null) }) {
                                 val currentUserId = state.prefs.session?.userId
-                                val isAdminOrMod = state.userProfile?.isAdminOrMod == true
-                                val canManageCol = viewModel.isCollectionEditableByUser(collection)
-                                val managedPool = remember(
-                                    state.localCollections,
-                                    state.publicCollections,
-                                    state.savedPublicCollections,
-                                    collection,
-                                    currentUserId,
-                                    isAdminOrMod,
-                                ) {
-                                    val cloudEditable = (state.publicCollections + state.savedPublicCollections)
-                                        .filter { viewModel.isCollectionEditableByUser(it) }
-                                    val combined = (listOfNotNull(collection.takeIf { canManageCol }) +
-                                        state.localCollections + cloudEditable).distinctBy { it.id }
-                                    combined
-                                }
+                                val isAdminOrModLocal = state.userProfile?.isAdminOrMod == true
                                 CollectionDetailOverlay(
                                     collection = collection,
                                     books = state.selectedCollectionBooks,
                                     isLoading = state.isLoadingCollectionBooks,
-                                    canManageCollection = canManageCol,
+                                    canManageCollection = false,
                                     currentUserId = currentUserId,
-                                    isAdminOrMod = isAdminOrMod,
-                                    localCollections = managedPool,
-                                    candidateBooks = candidatePool,
+                                    isAdminOrMod = isAdminOrModLocal,
+                                    localCollections = state.localCollections,
+                                    candidateBooks = emptyList(),
                                     myUploads = state.myUploads,
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
                                     isSavedPublicCollection = state.savedPublicCollections.any { it.id == collection.id },
-                                    onToggleSavePublicCollection = { viewModel.toggleSavePublicCollection(collection) },
+                                    onToggleSavePublicCollection = {},
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
-                                    onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
-                                    onBack = { viewModel.closeCollection() },
-                                    onSelectBook = { book -> viewModel.openBookDetail(book) },
-                                    onQuickRead = { book -> viewModel.openBookInReader(book) },
-                                    onExploreAuthor = { author -> viewModel.openAuthorMiniApp(author) },
-                                    onRemoveBookFromLocal = { bookId ->
-                                        viewModel.removeBookFromManagedCollection(collection.id, bookId)
-                                    },
-                                    onToggleCollectionBooks = { colId, bks ->
-                                        viewModel.toggleBooksInManagedCollection(colId, bks)
-                                    },
-                                    onCreateCollectionWithBooks = { name, bks ->
-                                        viewModel.createBooklistAndAddBooks(name, bks)
-                                    },
-                                    onReorderCollectionBooks = { colId, orderedIds ->
-                                        viewModel.reorderBooksInManagedCollection(colId, orderedIds)
-                                    },
-                                    onRenameCollection = { colId, newName ->
-                                        viewModel.updateManagedCollectionMetadata(colId, newName)
-                                    },
-                                    onUpdateCollectionMetadata = { newName, newDesc, newTone ->
-                                        viewModel.updateManagedCollectionMetadata(collection.id, newName, newDesc, newTone)
-                                    },
-                                    onDeleteCollectionById = { colId ->
-                                        viewModel.deleteManagedCollection(colId)
-                                    },
-                                    onDeleteLocalCollection = {
-                                        viewModel.deleteManagedCollection(collection.id)
-                                    },
-                                    onCustomizeCopy = {
-                                        viewModel.duplicatePublicCollectionToPersonal(collection, state.selectedCollectionBooks)
-                                    },
-                                    onQuickEditBook = { b, title, author, cat, desc, langCode ->
-                                        viewModel.quickEditUploadedBook(b, title, author, cat, desc, langCode)
-                                    },
+                                    onLoadBooksByIds = { emptyList() },
+                                    onBack = { state = state.copy(selectedCollection = null) },
+                                    onSelectBook = {},
+                                    onQuickRead = {},
+                                    onExploreAuthor = {},
+                                    onRemoveBookFromLocal = {},
+                                    onToggleCollectionBooks = { _, _ -> },
+                                    onCreateCollectionWithBooks = { _, _ -> },
+                                    onReorderCollectionBooks = { _, _ -> },
+                                    onRenameCollection = { _, _ -> },
+                                    onUpdateCollectionMetadata = { _, _, _ -> },
+                                    onDeleteCollectionById = {},
+                                    onDeleteLocalCollection = {},
+                                    onCustomizeCopy = {},
+                                    onQuickEditBook = { _, _, _, _, _, _ -> },
                                 )
                             }
                         }
@@ -1217,117 +1051,67 @@ fun OpenShelfApp(
                         exit = BoooqdMotion.overlayExit(),
                     ) {
                         state.selectedBook?.let { selectedBook ->
-                            val isCached = state.cachedPdfIds.contains(selectedBook.id) ||
-                                !selectedBook.localFilePath.isNullOrBlank()
                             EdgeSwipeBackWrapper(
                                 onBack = {
                                     if (bookDetailHasUnsavedReview) {
                                         bookDetailBackAttemptToken++
                                     } else {
-                                        viewModel.closeBookDetail()
+                                        state = state.copy(selectedBook = null)
                                     }
                                 },
                             ) {
-                                val pdfPrepareProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
-                                val currentUserId = state.prefs.session?.userId
-                                val canManage = (currentUserId != null && selectedBook.uploaderId == currentUserId) ||
-                                    state.userProfile?.isAdminOrMod == true
                                 BookDetailScreen(
                                     book = selectedBook,
                                     isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
                                     isLiked = state.likedBookIds.contains(selectedBook.id),
-                                    isCachedOffline = isCached,
+                                    isCachedOffline = false,
                                     relatedBooks = state.relatedBooks,
                                     reviews = state.bookReviews,
                                     localCollections = state.localCollections,
                                     bookmarkedIds = state.bookmarkedIds,
                                     isPreparingPdf = state.isPreparingPdf,
-                                    pdfDownloadProgress = pdfPrepareProgress,
+                                    pdfDownloadProgress = 0f,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
-                                    onBack = { viewModel.closeBookDetail() },
-                                    onReadOnline = { book -> viewModel.openBookInReader(book) },
-                                    onDownloadPdf = { book ->
-                                        viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
-                                            val fmt = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(book = readyBook)
-                                            val safeName = readyBook.title
-                                                .replace(SAFE_EXPORT_FILENAME_REGEX, "")
-                                                .trim()
-                                                .ifBlank { "boooqd_book" }
-                                                .take(60)
-                                            exportPdfLauncher.launch("$safeName.$fmt")
-                                        }
-                                    },
-                                    onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
-                                    onToggleLike = { book -> viewModel.toggleLike(book) },
-                                    onSelectAuthor = { author -> viewModel.openAuthorMiniApp(author) },
-                                    onSelectCategory = { cat -> viewModel.navigateToCategory(cat) },
-                                    onSelectRelatedBook = { rel -> viewModel.openBookDetail(rel) },
-                                    onAddToCollection = { colId, b -> viewModel.addBookToLocalCollection(colId, b) },
-                                    onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
-                                    onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
-                                    onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
+                                    onBack = { state = state.copy(selectedBook = null) },
+                                    onReadOnline = {},
+                                    onDownloadPdf = {},
+                                    onToggleBookmark = {},
+                                    onToggleLike = {},
+                                    onSelectAuthor = {},
+                                    onSelectCategory = {},
+                                    onSelectRelatedBook = {},
+                                    onAddToCollection = { _, _ -> },
+                                    onSubmitReview = { _, _ -> },
+                                    onOpenPublicProfile = {},
+                                    onReportBook = { _, _, _ -> },
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
-                                    onToggleCollection = { colId, b -> viewModel.toggleBookInLocalCollection(colId, b) },
-                                    onCreateCollectionWithBook = { name, b -> viewModel.createBooklistAndAddBook(name, b) },
-                                    candidateBooksForBooklist = remember(
-                                        state.history,
-                                        state.bookmarks,
-                                        state.myUploads,
-                                        state.allCachedBooks,
-                                    ) {
-                                        (state.history + state.bookmarks + state.myUploads + state.allCachedBooks)
-                                            .distinctBy { it.id }
-                                    },
+                                    onToggleCollection = { _, _ -> },
+                                    onCreateCollectionWithBook = { _, _ -> },
+                                    candidateBooksForBooklist = emptyList(),
                                     myUploadsForBooklist = state.myUploads,
-                                    onLoadBooksByIdsForBooklist = { ids -> viewModel.loadBooksByIdsCached(ids) },
-                                    onToggleCollectionBooks = { colId, books ->
-                                        viewModel.toggleBooksInLocalCollection(colId, books)
-                                    },
-                                    onCreateCollectionWithBooks = { name, books ->
-                                        viewModel.createBooklistAndAddBooks(name, books)
-                                    },
-                                    onReorderCollectionBooks = { colId, orderedIds ->
-                                        viewModel.reorderBooksInLocalCollection(colId, orderedIds)
-                                    },
-                                    onRenameCollection = { colId, newName ->
-                                        viewModel.renameLocalCollection(colId, newName)
-                                    },
-                                    onDeleteCollection = { colId ->
-                                        viewModel.deleteLocalCollection(colId)
-                                    },
+                                    onLoadBooksByIdsForBooklist = { emptyList() },
+                                    onToggleCollectionBooks = { _, _ -> },
+                                    onCreateCollectionWithBooks = { _, _ -> },
+                                    onReorderCollectionBooks = { _, _ -> },
+                                    onRenameCollection = { _, _ -> },
+                                    onDeleteCollection = {},
                                     downloadRecord = state.downloadRecords[selectedBook.id],
-                                    onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
-                                    onResumeDownload = { book -> viewModel.startOrResumeBookDownload(book) },
-                                    onDeleteDownload = { book -> viewModel.deleteBookDownload(book.id) },
-                                    onSelectHashtag = { tag ->
-                                        viewModel.closeBookDetail()
-                                        viewModel.openBrowseWithQuery(tag)
-                                    },
+                                    onPauseDownload = {},
+                                    onResumeDownload = {},
+                                    onDeleteDownload = {},
+                                    onSelectHashtag = {},
                                     backAttemptToken = bookDetailBackAttemptToken,
                                     onHasUnsavedReviewChanged = { bookDetailHasUnsavedReview = it },
                                     isOffline = state.isOffline,
                                     editions = state.selectedBookEditions,
                                     publicCollections = state.selectedBookPublicCollections,
-                                    canManageBook = canManage,
-                                    onSelectEdition = { ed -> viewModel.openBookDetail(ed) },
-                                    onUploadNewEdition = { b -> viewModel.startNewEditionUpload(b) },
-                                    onSelectPublicCollection = { col -> viewModel.openCollection(col) },
-                                    onTogglePrivacy = { b, priv ->
-                                        if (state.userProfile?.isAdminOrMod == true && b.uploaderId != state.prefs.session?.userId) {
-                                            viewModel.adminToggleBookVisibility(b.id, priv)
-                                        } else {
-                                            viewModel.toggleBookVisibility(b.id, priv)
-                                        }
-                                    },
-                                    onDeleteOwnBook = { b ->
-                                        if (state.userProfile?.isAdminOrMod == true && b.uploaderId != state.prefs.session?.userId) {
-                                            viewModel.adminDeleteBook(b.id)
-                                        } else {
-                                            viewModel.deleteOwnBook(b.id)
-                                        }
-                                        viewModel.closeBookDetail()
-                                    },
+                                    canManageBook = false,
+                                    onSelectEdition = {},
+                                    onUploadNewEdition = {},
+                                    onSelectPublicCollection = {},
+                                    onTogglePrivacy = { _, _ -> },
+                                    onDeleteOwnBook = {},
                                 )
                             }
                         }
@@ -1336,10 +1120,9 @@ fun OpenShelfApp(
                     // Live Book Read Opening Stage
                     val prepBook = state.preparingBook
                     if (state.isPreparingPdf && !state.isPreparingForDownload && prepBook != null) {
-                        val openingProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
                         BookReadOpeningStageOverlay(
                             book = prepBook,
-                            progress = openingProgress,
+                            progress = 0f,
                             lang = state.prefs.lang,
                             useBnDigits = state.useBnDigits,
                         )
@@ -1347,7 +1130,7 @@ fun OpenShelfApp(
 
                     // Full-screen Public Contributor Profile overlay
                     if (state.publicProfile != null || state.isLoadingPublicProfile) {
-                        EdgeSwipeBackWrapper(onBack = { viewModel.closePublicProfile() }) {
+                        EdgeSwipeBackWrapper(onBack = { state = state.copy(publicProfile = null, isLoadingPublicProfile = false) }) {
                             PublicProfileScreen(
                                 profile = state.publicProfile,
                                 books = state.publicProfileBooks,
@@ -1355,43 +1138,34 @@ fun OpenShelfApp(
                                 bookmarkedIds = state.bookmarkedIds,
                                 lang = state.prefs.lang,
                                 useBnDigits = state.useBnDigits,
-                                onSelectBook = { book ->
-                                    viewModel.closePublicProfile()
-                                    viewModel.openBookDetail(book)
-                                },
-                                onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
-                                onBack = { viewModel.closePublicProfile() },
+                                onSelectBook = {},
+                                onToggleBookmark = {},
+                                onBack = { state = state.copy(publicProfile = null, isLoadingPublicProfile = false) },
                                 publicCollections = state.publicProfileCollections,
                                 followerCount = state.publicProfileFollowerCount,
                                 isFollowing = state.publicProfileIFollow,
                                 currentUserId = state.prefs.session?.userId,
-                                onToggleFollow = { viewModel.toggleCreatorFollow() },
-                                onSelectCollection = { col ->
-                                    viewModel.closePublicProfile()
-                                    viewModel.openCollection(col)
-                                },
+                                onToggleFollow = {},
+                                onSelectCollection = {},
                             )
                         }
                     }
 
                     // Full-screen Legal Policies overlay
                     state.activeLegalDoc?.let { docKind ->
-                        EdgeSwipeBackWrapper(onBack = { viewModel.closeLegalDoc() }) {
+                        EdgeSwipeBackWrapper(onBack = { state = state.copy(activeLegalDoc = null) }) {
                             LegalScreen(
                                 docKind = docKind,
                                 lang = state.prefs.lang,
-                                onSelectDoc = { viewModel.openLegalDoc(it) },
-                                onBack = { viewModel.closeLegalDoc() },
+                                onSelectDoc = { state = state.copy(activeLegalDoc = it) },
+                                onBack = { state = state.copy(activeLegalDoc = null) },
                             )
                         }
                     }
 
                     // Full-screen Native PDF Reader overlay with safe edge-swipe back
                     state.activeReader?.let { readerSession ->
-                        val isReaderBookCached = state.cachedPdfIds.contains(readerSession.book.id) ||
-                            !readerSession.book.localFilePath.isNullOrBlank()
-                        val readerOfflineProgress by viewModel.readerOfflineSaveProgressFlow.collectAsStateWithLifecycle()
-                        EdgeSwipeBackWrapper(onBack = { viewModel.closeReader() }) {
+                        EdgeSwipeBackWrapper(onBack = { state = state.copy(activeReader = null) }) {
                             PdfReaderScreen(
                                 session = readerSession,
                                 readerTheme = state.prefs.readerTheme,
@@ -1402,57 +1176,36 @@ fun OpenShelfApp(
                                 doubleTapZoom = state.prefs.readerDoubleTapZoom,
                                 tapZonesEnabled = state.prefs.readerTapZones,
                                 keepScreenOn = state.prefs.readerKeepScreenOn,
-                                isCachedOffline = isReaderBookCached,
-                                isSavingOffline = state.isSavingReaderOffline,
-                                offlineSaveProgress = readerOfflineProgress,
+                                isCachedOffline = false,
+                                isSavingOffline = false,
+                                offlineSaveProgress = 0f,
                                 notebookPrefs = state.prefs.notebookPrefs,
                                 annotations = state.activeBookAnnotations,
-                                canUndo = state.canUndoMark,
-                                canRedo = state.canRedoMark,
+                                canUndo = false,
+                                canRedo = false,
                                 lang = state.prefs.lang,
                                 useBnDigits = state.useBnDigits,
-                                onChangeReaderTheme = { theme -> viewModel.setReaderTheme(theme) },
-                                onChangeViewMode = { mode -> viewModel.setReaderViewMode(mode) },
-                                onChangeFitMode = { fit -> viewModel.setReaderFitMode(fit) },
-                                onChangeInvertMode = { inv -> viewModel.setReaderInvertMode(inv) },
-                                onChangeWarmth = { w -> viewModel.setReaderWarmth(w) },
-                                onChangeDoubleTapZoom = { z -> viewModel.setReaderDoubleTapZoom(z) },
-                                onToggleTapZones = { en -> viewModel.setReaderTapZones(en) },
-                                onToggleKeepScreenOn = { keep -> viewModel.setReaderKeepScreenOn(keep) },
-                                onSaveOffline = { book -> viewModel.saveCurrentBookOfflineInReader(book) },
-                                onUpdateNotebookPrefs = { prefs -> viewModel.setNotebookPrefs(prefs) },
-                                onPageChanged = { book, pageIdx, total -> viewModel.saveReadingPage(book, pageIdx, total) },
-                                onToggleBookmarkPage = { pageIdx -> viewModel.toggleBookPageBookmark(pageIdx) },
-                                onAddMark = { mark -> viewModel.addPageMark(mark) },
-                                onUpdateMark = { mark -> viewModel.updatePageMark(mark) },
-                                onEraseStep = { pageIdx, scopeName, prev, curr, radius ->
-                                    viewModel.erasePageMarks(pageIdx, scopeName, prev, curr, radius)
-                                },
-                                onDeleteMark = { id -> viewModel.deletePageMark(id) },
-                                onClearScopeMarks = { pageIdx, scopeName -> viewModel.clearScopeMarks(pageIdx, scopeName) },
-                                onUndoMark = { viewModel.undoPageMark() },
-                                onRedoMark = { viewModel.redoPageMark() },
-                                onAddExtraNotebookPage = { viewModel.addNotebookExtraPage() },
-                                onOpenPdfDescriptor = { s -> viewModel.openPdfDescriptorForSession(s) },
-                                onRetryOpenPdfDescriptor = { s -> viewModel.retryPdfDescriptorForSession(s) },
-                                onClose = { viewModel.closeReader() },
-                                onUploadLocalPdf = { file, title -> viewModel.sendLocalPdfToUpload(file, title) },
-                                downloadRecord = state.downloadRecords[readerSession.book.id],
-                                onPrepareEbookFile = { s, onProg -> viewModel.prepareEbookFileForSession(s, onProg) },
-                                onRetryEbookSession = { s -> viewModel.refreshEbookReaderSession(s) },
-                                onStartBookDownload = { book -> viewModel.startOrResumeBookDownload(book) },
-                                onPauseBookDownload = { bookId -> viewModel.pauseBookDownload(bookId) },
-                                onExportBook = { readyBook ->
-                                    viewModel.downloadBookForOfflineOrExport(readyBook) { b ->
-                                        val fmt = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(book = b)
-                                        val safeName = b.title
-                                            .replace(SAFE_EXPORT_FILENAME_REGEX, "")
-                                            .trim()
-                                            .ifBlank { "boooqd_book" }
-                                            .take(60)
-                                        exportPdfLauncher.launch("$safeName.$fmt")
-                                    }
-                                },
+                                onChangeReaderTheme = { theme -> state = state.copy(prefs = state.prefs.copy(readerTheme = theme)) },
+                                onChangeViewMode = { mode -> state = state.copy(prefs = state.prefs.copy(readerViewMode = mode)) },
+                                onChangeFitMode = { fit -> state = state.copy(prefs = state.prefs.copy(readerFitMode = fit)) },
+                                onChangeInvertMode = { inv -> state = state.copy(prefs = state.prefs.copy(readerInvertMode = inv)) },
+                                onChangeWarmth = { w -> state = state.copy(prefs = state.prefs.copy(readerWarmth = w)) },
+                                onChangeDoubleTapZoom = { z -> state = state.copy(prefs = state.prefs.copy(readerDoubleTapZoom = z)) },
+                                onToggleTapZones = { en -> state = state.copy(prefs = state.prefs.copy(readerTapZones = en)) },
+                                onToggleKeepScreenOn = { keep -> state = state.copy(prefs = state.prefs.copy(readerKeepScreenOn = keep)) },
+                                onSaveOffline = {},
+                                onUpdateNotebookPrefs = { prefs -> state = state.copy(prefs = state.prefs.copy(notebookPrefs = prefs)) },
+                                onPageChanged = { _, _, _ -> },
+                                onToggleBookmarkPage = {},
+                                onAddMark = {},
+                                onUpdateMark = {},
+                                onEraseStep = { _, _, _, _, _ -> },
+                                onDeleteMark = {},
+                                onClearScopeMarks = { _, _ -> },
+                                onUndoMark = {},
+                                onRedoMark = {},
+                                onAddExtraNotebookPage = {},
+                                onClose = { state = state.copy(activeReader = null) },
                             )
                         }
                     }
@@ -1479,22 +1232,26 @@ fun OpenShelfApp(
                         activeHubSection = state.activeHubSection,
                         userProfile = state.userProfile,
                         unreadNotificationCount = unreadNotifs,
-                        crashLogCount = crashLogCount,
+                        crashLogCount = 0,
                         isAdminOrMod = isSignedIn && isAdminOrMod,
                         feedPrefs = state.prefs.feedPrefs,
                         hasContinueReading = state.readingProgress.isNotEmpty(),
                         onDismiss = { drawerOpen = false },
-                        onSelectTab = { tab -> guardedLeaveUpload(tab) { viewModel.selectTab(tab) } },
-                        onSelectHubSection = { idx -> guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(idx) } },
-                        onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
-                        onOpenMood = { viewModel.setMoodModalOpen(true) },
-                        onOpenNotifications = { viewModel.setNotificationsOpen(true) },
-                        onOpenCrashLogs = { showCrashLogsDialog = true },
-                        onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-                        onQuickContinueReading = quickContinueReading,
+                        onSelectTab = { tab -> guardedLeaveUpload(tab) { state = state.copy(activeTab = tab) } },
+                        onSelectHubSection = { idx ->
+                            guardedLeaveUpload(OpenShelfTab.HUB) {
+                                state = state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = idx)
+                            }
+                        },
+                        onOpenThumbSearch = { state = state.copy(showSpotlightSearch = true) },
+                        onOpenMood = { state = state.copy(showMoodModal = true) },
+                        onOpenNotifications = { state = state.copy(showNotificationsDialog = true) },
+                        onOpenCrashLogs = {},
+                        onOpenAuth = { state = state.copy(showAuthDialog = true) },
+                        onQuickContinueReading = {},
                         onToggleDarkLight = toggleDarkLight,
-                        onOpenThemes = { viewModel.setThemeDialogOpen(true) },
-                        onCustomizeMenu = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                        onOpenThemes = { state = state.copy(showThemeDialog = true) },
+                        onCustomizeMenu = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { state = state.copy(activeTab = OpenShelfTab.SETTINGS) } },
                     )
 
                     // Modals
@@ -1505,9 +1262,15 @@ fun OpenShelfApp(
                             lang = state.prefs.lang,
                             onSelectMood = { preset ->
                                 celebrationController.fireConfetti()
-                                viewModel.applyMoodPreset(preset)
+                                state = state.copy(
+                                    showMoodModal = false,
+                                    prefs = state.prefs.copy(
+                                        palette = preset.palette,
+                                        colorTone = preset.tone,
+                                    ),
+                                )
                             },
-                            onDismiss = { viewModel.setMoodModalOpen(false) },
+                            onDismiss = { state = state.copy(showMoodModal = false) },
                         )
                     }
 
@@ -1519,11 +1282,18 @@ fun OpenShelfApp(
                             langSetting = state.prefs.langSetting,
                             lang = state.prefs.lang,
                             isDark = glass.isDark,
-                            onSelectTheme = { viewModel.setTheme(it) },
-                            onSelectPalette = { viewModel.setPalette(it) },
-                            onSelectColorTone = { viewModel.setColorTone(it) },
-                            onSelectLangSetting = { viewModel.setLangSetting(it) },
-                            onDismiss = { viewModel.setThemeDialogOpen(false) },
+                            onSelectTheme = { state = state.copy(prefs = state.prefs.copy(themeSetting = it)) },
+                            onSelectPalette = { state = state.copy(prefs = state.prefs.copy(palette = it)) },
+                            onSelectColorTone = { state = state.copy(prefs = state.prefs.copy(colorTone = it)) },
+                            onSelectLangSetting = { setting ->
+                                state = state.copy(
+                                    prefs = state.prefs.copy(
+                                        langSetting = setting,
+                                        lang = resolveAppLang(setting, systemLanguage),
+                                    ),
+                                )
+                            },
+                            onDismiss = { state = state.copy(showThemeDialog = false) },
                         )
                     }
 
@@ -1531,8 +1301,8 @@ fun OpenShelfApp(
                         NotificationsDialog(
                             notifications = state.notifications,
                             lang = state.prefs.lang,
-                            onMarkAllRead = { viewModel.markAllNotificationsRead() },
-                            onDismiss = { viewModel.setNotificationsOpen(false) },
+                            onMarkAllRead = {},
+                            onDismiss = { state = state.copy(showNotificationsDialog = false) },
                         )
                     }
 
@@ -1541,40 +1311,10 @@ fun OpenShelfApp(
                             lang = state.prefs.lang,
                             isLoading = state.authLoading,
                             errorMessage = state.authError,
-                            onContinueWithEmail = { email, password ->
-                                viewModel.signInWithEmail(email, password)
-                            },
-                            onContinueWithGoogle = { viewModel.signInWithGoogle(context) },
-                            onDismiss = { viewModel.setAuthDialogOpen(false) },
+                            onContinueWithEmail = { _, _ -> },
+                            onContinueWithGoogle = {},
+                            onDismiss = { state = state.copy(showAuthDialog = false) },
                         )
-                    }
-
-                    if (state.showUpdateDialog) {
-                        state.appUpdateInfo?.let { updateInfo ->
-                            AppUpdateAvailableDialog(
-                                updateInfo = updateInfo,
-                                lang = state.prefs.lang,
-                                useBnDigits = state.useBnDigits,
-                                isDownloading = state.isDownloadingUpdate,
-                                downloadProgress = state.updateDownloadProgress,
-                                downloadedBytes = state.updateDownloadedBytes,
-                                totalBytes = state.updateTotalBytes,
-                                downloadedApkPath = state.downloadedUpdateApkPath,
-                                downloadError = state.updateDownloadError,
-                                needsInstallPermission = state.needsInstallPermission,
-                                hasInstallPermission = state.hasInstallPermission,
-                                installState = state.updateInstallState,
-                                onStartDownload = { viewModel.startInAppUpdateDownload() },
-                                onCancelDownload = { viewModel.cancelInAppUpdateDownload() },
-                                onInstallNow = { viewModel.installDownloadedUpdate(context) },
-                                onFallbackSystemInstall = { viewModel.fallbackToSystemApkInstaller(context) },
-                                onConsumePendingInstallIntent = { viewModel.consumePendingInstallConfirmIntent() },
-                                onOpenPermissionSettings = { viewModel.openInstallPermissionSettings(context) },
-                                onRefreshPermission = { viewModel.refreshInstallPermissionState(context) },
-                                onDismissLater = { viewModel.dismissUpdateDialog(suppressForVersion = true) },
-                                onDismissClose = { viewModel.dismissUpdateDialog(suppressForVersion = false) },
-                            )
-                        }
                     }
 
                     pendingUploadExitAction?.let { proceed ->
@@ -1591,42 +1331,13 @@ fun OpenShelfApp(
                         )
                     }
 
-                    unreadCrashPromptEntry?.let { unreadEntry ->
-                        if (!showCrashLogsDialog) {
-                            UnreadCrashPromptDialog(
-                                entry = unreadEntry,
-                                lang = state.prefs.lang,
-                                onViewLogs = {
-                                    unreadCrashPromptEntry = null
-                                    CrashLogStore.markAllRead(context)
-                                    showCrashLogsDialog = true
-                                },
-                                onDismiss = {
-                                    unreadCrashPromptEntry = null
-                                    CrashLogStore.markAllRead(context)
-                                },
-                            )
-                        }
-                    }
-
-                    if (showCrashLogsDialog) {
-                        CrashLogViewerDialog(
-                            lang = state.prefs.lang,
-                            useBnDigits = state.useBnDigits,
-                            onLogsChanged = {
-                                crashLogCount = CrashLogStore.loadLogs(context).size
-                            },
-                            onDismiss = { showCrashLogsDialog = false },
-                        )
-                    }
-
                     // Interaction #17: Floating Liquid-Glass Toast Open/Close Banner
                     BoooqdGlassToastHost(
                         message = activeToastMessage,
                         isSuccess = true,
                         onDismiss = {
                             activeToastMessage = null
-                            viewModel.clearSnackbar()
+                            state = state.copy(snackbarMessage = null)
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1652,17 +1363,15 @@ fun OpenShelfApp(
 @Composable
 private fun TabHostContainer(
     state: OpenShelfUiState,
-    viewModel: OpenShelfViewModel,
+    onUpdateState: (OpenShelfUiState) -> Unit,
+    uploadProgressFlow: MutableStateFlow<Float>,
+    systemLanguage: String,
     isOnMainCapsuleTab: Boolean,
     mainTabs: List<CapsuleTabItemSpec>,
     pagerState: androidx.compose.foundation.pager.PagerState,
     hasUnsavedUploadDraft: Boolean,
     discardUploadDraftToken: Int,
-    crashLogCount: Int,
-    onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
-    onResumeReading: (ReadingProgress) -> Unit,
-    onExportBook: (Book) -> Unit,
 ) {
     val targetPair = isOnMainCapsuleTab to (if (isOnMainCapsuleTab) null else state.activeTab)
     AnimatedContent(
@@ -1674,7 +1383,7 @@ private fun TabHostContainer(
             .clipToBounds(),
     ) { (usePager, nonMainTab) ->
         if (usePager) {
-            // Tab Idea #6: Swipe horizontally across main tabs (lock swipe while an upload draft is unsaved)
+            // Tab Idea #6: Swipe horizontally across main tabs
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
@@ -1692,13 +1401,10 @@ private fun TabHostContainer(
                     SingleTabContent(
                         targetTab = tabAtPage,
                         state = state,
-                        viewModel = viewModel,
+                        onUpdateState = onUpdateState,
+                        systemLanguage = systemLanguage,
                         discardUploadDraftToken = discardUploadDraftToken,
-                        crashLogCount = crashLogCount,
-                        onOpenCrashLogs = onOpenCrashLogs,
                         onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
-                        onResumeReading = onResumeReading,
-                        onExportBook = onExportBook,
                     )
                 }
             }
@@ -1711,13 +1417,10 @@ private fun TabHostContainer(
                 SingleTabContent(
                     targetTab = nonMainTab ?: state.activeTab,
                     state = state,
-                    viewModel = viewModel,
+                    onUpdateState = onUpdateState,
+                    systemLanguage = systemLanguage,
                     discardUploadDraftToken = discardUploadDraftToken,
-                    crashLogCount = crashLogCount,
-                    onOpenCrashLogs = onOpenCrashLogs,
                     onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
-                    onResumeReading = onResumeReading,
-                    onExportBook = onExportBook,
                 )
             }
         }
@@ -1728,51 +1431,47 @@ private fun TabHostContainer(
 private fun SingleTabContent(
     targetTab: OpenShelfTab,
     state: OpenShelfUiState,
-    viewModel: OpenShelfViewModel,
+    onUpdateState: (OpenShelfUiState) -> Unit,
+    systemLanguage: String,
     discardUploadDraftToken: Int,
-    crashLogCount: Int,
-    onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
-    onResumeReading: (ReadingProgress) -> Unit,
-    onExportBook: (Book) -> Unit,
 ) {
     when (targetTab) {
         OpenShelfTab.HOME -> HomeScreen(
             state = state,
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onResumeReading = onResumeReading,
-            onExploreAllBooks = { viewModel.openCatalogBrowse() },
-            onDismissAnnouncement = { viewModel.dismissAnnouncement() },
-            onRetry = { viewModel.refreshHome(isUserPull = false) },
-            onRefresh = { viewModel.refreshHome(isUserPull = true) },
-            onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
+            onSelectBook = {},
+            onResumeReading = {},
+            onExploreAllBooks = { onUpdateState(state.copy(activeTab = OpenShelfTab.BROWSE)) },
+            onDismissAnnouncement = { onUpdateState(state.copy(announcementDismissed = true)) },
+            onRetry = {},
+            onRefresh = {},
+            onOpenOfflineDownloads = { onUpdateState(state.copy(activeTab = OpenShelfTab.LIBRARY)) },
         )
 
         OpenShelfTab.BROWSE -> BrowseScreen(
             state = state,
-            onQueryChange = { q -> viewModel.updateBrowseFilters(query = q) },
-            onCategorySelect = { cat -> viewModel.updateBrowseFilters(category = cat) },
-            onLanguageSelect = { langCode -> viewModel.updateBrowseFilters(language = langCode) },
-            onClearAuthor = { viewModel.updateBrowseFilters(author = null) },
-            onSortSelect = { sort -> viewModel.updateBrowseFilters(sort = sort) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onQuickRead = { viewModel.openBookInReader(it) },
-            onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
-            onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onSelectCollection = { viewModel.openCollection(it) },
-            onOpenDemandHub = { viewModel.selectHubSection(0) },
-            onOpenCollectionsHub = { viewModel.selectHubSection(1) },
-            onOpenAuthorsHub = { viewModel.selectHubSection(2) },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
-            onRetryHomeFeed = { viewModel.retryHomeFeed() },
-            onOpenPublicProfile = { viewModel.openPublicProfile(it) },
-            onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
-            onRefresh = { viewModel.refreshBrowse() },
+            onQueryChange = { q -> onUpdateState(state.copy(browseQuery = q)) },
+            onCategorySelect = { cat -> onUpdateState(state.copy(browseCategory = cat)) },
+            onLanguageSelect = { langCode -> onUpdateState(state.copy(browseLanguage = langCode)) },
+            onClearAuthor = { onUpdateState(state.copy(browseAuthor = null)) },
+            onSortSelect = { sort -> onUpdateState(state.copy(browseSort = sort)) },
+            onSelectBook = {},
+            onQuickRead = {},
+            onSelectAuthor = {},
+            onToggleBookmark = {},
+            onSelectCollection = {},
+            onOpenDemandHub = { onUpdateState(state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 0)) },
+            onOpenCollectionsHub = { onUpdateState(state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 1)) },
+            onOpenAuthorsHub = { onUpdateState(state.copy(activeTab = OpenShelfTab.HUB, activeHubSection = 2)) },
+            onOpenUpload = { onUpdateState(state.copy(activeTab = OpenShelfTab.UPLOAD)) },
+            onLoadMoreHomeFeed = {},
+            onRetryHomeFeed = {},
+            onOpenPublicProfile = {},
+            onLoadMore = {},
+            onRefresh = {},
         )
 
         OpenShelfTab.UPLOAD -> {
-            val liveUploadProgress by viewModel.uploadProgressFlow.collectAsStateWithLifecycle()
             UploadScreen(
                 session = state.prefs.session,
                 categories = state.categories,
@@ -1782,7 +1481,7 @@ private fun SingleTabContent(
                 lang = state.prefs.lang,
                 useBnDigits = state.useBnDigits,
                 isUploading = state.isUploadingBook,
-                uploadProgress = liveUploadProgress,
+                uploadProgress = 0f,
                 uploadCloudAnimationEnabled = state.prefs.uploadCloudAnimationEnabled,
                 uploadError = state.uploadError,
                 existingDuplicateBook = state.existingDuplicateBook,
@@ -1793,44 +1492,17 @@ private fun SingleTabContent(
                 activeUploadPages = state.activeUploadPages,
                 uploadSuccessToken = state.uploadSuccessToken,
                 pendingUploadSource = state.pendingUploadSource,
-                onConsumePendingUploadSource = { token -> viewModel.consumePendingUploadSource(token) },
-                onCheckDuplicatePdf = { sha256, titleGuess, authorGuess ->
-                    viewModel.checkExistingBookByPdfHash(sha256, titleGuess, authorGuess)
-                },
-                onClearExistingDuplicateBook = { viewModel.clearExistingDuplicateBook() },
-                onOpenExistingBook = { book -> viewModel.openBookDetail(book) },
-                onReadExistingBook = { book -> viewModel.openBookInReader(book) },
-                onClearUploadError = { viewModel.clearUploadError() },
-                onCancelUpload = { viewModel.cancelActiveUpload() },
-                onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-                onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, authorAvatarUrl, publishedDate, editionNumber, parentBookId, workGroupId, onDone ->
-                    viewModel.uploadBook(
-                        pdfFile = pdf,
-                        coverFile = cover,
-                        title = title,
-                        author = author,
-                        authorAvatarUrl = authorAvatarUrl,
-                        category = cat,
-                        categoryId = catId,
-                        language = langCode,
-                        description = desc,
-                        publishedYear = year,
-                        editionLabel = edition,
-                        isPrivate = priv,
-                        hashtags = hashtags,
-                        precomputedSha256 = sha256,
-                        precomputedHeadHex = headHex,
-                        ownedByStaging = ownedByStaging,
-                        pageCount = pageCount,
-                        publishedDate = publishedDate,
-                        editionNumber = editionNumber,
-                        parentBookId = parentBookId,
-                        workGroupId = workGroupId,
-                        onSuccess = onDone,
-                    )
-                },
+                onConsumePendingUploadSource = {},
+                onCheckDuplicatePdf = { _, _, _ -> },
+                onClearExistingDuplicateBook = {},
+                onOpenExistingBook = {},
+                onReadExistingBook = {},
+                onClearUploadError = {},
+                onCancelUpload = {},
+                onOpenAuth = { onUpdateState(state.copy(showAuthDialog = true)) },
+                onUploadBook = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
                 pendingEditionParentBook = state.pendingEditionParentBook,
-                onClearPendingEdition = { viewModel.clearPendingEditionParentBook() },
+                onClearPendingEdition = {},
                 discardDraftToken = discardUploadDraftToken,
                 onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
             )
@@ -1838,135 +1510,130 @@ private fun SingleTabContent(
 
         OpenShelfTab.LIBRARY -> LibraryScreen(
             state = state,
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onResumeReading = onResumeReading,
-            onSelectCollection = { viewModel.openCollection(it) },
-            onSaveBooklist = { existingId, name, desc, accentTone, orderedBooks ->
-                viewModel.saveOrUpdateLocalCollection(existingId, name, desc, accentTone, orderedBooks)
-            },
-            onBooklistSearchQueryChange = { viewModel.onBooklistSearchQueryChanged(it) },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onClearHistory = { viewModel.clearHistory() },
-            onToggleCollectionBooks = { colId, books ->
-                viewModel.toggleBooksInLocalCollection(colId, books)
-            },
-            onCreateCollectionWithBooks = { name, books ->
-                viewModel.createBooklistAndAddBooks(name, books)
-            },
-            onReorderCollectionBooks = { colId, orderedIds ->
-                viewModel.reorderBooksInLocalCollection(colId, orderedIds)
-            },
-            onRenameCollection = { colId, newName ->
-                viewModel.renameLocalCollection(colId, newName)
-            },
-            onDeleteCollection = { colId ->
-                viewModel.deleteLocalCollection(colId)
-            },
-            onPauseDownload = { viewModel.pauseBookDownload(it) },
-            onResumeDownload = { viewModel.startOrResumeBookDownload(it) },
-            onDeleteDownload = { viewModel.deleteBookDownload(it) },
-            onExportDownload = onExportBook,
-            onReadOffline = { viewModel.openBookInReader(it) },
+            onSelectBook = {},
+            onResumeReading = {},
+            onSelectCollection = {},
+            onSaveBooklist = { _, _, _, _, _ -> },
+            onBooklistSearchQueryChange = { onUpdateState(state.copy(booklistSearchQuery = it)) },
+            onOpenUpload = { onUpdateState(state.copy(activeTab = OpenShelfTab.UPLOAD)) },
+            onClearHistory = {},
+            onToggleCollectionBooks = { _, _ -> },
+            onCreateCollectionWithBooks = { _, _ -> },
+            onReorderCollectionBooks = { _, _ -> },
+            onRenameCollection = { _, _ -> },
+            onDeleteCollection = {},
+            onPauseDownload = {},
+            onResumeDownload = {},
+            onDeleteDownload = {},
+            onExportDownload = {},
+            onReadOffline = {},
             requestedFeedId = state.requestedLibraryFeed,
-            onConsumeRequestedFeed = { viewModel.consumeRequestedLibraryFeed() },
-            onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
+            onConsumeRequestedFeed = { onUpdateState(state.copy(requestedLibraryFeed = null)) },
+            onLoadBooksByIds = { emptyList() },
         )
 
         OpenShelfTab.HUB -> ExploreHubScreen(
             state = state,
-            onSelectSection = { idx -> viewModel.selectHubSection(idx) },
-            onToggleVote = { viewModel.toggleRequestVote(it) },
-            onCreateRequest = { title, author, catId, note ->
-                viewModel.createBookRequest(title, author, catId, note)
-            },
-            onOpenFulfilledBook = { bookId -> viewModel.openFulfilledBook(bookId) },
-            onSelectCollection = { viewModel.openCollection(it) },
-            onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onSelectCategory = { viewModel.navigateToCategory(it) },
-            onExploreAllBooks = { viewModel.openCatalogBrowse() },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
-            onRetryHomeFeed = { viewModel.retryHomeFeed() },
-            onOpenPublicProfile = { viewModel.openPublicProfile(it) },
-            onRefresh = { viewModel.refreshHub() },
+            onSelectSection = { idx -> onUpdateState(state.copy(activeHubSection = idx)) },
+            onToggleVote = {},
+            onCreateRequest = { _, _, _, _ -> },
+            onOpenFulfilledBook = {},
+            onSelectCollection = {},
+            onSelectAuthor = {},
+            onSelectBook = {},
+            onToggleBookmark = {},
+            onSelectCategory = {},
+            onExploreAllBooks = { onUpdateState(state.copy(activeTab = OpenShelfTab.BROWSE)) },
+            onOpenUpload = { onUpdateState(state.copy(activeTab = OpenShelfTab.UPLOAD)) },
+            onLoadMoreHomeFeed = {},
+            onRetryHomeFeed = {},
+            onOpenPublicProfile = {},
+            onRefresh = {},
         )
 
         OpenShelfTab.PROFILE -> ProfileScreen(
             state = state,
-            onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onSignOut = { viewModel.signOut() },
-            onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
-            onOpenPublicProfile = { idOrUser -> viewModel.openPublicProfile(idOrUser) },
-            onOpenAuthorMiniApp = { authorName -> viewModel.openAuthorMiniApp(authorName) },
-            onSaveShowcasePrefs = { key, prefs -> viewModel.saveShowcasePrefs(key, prefs) },
-            onOpenSettings = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
-            onOpenNotifications = { viewModel.setNotificationsOpen(true) },
-            onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
-            onToggleBookVisibility = { bookId, isPriv -> viewModel.toggleBookVisibility(bookId, isPriv) },
-            onDeleteOwnBook = { bookId -> viewModel.deleteOwnBook(bookId) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onOpenLibrary = { viewModel.selectTab(OpenShelfTab.LIBRARY) },
-            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
-            onSelectCollection = { viewModel.openCollection(it) },
+            onOpenAuth = { onUpdateState(state.copy(showAuthDialog = true)) },
+            onSignOut = {},
+            onUpdateProfile = { _, _, _ -> },
+            onOpenPublicProfile = {},
+            onOpenAuthorMiniApp = {},
+            onSaveShowcasePrefs = { _, _ -> },
+            onOpenSettings = { onUpdateState(state.copy(activeTab = OpenShelfTab.SETTINGS)) },
+            onOpenNotifications = { onUpdateState(state.copy(showNotificationsDialog = true)) },
+            onOpenAdmin = { onUpdateState(state.copy(activeTab = OpenShelfTab.ADMIN)) },
+            onToggleBookVisibility = { _, _ -> },
+            onDeleteOwnBook = {},
+            onSelectBook = {},
+            onOpenLibrary = { onUpdateState(state.copy(activeTab = OpenShelfTab.LIBRARY)) },
+            onOpenUpload = { onUpdateState(state.copy(activeTab = OpenShelfTab.UPLOAD)) },
+            onSelectCollection = {},
         )
 
         OpenShelfTab.SETTINGS -> SettingsScreen(
             state = state,
-            onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onSignOut = { viewModel.signOut() },
-            onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
-            onOpenMoodModal = { viewModel.setMoodModalOpen(true) },
-            onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
-            onOpenLegal = { doc -> viewModel.openLegalDoc(doc) },
-            onSelectLangSetting = { viewModel.setLangSetting(it) },
-            onSelectTheme = { viewModel.setTheme(it) },
-            onSelectPalette = { viewModel.setPalette(it) },
-            onSelectColorTone = { viewModel.setColorTone(it) },
-            onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
-            onToggleUploadCloudAnimation = { viewModel.setUploadCloudAnimationEnabled(it) },
-            onClearPdfCache = { viewModel.clearPdfCache() },
-            onClearStreamCache = { viewModel.clearStreamCacheOnly() },
-            onClearOfflineDownloads = { viewModel.clearOfflineDownloadsOnly() },
-            onSelectOpenWithFilePref = { viewModel.setOpenWithFilePref(it) },
-            onSelectShareToFilePref = { viewModel.setShareToFilePref(it) },
-            onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
-            onOpenUpdateDialog = { viewModel.openUpdateDialog() },
-            onSelectHeroMode = { viewModel.setHeroFeedMode(it) },
-            onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
-            onMoveHomeFeedSection = { id, dir -> viewModel.moveHomeFeedSection(id, dir) },
-            onToggleHomeFeedSection = { viewModel.toggleHomeFeedSection(it) },
-            onResetHomeFeed = { viewModel.resetHomeFeedPrefs() },
-            onMoveExploreFeedSection = { id, dir -> viewModel.moveExploreFeedSection(id, dir) },
-            onToggleExploreFeedSection = { viewModel.toggleExploreFeedSection(it) },
-            onResetExploreFeed = { viewModel.resetExploreFeedPrefs() },
-            onSelectFeedLangFilter = { viewModel.setFeedLangFilter(it) },
-            onSelectDefaultBrowseSort = { viewModel.setDefaultBrowseSort(it) },
-            onTogglePreferredCategory = { viewModel.togglePreferredCategory(it) },
-            onClearPreferredCategories = { viewModel.clearPreferredCategories() },
-            onMoveLibraryFeedSection = { id, dir -> viewModel.moveLibraryFeedSection(id, dir) },
-            onToggleLibraryFeedSection = { viewModel.toggleLibraryFeedSection(it) },
-            onResetLibraryFeed = { viewModel.resetLibraryFeedPrefs() },
-            onSelectReaderTheme = { viewModel.setReaderTheme(it) },
-            onSelectReaderViewMode = { viewModel.setReaderViewMode(it) },
-            onSelectReaderFitMode = { viewModel.setReaderFitMode(it) },
-            onSelectReaderInvertMode = { viewModel.setReaderInvertMode(it) },
-            onChangeReaderWarmth = { viewModel.setReaderWarmth(it) },
-            onSelectReaderDoubleTapZoom = { viewModel.setReaderDoubleTapZoom(it) },
-            onToggleReaderTapZones = { viewModel.setReaderTapZones(it) },
-            onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
-            onToggleReaderKeepScreenOn = { viewModel.setReaderKeepScreenOn(it) },
-            onMoveMenuShortcut = { id, dir -> viewModel.moveMenuShortcut(id, dir) },
-            onToggleMenuShortcut = { viewModel.toggleMenuShortcut(it) },
-            onResetMenuShortcuts = { viewModel.resetMenuShortcuts() },
-            onSearchBooksInDatabase = { viewModel.onSpotlightQueryChanged(it) },
-            onSubmitDatabaseSearch = { viewModel.submitDatabaseSearch(it) },
-            onSelectBook = { viewModel.openBookDetail(it) },
-            onQuickReadBook = { viewModel.openBookInReader(it) },
-            onOpenBrowseWithQuery = { viewModel.openBrowseWithQuery(it) },
-            crashLogCount = crashLogCount,
-            onOpenCrashLogs = onOpenCrashLogs,
+            onOpenAuth = { onUpdateState(state.copy(showAuthDialog = true)) },
+            onSignOut = {},
+            onUpdateProfile = { _, _, _ -> },
+            onOpenMoodModal = { onUpdateState(state.copy(showMoodModal = true)) },
+            onOpenAdmin = { onUpdateState(state.copy(activeTab = OpenShelfTab.ADMIN)) },
+            onOpenLegal = { doc -> onUpdateState(state.copy(activeLegalDoc = doc)) },
+            onSelectLangSetting = { setting ->
+                onUpdateState(
+                    state.copy(
+                        prefs = state.prefs.copy(
+                            langSetting = setting,
+                            lang = resolveAppLang(setting, systemLanguage),
+                        ),
+                    ),
+                )
+            },
+            onSelectTheme = { onUpdateState(state.copy(prefs = state.prefs.copy(themeSetting = it))) },
+            onSelectPalette = { onUpdateState(state.copy(prefs = state.prefs.copy(palette = it))) },
+            onSelectColorTone = { onUpdateState(state.copy(prefs = state.prefs.copy(colorTone = it))) },
+            onToggleBengaliDigits = { onUpdateState(state.copy(prefs = state.prefs.copy(bengaliDigits = it))) },
+            onToggleUploadCloudAnimation = { onUpdateState(state.copy(prefs = state.prefs.copy(uploadCloudAnimationEnabled = it))) },
+            onClearPdfCache = {},
+            onClearStreamCache = {},
+            onClearOfflineDownloads = {},
+            onSelectOpenWithFilePref = { onUpdateState(state.copy(prefs = state.prefs.copy(openWithFilePref = it))) },
+            onSelectShareToFilePref = { onUpdateState(state.copy(prefs = state.prefs.copy(shareToFilePref = it))) },
+            onCheckForUpdate = {},
+            onOpenUpdateDialog = {},
+            onSelectHeroMode = { onUpdateState(state.copy(prefs = state.prefs.copy(feedPrefs = state.prefs.feedPrefs.copy(heroMode = it)))) },
+            onToggleHomeAnnouncements = { onUpdateState(state.copy(prefs = state.prefs.copy(feedPrefs = state.prefs.feedPrefs.copy(showHomeAnnouncements = it)))) },
+            onMoveHomeFeedSection = { _, _ -> },
+            onToggleHomeFeedSection = {},
+            onResetHomeFeed = {},
+            onMoveExploreFeedSection = { _, _ -> },
+            onToggleExploreFeedSection = {},
+            onResetExploreFeed = {},
+            onSelectFeedLangFilter = { onUpdateState(state.copy(prefs = state.prefs.copy(feedPrefs = state.prefs.feedPrefs.copy(feedLangFilter = it)))) },
+            onSelectDefaultBrowseSort = { onUpdateState(state.copy(prefs = state.prefs.copy(feedPrefs = state.prefs.feedPrefs.copy(defaultBrowseSort = it)))) },
+            onTogglePreferredCategory = {},
+            onClearPreferredCategories = {},
+            onMoveLibraryFeedSection = { _, _ -> },
+            onToggleLibraryFeedSection = {},
+            onResetLibraryFeed = {},
+            onSelectReaderTheme = { onUpdateState(state.copy(prefs = state.prefs.copy(readerTheme = it))) },
+            onSelectReaderViewMode = { onUpdateState(state.copy(prefs = state.prefs.copy(readerViewMode = it))) },
+            onSelectReaderFitMode = { onUpdateState(state.copy(prefs = state.prefs.copy(readerFitMode = it))) },
+            onSelectReaderInvertMode = { onUpdateState(state.copy(prefs = state.prefs.copy(readerInvertMode = it))) },
+            onChangeReaderWarmth = { onUpdateState(state.copy(prefs = state.prefs.copy(readerWarmth = it))) },
+            onSelectReaderDoubleTapZoom = { onUpdateState(state.copy(prefs = state.prefs.copy(readerDoubleTapZoom = it))) },
+            onToggleReaderTapZones = { onUpdateState(state.copy(prefs = state.prefs.copy(readerTapZones = it))) },
+            onToggleReaderInvertDark = {},
+            onToggleReaderKeepScreenOn = { onUpdateState(state.copy(prefs = state.prefs.copy(readerKeepScreenOn = it))) },
+            onMoveMenuShortcut = { _, _ -> },
+            onToggleMenuShortcut = {},
+            onResetMenuShortcuts = {},
+            onSearchBooksInDatabase = { onUpdateState(state.copy(spotlightQuery = it)) },
+            onSubmitDatabaseSearch = {},
+            onSelectBook = {},
+            onQuickReadBook = {},
+            onOpenBrowseWithQuery = { onUpdateState(state.copy(browseQuery = it, activeTab = OpenShelfTab.BROWSE)) },
+            crashLogCount = 0,
+            onOpenCrashLogs = {},
         )
 
         OpenShelfTab.ADMIN -> AdminScreen(
@@ -1977,13 +1644,13 @@ private fun SingleTabContent(
             isRefreshing = state.isRefreshingAdmin,
             lang = state.prefs.lang,
             useBnDigits = state.useBnDigits,
-            onInitialLoad = { viewModel.loadAdminQueue(isUserPull = false) },
-            onRefresh = { viewModel.loadAdminQueue(isUserPull = true) },
-            onApproveBook = { viewModel.adminApproveBook(it) },
-            onRejectBook = { id, reason -> viewModel.adminRejectBook(id, reason) },
-            onDeleteBook = { viewModel.adminDeleteBook(it) },
-            onResolveReport = { id, status -> viewModel.adminResolveReport(id, status) },
-            onOpenBookById = { viewModel.openFulfilledBook(it) },
+            onInitialLoad = {},
+            onRefresh = {},
+            onApproveBook = {},
+            onRejectBook = { _, _ -> },
+            onDeleteBook = {},
+            onResolveReport = { _, _ -> },
+            onOpenBookById = {},
             adminStats = state.adminStats,
             catalogBooks = state.adminCatalogBooks,
             catalogQuery = state.adminCatalogQuery,
@@ -1991,15 +1658,15 @@ private fun SingleTabContent(
             categories = state.adminCategories,
             users = state.adminUsers,
             usersQuery = state.adminUsersQuery,
-            onSearchCatalog = { viewModel.searchAdminCatalogBooks(it) },
-            onToggleBookVisibility = { id, priv -> viewModel.adminToggleBookVisibility(id, priv) },
-            onFulfillRequest = { reqId, bookId -> viewModel.adminFulfillRequest(reqId, bookId) },
-            onRejectRequest = { reqId, reason -> viewModel.adminRejectRequest(reqId, reason) },
-            onCreateCategory = { name, slug, kind -> viewModel.adminCreateCategory(name, slug, kind) },
-            onToggleCategoryActive = { id, active -> viewModel.adminToggleCategoryActive(id, active) },
-            onSearchUsers = { viewModel.searchAdminUsers(it) },
-            onBanUser = { uid, reason -> viewModel.adminBanUser(uid, reason) },
-            onUnbanUser = { viewModel.adminUnbanUser(it) },
+            onSearchCatalog = { onUpdateState(state.copy(adminCatalogQuery = it)) },
+            onToggleBookVisibility = { _, _ -> },
+            onFulfillRequest = { _, _ -> },
+            onRejectRequest = { _, _ -> },
+            onCreateCategory = { _, _, _ -> },
+            onToggleCategoryActive = { _, _ -> },
+            onSearchUsers = { onUpdateState(state.copy(adminUsersQuery = it)) },
+            onBanUser = { _, _ -> },
+            onUnbanUser = {},
         )
     }
 }
@@ -2158,7 +1825,7 @@ private fun CollectionDetailOverlay(
                                     .height(164.dp),
                             ) {
                                 val normalizedCover = remember(collection.coverUrl) {
-                                    OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
+                                    collection.coverUrl?.trim()?.takeIf { it.isNotBlank() }
                                 }
                                 var coverLoaded by remember(normalizedCover) { mutableStateOf(false) }
                                 if (normalizedCover.isNullOrBlank() || !coverLoaded) {

@@ -67,7 +67,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorShowcasePrefs
 import com.example.openshelf.model.Book
@@ -313,16 +312,7 @@ fun ProfileScreen(
                     bio = profile?.bio,
                     verified = isAdminOrMod,
                     onEditAvatar = { showEditProfileDialog = true },
-                    onShare = {
-                        val slug = profile?.username?.takeIf { it.isNotBlank() } ?: session.userId
-                        val shareUrl = "${OpenShelfConfig.WEB_BASE_URL}/u/$slug"
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "$displayName — boooqd")
-                            putExtra(Intent.EXTRA_TEXT, "$displayName on boooqd\n$shareUrl")
-                        }
-                        context.startActivity(Intent.createChooser(sendIntent, null))
-                    },
+                    onShare = {},
                     menuOptions = listOf(
                         CreatorMenuSpec(
                             label = if (isBn) "মিনি-অ্যাপ প্রিভিউ" else "Preview Mini-App",

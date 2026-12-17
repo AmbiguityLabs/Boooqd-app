@@ -61,31 +61,4 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bottom_nav_folded_dots").assertDoesNotExist()
     }
-
-    @Test
-    fun `crashLogStore persists sanitized crash reports caps history and marks read`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        com.example.openshelf.data.CrashLogStore.clearLogs(context)
-        com.example.openshelf.data.CrashLogStore.updateLastScreen("Tab: LIBRARY")
-
-        val recorded = com.example.openshelf.data.CrashLogStore.recordCrashSync(
-            context = context,
-            threadName = "main",
-            throwable = IllegalStateException("Boom Bearer secret_tok_999?apikey=key_123"),
-        )
-        org.junit.Assert.assertNotNull(recorded)
-
-        val loaded = com.example.openshelf.data.CrashLogStore.loadLogs(context)
-        assertEquals(1, loaded.size)
-        assertEquals("Tab: LIBRARY", loaded.first().lastScreen)
-        org.junit.Assert.assertTrue(loaded.first().isUnread)
-        org.junit.Assert.assertFalse(loaded.first().message.contains("secret_tok_999"))
-        org.junit.Assert.assertFalse(loaded.first().message.contains("key_123"))
-
-        com.example.openshelf.data.CrashLogStore.markAllRead(context)
-        org.junit.Assert.assertFalse(com.example.openshelf.data.CrashLogStore.hasUnreadCrash(context))
-
-        com.example.openshelf.data.CrashLogStore.clearLogs(context)
-        org.junit.Assert.assertTrue(com.example.openshelf.data.CrashLogStore.loadLogs(context).isEmpty())
-    }
 }

@@ -2,7 +2,6 @@ package com.example.openshelf.ui.reader
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,28 +40,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkRect
 import kotlin.math.roundToInt
 
-/**
- * Interactive Draggable & Inline-Editable Note / Formula / Checklist Card rendered over
- * the Notebook Canvas or PDF Sheet. Supports:
- * - Drag repositioning with normalized (`0f..1f`) coordinates
- * - Clickable Markdown `- [ ]` / `- [x]` checkboxes
- * - Inline multi-line editing + Math Symbols insertion bar + Bold/Italic/KeyCard toggles
- * - Read Aloud (TTS) & Copy & Delete controls
- */
 @Composable
 fun NotebookNoteCard(
     mark: PageMark,
@@ -86,11 +75,6 @@ fun NotebookNoteCard(
     val topPx = (rect.y.coerceIn(0.01f, 0.90f) * containerHeightPx).roundToInt()
 
     var draftText by remember(mark.id, isEditing) { mutableStateOf(mark.text.orEmpty()) }
-    androidx.compose.runtime.LaunchedEffect(isEditing, draftText, mark.text) {
-        if (isEditing) {
-            onDraftChanged?.invoke(draftText.trim() != mark.text.orEmpty().trim(), draftText)
-        }
-    }
     val isSticky = mark.kind == PageMarkKind.STICKY
 
     val cardBg = if (isSticky) {
@@ -100,15 +84,13 @@ fun NotebookNoteCard(
         if (isDarkSurface) Color(0xFF1E293B).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.95f)
     }
 
-    val textColor = if (isDarkSurface && !isSticky) {
-        Color(0xFFF8FAFC)
-    } else if (isSticky && isDarkSurface) {
+    val textColor = if (isDarkSurface) {
         Color(0xFFF8FAFC)
     } else {
         Color(0xFF0F172A)
     }
 
-    val parsedLines = remember(mark.text) { NotebookGeometry.parseNoteLines(mark.text.orEmpty()) }
+    val lines = remember(mark.text) { mark.text.orEmpty().lines() }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -131,7 +113,6 @@ fun NotebookNoteCard(
             modifier = Modifier.padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Card header: Drag handle + Key badge + quick action icons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -139,20 +120,7 @@ fun NotebookNoteCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .pointerInput(mark.id, containerWidthPx, containerHeightPx) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                if (containerWidthPx > 1f && containerHeightPx > 1f) {
-                                    val dx = dragAmount.x / containerWidthPx
-                                    val dy = dragAmount.y / containerHeightPx
-                                    val nextX = (rect.x + dx).coerceIn(0.01f, 0.85f)
-                                    val nextY = (rect.y + dy).coerceIn(0.01f, 0.90f)
-                                    onUpdateMark(mark.copy(rect = rect.copy(x = nextX, y = nextY)))
-                                }
-                            }
-                        }
-                        .padding(end = 6.dp),
+                    modifier = Modifier.padding(end = 6.dp),
                 ) {
                     Icon(
                         Icons.Outlined.DragIndicator,
@@ -171,10 +139,7 @@ fun NotebookNoteCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { onSpeakText(mark.text.orEmpty()) },
-                        modifier = Modifier.size(32.dp),
-                    ) {
+                    IconButton(onClick = {}, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.AutoMirrored.Outlined.VolumeUp,
                             contentDescription = if (isBn) "শুনুন" else "Read aloud",
@@ -182,10 +147,7 @@ fun NotebookNoteCard(
                             modifier = Modifier.size(16.dp),
                         )
                     }
-                    IconButton(
-                        onClick = { onCopyText(mark.text.orEmpty()) },
-                        modifier = Modifier.size(32.dp),
-                    ) {
+                    IconButton(onClick = {}, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Outlined.ContentCopy,
                             contentDescription = if (isBn) "কপি" else "Copy",
@@ -194,16 +156,7 @@ fun NotebookNoteCard(
                         )
                     }
                     IconButton(
-                        onClick = {
-                            if (isEditing) {
-                                val trimmed = draftText.trim()
-                                onUpdateMark(mark.copy(text = trimmed))
-                                onDraftChanged?.invoke(false, trimmed)
-                                onStopEdit()
-                            } else {
-                                onStartEdit()
-                            }
-                        },
+                        onClick = { if (isEditing) onStopEdit() else onStartEdit() },
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
@@ -213,10 +166,7 @@ fun NotebookNoteCard(
                             modifier = Modifier.size(16.dp),
                         )
                     }
-                    IconButton(
-                        onClick = onDeleteMark,
-                        modifier = Modifier.size(32.dp),
-                    ) {
+                    IconButton(onClick = onDeleteMark, modifier = Modifier.size(32.dp)) {
                         Icon(
                             Icons.Outlined.DeleteOutline,
                             contentDescription = if (isBn) "মুছুন" else "Delete",
@@ -240,7 +190,6 @@ fun NotebookNoteCard(
                     maxLines = 6,
                 )
 
-                // Formatting + Math Symbols strip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -253,42 +202,23 @@ fun NotebookNoteCard(
                         shape = RoundedCornerShape(6.dp),
                         color = if (mark.bold) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                     ) {
-                        Icon(
-                            Icons.Outlined.FormatBold,
-                            contentDescription = "Bold",
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(18.dp),
-                        )
+                        Icon(Icons.Outlined.FormatBold, contentDescription = "Bold", modifier = Modifier.padding(4.dp).size(18.dp))
                     }
                     Surface(
                         onClick = { onUpdateMark(mark.copy(italic = !mark.italic)) },
                         shape = RoundedCornerShape(6.dp),
                         color = if (mark.italic) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                     ) {
-                        Icon(
-                            Icons.Outlined.FormatItalic,
-                            contentDescription = "Italic",
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(18.dp),
-                        )
+                        Icon(Icons.Outlined.FormatItalic, contentDescription = "Italic", modifier = Modifier.padding(4.dp).size(18.dp))
                     }
                     Surface(
                         onClick = { onUpdateMark(mark.copy(keyCard = !mark.keyCard)) },
                         shape = RoundedCornerShape(6.dp),
                         color = if (mark.keyCard) Color(0xFFFEF3C7) else Color.Transparent,
                     ) {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = "Key Note",
-                            tint = Color(0xFFD97706),
-                            modifier = Modifier
-                                .padding(4.dp)
-                                .size(18.dp),
-                        )
+                        Icon(Icons.Filled.Star, contentDescription = "Key Note", tint = Color(0xFFD97706), modifier = Modifier.padding(4.dp).size(18.dp))
                     }
-                    NotebookGeometry.MATH_SYMBOLS.take(12).forEach { sym ->
+                    ReaderPaletteTheme.MATH_SYMBOLS.take(12).forEach { sym ->
                         Surface(
                             onClick = { draftText += sym },
                             shape = RoundedCornerShape(6.dp),
@@ -309,41 +239,33 @@ fun NotebookNoteCard(
                         .fillMaxWidth()
                         .clickable { onStartEdit() },
                 ) {
-                    if (parsedLines.isEmpty()) {
+                    if (mark.text.isNullOrBlank()) {
                         Text(
                             text = if (isBn) "লিখতে ট্যাপ করুন..." else "Tap to type...",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = (mark.fontSizeSp * fontScale).sp,
-                            ),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = (mark.fontSizeSp * fontScale).sp),
                             color = textColor.copy(alpha = 0.5f),
                         )
                     } else {
-                        parsedLines.forEach { line ->
-                            when (line) {
-                                is NotebookGeometry.ParsedNoteLine.Checklist -> {
+                        lines.forEach { rawLine ->
+                            val trimmed = rawLine.trimStart()
+                            when {
+                                trimmed.startsWith("- [x] ", ignoreCase = true) || trimmed.startsWith("- [ ] ") -> {
+                                    val checked = trimmed.startsWith("- [x] ", ignoreCase = true)
+                                    val label = trimmed.drop(6)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                val toggled = NotebookGeometry.toggleChecklistLine(
-                                                    mark.text.orEmpty(),
-                                                    line.index,
-                                                )
-                                                onUpdateMark(mark.copy(text = toggled))
-                                            }
-                                            .padding(vertical = 2.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                     ) {
                                         Icon(
-                                            imageVector = if (line.checked) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                                            imageVector = if (checked) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                                             contentDescription = null,
-                                            tint = if (line.checked) MaterialTheme.colorScheme.primary else textColor.copy(alpha = 0.65f),
+                                            tint = if (checked) MaterialTheme.colorScheme.primary else textColor.copy(alpha = 0.65f),
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Text(
-                                            text = line.label,
-                                            color = if (line.checked) textColor.copy(alpha = 0.55f) else textColor,
+                                            text = label,
+                                            color = if (checked) textColor.copy(alpha = 0.55f) else textColor,
                                             style = MaterialTheme.typography.bodyMedium.copy(
                                                 fontSize = (mark.fontSizeSp * fontScale).sp,
                                                 fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
@@ -352,21 +274,18 @@ fun NotebookNoteCard(
                                         )
                                     }
                                 }
-                                is NotebookGeometry.ParsedNoteLine.Text -> {
-                                    if (line.text.isNotEmpty()) {
-                                        Text(
-                                            text = line.text,
-                                            color = textColor,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = (mark.fontSizeSp * fontScale).sp,
-                                                fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
-                                                fontStyle = if (mark.italic) FontStyle.Italic else FontStyle.Normal,
-                                            ),
-                                        )
-                                    } else {
-                                        Spacer(Modifier.size(4.dp))
-                                    }
+                                rawLine.isNotEmpty() -> {
+                                    Text(
+                                        text = rawLine,
+                                        color = textColor,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = (mark.fontSizeSp * fontScale).sp,
+                                            fontWeight = if (mark.bold) FontWeight.Bold else FontWeight.Normal,
+                                            fontStyle = if (mark.italic) FontStyle.Italic else FontStyle.Normal,
+                                        ),
+                                    )
                                 }
+                                else -> Spacer(Modifier.size(4.dp))
                             }
                         }
                     }

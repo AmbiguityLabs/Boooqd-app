@@ -151,7 +151,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
-import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.FeedPreferences
@@ -1146,7 +1145,6 @@ fun BoooqdSlideOverDrawer(
                         selected = false,
                         onClick = {
                             onDismiss()
-                            OpenShelfConfig.openExternalWebsite(drawerContext, OpenShelfConfig.WEB_BASE_URL)
                         },
                     )
                     DrawerMenuItem(
