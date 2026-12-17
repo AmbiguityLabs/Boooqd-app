@@ -6596,7 +6596,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         val wasBlockedByPermission = snap.needsInstallPermission || (!snap.hasInstallPermission && !snap.downloadedUpdateApkPath.isNullOrBlank())
         val shouldAutoInstall = hasPerm && wasBlockedByPermission &&
             snap.updateInstallState.stage != InstallStage.INSTALLING &&
-            snap.updateInstallState.stage != InstallStage.STAGING_APK
+            snap.updateInstallState.stage != InstallStage.STAGING_APK &&
+            snap.updateInstallState.stage != InstallStage.AWAITING_CONFIRMATION &&
+            snap.updateInstallState.stage != InstallStage.SUCCEEDED
         _uiState.update { st ->
             st.copy(
                 hasInstallPermission = hasPerm,

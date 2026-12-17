@@ -54,16 +54,40 @@ object BoooqdApkInstaller {
     private var activeCallback: PackageInstaller.SessionCallback? = null
     private var activePackageInstaller: PackageInstaller? = null
 
+    @Volatile
+    private var foregroundUiActive: Boolean = false
+
+    fun setForegroundUiActive(active: Boolean) {
+        foregroundUiActive = active
+    }
+
     fun reset() {
         unregisterSessionCallback()
         _state.value = InstallProgressState()
     }
 
-    fun clearPendingConfirmIntent() {
+    fun consumePendingConfirmIntent(): Intent? = synchronized(this) {
         val current = _state.value
-        if (current.pendingConfirmIntent != null) {
-            _state.value = current.copy(pendingConfirmIntent = null)
-        }
+        val intent = current.pendingConfirmIntent ?: return null
+        _state.value = current.copy(pendingConfirmIntent = null)
+        intent
+    }
+
+    fun clearPendingConfirmIntent() {
+        consumePendingConfirmIntent()
+    }
+
+    fun markConfirmationLaunchFailed(reason: String? = null) {
+        unregisterSessionCallback()
+        val cur = _state.value
+        _state.value = InstallProgressState(
+            stage = InstallStage.FAILED,
+            progress = 0f,
+            sessionId = cur.sessionId,
+            message = reason?.takeIf { it.isNotBlank() }
+                ?: "Could not open Android package installer confirmation.",
+            canFallbackToSystem = true,
+        )
     }
 
     private fun unregisterSessionCallback() {
@@ -98,6 +122,15 @@ object BoooqdApkInstaller {
             )
 
             val packageInstaller = appContext.packageManager.packageInstaller
+            runCatching {
+                packageInstaller.mySessions.forEach { info ->
+                    val isSealed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) info.isSealed else false
+                    if (!info.isActive && !isSealed) {
+                        runCatching { packageInstaller.abandonSession(info.sessionId) }
+                    }
+                }
+            }
+
             val params = PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL,
             ).apply {
@@ -107,7 +140,18 @@ object BoooqdApkInstaller {
                     setInstallReason(PackageManager.INSTALL_REASON_USER)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                    val isSelfInstaller = runCatching {
+                        appContext.packageManager
+                            .getInstallSourceInfo(appContext.packageName)
+                            .installingPackageName == appContext.packageName
+                    }.getOrDefault(false)
+                    setRequireUserAction(
+                        if (isSelfInstaller) {
+                            PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED
+                        } else {
+                            PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                        },
+                    )
                 }
             }
 
@@ -162,7 +206,7 @@ object BoooqdApkInstaller {
                 var copied = 0L
                 var lastTick = 0L
 
-                session.openWrite("boooqd_update.apk", 0L, totalBytes).use { out ->
+                session.openWrite("base.apk", 0L, totalBytes).use { out ->
                     FileInputStream(apkFile).use { input ->
                         while (true) {
                             val read = input.read(buffer)
@@ -216,6 +260,8 @@ object BoooqdApkInstaller {
                     canFallbackToSystem = true,
                 )
                 throw t
+            } finally {
+                runCatching { session?.close() }
             }
         }
     }
@@ -229,16 +275,28 @@ object BoooqdApkInstaller {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirmIntent = extractParcelableIntent(intent, Intent.EXTRA_INTENT)
                 if (confirmIntent != null) {
-                    _state.value = _state.value.copy(
-                        stage = InstallStage.AWAITING_CONFIRMATION,
-                        sessionId = sessionId,
-                        pendingConfirmIntent = confirmIntent,
-                        message = "Please confirm to finish installing the update.",
-                    )
-                    // Attempt launch cleanly; foreground UI observer also catches pendingConfirmIntent.
-                    runCatching {
-                        val launchCopy = Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(launchCopy)
+                    if (foregroundUiActive) {
+                        // Let the foreground AppUpdateAvailableDialog launch confirmIntent once
+                        // from its Activity context so PackageInstaller is never opened twice
+                        // or pushed into a separate NEW_TASK that backs the user out.
+                        _state.value = _state.value.copy(
+                            stage = InstallStage.AWAITING_CONFIRMATION,
+                            sessionId = sessionId,
+                            pendingConfirmIntent = confirmIntent,
+                            message = "Please confirm to finish installing the update.",
+                        )
+                    } else {
+                        val launched = runCatching {
+                            val launchCopy = Intent(confirmIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(launchCopy)
+                            true
+                        }.getOrDefault(false)
+                        _state.value = _state.value.copy(
+                            stage = InstallStage.AWAITING_CONFIRMATION,
+                            sessionId = sessionId,
+                            pendingConfirmIntent = if (launched) null else confirmIntent,
+                            message = "Please confirm to finish installing the update.",
+                        )
                     }
                 } else {
                     unregisterSessionCallback()

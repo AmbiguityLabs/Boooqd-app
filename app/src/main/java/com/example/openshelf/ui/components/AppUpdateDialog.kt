@@ -1,5 +1,8 @@
 package com.example.openshelf.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
@@ -59,12 +62,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.AppUpdateInfo
+import com.example.openshelf.data.BoooqdApkInstaller
 import com.example.openshelf.data.InstallProgressState
 import com.example.openshelf.data.InstallStage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import kotlin.math.roundToInt
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
 
 private enum class UpdateDialogStage {
     READY_TO_DOWNLOAD,
@@ -105,6 +115,11 @@ fun AppUpdateAvailableDialog(
     val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
 
+    DisposableEffect(Unit) {
+        BoooqdApkInstaller.setForegroundUiActive(true)
+        onDispose { BoooqdApkInstaller.setForegroundUiActive(false) }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -116,11 +131,20 @@ fun AppUpdateAvailableDialog(
     }
 
     LaunchedEffect(installState.pendingConfirmIntent) {
-        val confirmIntent = installState.pendingConfirmIntent ?: return@LaunchedEffect
-        runCatching {
-            context.startActivity(confirmIntent)
-        }
+        if (installState.pendingConfirmIntent == null) return@LaunchedEffect
+        val confirmIntent = BoooqdApkInstaller.consumePendingConfirmIntent() ?: return@LaunchedEffect
         onConsumePendingInstallIntent()
+        val hostActivity = context.findHostActivity()
+        val launchIntent = Intent(confirmIntent).apply {
+            if (hostActivity == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching {
+            (hostActivity ?: context).startActivity(launchIntent)
+        }.onFailure { err ->
+            BoooqdApkInstaller.markConfirmationLaunchFailed(err.message)
+        }
     }
 
     val isInstallerActive = installState.stage == InstallStage.STAGING_APK ||
@@ -662,8 +686,19 @@ fun AppUpdateAvailableDialog(
                     if (confirmIntent != null) {
                         Button(
                             onClick = {
-                                runCatching { context.startActivity(confirmIntent) }
+                                val consumed = BoooqdApkInstaller.consumePendingConfirmIntent() ?: confirmIntent
                                 onConsumePendingInstallIntent()
+                                val hostActivity = context.findHostActivity()
+                                val launchIntent = Intent(consumed).apply {
+                                    if (hostActivity == null) {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                }
+                                runCatching {
+                                    (hostActivity ?: context).startActivity(launchIntent)
+                                }.onFailure { err ->
+                                    BoooqdApkInstaller.markConfirmationLaunchFailed(err.message)
+                                }
                             },
                             shape = CircleShape,
                             modifier = Modifier
@@ -798,9 +833,21 @@ fun AppUpdateAvailableDialog(
                     }
                 }
 
-                UpdateDialogStage.INSTALLING,
-                UpdateDialogStage.INSTALLED,
-                -> Unit
+                UpdateDialogStage.INSTALLING -> {
+                    if (installState.stage == InstallStage.AWAITING_CONFIRMATION && !downloadedApkPath.isNullOrBlank()) {
+                        TextButton(
+                            onClick = onFallbackSystemInstall,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("update_dialog_system_fallback_button"),
+                        ) {
+                            Text(if (isBn) "সিস্টেম ইনস্টলার" else "System Installer")
+                        }
+                    }
+                }
+
+                UpdateDialogStage.INSTALLED -> Unit
 
                 UpdateDialogStage.ERROR -> {
                     if (installState.canFallbackToSystem && !downloadedApkPath.isNullOrBlank()) {

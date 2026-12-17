@@ -783,12 +783,23 @@ object AppUpdateChecker {
             "${BuildConfig.APPLICATION_ID}.fileprovider",
             apkFile,
         )
+        var cursor: Context? = context
+        var hostActivity: android.app.Activity? = null
+        while (cursor is android.content.ContextWrapper) {
+            if (cursor is android.app.Activity) {
+                hostActivity = cursor
+                break
+            }
+            cursor = cursor.baseContext
+        }
         val installIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (hostActivity == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-        context.startActivity(installIntent)
+        (hostActivity ?: context).startActivity(installIntent)
     }
 }
 
