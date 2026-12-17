@@ -788,6 +788,7 @@ internal fun LanguageSettingsBranch(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StorageSettingsBranch(
     state: OpenShelfUiState,
