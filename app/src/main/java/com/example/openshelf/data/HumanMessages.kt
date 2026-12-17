@@ -57,7 +57,7 @@ object HumanMessages {
         if (lang == AppLang.BN) return null
         return when {
             trimmed == "অনুমতি নেই" ->
-                "Permission denied. Please sign out and sign in again, or verify your account profile."
+                "You do not have permission to perform this action."
             trimmed.contains("আপনার অ্যাকাউন্ট নিষিদ্ধ") ->
                 "Your account is restricted and cannot perform this action."
             trimmed.contains("বট যাচাই") ->

@@ -56,15 +56,10 @@ class SupabaseAuthRepository(
 
     suspend fun getValidAccessToken(): String? = getValidSession()?.accessToken
 
-    suspend fun forceRefreshSession(): UserSession? {
-        val current = store.getPrefs().session ?: return null
-        return refreshSessionLocked(current, force = true)
-    }
-
-    private suspend fun refreshSessionLocked(stale: UserSession, force: Boolean = false): UserSession? = refreshMutex.withLock {
+    private suspend fun refreshSessionLocked(stale: UserSession): UserSession? = refreshMutex.withLock {
         val latest = store.getPrefs().session ?: return null
         val nowSec = System.currentTimeMillis() / 1000L
-        if (!force && latest.expiresAtEpochSec > 0L && nowSec + 60L < latest.expiresAtEpochSec) {
+        if (latest.expiresAtEpochSec > 0L && nowSec + 60L < latest.expiresAtEpochSec) {
             return latest
         }
         if (latest.refreshToken.isBlank()) return latest
@@ -285,63 +280,15 @@ class SupabaseAuthRepository(
         cache.invalidateUserCaches()
     }
 
-    suspend fun getOrCreateProfile(session: UserSession, forceRefresh: Boolean = false): UserProfile? {
+    suspend fun getOrCreateProfile(session: UserSession): UserProfile? {
         val activeSession = getValidSession() ?: session
         val cacheKey = cache.userCacheKey(activeSession.userId, "profile")
-        if (forceRefresh) cache.invalidate(cacheKey)
-
-        val existing = fetchOwnProfile(activeSession, forceRefresh = forceRefresh)
-        if (existing != null) return existing
-
-        // 1. Try security-definer RPC self-heal if available in Supabase
-        val rpcReq = Request.Builder()
-            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/rpc/ensure_my_profile")
-            .post(BoooqdHttpClient.jsonBody(JSONObject()))
-            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-            .header("Authorization", "Bearer ${activeSession.accessToken}")
-            .header("Content-Type", "application/json")
-            .build()
-        val rpcRes = runCatching { http.executeText(rpcReq) }.getOrNull()
-        if (rpcRes != null && rpcRes.statusCode in 200..299) {
-            cache.invalidate(cacheKey)
-            fetchOwnProfile(activeSession, forceRefresh = true)?.let { return it }
+        return cache.cached(key = cacheKey, ttlMs = 60_000L) {
+            fetchOwnProfile(activeSession)
         }
-
-        // 2. Fallback: direct insert (succeeds if profiles_insert_own policy exists)
-        val baseUsername = activeSession.email
-            .substringBefore("@")
-            .lowercase()
-            .replace(Regex("[^a-z0-9_]"), "")
-            .ifBlank { "user" }
-        val uniqueSuffix = activeSession.userId.replace("-", "").lowercase().takeLast(6)
-        val safeUsername = "${baseUsername.take(22)}_$uniqueSuffix".take(30)
-        val payload = JSONObject()
-            .put("id", activeSession.userId)
-            .put("display_name", activeSession.displayName.ifBlank { activeSession.email.substringBefore("@").ifBlank { "Reader" } }.take(60))
-            .put("username", safeUsername)
-
-        val insertReq = Request.Builder()
-            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles")
-            .post(BoooqdHttpClient.jsonBody(payload))
-            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-            .header("Authorization", "Bearer ${activeSession.accessToken}")
-            .header("Content-Type", "application/json")
-            .header("Prefer", "resolution=ignore-duplicates,return=representation")
-            .build()
-
-        runCatching { http.executeText(insertReq) }
-        cache.invalidate(cacheKey)
-        return fetchOwnProfile(activeSession, forceRefresh = true) ?: UserProfile(
-            id = activeSession.userId,
-            displayName = activeSession.displayName.ifBlank { activeSession.email.substringBefore("@") },
-            email = activeSession.email,
-            role = "user",
-        )
     }
 
-    private suspend fun fetchOwnProfile(session: UserSession, forceRefresh: Boolean = false): UserProfile? {
-        val cacheKey = cache.userCacheKey(session.userId, "profile")
-        if (forceRefresh) cache.invalidate(cacheKey)
+    private suspend fun fetchOwnProfile(session: UserSession): UserProfile? {
         val encodedId = URLEncoder.encode(session.userId, "UTF-8")
         val req = Request.Builder()
             .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles?id=eq.$encodedId&select=*&limit=1")
@@ -352,9 +299,7 @@ class SupabaseAuthRepository(
         val res = http.executeJsonChecked(req)
         val arr = JSONArray(res.body.ifBlank { "[]" })
         val obj = arr.optJSONObject(0) ?: return null
-        val parsed = parseUserProfile(obj, fallbackEmail = session.email)
-        cache.primeCache(cacheKey, parsed)
-        return parsed
+        return parseUserProfile(obj, fallbackEmail = session.email)
     }
 
     suspend fun updateProfileDetails(
