@@ -83,7 +83,11 @@ object AppUpdateChecker {
             val apkUrl = obj.optString("apkDownloadUrl", obj.optString("url", "")).trim()
             val notes = obj.optString("releaseNotes", "").takeIf { it.isNotBlank() && it != "null" }
             val published = obj.optString("publishedAt", "").takeIf { it.isNotBlank() && it != "null" }
-            val sizeBytes = obj.optLong("assetSizeBytes", 0L)
+            val sizeBytes = if (obj.has("apkSizeBytes")) {
+                obj.optLong("apkSizeBytes", 0L)
+            } else {
+                obj.optLong("assetSizeBytes", 0L)
+            }
             val pageUrl = obj.optString("releasePageUrl", "").takeIf { it.isNotBlank() && it != "null" }
             val available = isNewerRelease(remoteCode, remoteName) && apkUrl.isNotBlank()
             return@withContext AppUpdateInfo(
