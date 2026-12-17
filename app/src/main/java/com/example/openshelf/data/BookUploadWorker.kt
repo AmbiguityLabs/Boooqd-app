@@ -151,7 +151,7 @@ class BookUploadWorker(
         val totalBytes = pdfFile.length()
 
         if (!pdfFile.exists() || pdfFile.length() < 16L) {
-            val err = if (isBn) "আপলোডের PDF ফাইলটি পাওয়া যায়নি।" else "Staged PDF file could not be found."
+            val err = if (isBn) "আপলোডের বই ফাইলটি পাওয়া যায়নি।" else "Staged book file could not be found."
             return Result.failure(workDataOf(KEY_ERROR to err, KEY_TITLE to title))
         }
 

@@ -1730,6 +1730,14 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 .takeIf { it > 0L }
                 ?.coerceIn(64L * 1024L, 1024L * 1024L)
                 ?: (1024L * 1024L)
+            val resolvedMime = json.optNullableString("mime_type")
+            val resolvedExt = json.optNullableString("extension")
+            val resolvedFormat = json.optNullableString("format")
+                ?.let { com.example.openshelf.core.BookFormatSupport.normalizeFormatToken(it) }
+                ?.takeIf { it.isNotBlank() }
+                ?: com.example.openshelf.core.BookFormatSupport.normalizeFormatToken(resolvedExt).takeIf { it.isNotBlank() }
+                ?: com.example.openshelf.core.BookFormatSupport.normalizeFormatToken(resolvedMime).takeIf { it.isNotBlank() }
+                ?: "pdf"
             PdfTicket(
                 url = url,
                 scope = resolvedScope,
@@ -1741,6 +1749,10 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 maxChunkBytes = maxChunk,
                 exp = json.optLong("exp", 0L),
                 token = json.optNullableString("token"),
+                format = resolvedFormat,
+                mimeType = resolvedMime,
+                extension = resolvedExt,
+                allowFullRead = json.optBoolean("allow_full_read", false),
             )
         }
     }
@@ -1822,7 +1834,9 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): File {
-        if (!ticket.readStrict && ticket.scope != "read") {
+        val preferFullDirectGet = (!ticket.readStrict && ticket.scope != "read") ||
+            (ticket.allowFullRead && (!ticket.readStrict || ticket.format.lowercase(java.util.Locale.US) != "pdf"))
+        if (preferFullDirectGet) {
             try {
                 return downloadPdfToFile(
                     url = targetUrl,
@@ -1833,7 +1847,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     onProgress = onProgress,
                 )
             } catch (e: OpenShelfApiException) {
-                if (e.statusCode != 403) throw e
+                if (e.statusCode != 403 && e.statusCode != 416) throw e
             }
         }
 
@@ -2151,6 +2165,15 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         val rawAvatar = o.optNullableString("author_avatar_url") ?: meta?.authorAvatarUrl
         val rejection = o.optNullableString("rejection_reason") ?: o.optNullableString("reject_reason")
         val metaTags = meta?.tags.orEmpty()
+        val resolvedFileUrl = o.optString("file_url")
+        val resolvedFormat = (
+            o.optNullableString("format")
+                ?: o.optNullableString("file_format")
+                ?: o.optNullableString("extension")
+                ?: o.optNullableString("mime_type")
+            )?.let { com.example.openshelf.core.BookFormatSupport.normalizeFormatToken(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: com.example.openshelf.core.BookFormatSupport.extractExtensionFromPathOrUrl(resolvedFileUrl).takeIf { it.isNotBlank() }
         return Book(
             id = o.optString("id"),
             title = o.optString("title"),
@@ -2160,7 +2183,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             language = o.optString("language", "bn"),
             pages = if (o.isNull("pages")) null else o.optInt("pages").takeIf { it > 0 },
             sizeBytes = o.optLong("size_bytes", 0L),
-            fileUrl = o.optString("file_url"),
+            fileUrl = resolvedFileUrl,
             coverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("cover_url")),
             isFeatured = o.optBoolean("is_featured", false),
             viewCount = o.optInt("view_count", 0),
@@ -2182,6 +2205,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             status = o.optString("status", "approved"),
             isPrivate = o.optBoolean("is_private", false),
             rejectionReason = rejection,
+            format = resolvedFormat,
         )
     }
 
@@ -2570,36 +2594,38 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
     ): String = withContext(Dispatchers.IO) {
         onProgress(0.06f)
 
+        val detectedFormat = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(
+            fileName = pdfFile.name,
+            file = pdfFile,
+        )
         var tempTrimmedPdf: File? = null
         val uploadPdfFile: File
-        val magicOffset = findPdfMagicOffset(pdfFile)
-        val trimmedFromOriginal = if (magicOffset > 0) {
-            val trimmed = File.createTempFile("boooqd_trim_", ".pdf", cacheDir?.apply { mkdirs() })
-            tempTrimmedPdf = trimmed
-            copyFileFromOffset(pdfFile, magicOffset.toLong(), trimmed)
-            uploadPdfFile = trimmed
-            true
+        val trimmedFromOriginal: Boolean
+        if (detectedFormat == "pdf") {
+            val magicOffset = findPdfMagicOffset(pdfFile)
+            if (magicOffset > 0) {
+                val trimmed = File.createTempFile("boooqd_trim_", ".pdf", cacheDir?.apply { mkdirs() })
+                tempTrimmedPdf = trimmed
+                copyFileFromOffset(pdfFile, magicOffset.toLong(), trimmed)
+                uploadPdfFile = trimmed
+                trimmedFromOriginal = true
+            } else {
+                uploadPdfFile = pdfFile
+                trimmedFromOriginal = false
+            }
         } else {
             uploadPdfFile = pdfFile
-            false
+            trimmedFromOriginal = false
         }
 
         try {
             val sha256: String
-            val headHex: String
-            val normalizedPreHead = precomputedHeadHex?.trim()?.lowercase(java.util.Locale.ROOT)
-            if (!trimmedFromOriginal &&
-                !precomputedSha256.isNullOrBlank() && precomputedSha256.length == 64 &&
-                !normalizedPreHead.isNullOrBlank() && normalizedPreHead.startsWith("255044462d")
-            ) {
-                sha256 = precomputedSha256
-                headHex = normalizedPreHead
-            } else {
+            if (detectedFormat == "pdf") {
                 val probe = com.example.openshelf.core.BoooqdNativeCore.probeAndHashPdfFile(uploadPdfFile)
                 if (!probe.isValidHeader) {
                     throw OpenShelfApiException(400, "Invalid PDF file header")
                 }
-                if (probe.isEncrypted) {
+                if (com.example.openshelf.core.BookFormatSupport.isPdfPasswordProtectedToOpen(uploadPdfFile)) {
                     throw OpenShelfApiException(400, "Password-protected PDFs cannot be uploaded")
                 }
                 sha256 = if (!trimmedFromOriginal && precomputedSha256?.length == 64) {
@@ -2607,11 +2633,18 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 } else {
                     probe.sha256Hex.ifBlank { computeFileSha256Hex(uploadPdfFile) }
                 }
-                headHex = probe.headHex.takeIf { it.startsWith("255044462d") }
-                    ?: readPdfMagicHeadHex(uploadPdfFile, 16)
+            } else {
+                if (!com.example.openshelf.core.BookFormatSupport.supportsUploadFile(uploadPdfFile, pdfFile.name)) {
+                    throw OpenShelfApiException(400, "Unsupported book file format")
+                }
+                sha256 = if (precomputedSha256?.length == 64) {
+                    precomputedSha256
+                } else {
+                    computeFileSha256Hex(uploadPdfFile)
+                }
             }
-            val headBase64 = hexToBase64(headHex)?.takeIf { it.isNotBlank() }
-                ?: encodeBase64(readPdfMagicHeadBytes(uploadPdfFile, 32))
+            val headBytes4Kb = com.example.openshelf.core.BookFormatSupport.readFileHeadBytes(uploadPdfFile, 4096)
+            val headBase64 = encodeBase64(headBytes4Kb)
             onProgress(0.14f)
 
             val initToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: accessToken
@@ -2654,9 +2687,9 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 meta = embeddedMeta,
             ).orEmpty()
             val safeAuthor = author.trim().ifBlank { "Unknown" }
-            val uploadFileName = pdfFile.name.let { rawName ->
-                if (rawName.endsWith(".pdf", ignoreCase = true)) rawName else "$rawName.pdf"
-            }
+            val rawName = pdfFile.name.trim().ifBlank { "book.$detectedFormat" }
+            val existingNameExt = com.example.openshelf.core.BookFormatSupport.extractExtensionFromPathOrUrl(rawName)
+            val uploadFileName = if (existingNameExt.isNotEmpty()) rawName else "$rawName.$detectedFormat"
             val initTagIds = resolvedTags.map { it.id }.filter { it > 0L }.distinct().take(5)
             val remainingTags = resolvedTags.filter { it.id > 0L && it.id !in initTagIds }
             onProgress(0.18f)

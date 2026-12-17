@@ -147,6 +147,8 @@ class PdfShareChooserActivity : ComponentActivity() {
     }
 
     private fun sniffPdfMagicHeader(uri: Uri): Boolean {
+        val meta = PdfUploadStaging.queryUriMetadata(this, uri)
+        val extHint = com.example.openshelf.core.BookFormatSupport.extractExtensionFromPathOrUrl(meta.displayName)
         return runCatching {
             contentResolver.openInputStream(uri)?.use { input ->
                 val head = ByteArray(4096)
@@ -156,9 +158,13 @@ class PdfShareChooserActivity : ComponentActivity() {
                     if (n < 0) break
                     filled += n
                 }
-                if (filled < 5) return@use false
-                val str = String(head, 0, filled, Charsets.ISO_8859_1)
-                str.contains("%PDF-")
+                if (filled < 4) return@use false
+                val sniffed = com.example.openshelf.core.BookFormatSupport.sniffFormatFromHead(
+                    head = head,
+                    length = filled,
+                    fileNameHint = meta.displayName,
+                )
+                sniffed != null || extHint in com.example.openshelf.core.BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS
             } ?: true
         }.getOrDefault(true)
     }

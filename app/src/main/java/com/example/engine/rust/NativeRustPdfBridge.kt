@@ -387,14 +387,14 @@ object NativeRustPdfBridge {
 
         emit(RustPipelineStage.TRIAGE, 0.10f, "Inspecting PDF objects & compression tracks...", 0, 100)
         val report = fallbackAnalyzePdf(inputFile, displayName)
-        if (report.isEncrypted) {
-            error("Encrypted PDFs cannot be re-packed")
+        if (report.isEncrypted && com.example.openshelf.core.BookFormatSupport.isPdfPasswordProtectedToOpen(inputFile)) {
+            error("Password-protected PDFs cannot be re-packed")
         }
 
         val totalObjs = max(1, report.objectCount)
         val originalLen = inputFile.length()
 
-        if (originalLen > 36L * 1024L * 1024L || !config.stripMetadata || report.metadataBloatBytes <= 0L) {
+        if (report.isEncrypted || originalLen > 36L * 1024L * 1024L || !config.stripMetadata || report.metadataBloatBytes <= 0L) {
             emit(RustPipelineStage.FINALIZE_OBJSTM, 0.72f, "Streaming PDF safely without heap spikes...", totalObjs / 2, totalObjs)
             outputFile.parentFile?.mkdirs()
             inputFile.inputStream().use { input ->

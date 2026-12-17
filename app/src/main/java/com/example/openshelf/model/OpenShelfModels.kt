@@ -281,6 +281,7 @@ data class Book(
     val isPrivate: Boolean = false,
     val rejectionReason: String? = null,
     val localFilePath: String? = null,
+    val format: String? = null,
 )
 
 @Immutable
@@ -748,6 +749,10 @@ data class PdfTicket(
     val maxChunkBytes: Long = 1024L * 1024L,
     val exp: Long = 0L,
     val token: String? = null,
+    val format: String = "pdf",
+    val mimeType: String? = null,
+    val extension: String? = null,
+    val allowFullRead: Boolean = false,
 )
 
 @Immutable

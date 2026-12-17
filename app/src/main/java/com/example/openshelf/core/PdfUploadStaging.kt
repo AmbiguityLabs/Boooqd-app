@@ -41,24 +41,24 @@ data class StagedUploadPdf(
     val autoCoverBitmap: Bitmap?,
     val autoFill: PdfAutoFillGuess,
     val ownedByStaging: Boolean = true,
+    val detectedFormat: String = "pdf",
 )
 
 object PdfUploadStaging {
 
     private val PDF_MAGIC = "%PDF-".encodeToByteArray()
     private val EOF_MARKER = "%%EOF".encodeToByteArray()
-    private val ENCRYPT_MARKER = "/Encrypt".encodeToByteArray()
     private val PAGE_MARKER = "/Type /Page".encodeToByteArray()
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
     private val CTRL_CHARS_REGEX = Regex("""[\u0000-\u001F]+""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
-    private val PDF_EXT_REGEX = Regex("""(?i)\.pdf$""")
+    private val BOOK_EXT_REGEX = Regex("""(?i)\.(pdf|epub|djvu|mobi|azw3|fb2|cbz|cbr|xps|oxps|fdf|xfdf)$""")
     private val DUP_PAREN_NUM_REGEX = Regex("""(?i)\s*\(\d+\)$""")
-    private val TAG_BRACKET_REGEX = Regex("""(?i)\[[^\]]*(?:telegram|boooqd|pdf|drive|ebook|z-lib|zlib|anna)[^\]]*]""")
+    private val TAG_BRACKET_REGEX = Regex("""(?i)\[[^\]]*(?:telegram|boooqd|pdf|epub|mobi|drive|ebook|z-lib|zlib|anna)[^\]]*]""")
     private val BY_AUTHOR_REGEX = Regex("""^(.{2,}?)\s+(?:by|লিখেছেন|লেখক[:：]?)\s+(.{2,})$""", RegexOption.IGNORE_CASE)
     private val DASH_SPLIT_REGEX = Regex("""\s+[-–—|]\s+""")
     private val PAREN_AUTHOR_REGEX = Regex("""^(.{2,}?)\s*\(([^()]{3,50})\)$""")
-    private val EDITION_HINT_REGEX = Regex("""(?i)\b(19\d\d|20\d\d|ed|edition|vol|part|pdf|scan|hq|copy|version|v\d)\b""")
+    private val EDITION_HINT_REGEX = Regex("""(?i)\b(19\d\d|20\d\d|ed|edition|vol|part|pdf|epub|mobi|scan|hq|copy|version|v\d)\b""")
     private const val STORAGE_BUFFER_BYTES = 32L * 1024L * 1024L
 
     fun queryUriMetadata(context: Context, uri: Uri, fallbackName: String? = null): UriFileMeta {
@@ -85,11 +85,15 @@ object PdfUploadStaging {
             }
         }
         if (displayName.isNullOrBlank()) {
+            val mimeExt = runCatching {
+                BookFormatSupport.normalizeFormatToken(context.contentResolver.getType(uri))
+                    .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
+            }.getOrNull() ?: "pdf"
             displayName = uri.lastPathSegment
                 ?.substringAfterLast('/')
                 ?.substringAfterLast(':')
                 ?.takeIf { it.isNotBlank() }
-                ?: "book_${System.currentTimeMillis()}.pdf"
+                ?: "book_${System.currentTimeMillis()}.$mimeExt"
         }
         return UriFileMeta(
             displayName = displayName!!,
@@ -99,8 +103,9 @@ object PdfUploadStaging {
 
     /**
      * Single-pass 128 KiB streaming copy from any Android ContentProvider URI (including Telegram)
-     * into `cacheDir/upload_staging/`, computing `%PDF-` validation, `/Encrypt`, `SHA-256`, `headHex`,
-     * and page count in one disk pass so 100–500 MB files never trigger OOM or redundant multi-reads.
+     * into `cacheDir/upload_staging/`, supporting PDF, EPUB, DJVU, MOBI, AZW3, FB2, CBZ, CBR, XPS,
+     * OXPS, FDF, and XFDF while preserving the file's real extension and verifying true PDF password
+     * locks via [BookFormatSupport.isPdfPasswordProtectedToOpen] instead of raw `/Encrypt` markers.
      */
     suspend fun stagePdfFromUri(
         context: Context,
@@ -127,28 +132,22 @@ object PdfUploadStaging {
             if (usable in 1L until (meta.sizeBytes + STORAGE_BUFFER_BYTES)) {
                 error(
                     if (isBn) "ফোনে পর্যাপ্ত খালি স্টোরেজ নেই। কিছু জায়গা খালি করে আবার চেষ্টা করুন।"
-                    else "Not enough free storage on this device to prepare this PDF.",
+                    else "Not enough free storage on this device to prepare this book.",
                 )
             }
         }
 
-        val target = File(stagingDir, "staged_${System.currentTimeMillis()}.pdf")
+        val tempRaw = File(stagingDir, "staged_raw_${System.currentTimeMillis()}.tmp")
+        var finalTarget: File? = null
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(131072)
         val tailRing = ByteArray(4096)
         var tailFilled = 0
         var copied = 0L
-        var headerChecked = false
         val probeBuf = ByteArray(4096)
         var probeLen = 0
-        var validHeader = false
-        var major = 1
-        var minor = 4
-        var headHex = ""
-        var isEncrypted = false
         var estPages = 0
         var lastNotify = 0L
-        var stagedBytes = 0L
 
         fun updateTailRing(data: ByteArray, offset: Int, len: Int) {
             if (len <= 0) return
@@ -165,39 +164,9 @@ object PdfUploadStaging {
             }
         }
 
-        fun validateAndFlushProbe(out: FileOutputStream): Int {
-            headerChecked = true
-            val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
-            if (magicIdx >= 0 && magicIdx + 8 <= probeLen &&
-                probeBuf[magicIdx + 5] in '0'.code.toByte()..'9'.code.toByte() &&
-                probeBuf[magicIdx + 6] == '.'.code.toByte() &&
-                probeBuf[magicIdx + 7] in '0'.code.toByte()..'9'.code.toByte()
-            ) {
-                validHeader = true
-                major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
-                minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
-                headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), magicIdx)
-
-                val writeLen = (probeLen - magicIdx).coerceAtLeast(0)
-                if (writeLen > 0) {
-                    out.write(probeBuf, magicIdx, writeLen)
-                    md.update(probeBuf, magicIdx, writeLen)
-                    stagedBytes += writeLen
-                    if (!isEncrypted && indexOfBytes(probeBuf, writeLen, ENCRYPT_MARKER, magicIdx) >= 0) {
-                        isEncrypted = true
-                    }
-                    estPages += countPageMarkers(probeBuf, writeLen, magicIdx)
-                    updateTailRing(probeBuf, magicIdx, writeLen)
-                }
-                return magicIdx
-            } else {
-                return -1
-            }
-        }
-
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(target).use { out ->
+                FileOutputStream(tempRaw).use { out ->
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
@@ -207,64 +176,30 @@ object PdfUploadStaging {
                         copied += n
                         if (copied > maxBytes) {
                             out.close()
-                            target.delete()
+                            tempRaw.delete()
                             error(
                                 if (isBn) "ফাইলের সাইজ সর্বোচ্চ ৫০০ এমবি সীমা অতিক্রম করেছে"
                                 else "File exceeds the 500 MB upload limit",
                             )
                         }
 
-                        if (!headerChecked) {
+                        if (probeLen < 4096) {
                             val toCopy = n.coerceAtMost(4096 - probeLen)
                             if (toCopy > 0) {
                                 System.arraycopy(buf, 0, probeBuf, probeLen, toCopy)
                                 probeLen += toCopy
                             }
-                            if (probeLen >= 4096) {
-                                val magicIdx = validateAndFlushProbe(out)
-                                if (magicIdx < 0) {
-                                    out.close()
-                                    target.delete()
-                                    error(
-                                        if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
-                                        else "Selected file is not a valid PDF document (%PDF- header missing)",
-                                    )
-                                }
-                                val remainder = n - toCopy
-                                if (remainder > 0) {
-                                    out.write(buf, toCopy, remainder)
-                                    md.update(buf, toCopy, remainder)
-                                    stagedBytes += remainder
-                                    if (!isEncrypted && indexOfBytes(buf, remainder, ENCRYPT_MARKER, toCopy) >= 0) {
-                                        isEncrypted = true
-                                    }
-                                    estPages += countPageMarkers(buf, remainder, toCopy)
-                                    updateTailRing(buf, toCopy, remainder)
-                                }
-                            }
-                        } else {
-                            out.write(buf, 0, n)
-                            md.update(buf, 0, n)
-                            stagedBytes += n
-
-                            if (!isEncrypted && indexOfBytes(buf, n, ENCRYPT_MARKER) >= 0) {
-                                isEncrypted = true
-                            }
-                            estPages += countPageMarkers(buf, n)
-                            updateTailRing(buf, 0, n)
                         }
+
+                        out.write(buf, 0, n)
+                        md.update(buf, 0, n)
+                        estPages += countPageMarkers(buf, n)
+                        updateTailRing(buf, 0, n)
 
                         val now = System.currentTimeMillis()
                         if (now - lastNotify >= 75L) {
                             lastNotify = now
                             onCopyProgress(copied, meta.sizeBytes.coerceAtLeast(copied))
-                        }
-                    }
-
-                    if (!headerChecked && probeLen > 0) {
-                        val magicIdx = validateAndFlushProbe(out)
-                        if (magicIdx < 0) {
-                            validHeader = false
                         }
                     }
                 }
@@ -273,26 +208,117 @@ object PdfUploadStaging {
                 else "Cannot read this file. Make sure it finished downloading in Telegram or your file manager.",
             )
 
-            if (stagedBytes < 16L || !validHeader) {
-                target.delete()
+            if (copied < 16L) {
+                tempRaw.delete()
                 error(
-                    if (isBn) "ফাইলটি খালি বা অসম্পূর্ণ (%PDF- হেডার পাওয়া যায়নি)। আগে পুরো ডাউনলোড করে আবার চেষ্টা করুন।"
-                    else "File is empty or not a valid PDF (%PDF- header missing). Let it finish downloading first.",
+                    if (isBn) "ফাইলটি খালি বা অসম্পূর্ণ। আগে পুরো ডাউনলোড করে আবার চেষ্টা করুন।"
+                    else "File is empty or incomplete. Let it finish downloading first.",
                 )
             }
 
-            if (isEncrypted) {
-                target.delete()
+            val extHint = BookFormatSupport.extractExtensionFromPathOrUrl(meta.displayName).ifBlank { null }
+            val sniffedHead = BookFormatSupport.sniffFormatFromHead(probeBuf, probeLen, meta.displayName)
+            val sniffedFile = if (sniffedHead == null || sniffedHead == "zip") {
+                BookFormatSupport.sniffFormatFromFile(tempRaw, meta.displayName)
+            } else {
+                sniffedHead
+            }
+            val detectedFormat = (sniffedFile ?: extHint ?: "")
+                .let { BookFormatSupport.normalizeFormatToken(it) }
+
+            if (detectedFormat !in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+                tempRaw.delete()
                 error(
-                    if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না"
-                    else "Password-protected PDFs cannot be uploaded",
+                    if (isBn) {
+                        "এই ফাইল ফরম্যাটটি সাপোর্টেড নয়। সাপোর্টেড ফরম্যাট: PDF, EPUB, DJVU, MOBI, AZW3, FB2, CBZ, CBR, XPS, OXPS, FDF, XFDF"
+                    } else {
+                        "Unsupported file format. Supported formats: PDF, EPUB, DJVU, MOBI, AZW3, FB2, CBZ, CBR, XPS, OXPS, FDF, XFDF"
+                    },
                 )
+            }
+
+            val ts = System.currentTimeMillis()
+            val stagedFile = File(stagingDir, "staged_${ts}.$detectedFormat")
+            finalTarget = stagedFile
+
+            val sha256Hex: String
+            val stagedBytes: Long
+            var major = 0
+            var minor = 0
+            var headHex = bytesToHex(probeBuf, probeLen.coerceAtMost(16))
+
+            if (detectedFormat == "pdf") {
+                val magicIdx = indexOfBytes(probeBuf, probeLen, PDF_MAGIC)
+                if (magicIdx < 0 || magicIdx + 8 > probeLen ||
+                    probeBuf[magicIdx + 5] !in '0'.code.toByte()..'9'.code.toByte() ||
+                    probeBuf[magicIdx + 6] != '.'.code.toByte() ||
+                    probeBuf[magicIdx + 7] !in '0'.code.toByte()..'9'.code.toByte()
+                ) {
+                    tempRaw.delete()
+                    error(
+                        if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
+                        else "Selected file is not a valid PDF document (%PDF- header missing)",
+                    )
+                }
+                major = (probeBuf[magicIdx + 5] - '0'.code.toByte()).toInt()
+                minor = (probeBuf[magicIdx + 7] - '0'.code.toByte()).toInt()
+
+                if (magicIdx > 0) {
+                    headHex = bytesToHex(probeBuf, (probeLen - magicIdx).coerceAtMost(16), offset = magicIdx)
+                    // Strip stray prefix bytes before %PDF-
+                    val trimMd = MessageDigest.getInstance("SHA-256")
+                    tempRaw.inputStream().use { input ->
+                        var skipped = 0L
+                        while (skipped < magicIdx.toLong()) {
+                            val s = input.skip(magicIdx.toLong() - skipped)
+                            if (s <= 0L) {
+                                if (input.read() < 0) break
+                                skipped++
+                            } else {
+                                skipped += s
+                            }
+                        }
+                        FileOutputStream(stagedFile).use { fos ->
+                            while (true) {
+                                val r = input.read(buf)
+                                if (r <= 0) break
+                                fos.write(buf, 0, r)
+                                trimMd.update(buf, 0, r)
+                            }
+                        }
+                    }
+                    tempRaw.delete()
+                    sha256Hex = bytesToHex(trimMd.digest(), 32)
+                    stagedBytes = stagedFile.length()
+                } else {
+                    if (!tempRaw.renameTo(stagedFile)) {
+                        tempRaw.copyTo(stagedFile, overwrite = true)
+                        tempRaw.delete()
+                    }
+                    sha256Hex = bytesToHex(md.digest(), 32)
+                    stagedBytes = copied
+                }
+
+                if (BookFormatSupport.isPdfPasswordProtectedToOpen(stagedFile)) {
+                    stagedFile.delete()
+                    error(
+                        if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না"
+                        else "Password-protected PDFs cannot be uploaded",
+                    )
+                }
+            } else {
+                if (!tempRaw.renameTo(stagedFile)) {
+                    tempRaw.copyTo(stagedFile, overwrite = true)
+                    tempRaw.delete()
+                }
+                sha256Hex = bytesToHex(md.digest(), 32)
+                stagedBytes = copied
+                estPages = 0
             }
 
             onCopyProgress(copied, copied)
 
-            val hasEof = indexOfBytes(tailRing, tailFilled, EOF_MARKER) >= 0
-            val sha256Hex = bytesToHex(md.digest(), 32)
+            val hasEof = if (detectedFormat == "pdf") indexOfBytes(tailRing, tailFilled, EOF_MARKER) >= 0 else true
             val probe = PdfProbeReport(
                 isValidHeader = true,
                 hasEofMarker = hasEof,
@@ -307,19 +333,21 @@ object PdfUploadStaging {
 
             finalizeStagedPdf(
                 stagingDir = stagingDir,
-                file = target,
+                file = stagedFile,
                 displayName = meta.displayName,
                 probe = probe,
                 ownedByStaging = true,
+                detectedFormat = detectedFormat,
             )
         } catch (t: Throwable) {
-            runCatching { target.delete() }
+            runCatching { tempRaw.delete() }
+            runCatching { finalTarget?.delete() }
             throw t
         }
     }
 
     /**
-     * Zero-copy staging for a PDF file that already exists on disk (e.g. opened in the local reader).
+     * Zero-copy staging for a book file that already exists on disk (e.g. opened in the local reader).
      */
     suspend fun stageExistingLocalPdf(
         context: Context,
@@ -328,7 +356,7 @@ object PdfUploadStaging {
         isBn: Boolean,
     ): StagedUploadPdf = withContext(Dispatchers.IO) {
         if (!file.exists() || !file.isFile || file.length() < 16L) {
-            error(if (isBn) "ফাইলটি পাওয়া যায়নি বা খালি" else "PDF file is missing or empty")
+            error(if (isBn) "ফাইলটি পাওয়া যায়নি বা খালি" else "Book file is missing or empty")
         }
         if (file.length() > OpenShelfConfig.MAX_UPLOAD_PDF_BYTES) {
             error(
@@ -336,26 +364,61 @@ object PdfUploadStaging {
                 else "File exceeds the 500 MB upload limit",
             )
         }
-        val probe = BoooqdNativeCore.probeAndHashPdfFile(file)
-        if (!probe.isValidHeader) {
-            error(
-                if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
-                else "Selected file is not a valid PDF document (%PDF- header missing)",
+        val effectiveName = displayName.ifBlank { file.name }
+        val detectedFormat = BookFormatSupport.resolveBookFormat(fileName = effectiveName, file = file)
+        val probe = if (detectedFormat == "pdf") {
+            val pdfProbe = BoooqdNativeCore.probeAndHashPdfFile(file)
+            if (!pdfProbe.isValidHeader) {
+                error(
+                    if (isBn) "এটি বৈধ PDF ফাইল নয় (%PDF- হেডার পাওয়া যায়নি)"
+                    else "Selected file is not a valid PDF document (%PDF- header missing)",
+                )
+            }
+            if (BookFormatSupport.isPdfPasswordProtectedToOpen(file)) {
+                error(
+                    if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না"
+                    else "Password-protected PDFs cannot be uploaded",
+                )
+            }
+            pdfProbe.copy(isEncrypted = false)
+        } else {
+            if (!BookFormatSupport.supportsUploadFile(file, effectiveName)) {
+                error(
+                    if (isBn) "এই ফাইল ফরম্যাটটি সাপোর্টেড নয়"
+                    else "Unsupported book format",
+                )
+            }
+            val head = BookFormatSupport.readFileHeadBytes(file, 4096)
+            val md = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(65536)
+            file.inputStream().use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            PdfProbeReport(
+                isValidHeader = true,
+                hasEofMarker = true,
+                isEncrypted = false,
+                versionMajor = 0,
+                versionMinor = 0,
+                estimatedPages = 0,
+                fileSizeBytes = file.length(),
+                sha256Hex = bytesToHex(md.digest(), 32),
+                headHex = bytesToHex(head, head.size.coerceAtMost(16)),
             )
         }
-        if (probe.isEncrypted) {
-            error(
-                if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না"
-                else "Password-protected PDFs cannot be uploaded",
-            )
-        }
+
         val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
         finalizeStagedPdf(
             stagingDir = stagingDir,
             file = file,
-            displayName = displayName.ifBlank { file.name },
+            displayName = effectiveName,
             probe = probe,
             ownedByStaging = false,
+            detectedFormat = detectedFormat,
         )
     }
 
@@ -365,9 +428,12 @@ object PdfUploadStaging {
         displayName: String,
         probe: PdfProbeReport,
         ownedByStaging: Boolean,
+        detectedFormat: String = "pdf",
     ): StagedUploadPdf {
-        // Avoid re-hashing large files (> 36 MB) inside NativeRustPdfBridge triage
-        val triage = if (probe.fileSizeBytes > 36L * 1024L * 1024L && !NativeRustPdfBridge.isRustLoaded) {
+        val isPdf = detectedFormat == "pdf"
+        val triage = if (!isPdf) {
+            null
+        } else if (probe.fileSizeBytes > 36L * 1024L * 1024L && !NativeRustPdfBridge.isRustLoaded) {
             val pages = probe.estimatedPages.coerceAtLeast(1)
             RustPdfTriageReport(
                 fileName = displayName,
@@ -395,27 +461,48 @@ object PdfUploadStaging {
         var coverFile: File? = null
         var coverBitmap: Bitmap? = null
         var exactPageCount = triage?.pageCount ?: probe.estimatedPages
-        runCatching {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
-                    if (renderer.pageCount > 0) {
-                        exactPageCount = renderer.pageCount
-                        renderer.openPage(0).use { page ->
-                            val w = 480
-                            val h = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * w)
-                                .toInt().coerceIn(320, 800)
-                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                            Canvas(bmp).drawColor(AndroidColor.WHITE)
-                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            val outCover = File(stagingDir, "auto_cover_${System.currentTimeMillis()}.jpg")
-                            FileOutputStream(outCover).use { fos ->
-                                bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+        var ebookMeta = EbookAutoMetadata()
+
+        if (isPdf) {
+            runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        if (renderer.pageCount > 0) {
+                            exactPageCount = renderer.pageCount
+                            renderer.openPage(0).use { page ->
+                                val w = 480
+                                val h = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * w)
+                                    .toInt().coerceIn(320, 800)
+                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                Canvas(bmp).drawColor(AndroidColor.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val outCover = File(stagingDir, "auto_cover_${System.currentTimeMillis()}.jpg")
+                                FileOutputStream(outCover).use { fos ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                                }
+                                coverFile = outCover
+                                coverBitmap = bmp
                             }
-                            coverFile = outCover
-                            coverBitmap = bmp
                         }
                     }
                 }
+            }
+        } else {
+            val outCover = File(stagingDir, "auto_cover_${System.currentTimeMillis()}.jpg")
+            val (meta, bmp) = EbookDocumentEngine.extractStagingMetadataAndCover(
+                file = file,
+                formatRaw = detectedFormat,
+                coverTargetFile = outCover,
+            )
+            ebookMeta = meta
+            if (bmp != null && outCover.exists() && outCover.length() > 0L) {
+                coverFile = outCover
+                coverBitmap = bmp
+            } else {
+                runCatching { outCover.delete() }
+            }
+            if (meta.estimatedPages > 0) {
+                exactPageCount = meta.estimatedPages
             }
         }
 
@@ -428,7 +515,12 @@ object PdfUploadStaging {
             if (exactPageCount > 0 && exactPageCount != it.pageCount) it.copy(pageCount = exactPageCount) else it
         }
 
-        val autoFill = extractTitleAndAuthor(file, displayName)
+        val baseGuess = extractTitleAndAuthor(file, displayName, isPdf = isPdf)
+        val mergedTitle = ebookMeta.title?.takeIf { isUsefulMetadataText(it) } ?: baseGuess.title
+        val mergedAuthor = ebookMeta.author?.takeIf { isUsefulAuthorText(it) } ?: baseGuess.author
+        val mergedLang = ebookMeta.language?.takeIf { it in setOf("bn", "en", "ar", "hi") }
+            ?: detectLanguageCode("$mergedTitle $mergedAuthor $displayName")
+
         return StagedUploadPdf(
             file = file,
             displayName = displayName,
@@ -436,23 +528,32 @@ object PdfUploadStaging {
             rustTriage = refinedTriage,
             autoCoverFile = coverFile,
             autoCoverBitmap = coverBitmap,
-            autoFill = autoFill,
+            autoFill = PdfAutoFillGuess(
+                title = mergedTitle.take(240),
+                author = mergedAuthor.take(160),
+                language = mergedLang,
+            ),
             ownedByStaging = ownedByStaging,
+            detectedFormat = detectedFormat,
         )
     }
 
     /**
      * Extracts clean Title & optional Author from embedded PDF `/Info` metadata (head/tail O(1) scan)
-     * and falls back to smart filename parsing (`Title - Author.pdf`, `Title by Author.pdf`, `Title (Author).pdf`).
+     * and falls back to smart filename parsing (`Title - Author.pdf`, `Title by Author.epub`, `Title (Author).mobi`).
      */
-    fun extractTitleAndAuthor(pdfFile: File, displayName: String): PdfAutoFillGuess {
-        val (metaTitle, metaAuthor) = readPdfInfoTitleAuthor(pdfFile)
+    fun extractTitleAndAuthor(
+        pdfFile: File,
+        displayName: String,
+        isPdf: Boolean = true,
+    ): PdfAutoFillGuess {
+        val (metaTitle, metaAuthor) = if (isPdf) readPdfInfoTitleAuthor(pdfFile) else (null to null)
         val (fileTitle, fileAuthor) = parseFilenameTitleAuthor(displayName)
 
         val chosenTitle = metaTitle
             ?.takeIf { isUsefulMetadataText(it) }
             ?: fileTitle
-            ?: displayName.removeSuffix(".pdf").removeSuffix(".PDF").replace('_', ' ').trim()
+            ?: BOOK_EXT_REGEX.replace(displayName, "").replace('_', ' ').trim()
 
         val chosenAuthor = metaAuthor
             ?.takeIf { isUsefulAuthorText(it) }
@@ -622,7 +723,7 @@ object PdfUploadStaging {
 
     private fun parseFilenameTitleAuthor(displayName: String): Pair<String?, String?> {
         var base = displayName.trim()
-        base = base.replace(PDF_EXT_REGEX, "")
+        base = base.replace(BOOK_EXT_REGEX, "")
         base = base.replace(DUP_PAREN_NUM_REGEX, "")
         base = base.replace(TAG_BRACKET_REGEX, "")
         base = base.replace('_', ' ').replace(WHITESPACE_REGEX, " ").trim()

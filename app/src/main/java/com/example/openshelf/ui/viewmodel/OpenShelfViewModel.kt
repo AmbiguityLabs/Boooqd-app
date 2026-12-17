@@ -21,10 +21,12 @@ import com.example.PdfIntentBus
 import com.example.PdfLaunchAction
 import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
+import com.example.openshelf.core.BookFormatSupport
 import com.example.openshelf.core.BoooqdNativeCore
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.core.PdfGateRangeStreamSource
+import com.example.openshelf.core.ReaderEngineKind
 import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.data.AuthRefreshResult
@@ -131,11 +133,18 @@ data class ActiveReaderSession(
     val streamTicket: PdfTicket? = null,
     val directStreamUrl: String? = null,
     val initialPage: Int = 0,
+    val resolvedFormat: String = BookFormatSupport.resolveBookFormat(
+        ticket = streamTicket,
+        book = book,
+        file = localPdfFile,
+    ),
 ) {
     val sessionKey: String
-        get() = "${book.id}:${localPdfFile?.absolutePath ?: streamTicket?.url ?: directStreamUrl ?: ""}"
+        get() = "${book.id}:$resolvedFormat:${localPdfFile?.absolutePath ?: streamTicket?.url ?: directStreamUrl ?: ""}"
     val isStreaming: Boolean
         get() = localPdfFile == null
+    val engineKind: ReaderEngineKind
+        get() = BookFormatSupport.classifyReaderEngine(resolvedFormat)
 }
 
 @Stable
@@ -719,9 +728,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         CachedPdfTicket(activeTicket, System.currentTimeMillis() / 1000L)
                 }
                 val latestResumeBytes = withContext(Dispatchers.IO) {
-                    store.getDownloadPartFile(bookId)
+                    File(targetFile.parentFile, "${targetFile.name}.part")
                         .takeIf { it.exists() }
                         ?.length()
+                        ?: store.getDownloadPartFile(bookId, activeTicket.format)
+                            .takeIf { it.exists() }
+                            ?.length()
                         ?: resumeFromBytes
                 }
                 api.downloadPdfWithTicket(
@@ -904,7 +916,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         rawDlRecords.mapNotNull { rec ->
                             if (rec.status == DownloadStatus.COMPLETED) {
                                 val existing = rec.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100L }
-                                    ?: store.getCachedPdfFile(rec.book.id).takeIf { it.exists() && it.length() > 100L }
+                                    ?: store.getCachedBookFile(rec.book.id, rec.book.format).takeIf { it.exists() && it.length() > 100L }
                                 if (existing != null) {
                                     val len = existing.length()
                                     rec.book.id to rec.copy(
@@ -1071,26 +1083,38 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     for (file in files) {
                         if (!file.isFile) continue
                         val name = file.name
-                        if (name.startsWith("book_") && name.endsWith(".pdf")) {
-                            val len = file.length()
-                            if (len > 100L) {
-                                val bookId = name.removePrefix("book_").removeSuffix(".pdf")
-                                if (bookId.isNotBlank()) {
+                        if (name.startsWith("book_")) {
+                            if (name.endsWith(".part")) {
+                                val stem = name.removePrefix("book_").removeSuffix(".part")
+                                val dotIdx = stem.lastIndexOf('.')
+                                val ext = if (dotIdx > 0) stem.substring(dotIdx + 1).lowercase(Locale.US) else ""
+                                val bookId = if (dotIdx > 0 && ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+                                    stem.substring(0, dotIdx)
+                                } else {
+                                    ""
+                                }
+                                val len = file.length()
+                                if (bookId.isNotBlank() && len > 0L) {
+                                    val existing = partById[bookId]
+                                    if (existing == null || len >= existing.length()) {
+                                        partById[bookId] = file
+                                    }
+                                }
+                            } else {
+                                val stem = name.removePrefix("book_")
+                                val dotIdx = stem.lastIndexOf('.')
+                                val ext = if (dotIdx > 0) stem.substring(dotIdx + 1).lowercase(Locale.US) else ""
+                                val bookId = if (dotIdx > 0 && ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+                                    stem.substring(0, dotIdx)
+                                } else {
+                                    ""
+                                }
+                                val len = file.length()
+                                if (bookId.isNotBlank() && len > 100L) {
                                     val existingSize = sizeById[bookId]
                                     if (existingSize == null || len >= existingSize) {
                                         fileById[bookId] = file
                                         sizeById[bookId] = len
-                                    }
-                                }
-                            }
-                        } else if (name.startsWith("book_") && name.endsWith(".pdf.part")) {
-                            val len = file.length()
-                            if (len > 0L) {
-                                val bookId = name.removePrefix("book_").removeSuffix(".pdf.part")
-                                if (bookId.isNotBlank()) {
-                                    val existing = partById[bookId]
-                                    if (existing == null || len >= existing.length()) {
-                                        partById[bookId] = file
                                     }
                                 }
                             }
@@ -3067,6 +3091,100 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         return openPdfDescriptorForSession(refreshedSession)
     }
 
+    suspend fun refreshEbookReaderSession(session: ActiveReaderSession): ActiveReaderSession {
+        if (session.localPdfFile != null) return session
+        clearCachedTicketsForBook(session.book.id)
+        val freshToken = _uiState.value.prefs.session?.accessToken
+        val freshTicket = if (!freshToken.isNullOrBlank()) {
+            forceRefreshReadTicket(session.book.id)
+        } else null
+        val freshDirectUrl = session.directStreamUrl?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                api.fetchBookById(session.book.id, freshToken)?.fileUrl
+                    ?.takeIf { it.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it) }
+            }.getOrNull()
+        val resolvedFmt = BookFormatSupport.resolveBookFormat(ticket = freshTicket ?: session.streamTicket, book = session.book)
+        val updatedBook = if (session.book.format.isNullOrBlank()) session.book.copy(format = resolvedFmt) else session.book
+        val refreshedSession = session.copy(
+            book = updatedBook,
+            streamTicket = freshTicket ?: session.streamTicket,
+            directStreamUrl = freshDirectUrl,
+            resolvedFormat = resolvedFmt,
+        )
+        _uiState.update { cur ->
+            if (cur.activeReader?.sessionKey == session.sessionKey) {
+                cur.copy(activeReader = refreshedSession)
+            } else cur
+        }
+        return refreshedSession
+    }
+
+    /**
+     * Loads a local, offline-cached, or read-ticket-streamed ebook file (`EPUB`, `MOBI`, `AZW3`, `FB2`, `CBZ`)
+     * onto disk for smooth paginated viewing:
+     * - If `ticket.allowFullRead == true`, `OpenShelfApiClient` fetches directly with ticket headers.
+     * - If `ticket.allowFullRead == false`, `OpenShelfApiClient` loops over `ticket.maxChunkBytes` Range slices.
+     * - Automatically refreshes expired `401`/`403`/`410` tickets in the background via [downloadWithTicketRetry].
+     */
+    suspend fun prepareEbookFileForSession(
+        session: ActiveReaderSession,
+        onProgress: (Float) -> Unit,
+    ): File = withContext(Dispatchers.IO) {
+        val isBn = _uiState.value.prefs.lang == AppLang.BN
+        session.localPdfFile?.takeIf { it.exists() && it.length() > 16L }?.let { return@withContext it }
+
+        val fmt = BookFormatSupport.normalizeFormatToken(session.resolvedFormat).ifBlank { "epub" }
+        val offlineFile = store.getCachedBookFile(session.book.id, fmt)
+        if (offlineFile.exists() && offlineFile.length() > 100L && BookFormatSupport.isCachedFileReadable(offlineFile, fmt)) {
+            onProgress(1f)
+            return@withContext offlineFile
+        }
+
+        val streamFile = File(store.pdfCacheDir, "stream_${session.book.id}.$fmt")
+        if (streamFile.exists() && streamFile.length() > 100L && BookFormatSupport.isCachedFileReadable(streamFile, fmt)) {
+            onProgress(1f)
+            return@withContext streamFile
+        }
+        if (streamFile.exists()) streamFile.delete()
+
+        val partFile = File(streamFile.parentFile, "${streamFile.name}.part")
+        val resumeBytes = if (partFile.exists() && partFile.length() > 0L) partFile.length() else 0L
+
+        when {
+            session.streamTicket != null -> {
+                val usedTicket = downloadWithTicketRetry(
+                    bookId = session.book.id,
+                    initialTicket = session.streamTicket,
+                    targetFile = streamFile,
+                    resumeFromBytes = resumeBytes,
+                    onProgress = onProgress,
+                )
+                if (usedTicket.url != session.streamTicket.url) {
+                    val refreshed = session.copy(streamTicket = usedTicket)
+                    _uiState.update { cur ->
+                        if (cur.activeReader?.book?.id == session.book.id) {
+                            cur.copy(activeReader = refreshed)
+                        } else cur
+                    }
+                }
+                streamFile
+            }
+            !session.directStreamUrl.isNullOrBlank() -> {
+                api.downloadPdfToFile(
+                    url = session.directStreamUrl,
+                    targetFile = streamFile,
+                    resumeFromBytes = resumeBytes,
+                    onProgress = onProgress,
+                )
+                streamFile
+            }
+            else -> throw IllegalStateException(
+                if (isBn) "বইটি লোড করার জন্য কোনো বৈধ টিকিট পাওয়া যায়নি।"
+                else "No valid stream ticket is available for this book."
+            )
+        }
+    }
+
     /**
      * Opens a seekable [ParcelFileDescriptor] for [session] on `Dispatchers.IO`:
      * - Offline / local PDFs open directly via `ParcelFileDescriptor.open`.
@@ -3085,7 +3203,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         else "Invalid or corrupted PDF file header."
                     )
                 }
-                if (probe.isEncrypted) {
+                if (BookFormatSupport.isPdfPasswordProtectedToOpen(localFile)) {
                     throw IllegalStateException(
                         if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF ফাইল সাপোর্টেড নয়।"
                         else "Password-protected PDF files are not supported."
@@ -3139,9 +3257,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val f = File(localPath)
                     if (f.exists() && f.length() > 100L) return@withContext f
                 }
-                val cachedFile = store.getCachedPdfFile(book.id)
+                val cachedFile = store.getCachedBookFile(book.id, book.format)
                 if (cachedFile.exists()) {
-                    if (cachedFile.length() > 100L && BoooqdNativeCore.probePdfFile(cachedFile).isReadable) {
+                    if (cachedFile.length() > 100L && BookFormatSupport.isCachedFileReadable(cachedFile, book.format)) {
                         return@withContext cachedFile
                     } else {
                         cachedFile.delete()
@@ -3150,19 +3268,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 null
             }
             if (resolvedOfflineFile != null) {
+                val offlineFmt = BookFormatSupport.resolveBookFormat(book = book, file = resolvedOfflineFile)
+                val resolvedBookWithFmt = if (book.format.isNullOrBlank()) book.copy(format = offlineFmt) else book
                 loadAnnotationsForBook(book.id)
                 _uiState.update {
                     it.copy(
                         activeReader = ActiveReaderSession(
-                            book = book,
+                            book = resolvedBookWithFmt,
                             localPdfFile = resolvedOfflineFile,
                             initialPage = savedPage,
+                            resolvedFormat = offlineFmt,
                         ),
                     )
                 }
                 return@launch
             }
-            val cachedFile = store.getCachedPdfFile(book.id)
+            val cachedFile = store.getCachedBookFile(book.id, book.format)
 
             // 2. Instant On-Demand HTTP Range Streaming via PDFGate v5.1.1 (API 26+) — NO full download upfront!
             val isBn = _uiState.value.prefs.lang == AppLang.BN
@@ -3208,6 +3329,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 getOrRequestPdfTicket(resolvedBook.id, "download")
                             } else throw e
                         }
+                        val resolvedFmt = BookFormatSupport.resolveBookFormat(ticket = ticket, book = resolvedBook)
+                        val bookWithFmt = if (resolvedBook.format.isNullOrBlank()) resolvedBook.copy(format = resolvedFmt) else resolvedBook
                         val initialPage = if (savedPage == 0 && ticket.lastPage > 1) ticket.lastPage - 1 else savedPage
                         _pdfPrepareProgressFlow.value = 0.85f
                         loadAnnotationsForBook(resolvedBook.id)
@@ -3219,11 +3342,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 isPreparingForDownload = false,
                                 pdfDownloadProgress = 0f,
                                 activeReader = ActiveReaderSession(
-                                    book = resolvedBook,
+                                    book = bookWithFmt,
                                     localPdfFile = null,
                                     streamTicket = ticket,
                                     directStreamUrl = publicDirectUrl,
                                     initialPage = initialPage,
+                                    resolvedFormat = resolvedFmt,
                                 ),
                             )
                         }
@@ -3353,14 +3477,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             try {
                 var initialPage = savedPage
+                var finalCachedFile = cachedFile
+                var resolvedFmt = BookFormatSupport.resolveBookFormat(book = resolvedBook)
                 if (session != null) {
                     val initialTicket = getOrRequestPdfTicket(resolvedBook.id, "read")
-                    val usedTicket = downloadWithTicketRetry(resolvedBook.id, initialTicket, cachedFile)
+                    resolvedFmt = BookFormatSupport.resolveBookFormat(ticket = initialTicket, book = resolvedBook)
+                    finalCachedFile = store.getCachedBookFile(resolvedBook.id, resolvedFmt)
+                    val usedTicket = downloadWithTicketRetry(resolvedBook.id, initialTicket, finalCachedFile)
                     if (initialPage == 0 && usedTicket.lastPage > 1) {
                         initialPage = usedTicket.lastPage - 1
                     }
                 } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
-                    api.downloadPdfToFile(resolvedBook.fileUrl, cachedFile) { prog ->
+                    api.downloadPdfToFile(resolvedBook.fileUrl, finalCachedFile) { prog ->
                         _pdfPrepareProgressFlow.value = prog
                     }
                 } else {
@@ -3370,6 +3498,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         else "Please sign in to read this book.",
                     )
                 }
+                val bookWithFmt = if (book.format.isNullOrBlank()) book.copy(format = resolvedFmt) else book
                 refreshCacheStats()
                 loadAnnotationsForBook(book.id)
                 _pdfPrepareProgressFlow.value = 0f
@@ -3380,9 +3509,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         isPreparingForDownload = false,
                         pdfDownloadProgress = 0f,
                         activeReader = ActiveReaderSession(
-                            book = book,
-                            localPdfFile = cachedFile,
+                            book = bookWithFmt,
+                            localPdfFile = finalCachedFile,
                             initialPage = initialPage,
+                            resolvedFormat = resolvedFmt,
                         ),
                     )
                 }
@@ -3439,9 +3569,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun saveCurrentBookOfflineInReader(book: Book) {
         if (_uiState.value.isSavingReaderOffline) return
         viewModelScope.launch {
-            val cachedFile = store.getCachedPdfFile(book.id)
+            val activeSession = _uiState.value.activeReader?.takeIf { it.book.id == book.id }
+            val initialFmt = BookFormatSupport.resolveBookFormat(
+                ticket = activeSession?.streamTicket,
+                book = book,
+            )
+            var cachedFile = store.getCachedBookFile(book.id, initialFmt)
             val alreadyCached = withContext(Dispatchers.IO) {
-                cachedFile.exists() && cachedFile.length() > 100L
+                cachedFile.exists() && cachedFile.length() > 100L && BookFormatSupport.isCachedFileReadable(cachedFile, initialFmt)
             }
             if (alreadyCached) {
                 val isBn = _uiState.value.prefs.lang == AppLang.BN
@@ -3465,19 +3600,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         fetched.copy(localFilePath = book.localFilePath ?: fetched.localFilePath)
                     } else book
                 } else book
+                var finalFmt = initialFmt
                 if (session != null) {
                     val ticket = try {
                         getOrRequestPdfTicket(resolvedBook.id, "download")
                     } catch (e: OpenShelfApiException) {
                         if (e.statusCode == 403) getOrRequestPdfTicket(resolvedBook.id, "read") else throw e
                     }
-                    api.downloadPdfWithTicket(
-                        ticket = ticket,
+                    finalFmt = BookFormatSupport.resolveBookFormat(ticket = ticket, book = resolvedBook)
+                    cachedFile = store.getCachedBookFile(resolvedBook.id, finalFmt)
+                    downloadWithTicketRetry(
+                        bookId = resolvedBook.id,
+                        initialTicket = ticket,
                         targetFile = cachedFile,
-                        accessToken = session.accessToken,
-                    ) { prog ->
-                        _readerOfflineSaveProgressFlow.value = prog
-                    }
+                        onProgress = { prog ->
+                            _readerOfflineSaveProgressFlow.value = prog
+                        },
+                    )
                 } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
                     api.downloadPdfToFile(resolvedBook.fileUrl, cachedFile) { prog ->
                         _readerOfflineSaveProgressFlow.value = prog
@@ -3489,8 +3628,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 val completedSize = withContext(Dispatchers.IO) { cachedFile.length() }
+                val bookWithFmt = if (book.format.isNullOrBlank()) book.copy(format = finalFmt) else book
                 val completedRecord = BookDownloadRecord(
-                    book = book,
+                    book = bookWithFmt,
                     status = DownloadStatus.COMPLETED,
                     downloadedBytes = completedSize,
                     totalBytes = maxOf(completedSize, book.sizeBytes),
@@ -3533,7 +3673,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun pauseBookDownload(bookId: String) {
         activeDownloadJobs.remove(bookId)?.cancel()
         viewModelScope.launch {
-            val partFile = store.getDownloadPartFile(bookId)
+            val formatHint = _uiState.value.downloadRecords[bookId]?.book?.format
+            val partFile = store.getDownloadPartFile(bookId, formatHint)
             val (partExists, partBytes) = withContext(Dispatchers.IO) {
                 val exists = partFile.exists()
                 exists to if (exists) partFile.length() else 0L
@@ -3598,8 +3739,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 if (direct != null) {
                     direct to direct.length()
                 } else {
-                    val cached = store.getCachedPdfFile(book.id)
-                    if (cached.exists() && cached.length() > 100L && BoooqdNativeCore.probePdfFile(cached).isReadable) {
+                    val cached = store.getCachedBookFile(book.id, book.format)
+                    if (cached.exists() && cached.length() > 100L && BookFormatSupport.isCachedFileReadable(cached, book.format)) {
                         cached to cached.length()
                     } else {
                         if (cached.exists()) cached.delete()
@@ -3635,7 +3776,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            val partFile = store.getDownloadPartFile(book.id)
+            val initialFormat = BookFormatSupport.resolveBookFormat(book = book)
+            val partFile = store.getDownloadPartFile(book.id, initialFormat)
             val resumeBytes = withContext(Dispatchers.IO) {
                 if (partFile.exists()) partFile.length() else 0L
             }
@@ -3658,18 +3800,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
             val job = viewModelScope.launch {
                 val isBn = _uiState.value.prefs.lang == AppLang.BN
-                val targetFile = store.getCachedPdfFile(book.id)
+                var targetFile = store.getCachedBookFile(book.id, initialFormat)
+                var activePartFile = partFile
+                var resolvedBookWithFormat = book
                 var lastPersistMs = System.currentTimeMillis()
                 var lastPersistBytes = resumeBytes
 
                 val onByteProgress: (Long, Long) -> Unit = { dlBytes, totalBytes ->
                     val resolvedTotal = maxOf(totalBytes, book.sizeBytes, dlBytes)
                     val rec = BookDownloadRecord(
-                        book = book,
+                        book = resolvedBookWithFormat,
                         status = DownloadStatus.DOWNLOADING,
                         downloadedBytes = dlBytes,
                         totalBytes = resolvedTotal,
-                        partFilePath = partFile.absolutePath,
+                        partFilePath = activePartFile.absolutePath,
                         errorMessage = null,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3704,6 +3848,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 throw e
                             }
                         }
+                        val ticketFmt = BookFormatSupport.resolveBookFormat(ticket = ticket, book = resolvedBook)
+                        if (ticketFmt != initialFormat) {
+                            targetFile = store.getCachedBookFile(resolvedBook.id, ticketFmt)
+                            val desiredPart = store.getDownloadPartFile(resolvedBook.id, ticketFmt)
+                            withContext(Dispatchers.IO) {
+                                if (activePartFile.exists() && activePartFile != desiredPart) {
+                                    activePartFile.renameTo(desiredPart)
+                                }
+                            }
+                            activePartFile = desiredPart
+                        }
+                        resolvedBookWithFormat = if (resolvedBook.format.isNullOrBlank()) {
+                            resolvedBook.copy(format = ticketFmt)
+                        } else resolvedBook
                         downloadWithTicketRetry(
                             bookId = resolvedBook.id,
                             initialTicket = ticket,
@@ -3723,14 +3881,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     } else {
                         throw OpenShelfApiException(
                             401,
-                            if (isBn) "পিডিএফ ডাউনলোড করতে প্রথমে সাইন ইন করুন"
-                            else "Please sign in to download this PDF",
+                            if (isBn) "বই ডাউনলোড করতে প্রথমে সাইন ইন করুন"
+                            else "Please sign in to download this book",
                         )
                     }
 
                     val finalBytes = withContext(Dispatchers.IO) { targetFile.length() }
                     val completedRec = BookDownloadRecord(
-                        book = book,
+                        book = resolvedBookWithFormat,
                         status = DownloadStatus.COMPLETED,
                         downloadedBytes = finalBytes,
                         totalBytes = maxOf(finalBytes, book.sizeBytes),
@@ -3744,7 +3902,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         completedMap = it.downloadRecords + (book.id to completedRec)
                         it.copy(
                             downloadRecords = completedMap,
-                            pendingExportBook = if (onReadyToExport != null) book else it.pendingExportBook,
+                            pendingExportBook = if (onReadyToExport != null) resolvedBookWithFormat else it.pendingExportBook,
                             snackbarMessage = if (onReadyToExport != null) {
                                 if (isBn) "অফলাইনে সংরক্ষিত হয়েছে — এখন ফোনে এক্সপোর্ট করুন" else "Saved offline — choose folder to export"
                             } else {
@@ -3754,18 +3912,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     persistDownloadRecordsAsync(completedMap)
                     refreshCacheStats()
-                    onReadyToExport?.invoke(book)
+                    onReadyToExport?.invoke(resolvedBookWithFormat)
                 } catch (_: CancellationException) {
                     val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
-                        val exists = partFile.exists()
-                        exists to if (exists) partFile.length() else 0L
+                        val exists = activePartFile.exists()
+                        exists to if (exists) activePartFile.length() else 0L
                     }
                     val existing = _uiState.value.downloadRecords[book.id]
                     if (existing != null && existing.status != DownloadStatus.COMPLETED) {
                         val pausedRec = existing.copy(
                             status = DownloadStatus.PAUSED,
                             downloadedBytes = maxOf(existing.downloadedBytes, savedPartBytes),
-                            partFilePath = if (partExists) partFile.absolutePath else null,
+                            partFilePath = if (partExists) activePartFile.absolutePath else null,
                             updatedAtMillis = System.currentTimeMillis(),
                         )
                         var pausedMap: Map<String, BookDownloadRecord> = emptyMap()
@@ -3778,15 +3936,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 } catch (e: SessionExpiredException) {
                     val errMsg = e.message
                     val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
-                        val exists = partFile.exists()
-                        exists to if (exists) partFile.length() else 0L
+                        val exists = activePartFile.exists()
+                        exists to if (exists) activePartFile.length() else 0L
                     }
                     val failedRec = BookDownloadRecord(
-                        book = book,
+                        book = resolvedBookWithFormat,
                         status = DownloadStatus.FAILED,
                         downloadedBytes = savedPartBytes,
                         totalBytes = initialTotal,
-                        partFilePath = if (partExists) partFile.absolutePath else null,
+                        partFilePath = if (partExists) activePartFile.absolutePath else null,
                         errorMessage = errMsg,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3809,15 +3967,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         HumanMessages.fromThrowable(e, lang)
                     }
                     val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
-                        val exists = partFile.exists()
-                        exists to if (exists) partFile.length() else 0L
+                        val exists = activePartFile.exists()
+                        exists to if (exists) activePartFile.length() else 0L
                     }
                     val failedRec = BookDownloadRecord(
-                        book = book,
+                        book = resolvedBookWithFormat,
                         status = DownloadStatus.FAILED,
                         downloadedBytes = savedPartBytes,
                         totalBytes = initialTotal,
-                        partFilePath = if (partExists) partFile.absolutePath else null,
+                        partFilePath = if (partExists) activePartFile.absolutePath else null,
                         errorMessage = errMsg,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3840,15 +3998,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         fallbackBn = "বইটি ডাউনলোড করা যায়নি। আবার চেষ্টা করুন।",
                     )
                     val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
-                        val exists = partFile.exists()
-                        exists to if (exists) partFile.length() else 0L
+                        val exists = activePartFile.exists()
+                        exists to if (exists) activePartFile.length() else 0L
                     }
                     val failedRec = BookDownloadRecord(
-                        book = book,
+                        book = resolvedBookWithFormat,
                         status = DownloadStatus.FAILED,
                         downloadedBytes = savedPartBytes,
                         totalBytes = initialTotal,
-                        partFilePath = if (partExists) partFile.absolutePath else null,
+                        partFilePath = if (partExists) activePartFile.absolutePath else null,
                         errorMessage = errMsg,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3880,7 +4038,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val source = withContext(Dispatchers.IO) {
                 book.localFilePath?.let { File(it) }?.takeIf { it.exists() }
-                    ?: store.getCachedPdfFile(book.id).takeIf { it.exists() }
+                    ?: store.getCachedBookFile(book.id, book.format).takeIf { it.exists() }
             }
             if (source == null) return@launch
             val lang = _uiState.value.prefs.lang
@@ -3890,7 +4048,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }.onSuccess {
                 _uiState.update {
                     it.copy(
-                        snackbarMessage = if (isBn) "পিডিএফ ফোনে সেভ হয়েছে" else "PDF saved to your device",
+                        snackbarMessage = if (isBn) "বইটি ফোনে সেভ হয়েছে" else "Book saved to your device",
                     )
                 }
             }.onFailure { err ->
@@ -3899,8 +4057,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         snackbarMessage = HumanMessages.fromThrowable(
                             throwable = err,
                             lang = lang,
-                            fallbackEn = "Couldn't save the PDF to that folder.",
-                            fallbackBn = "নির্বাচিত ফোল্ডারে পিডিএফ সেভ করা যায়নি।",
+                            fallbackEn = "Couldn't save the file to that folder.",
+                            fallbackBn = "নির্বাচিত ফোল্ডারে ফাইলটি সেভ করা যায়নি।",
                         ),
                     )
                 }
@@ -3914,14 +4072,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             try {
                 val (file, name) = store.importLocalPdfUri(uri)
                 val fileSize = withContext(Dispatchers.IO) { file.length() }
-                val cleanTitle = name.removeSuffix(".pdf").removeSuffix(".PDF")
+                val detectedFormat = withContext(Dispatchers.IO) {
+                    BookFormatSupport.resolveBookFormat(fileName = name, file = file)
+                }
+                val cleanTitle = run {
+                    val dot = name.lastIndexOf('.')
+                    if (dot > 0 && name.substring(dot + 1).lowercase(Locale.US) in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+                        name.substring(0, dot)
+                    } else name
+                }.ifBlank { file.nameWithoutExtension }
+                val badge = BookFormatSupport.formatDisplayBadge(detectedFormat)
                 val localBook = Book(
                     id = "local_${file.name.hashCode()}",
                     title = cleanTitle,
-                    author = if (_uiState.value.prefs.lang == AppLang.BN) "লোকাল পিডিএফ" else "Local PDF",
+                    author = if (_uiState.value.prefs.lang == AppLang.BN) "লোকাল $badge" else "Local $badge",
                     category = "Local",
                     sizeBytes = fileSize,
                     localFilePath = file.absolutePath,
+                    format = detectedFormat,
                 )
                 recordHistory(localBook)
                 loadAnnotationsForBook(localBook.id)
@@ -3932,6 +4100,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             book = localBook,
                             localPdfFile = file,
                             initialPage = 0,
+                            resolvedFormat = detectedFormat,
                         ),
                     )
                 }
@@ -4283,7 +4452,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 pendingReadingEvent = book.id to (pageIndex + 1)
                 readingEventJob?.cancel()
                 readingEventJob = viewModelScope.launch {
-                    delay(12_000L)
+                    delay(4_000L)
                     flushPendingReadingEvent()
                 }
             }

@@ -117,9 +117,11 @@ import com.example.R
 import com.example.openshelf.core.PdfColorFilters
 import com.example.openshelf.core.PdfDocumentInspector
 import com.example.openshelf.core.PdfPageCacheEngine
+import com.example.openshelf.core.ReaderEngineKind
 import com.example.openshelf.data.HumanMessages
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.NotebookWorkspacePrefs
@@ -141,6 +143,7 @@ import com.example.openshelf.ui.components.MorphingGlassDropdown
 import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.reader.AnnotationCanvasRenderer
 import com.example.openshelf.ui.reader.ConfirmClearSheetDialog
+import com.example.openshelf.ui.reader.EbookReaderView
 import com.example.openshelf.ui.reader.NotebookNoteComposerDialog
 import com.example.openshelf.ui.reader.PdfAppleColorPickerSheet
 import com.example.openshelf.ui.reader.PdfPageSlot
@@ -220,6 +223,12 @@ fun PdfReaderScreen(
     onRetryOpenPdfDescriptor: (suspend (ActiveReaderSession) -> OpenedPdfDescriptor)? = null,
     onClose: () -> Unit,
     onUploadLocalPdf: ((File, String) -> Unit)? = null,
+    downloadRecord: BookDownloadRecord? = null,
+    onPrepareEbookFile: (suspend (ActiveReaderSession, (Float) -> Unit) -> File)? = null,
+    onRetryEbookSession: (suspend (ActiveReaderSession) -> ActiveReaderSession)? = null,
+    onStartBookDownload: ((Book) -> Unit)? = null,
+    onPauseBookDownload: ((String) -> Unit)? = null,
+    onExportBook: ((Book) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -251,6 +260,45 @@ fun PdfReaderScreen(
                 window.attributes = lp
             }
         }
+    }
+
+    val engineKind = session.engineKind
+    if (engineKind != ReaderEngineKind.PDF && onPrepareEbookFile != null) {
+        BackHandler(onBack = onClose)
+        Box(modifier = Modifier.fillMaxSize()) {
+            EbookReaderView(
+                session = session,
+                engineKind = engineKind,
+                readerTheme = readerTheme,
+                invertMode = invertMode,
+                tapZonesEnabled = tapZonesEnabled,
+                isCachedOffline = isCachedOffline,
+                isSavingOffline = isSavingOffline,
+                offlineSaveProgress = offlineSaveProgress,
+                downloadRecord = downloadRecord,
+                lang = lang,
+                useBnDigits = useBnDigits,
+                onChangeReaderTheme = onChangeReaderTheme,
+                onChangeInvertMode = onChangeInvertMode,
+                onPrepareEbookFile = onPrepareEbookFile,
+                onRetryEbookSession = onRetryEbookSession ?: { it },
+                onPageChanged = onPageChanged,
+                onSaveOffline = onSaveOffline,
+                onStartBookDownload = onStartBookDownload ?: onSaveOffline,
+                onPauseBookDownload = onPauseBookDownload ?: {},
+                onExportBook = onExportBook ?: onSaveOffline,
+                onUploadLocalBook = onUploadLocalPdf,
+                onClose = onClose,
+            )
+            if (warmth > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFFF9800).copy(alpha = warmth.coerceIn(0f, 0.45f))),
+                )
+            }
+        }
+        return
     }
 
     val sessionKey = session.sessionKey

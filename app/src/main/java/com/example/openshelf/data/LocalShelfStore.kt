@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.openshelf.core.BookFormatSupport
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
@@ -852,30 +853,68 @@ class LocalShelfStore(private val context: Context) {
         writeUtf8Atomically(File(stateDir, "author_showcases.json"), root.toString())
     }
 
-    fun getCachedPdfFile(bookId: String): File {
-        val persistentFile = File(persistentDownloadsDir, "book_$bookId.pdf")
-        if (!persistentFile.exists()) {
-            val legacyCacheFile = File(pdfCacheDir, "book_$bookId.pdf")
-            if (legacyCacheFile.exists() && legacyCacheFile.length() > 100L) {
-                runCatching {
-                    if (!legacyCacheFile.renameTo(persistentFile)) {
-                        legacyCacheFile.copyTo(persistentFile, overwrite = true)
-                        legacyCacheFile.delete()
+    fun getCachedPdfFile(bookId: String): File = getCachedBookFile(bookId, formatHint = null)
+
+    fun getCachedBookFile(bookId: String, formatHint: String? = null): File {
+        val normalizedExt = BookFormatSupport.normalizeFormatToken(formatHint)
+            .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
+        if (normalizedExt != null) {
+            val persistentFile = File(persistentDownloadsDir, "book_$bookId.$normalizedExt")
+            if (!persistentFile.exists()) {
+                val legacyCacheFile = File(pdfCacheDir, "book_$bookId.$normalizedExt")
+                if (legacyCacheFile.exists() && legacyCacheFile.length() > 100L) {
+                    runCatching {
+                        if (!legacyCacheFile.renameTo(persistentFile)) {
+                            legacyCacheFile.copyTo(persistentFile, overwrite = true)
+                            legacyCacheFile.delete()
+                        }
                     }
                 }
             }
+            return persistentFile
         }
-        return persistentFile
+
+        // No format hint: find any existing cached extension (prefer non-pdf or existing file)
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            val candidate = File(persistentDownloadsDir, "book_$bookId.$ext")
+            if (candidate.exists() && candidate.length() > 100L) return candidate
+        }
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            val legacy = File(pdfCacheDir, "book_$bookId.$ext")
+            if (legacy.exists() && legacy.length() > 100L) {
+                val persistentFile = File(persistentDownloadsDir, "book_$bookId.$ext")
+                runCatching {
+                    if (!legacy.renameTo(persistentFile)) {
+                        legacy.copyTo(persistentFile, overwrite = true)
+                        legacy.delete()
+                    }
+                }
+                return if (persistentFile.exists()) persistentFile else legacy
+            }
+        }
+        return File(persistentDownloadsDir, "book_$bookId.pdf")
     }
 
-    fun getDownloadPartFile(bookId: String): File =
-        File(persistentDownloadsDir, "book_$bookId.pdf.part")
+    fun getDownloadPartFile(bookId: String, formatHint: String? = null): File {
+        val normalizedExt = BookFormatSupport.normalizeFormatToken(formatHint)
+            .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
+        if (normalizedExt != null) {
+            return File(persistentDownloadsDir, "book_$bookId.$normalizedExt.part")
+        }
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            val part = File(persistentDownloadsDir, "book_$bookId.$ext.part")
+            if (part.exists() && part.length() > 0L) return part
+        }
+        return File(persistentDownloadsDir, "book_$bookId.pdf.part")
+    }
 
     suspend fun deleteBookDownloadFiles(bookId: String) = withContext(Dispatchers.IO) {
-        File(persistentDownloadsDir, "book_$bookId.pdf").delete()
-        File(persistentDownloadsDir, "book_$bookId.pdf.part").delete()
-        File(pdfCacheDir, "book_$bookId.pdf").delete()
-        File(pdfCacheDir, "book_$bookId.pdf.part").delete()
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            File(persistentDownloadsDir, "book_$bookId.$ext").delete()
+            File(persistentDownloadsDir, "book_$bookId.$ext.part").delete()
+            File(pdfCacheDir, "book_$bookId.$ext").delete()
+            File(pdfCacheDir, "book_$bookId.$ext.part").delete()
+        }
     }
 
     suspend fun loadDownloadRecords(): List<BookDownloadRecord> = withContext(Dispatchers.IO) {
@@ -894,9 +933,10 @@ class LocalShelfStore(private val context: Context) {
                 val localPath = o.optString("localFilePath").takeIf { it.isNotBlank() }
                 val partPath = o.optString("partFilePath").takeIf { it.isNotBlank() }
                 val finalFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 100L }
+                    ?: getCachedBookFile(book.id, book.format).takeIf { it.exists() && it.length() > 100L }
                     ?: getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 100L }
                 val partFile = partPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
-                    ?: getDownloadPartFile(book.id).takeIf { it.exists() && it.length() > 0L }
+                    ?: getDownloadPartFile(book.id, book.format).takeIf { it.exists() && it.length() > 0L }
                 val normalizedStatus = when {
                     finalFile != null -> DownloadStatus.COMPLETED
                     rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED -> DownloadStatus.PAUSED
@@ -961,11 +1001,12 @@ class LocalShelfStore(private val context: Context) {
             if (!f.isFile) return@forEach
             val len = f.length()
             val name = f.name
-            val validPdf = name.endsWith(".pdf") && len > 100L
+            val ext = BookFormatSupport.extractExtensionFromPathOrUrl(name)
+            val validBook = ext.isNotEmpty() && len > 100L
             val validPart = name.endsWith(".part") && len > 0L
-            if (validPdf || validPart) {
+            if (validBook || validPart) {
                 persistentNames.add(name)
-                if (validPdf) persistentCompleted++
+                if (validBook) persistentCompleted++
                 persistentBytes += len
             }
         }
@@ -974,7 +1015,8 @@ class LocalShelfStore(private val context: Context) {
         pdfCacheDir.listFiles()?.forEach { f ->
             if (!f.isFile) return@forEach
             val name = f.name
-            if (name.endsWith(".pdf") && name !in persistentNames) {
+            val ext = BookFormatSupport.extractExtensionFromPathOrUrl(name)
+            if (ext.isNotEmpty() && name !in persistentNames) {
                 val len = f.length()
                 if (len > 100L) {
                     tempPdfCount++
@@ -1142,6 +1184,7 @@ class LocalShelfStore(private val context: Context) {
                     downloadCount = o.optInt("downloadCount", 0),
                     ratingAvg = o.optDouble("ratingAvg", 0.0),
                     localFilePath = o.optString("localFilePath").takeIf { it.isNotBlank() },
+                    format = o.optString("format").takeIf { it.isNotBlank() },
                 )
             }
         }.getOrDefault(emptyList())
@@ -1166,6 +1209,7 @@ class LocalShelfStore(private val context: Context) {
                     put("downloadCount", b.downloadCount)
                     put("ratingAvg", b.ratingAvg)
                     put("localFilePath", b.localFilePath ?: "")
+                    put("format", b.format ?: "")
                 }
             )
         }
@@ -1328,6 +1372,7 @@ class LocalShelfStore(private val context: Context) {
         put("editionLabel", b.editionLabel ?: "")
         put("authorAvatarUrl", b.authorAvatarUrl ?: "")
         put("createdAt", b.createdAt)
+        put("format", b.format ?: "")
     }
 
     private fun decodeSingleBook(o: JSONObject): Book = Book(
@@ -1351,6 +1396,7 @@ class LocalShelfStore(private val context: Context) {
         editionLabel = o.optString("editionLabel").takeIf { it.isNotBlank() },
         authorAvatarUrl = o.optString("authorAvatarUrl").takeIf { it.isNotBlank() },
         createdAt = o.optString("createdAt"),
+        format = o.optString("format").takeIf { it.isNotBlank() },
     )
 
     private fun encodeBooksArray(books: List<Book>): JSONArray = JSONArray().apply {

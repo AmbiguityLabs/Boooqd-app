@@ -519,7 +519,7 @@ fun UploadScreen(
                 )
                 applyStagedResult(staged, replaceTitleAuthor = replaceTitleAuthor)
             } catch (t: Throwable) {
-                pdfError = t.message ?: if (isBn) "PDF যাচাই করা যায়নি" else "Could not prepare PDF"
+                pdfError = t.message ?: if (isBn) "বই ফাইলটি যাচাই করা যায়নি" else "Could not prepare book file"
             } finally {
                 isStagingPdf = false
                 stagingDisplayName = null
@@ -551,7 +551,7 @@ fun UploadScreen(
                 )
                 applyStagedResult(staged, replaceTitleAuthor = true)
             } catch (t: Throwable) {
-                pdfError = t.message ?: if (isBn) "PDF যাচাই করা যায়নি" else "Could not prepare PDF"
+                pdfError = t.message ?: if (isBn) "বই ফাইলটি যাচাই করা যায়নি" else "Could not prepare book file"
             } finally {
                 isStagingPdf = false
                 stagingDisplayName = null
@@ -680,8 +680,8 @@ fun UploadScreen(
         ?: stagedPdf?.file?.takeIf { it.exists() && it.length() > 16L }
 
     val missingUploadReason = when {
-        isStagingPdf -> if (isBn) "ফাইল প্রস্তুত হচ্ছে, একটু অপেক্ষা করুন..." else "Preparing your PDF, please wait..."
-        effectivePdfFile == null -> if (isBn) "প্রথমে একটি PDF ফাইল নির্বাচন করুন।" else "Select a PDF document first."
+        isStagingPdf -> if (isBn) "বই ফাইল প্রস্তুত হচ্ছে, একটু অপেক্ষা করুন..." else "Preparing your book file, please wait..."
+        effectivePdfFile == null -> if (isBn) "প্রথমে একটি বই ফাইল নির্বাচন করুন।" else "Select a book file first."
         title.trim().length < 2 -> if (isBn) "বইয়ের নাম লিখুন (কমপক্ষে ২ অক্ষর)।" else "Enter the book title (minimum 2 characters)."
         cleanNiche.length < 2 -> if (isBn) "ক্যাটাগরি বা নতুন নিশের নাম লিখুন।" else "Pick or type a category / niche."
         !rightsConfirmed -> if (isBn) "উপরে শেয়ার করার অনুমতি বক্সটি টিক দিন।" else "Confirm the sharing permission checkbox above."
@@ -859,7 +859,7 @@ fun UploadScreen(
                 else -> MaterialTheme.colorScheme.primary
             }
             BoooqdGlassSurface(
-                onClick = { pdfPicker.launch(arrayOf("*/*")) },
+                onClick = { pdfPicker.launch(com.example.openshelf.core.BookFormatSupport.UPLOAD_ACCEPT_MIME_TYPES) },
                 enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
                 shape = stripShape,
                 tone = BoooqdGlassTone.SUBTLE,
@@ -1107,7 +1107,7 @@ fun UploadScreen(
                                 }
 
                                 Text(
-                                    text = if (isBn) "PDF আপলোড *" else "Upload PDF *",
+                                    text = if (isBn) "বই ফাইল আপলোড *" else "Upload Book File *",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
@@ -1117,8 +1117,9 @@ fun UploadScreen(
                                 )
                                 Text(
                                     text = when {
-                                        showPdfMissing -> if (isBn) "PDF ফাইল বাছুন" else "Select PDF"
-                                        else -> if (isBn) "সর্বোচ্চ ৫০০ MB" else "Max 500 MB"
+                                        showPdfMissing -> if (isBn) "বইয়ের ফাইল বাছুন" else "Select book file"
+                                        else -> if (isBn) "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • সর্বোচ্চ ৫০০ MB"
+                                        else "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • Max 500 MB"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     color = if (showPdfMissing) {

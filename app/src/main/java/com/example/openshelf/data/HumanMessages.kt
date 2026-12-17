@@ -269,9 +269,11 @@ object HumanMessages {
 
     fun pdfOpenError(throwable: Throwable?, lang: AppLang): String {
         val isBn = lang == AppLang.BN
+        val root = throwable?.let(::unwrapCause)
         val low = throwable?.message.orEmpty().lowercase(Locale.US)
         return when {
-            low.contains("password") || low.contains("পাসওয়ার্ড") || low.contains("encrypted") ->
+            throwable is SecurityException || root is SecurityException ||
+                low.contains("password") || low.contains("পাসওয়ার্ড") || low.contains("encrypted") ->
                 if (isBn) "পাসওয়ার্ড-সুরক্ষিত বই এখনই খোলা যাবে না।"
                 else "Password-protected PDFs aren't supported yet."
             low.contains("no pages") || low.contains("কোনো পাতা") ->

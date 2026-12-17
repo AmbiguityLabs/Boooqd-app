@@ -380,7 +380,7 @@ fun OpenShelfApp(
     }
 
     val exportPdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+        contract = ActivityResultContracts.CreateDocument("*/*"),
     ) { uri ->
         viewModel.exportPendingBookToUri(uri)
     }
@@ -1249,12 +1249,13 @@ fun OpenShelfApp(
                                     onReadOnline = { book -> viewModel.openBookInReader(book) },
                                     onDownloadPdf = { book ->
                                         viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
+                                            val fmt = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(book = readyBook)
                                             val safeName = readyBook.title
                                                 .replace(SAFE_EXPORT_FILENAME_REGEX, "")
                                                 .trim()
                                                 .ifBlank { "boooqd_book" }
                                                 .take(60)
-                                            exportPdfLauncher.launch("$safeName.pdf")
+                                            exportPdfLauncher.launch("$safeName.$fmt")
                                         }
                                     },
                                     onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
@@ -1436,6 +1437,22 @@ fun OpenShelfApp(
                                 onRetryOpenPdfDescriptor = { s -> viewModel.retryPdfDescriptorForSession(s) },
                                 onClose = { viewModel.closeReader() },
                                 onUploadLocalPdf = { file, title -> viewModel.sendLocalPdfToUpload(file, title) },
+                                downloadRecord = state.downloadRecords[readerSession.book.id],
+                                onPrepareEbookFile = { s, onProg -> viewModel.prepareEbookFileForSession(s, onProg) },
+                                onRetryEbookSession = { s -> viewModel.refreshEbookReaderSession(s) },
+                                onStartBookDownload = { book -> viewModel.startOrResumeBookDownload(book) },
+                                onPauseBookDownload = { bookId -> viewModel.pauseBookDownload(bookId) },
+                                onExportBook = { readyBook ->
+                                    viewModel.downloadBookForOfflineOrExport(readyBook) { b ->
+                                        val fmt = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(book = b)
+                                        val safeName = b.title
+                                            .replace(SAFE_EXPORT_FILENAME_REGEX, "")
+                                            .trim()
+                                            .ifBlank { "boooqd_book" }
+                                            .take(60)
+                                        exportPdfLauncher.launch("$safeName.$fmt")
+                                    }
+                                },
                             )
                         }
                     }
