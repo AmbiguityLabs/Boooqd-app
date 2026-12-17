@@ -124,7 +124,7 @@ fun PinnedUploadLoadingBar(
         UploadChoreographyPhase.RESTORING_UI ->
             if (isBn) "সম্পন্ন হয়েছে!" else "Upload complete!"
         else -> when {
-            smoothFraction < 0.24f -> if (isBn) "প্রস্তুত ও যাচাই হচ্ছে..." else "Preparing manuscript..."
+            smoothFraction < 0.24f -> if (isBn) "আপলোড হচ্ছে..." else "Uploading..."
             smoothFraction < 0.86f -> if (isBn) "নিরাপদভাবে আপলোড হচ্ছে..." else "Uploading safely..."
             else -> if (isBn) "সংরক্ষণ সম্পন্ন হচ্ছে..." else "Finalizing book..."
         }
@@ -549,7 +549,7 @@ private fun WhiteUploadingBookCover(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = title.ifBlank { if (isBn) "পাণ্ডুলিপি" else "Manuscript" },
+                    text = title.ifBlank { if (isBn) "আপলোড হচ্ছে..." else "Uploading..." },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF475569),

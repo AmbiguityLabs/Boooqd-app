@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -63,14 +65,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.engine.rust.NativeRustPdfBridge
@@ -725,33 +730,11 @@ fun UploadScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
         item(key = "upload_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = if (isBn) "বই আপলোড" else "Upload Book",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = if (isBn) {
-                        "PDF বাছুন, নিশ ও হ্যাশট্যাগ দিন — বড় ফাইল ব্যাকগ্রাউন্ডেই নিরাপদে আপলোড হবে।"
-                    } else {
-                        "Pick or share any PDF, add your niche & hashtags — large files upload safely in the background."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (quota != null && !quota.unlimited && quota.uploads.limit > 0) {
-                    Text(
-                        text = if (isBn) {
-                            "আজকের আপলোড কোটা: ${Formatters.digits("${quota.uploads.used}/${quota.uploads.limit}", useBnDigits)}"
-                        } else {
-                            "Today's upload quota: ${quota.uploads.used}/${quota.uploads.limit}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
+            Text(
+                text = if (isBn) "বই আপলোড" else "Upload Book",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
         }
 
         // Crash-safe autosaved draft recovery banner
@@ -796,10 +779,14 @@ fun UploadScreen(
             }
         }
 
-        // Editorial PDF Manuscript Selector (soft rounded surface)
+        // Minimal centered PDF upload selector
         item(key = "upload_pdf_picker") {
             val showPdfMissing = attemptedSubmit && effectivePdfFile == null && !isStagingPdf
-            val stripShape = RoundedCornerShape(22.dp)
+            val stripShape = RoundedCornerShape(24.dp)
+            val accentColor = when {
+                showPdfMissing || !pdfError.isNullOrBlank() -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.primary
+            }
             BoooqdGlassSurface(
                 onClick = { pdfPicker.launch(arrayOf("*/*")) },
                 enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
@@ -808,7 +795,7 @@ fun UploadScreen(
                 borderColor = when {
                     showPdfMissing || !pdfError.isNullOrBlank() -> MaterialTheme.colorScheme.error
                     stagedPdf != null -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                 },
                 borderWidth = if (showPdfMissing || !pdfError.isNullOrBlank() || stagedPdf != null) 1.dp else 0.75.dp,
                 modifier = Modifier
@@ -816,200 +803,257 @@ fun UploadScreen(
                     .boooqdErrorShake(pdfShake)
                     .testTag("upload_pick_pdf_card"),
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (stagedPdf != null) {
-                            Box(
-                                modifier = Modifier
-                                    .width(50.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                when {
-                                    customCoverUri != null -> {
-                                        AsyncImage(
-                                            model = customCoverUri,
-                                            contentDescription = if (isBn) "নির্বাচিত কভার" else "Selected cover",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                    stagedPdf?.autoCoverBitmap != null -> {
-                                        Image(
-                                            bitmap = stagedPdf!!.autoCoverBitmap!!.asImageBitmap(),
-                                            contentDescription = if (isBn) "স্বয়ংক্রিয় কভার" else "Auto cover",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                    }
-                                    else -> {
-                                        Icon(
-                                            Icons.Outlined.PictureAsPdf,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .width(44.dp)
-                                    .height(54.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        if (showPdfMissing) {
-                                            MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
-                                        } else {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-                                        },
-                                    )
-                                    .border(
-                                        0.75.dp,
-                                        if (showPdfMissing) MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                                        RoundedCornerShape(16.dp),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isStagingPdf) {
-                                    M3ExpressiveLoadingIndicator(
-                                        size = 24.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.PictureAsPdf,
-                                        contentDescription = null,
-                                        tint = if (showPdfMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = when {
-                                    isStagingPdf -> stagingDisplayName ?: if (isBn) "PDF প্রস্তুত হচ্ছে..." else "Preparing PDF..."
-                                    stagedPdf != null -> stagedPdf!!.displayName
-                                    else -> if (isBn) "PDF ফাইল নির্বাচন করুন *" else "Select PDF Document *"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = when {
-                                    isStagingPdf -> {
-                                        if (stagingTotalBytes > 0L) {
-                                            val cStr = Formatters.fileSize(stagingCopiedBytes, useBnDigits)
-                                            val tStr = Formatters.fileSize(stagingTotalBytes, useBnDigits)
-                                            if (isBn) "কপি ও যাচাই হচ্ছে: $cStr / $tStr" else "Preparing & verifying: $cStr / $tStr"
-                                        } else {
-                                            if (isBn) "PDF যাচাই ও কভার তৈরি হচ্ছে..." else "Inspecting PDF & extracting cover..."
-                                        }
-                                    }
-                                    stagedPdf != null -> {
-                                        val info = stagedPdf!!
-                                        val sizeStr = Formatters.fileSize(effectivePdfFile?.length() ?: info.probe.fileSizeBytes, useBnDigits)
-                                        val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
-                                        val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
-                                        val readyTag = if (isBn) "প্রস্তুত" else "Ready"
-                                        "$sizeStr$pagesStr • $readyTag"
-                                    }
-                                    showPdfMissing -> if (isBn) "আপলোডের জন্য একটি PDF বেছে নিন" else "Tap to pick a PDF file"
-                                    else -> if (isBn) "সর্বোচ্চ ৫০০ এমবি • Telegram থেকে শেয়ার করা PDF ও সাপোর্ট করে"
-                                    else "Up to 500 MB • Supports direct Telegram PDF share"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (showPdfMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        if (stagedPdf != null && !isUploading && !isStagingPdf && !isOptimizingPdf) {
-                            IconButton(
-                                onClick = {
-                                    stagedPdf = null
-                                    optimizedResult = null
-                                    optimizedFile = null
-                                    optimizeProgress = null
-                                    customCoverFile = null
-                                    customCoverUri = null
-                                    pdfError = null
-                                    onClearExistingDuplicateBook()
-                                    onClearUploadError()
-                                },
-                                modifier = Modifier.testTag("upload_clear_pdf_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = if (isBn) "PDF সরান" else "Clear selected PDF",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    if (isStagingPdf && stagingTotalBytes > 0L) {
-                        val frac = (stagingCopiedBytes.toFloat() / stagingTotalBytes.coerceAtLeast(1L).toFloat())
-                            .coerceIn(0.05f, 1f)
-                        M3ExpressiveLinearProgress(
-                            progress = { frac },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    if (stagedPdf != null && !isStagingPdf) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    if (stagedPdf != null && !isUploading && !isStagingPdf && !isOptimizingPdf) {
+                        IconButton(
+                            onClick = {
+                                stagedPdf = null
+                                optimizedResult = null
+                                optimizedFile = null
+                                optimizeProgress = null
+                                customCoverFile = null
+                                customCoverUri = null
+                                pdfError = null
+                                onClearExistingDuplicateBook()
+                                onClearUploadError()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .testTag("upload_clear_pdf_button"),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = if (isBn) "PDF সরান" else "Clear selected PDF",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
-                            Text(
-                                text = if (customCoverUri != null) {
-                                    if (isBn) "কাস্টম কভার" else "Custom cover"
-                                } else {
-                                    if (isBn) "অটো কভার প্রস্তুত" else "Auto cover ready"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedButton(
-                                onClick = {
-                                    coverPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        when {
+                            isStagingPdf -> {
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                        .border(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                            RoundedCornerShape(20.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    M3ExpressiveLoadingIndicator(
+                                        size = 28.dp,
+                                        color = MaterialTheme.colorScheme.primary,
                                     )
-                                },
-                                enabled = !isUploading,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("upload_pick_cover_button"),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Image,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
+                                }
+                                Text(
+                                    text = stagingDisplayName ?: if (isBn) "PDF প্রস্তুত হচ্ছে..." else "Preparing PDF...",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
                                 )
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isBn) "কভার বদলান" else "Change Cover")
+                                if (stagingTotalBytes > 0L) {
+                                    val frac = (stagingCopiedBytes.toFloat() / stagingTotalBytes.coerceAtLeast(1L).toFloat())
+                                        .coerceIn(0.05f, 1f)
+                                    val cStr = Formatters.fileSize(stagingCopiedBytes, useBnDigits)
+                                    val tStr = Formatters.fileSize(stagingTotalBytes, useBnDigits)
+                                    M3ExpressiveLinearProgress(
+                                        progress = { frac },
+                                        modifier = Modifier.fillMaxWidth(0.7f),
+                                    )
+                                    Text(
+                                        text = "$cStr / $tStr",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            stagedPdf != null -> {
+                                val info = stagedPdf!!
+                                val sizeStr = Formatters.fileSize(effectivePdfFile?.length() ?: info.probe.fileSizeBytes, useBnDigits)
+                                val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
+                                val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                            RoundedCornerShape(11.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    when {
+                                        customCoverUri != null -> {
+                                            AsyncImage(
+                                                model = customCoverUri,
+                                                contentDescription = if (isBn) "নির্বাচিত কভার" else "Selected cover",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        info.autoCoverBitmap != null -> {
+                                            Image(
+                                                bitmap = info.autoCoverBitmap.asImageBitmap(),
+                                                contentDescription = if (isBn) "স্বয়ংক্রিয় কভার" else "Auto cover",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                Icons.Outlined.PictureAsPdf,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(26.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = info.displayName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 24.dp),
+                                )
+                                Text(
+                                    text = "$sizeStr$pagesStr",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+
+                                OutlinedButton(
+                                    onClick = {
+                                        coverPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    },
+                                    enabled = !isUploading,
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("upload_pick_cover_button"),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (customCoverUri != null) {
+                                            if (isBn) "কভার বদলান" else "Change cover"
+                                        } else {
+                                            if (isBn) "কভার বাছুন" else "Cover"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                // Centered decorative PDF upload emblem
+                                Box(
+                                    modifier = Modifier.size(72.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(
+                                                Brush.radialGradient(
+                                                    colors = listOf(
+                                                        accentColor.copy(alpha = 0.16f),
+                                                        accentColor.copy(alpha = 0.06f),
+                                                    ),
+                                                ),
+                                            )
+                                            .border(
+                                                1.dp,
+                                                accentColor.copy(alpha = 0.34f),
+                                                RoundedCornerShape(20.dp),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.PictureAsPdf,
+                                            contentDescription = if (isBn) "PDF আপলোড" else "Upload PDF",
+                                            tint = accentColor,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor)
+                                            .border(
+                                                1.5.dp,
+                                                MaterialTheme.colorScheme.surface,
+                                                CircleShape,
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowUpward,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = if (isBn) "PDF আপলোড *" else "Upload PDF *",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = if (showPdfMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = when {
+                                        showPdfMissing -> if (isBn) "PDF ফাইল বাছুন" else "Select PDF"
+                                        else -> if (isBn) "সর্বোচ্চ ৫০০ MB" else "Max 500 MB"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = if (showPdfMissing) {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                    },
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }

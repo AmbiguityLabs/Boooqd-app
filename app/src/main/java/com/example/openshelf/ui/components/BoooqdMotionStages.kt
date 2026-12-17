@@ -524,13 +524,13 @@ fun BookUploadManuscriptCard(
 
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     ShimmerSweepText(
-                        text = if (isBn) "পাণ্ডুলিপি আর্কাইভে জমা হচ্ছে..." else "Uploading Manuscript to Archive...",
+                        text = if (isBn) "আপলোড হচ্ছে..." else "Uploading...",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         baseColor = primaryColor,
                         highlightColor = tertiaryColor,
                     )
                     Text(
-                        text = title.ifBlank { if (isBn) "শিরোনামহীন পাণ্ডুলিপি" else "Untitled Book" },
+                        text = title.ifBlank { if (isBn) "আপলোড হচ্ছে..." else "Uploading..." },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
