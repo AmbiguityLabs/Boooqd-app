@@ -1490,6 +1490,18 @@ class OpenShelfUnitTest {
         assertEquals(1, emptyPage.totalPages)
         assertEquals(0, emptyPage.totalCount)
         assertTrue(emptyPage.items.isEmpty())
+
+        // Drag-and-drop booklist reordering
+        val initialIds = listOf("b1", "b2", "b3", "b4")
+        val movedForward = com.example.openshelf.model.BooklistAssignmentLogic.reorderBookIds(initialIds, fromIndex = 3, toIndex = 0)
+        assertEquals(listOf("b4", "b1", "b2", "b3"), movedForward)
+
+        val movedBackward = com.example.openshelf.model.BooklistAssignmentLogic.reorderBookIds(movedForward, fromIndex = 0, toIndex = 2)
+        assertEquals(listOf("b1", "b2", "b4", "b3"), movedBackward)
+
+        // Out-of-bounds or no-op swaps preserve list unchanged
+        assertEquals(initialIds, com.example.openshelf.model.BooklistAssignmentLogic.reorderBookIds(initialIds, fromIndex = -1, toIndex = 2))
+        assertEquals(initialIds, com.example.openshelf.model.BooklistAssignmentLogic.reorderBookIds(initialIds, fromIndex = 1, toIndex = 1))
     }
 
     @Test

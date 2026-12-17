@@ -396,7 +396,6 @@ internal fun ExploreBooklistsTab(
         mapOf(
             "all" to state.publicCollections.size,
             "somogro" to state.publicCollections.count { it.kind.equals("somogro", ignoreCase = true) },
-            "curated" to state.publicCollections.count { it.kind.equals("curated", ignoreCase = true) },
             "series" to state.publicCollections.count { it.kind.equals("series", ignoreCase = true) },
         )
     }
@@ -447,7 +446,6 @@ internal fun ExploreBooklistsTab(
                     listOf(
                         "all" to (if (isBn) "সব" else "All"),
                         "somogro" to (if (isBn) "সমগ্র" else "Complete Works"),
-                        "curated" to (if (isBn) "নির্বাচিত" else "Curated"),
                         "series" to (if (isBn) "সিরিজ" else "Series"),
                     ).forEach { (key, label) ->
                         val cnt = kindCounts[key] ?: 0

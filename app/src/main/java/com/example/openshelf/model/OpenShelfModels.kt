@@ -509,6 +509,21 @@ object BooklistAssignmentLogic {
                 )
             }
     }
+
+    fun reorderBookIds(
+        bookIds: List<String>,
+        fromIndex: Int,
+        toIndex: Int,
+    ): List<String> {
+        if (bookIds.size <= 1) return bookIds
+        if (fromIndex !in bookIds.indices || toIndex !in bookIds.indices || fromIndex == toIndex) {
+            return bookIds
+        }
+        val mutable = bookIds.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        return mutable
+    }
 }
 
 @Immutable

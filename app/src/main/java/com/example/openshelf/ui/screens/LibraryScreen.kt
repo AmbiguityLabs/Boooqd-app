@@ -158,6 +158,9 @@ fun LibraryScreen(
     onClearHistory: () -> Unit,
     onToggleCollectionBooks: (collectionId: String, books: List<Book>) -> Unit = { _, _ -> },
     onCreateCollectionWithBooks: (name: String, books: List<Book>) -> Unit = { _, _ -> },
+    onReorderCollectionBooks: (collectionId: String, orderedBookIds: List<String>) -> Unit = { _, _ -> },
+    onRenameCollection: (collectionId: String, newName: String) -> Unit = { _, _ -> },
+    onDeleteCollection: (collectionId: String) -> Unit = {},
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
     onDeleteDownload: (String) -> Unit = {},
@@ -892,6 +895,9 @@ fun LibraryScreen(
             onLoadBooksByIds = onLoadBooksByIds,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onReorderCollectionBooks = onReorderCollectionBooks,
+            onRenameCollection = onRenameCollection,
+            onDeleteCollection = onDeleteCollection,
             onDismiss = {
                 showMultiAssignDialog = false
                 quickAssignBook = null

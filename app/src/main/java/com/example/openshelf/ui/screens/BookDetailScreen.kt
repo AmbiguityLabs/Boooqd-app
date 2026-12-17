@@ -183,6 +183,9 @@ fun BookDetailScreen(
     onCreateCollectionWithBooks: (String, List<Book>) -> Unit = { name, books ->
         books.firstOrNull()?.let { onCreateCollectionWithBook(name, it) }
     },
+    onReorderCollectionBooks: (String, List<String>) -> Unit = { _, _ -> },
+    onRenameCollection: (String, String) -> Unit = { _, _ -> },
+    onDeleteCollection: (String) -> Unit = {},
     downloadRecord: BookDownloadRecord? = null,
     onPauseDownload: (Book) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
@@ -1012,6 +1015,9 @@ fun BookDetailScreen(
             onLoadBooksByIds = onLoadBooksByIdsForBooklist,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onReorderCollectionBooks = onReorderCollectionBooks,
+            onRenameCollection = onRenameCollection,
+            onDeleteCollection = onDeleteCollection,
             onDismiss = { showAddToColDialog = false },
         )
     }

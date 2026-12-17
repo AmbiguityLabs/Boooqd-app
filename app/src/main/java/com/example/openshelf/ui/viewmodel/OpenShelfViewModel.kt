@@ -1979,6 +1979,68 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun reorderBooksInLocalCollection(collectionId: String, orderedBookIds: List<String>) {
+        val cleanIds = orderedBookIds.distinct()
+        viewModelScope.launch {
+            val stateSnap = _uiState.value
+            val lookup = coverLookupFromState(stateSnap)
+            val updated = stateSnap.localCollections.map { col ->
+                if (col.id == collectionId) {
+                    val preserved = cleanIds.filter { it in col.bookIds } +
+                        col.bookIds.filterNot { it in cleanIds }
+                    val updatedCovers = BooklistAssignmentLogic.buildPreviewCovers(
+                        bookIds = preserved,
+                        coverLookup = lookup,
+                        fallbackExistingCovers = col.previewCovers,
+                    )
+                    col.copy(
+                        bookIds = preserved,
+                        bookCount = preserved.size,
+                        previewCovers = updatedCovers,
+                    )
+                } else col
+            }
+            store.saveLocalCollections(updated, currentUserId())
+            _uiState.update { state ->
+                val activeCol = state.selectedCollection
+                val updatedCol = updated.firstOrNull { it.id == collectionId }
+                val reorderedSelectedBooks = if (activeCol?.id == collectionId && updatedCol != null) {
+                    val byId = state.selectedCollectionBooks.associateBy { it.id }
+                    updatedCol.bookIds.mapNotNull { byId[it] }
+                } else {
+                    state.selectedCollectionBooks
+                }
+                state.copy(
+                    localCollections = updated,
+                    selectedCollection = if (activeCol?.id == collectionId) updatedCol else activeCol,
+                    selectedCollectionBooks = reorderedSelectedBooks,
+                )
+            }
+        }
+    }
+
+    fun renameLocalCollection(collectionId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val updated = _uiState.value.localCollections.map { col ->
+                if (col.id == collectionId) col.copy(name = clean) else col
+            }
+            store.saveLocalCollections(updated, currentUserId())
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update { state ->
+                val activeCol = state.selectedCollection
+                state.copy(
+                    localCollections = updated,
+                    selectedCollection = if (activeCol?.id == collectionId) {
+                        updated.firstOrNull { it.id == collectionId }
+                    } else activeCol,
+                    snackbarMessage = if (isBn) "বুকলিস্টের নাম আপডেট হয়েছে" else "Booklist renamed",
+                )
+            }
+        }
+    }
+
     // --- Customizable Author Profile Mini-App ---
 
     fun showcaseKeyForAuthor(authorName: String): String =

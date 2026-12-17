@@ -1082,6 +1082,15 @@ fun OpenShelfApp(
                                     onCreateCollectionWithBooks = { name, books ->
                                         viewModel.createBooklistAndAddBooks(name, books)
                                     },
+                                    onReorderCollectionBooks = { colId, orderedIds ->
+                                        viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+                                    },
+                                    onRenameCollection = { colId, newName ->
+                                        viewModel.renameLocalCollection(colId, newName)
+                                    },
+                                    onDeleteCollectionById = { colId ->
+                                        viewModel.deleteLocalCollection(colId)
+                                    },
                                     onDeleteLocalCollection = {
                                         viewModel.deleteLocalCollection(collection.id)
                                     },
@@ -1162,6 +1171,15 @@ fun OpenShelfApp(
                                     },
                                     onCreateCollectionWithBooks = { name, books ->
                                         viewModel.createBooklistAndAddBooks(name, books)
+                                    },
+                                    onReorderCollectionBooks = { colId, orderedIds ->
+                                        viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+                                    },
+                                    onRenameCollection = { colId, newName ->
+                                        viewModel.renameLocalCollection(colId, newName)
+                                    },
+                                    onDeleteCollection = { colId ->
+                                        viewModel.deleteLocalCollection(colId)
                                     },
                                     downloadRecord = state.downloadRecords[selectedBook.id],
                                     onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
@@ -1624,6 +1642,15 @@ private fun SingleTabContent(
             onCreateCollectionWithBooks = { name, books ->
                 viewModel.createBooklistAndAddBooks(name, books)
             },
+            onReorderCollectionBooks = { colId, orderedIds ->
+                viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+            },
+            onRenameCollection = { colId, newName ->
+                viewModel.renameLocalCollection(colId, newName)
+            },
+            onDeleteCollection = { colId ->
+                viewModel.deleteLocalCollection(colId)
+            },
             onPauseDownload = { viewModel.pauseBookDownload(it) },
             onResumeDownload = { viewModel.startOrResumeBookDownload(it) },
             onDeleteDownload = { viewModel.deleteBookDownload(it) },
@@ -1763,6 +1790,9 @@ private fun CollectionDetailOverlay(
     onRemoveBookFromLocal: (String) -> Unit,
     onToggleCollectionBooks: (String, List<Book>) -> Unit,
     onCreateCollectionWithBooks: (String, List<Book>) -> Unit,
+    onReorderCollectionBooks: (String, List<String>) -> Unit = { _, _ -> },
+    onRenameCollection: (String, String) -> Unit = { _, _ -> },
+    onDeleteCollectionById: (String) -> Unit = {},
     onDeleteLocalCollection: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -2070,6 +2100,9 @@ private fun CollectionDetailOverlay(
             onLoadBooksByIds = onLoadBooksByIds,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onReorderCollectionBooks = onReorderCollectionBooks,
+            onRenameCollection = onRenameCollection,
+            onDeleteCollection = onDeleteCollectionById,
             onDismiss = { showAddBooksDialog = false },
         )
     }
