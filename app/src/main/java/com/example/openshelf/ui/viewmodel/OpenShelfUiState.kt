@@ -197,6 +197,8 @@ data class OpenShelfUiState(
     val authLoading: Boolean = false,
     val authError: String? = null,
     val snackbarMessage: String? = null,
+    val snackbarIsError: Boolean = false,
+    val snackbarToken: Long = 0L,
     val userProfile: UserProfile? = null,
     val userQuota: UserQuota? = null,
     val myUploads: List<Book> = emptyList(),

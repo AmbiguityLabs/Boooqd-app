@@ -299,11 +299,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun clearSnackbar() {
-        _uiState.update { it.copy(snackbarMessage = null) }
+        _uiState.update { it.copy(snackbarMessage = null, snackbarIsError = false) }
     }
 
-    internal fun showSnackbar(message: String) {
-        _uiState.update { it.copy(snackbarMessage = message) }
+    internal fun showSnackbar(message: String, isError: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                snackbarMessage = message,
+                snackbarIsError = isError,
+                snackbarToken = System.nanoTime(),
+            )
+        }
+    }
+
+    internal fun showErrorSnackbar(err: Throwable?, fallback: String? = null) {
+        showSnackbar(friendlyError(err, fallback), isError = true)
     }
 
     internal fun friendlyError(err: Throwable?, fallback: String? = null): String =
@@ -521,7 +531,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 throw ce
             } catch (t: Throwable) {
                 _uiState.update { it.copy(isLoadingBrowse = false, isRefreshingBrowse = false) }
-                if (!silent) showSnackbar(friendlyError(t))
+                if (!silent) showErrorSnackbar(t)
             }
         }
     }
@@ -681,16 +691,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }
 
     internal suspend fun refreshAuthenticatedUserState(session: UserSession) {
         try {
+            val activeSession = authRepo.getValidSession() ?: session
             coroutineScope {
-                val profileDef = async { runCatching { authRepo.getOrCreateProfile(session) }.getOrNull() }
-                val quotaDef = async { runCatching { workerClient.getMyQuota(session.userId, session.accessToken) }.getOrNull() }
+                val profileDef = async { runCatching { authRepo.getOrCreateProfile(activeSession) }.getOrNull() }
+                val quotaDef = async { runCatching { workerClient.getMyQuota(activeSession.userId, activeSession.accessToken) }.getOrNull() }
                 val bmIdsDef = async { runCatching { catalogRepo.getBookmarkedIds(session.userId) }.getOrNull() }
                 val bmDef = async { runCatching { catalogRepo.getBookmarks(session.userId) }.getOrNull() }
                 val lkDef = async { runCatching { catalogRepo.getLikedBookIds(session.userId) }.getOrNull() }
@@ -836,7 +847,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val loaded = runCatching { catalogRepo.getBookById(cleanId) }.getOrNull()
             if (loaded != null) openBookDetail(loaded)
-            else showSnackbar(if (isBn) "বইটি পাওয়া যায়নি" else "Book not found")
+            else showSnackbar(if (isBn) "বইটি পাওয়া যায়নি" else "Book not found", isError = true)
         }
     }
 
@@ -868,7 +879,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val revertIds = if (wasBookmarked) st.bookmarkedIds + book.id else st.bookmarkedIds - book.id
                     st.copy(bookmarkedIds = revertIds)
                 }
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }
@@ -899,7 +910,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val revertIds = if (wasLiked) st.likedBookIds + book.id else st.likedBookIds - book.id
                     st.copy(likedBookIds = revertIds)
                 }
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }
@@ -922,7 +933,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }
@@ -939,7 +950,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }
@@ -965,7 +976,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }
@@ -990,7 +1001,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                showSnackbar(friendlyError(t))
+                showErrorSnackbar(t)
             }
         }
     }

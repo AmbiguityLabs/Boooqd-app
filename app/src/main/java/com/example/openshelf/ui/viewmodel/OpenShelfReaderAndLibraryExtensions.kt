@@ -20,6 +20,7 @@ import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkPoint
+import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.ReadingProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -69,13 +70,7 @@ fun OpenShelfViewModel.readBookOnline(book: Book) {
                 )
                 activateReaderSession(session)
             } else {
-                val token = authRepo.getValidAccessToken()
-                    ?: throw AppApiException(401, message = "পড়তে হলে আগে সাইন ইন করুন।")
-                val ticket = workerClient.requestPdfTicket(
-                    bookId = book.id,
-                    scope = "read",
-                    accessToken = token,
-                )
+                val (ticket, freshToken) = requestPdfTicketWithRecovery(book.id, scope = "read")
                 val fmt = BookFormatSupport.resolveBookFormat(ticket = ticket, book = book)
                 val initialPage = maxOf(savedZeroPage, (ticket.lastPage - 1).coerceAtLeast(0))
                 val session = ActiveReaderSession(
@@ -87,7 +82,7 @@ fun OpenShelfViewModel.readBookOnline(book: Book) {
                 )
                 activateReaderSession(session)
                 viewModelScope.launch {
-                    workerClient.recordBookEvent(book.id, "view", lastPage = initialPage + 1, accessToken = token)
+                    workerClient.recordBookEvent(book.id, "view", lastPage = initialPage + 1, accessToken = freshToken)
                 }
             }
         } catch (ce: CancellationException) {
@@ -97,7 +92,53 @@ fun OpenShelfViewModel.readBookOnline(book: Book) {
             _pdfLoadError.value = msg
             _isPdfLoading.value = false
             _uiState.update { it.copy(isPreparingPdf = false, preparingBook = null) }
-            showSnackbar(msg)
+            showSnackbar(msg, isError = true)
+        }
+    }
+}
+
+internal suspend fun OpenShelfViewModel.requestPdfTicketWithRecovery(
+    bookId: String,
+    scope: String,
+): Pair<PdfTicket, String> {
+    val initialSession = authRepo.getValidSession()
+        ?: throw AppApiException(401, code = "not_authenticated", message = "Please sign in to continue.")
+    return try {
+        val ticket = workerClient.requestPdfTicket(
+            bookId = bookId,
+            scope = scope,
+            accessToken = initialSession.accessToken,
+        )
+        ticket to initialSession.accessToken
+    } catch (err: AppApiException) {
+        when {
+            err.statusCode == 401 -> {
+                val refreshed = authRepo.forceRefreshSession()
+                    ?: throw AppApiException(401, code = "session_expired", message = "Your session has expired. Please sign in again.")
+                val ticket = workerClient.requestPdfTicket(
+                    bookId = bookId,
+                    scope = scope,
+                    accessToken = refreshed.accessToken,
+                )
+                ticket to refreshed.accessToken
+            }
+            err.statusCode == 403 && err.detail?.trim() == "অনুমতি নেই" -> {
+                val refreshed = authRepo.forceRefreshSession() ?: initialSession
+                val profile = runCatching { authRepo.getOrCreateProfile(refreshed, forceRefresh = true) }.getOrNull()
+                if (profile != null) {
+                    _uiState.update { it.copy(userProfile = profile) }
+                    if (profile.banned) {
+                        throw AppApiException(403, code = "account_banned", detail = "আপনার অ্যাকাউন্ট নিষিদ্ধ")
+                    }
+                }
+                val ticket = workerClient.requestPdfTicket(
+                    bookId = bookId,
+                    scope = scope,
+                    accessToken = refreshed.accessToken,
+                )
+                ticket to refreshed.accessToken
+            }
+            else -> throw err
         }
     }
 }
@@ -188,14 +229,14 @@ suspend fun OpenShelfViewModel.prepareEbookFile(
         onProgress(1f)
         return offlineFile
     }
-    val token = authRepo.getValidAccessToken()
-        ?: throw AppApiException(401, message = "অনগ্রহ করে সাইন ইন করুন।")
+    val (ticket, token) = requestPdfTicketWithRecovery(session.book.id, scope = "download")
     val file = PdfPageCacheEngine.downloadBookOffline(
         context = app,
         book = session.book,
         accessToken = token,
         workerClient = workerClient,
         http = http,
+        preAcquiredTicket = ticket,
         onProgress = { dl, total ->
             val frac = if (total > 0L) (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
             onProgress(frac)
@@ -206,8 +247,7 @@ suspend fun OpenShelfViewModel.prepareEbookFile(
 }
 
 suspend fun OpenShelfViewModel.retryEbookSession(session: ActiveReaderSession): ActiveReaderSession {
-    val token = authRepo.getValidAccessToken() ?: return session
-    val ticket = workerClient.requestPdfTicket(bookId = session.book.id, scope = "read", accessToken = token)
+    val (ticket, _) = requestPdfTicketWithRecovery(bookId = session.book.id, scope = "read")
     return session.copy(streamTicket = ticket, directStreamUrl = ticket.url).also { refreshed ->
         _uiState.update { it.copy(activeReader = refreshed) }
     }
@@ -282,7 +322,7 @@ private fun OpenShelfViewModel.openExternalUriInReader(uri: Uri, displayName: St
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -467,13 +507,14 @@ fun OpenShelfViewModel.startBookDownload(book: Book, fromActiveReader: Boolean =
             )
         }
         try {
-            val token = authRepo.getValidAccessToken() ?: session.accessToken
+            val (ticket, token) = requestPdfTicketWithRecovery(book.id, scope = "download")
             val file = PdfPageCacheEngine.downloadBookOffline(
                 context = app,
                 book = book,
                 accessToken = token,
                 workerClient = workerClient,
                 http = http,
+                preAcquiredTicket = ticket,
                 onProgress = { dl, total ->
                     val frac = if (total > 0L) (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
                     _uiState.update { st ->
@@ -528,7 +569,7 @@ fun OpenShelfViewModel.startBookDownload(book: Book, fromActiveReader: Boolean =
                     downloadRecords = st.downloadRecords + (book.id to cur.copy(status = DownloadStatus.FAILED, errorMessage = msg)),
                 )
             }
-            showSnackbar(msg)
+            showSnackbar(msg, isError = true)
         } finally {
             activeDownloadJobs.remove(book.id)
         }
@@ -714,7 +755,7 @@ fun OpenShelfViewModel.saveBooklist(
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -823,7 +864,7 @@ fun OpenShelfViewModel.toggleSavePublicCollection(collection: BookCollection) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }

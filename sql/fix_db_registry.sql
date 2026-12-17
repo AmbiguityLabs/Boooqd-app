@@ -183,3 +183,80 @@ grant select on
   public.my_continue_reading,
   public.my_bookmarks
   to authenticated;
+
+-- 6. Backfill any auth.users missing a public.profiles row & allow safe profile self-heal
+--    (Prevents Cloudflare Worker 403 "অনুমতি নেই" when a signed-in user lacks a profiles row)
+insert into public.profiles (id, display_name)
+select
+  u.id,
+  left(
+    coalesce(
+      nullif(u.raw_user_meta_data->>'full_name', ''),
+      nullif(u.raw_user_meta_data->>'name', ''),
+      nullif(split_part(coalesce(u.email, ''), '@', 1), ''),
+      'Reader'
+    ),
+    60
+  )
+from auth.users u
+on conflict (id) do nothing;
+
+drop policy if exists profiles_insert_own on public.profiles;
+create policy profiles_insert_own on public.profiles
+  for insert to authenticated
+  with check (
+    id = (select auth.uid())
+    and coalesce(role, 'user') = 'user'
+    and not coalesce(banned, false)
+  );
+
+create or replace function public.ensure_my_profile()
+returns public.profiles
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  u_email text;
+  u_name text;
+  u_avatar text;
+  res public.profiles;
+begin
+  if uid is null then
+    raise exception 'Not authenticated' using errcode = '42501';
+  end if;
+
+  select * into res from public.profiles where id = uid;
+  if found then
+    return res;
+  end if;
+
+  select
+    email,
+    left(
+      coalesce(
+        nullif(raw_user_meta_data->>'full_name', ''),
+        nullif(raw_user_meta_data->>'name', ''),
+        nullif(split_part(coalesce(email, ''), '@', 1), ''),
+        'Reader'
+      ),
+      60
+    ),
+    raw_user_meta_data->>'avatar_url'
+  into u_email, u_name, u_avatar
+  from auth.users
+  where id = uid;
+
+  insert into public.profiles (id, display_name, avatar_url)
+  values (uid, coalesce(u_name, 'Reader'), u_avatar)
+  on conflict (id) do nothing;
+
+  select * into res from public.profiles where id = uid;
+  return res;
+end;
+$$;
+
+revoke all on function public.ensure_my_profile() from public;
+grant execute on function public.ensure_my_profile() to authenticated;
+

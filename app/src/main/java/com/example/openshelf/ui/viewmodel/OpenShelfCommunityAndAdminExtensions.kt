@@ -169,7 +169,8 @@ fun OpenShelfViewModel.executeBookUpload(
             }
             val session = _uiState.value.prefs.session
             if (session != null) {
-                val quota = runCatching { workerClient.getMyQuota(session.userId, session.accessToken, forceRefresh = true) }.getOrNull()
+                val freshToken = authRepo.getValidAccessToken() ?: session.accessToken
+                val quota = runCatching { workerClient.getMyQuota(session.userId, freshToken, forceRefresh = true) }.getOrNull()
                 val uploads = runCatching { catalogRepo.getMyUploads(session.userId) }.getOrNull()
                 _uiState.update { st ->
                     st.copy(
@@ -460,7 +461,7 @@ fun OpenShelfViewModel.saveAuthorMeta(authorName: String, avatarUrl: String?, bi
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -480,7 +481,7 @@ fun OpenShelfViewModel.openPublicProfile(idOrUsername: String) {
             val profile = authRepo.getPublicProfile(idOrUsername, token)
             if (profile == null) {
                 _uiState.update { it.copy(isLoadingPublicProfile = false) }
-                showSnackbar(if (isBn) "প্রোফাইল পাওয়া যায়নি" else "Profile not found")
+                showSnackbar(if (isBn) "প্রোফাইল পাওয়া যায়নি" else "Profile not found", isError = true)
                 return@launch
             }
             coroutineScope {
@@ -507,7 +508,7 @@ fun OpenShelfViewModel.openPublicProfile(idOrUsername: String) {
             throw ce
         } catch (t: Throwable) {
             _uiState.update { it.copy(isLoadingPublicProfile = false) }
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -536,7 +537,7 @@ fun OpenShelfViewModel.toggleFollowCreator() {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -564,7 +565,7 @@ fun OpenShelfViewModel.toggleVoteRequest(requestId: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -592,7 +593,7 @@ fun OpenShelfViewModel.createBookRequest(title: String, author: String, category
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -678,7 +679,7 @@ fun OpenShelfViewModel.quickEditBook(
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -717,7 +718,7 @@ fun OpenShelfViewModel.loadAdminDashboard(refresh: Boolean = false) {
             throw ce
         } catch (t: Throwable) {
             _uiState.update { it.copy(isLoadingAdmin = false, isRefreshingAdmin = false) }
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -732,7 +733,7 @@ fun OpenShelfViewModel.approvePendingBook(bookId: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -747,7 +748,7 @@ fun OpenShelfViewModel.rejectPendingBook(bookId: String, reason: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -767,7 +768,7 @@ fun OpenShelfViewModel.deleteAdminBook(bookId: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -780,7 +781,7 @@ fun OpenShelfViewModel.resolveAdminReport(reportId: String, status: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -801,7 +802,7 @@ fun OpenShelfViewModel.fulfillAdminRequest(requestId: String, bookId: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -814,7 +815,7 @@ fun OpenShelfViewModel.rejectAdminRequest(requestId: String, reason: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -827,7 +828,7 @@ fun OpenShelfViewModel.createAdminCategory(name: String, slug: String, kind: Str
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -842,7 +843,7 @@ fun OpenShelfViewModel.toggleAdminCategoryActive(catId: Int, active: Boolean) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -865,7 +866,7 @@ fun OpenShelfViewModel.banAdminUser(userId: String, reason: String?) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -880,7 +881,7 @@ fun OpenShelfViewModel.unbanAdminUser(userId: String) {
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            showSnackbar(friendlyError(t))
+            showErrorSnackbar(t)
         }
     }
 }
@@ -933,7 +934,7 @@ fun OpenShelfViewModel.checkForAppUpdate(silent: Boolean = false) {
             throw ce
         } catch (t: Throwable) {
             _uiState.update { it.copy(isCheckingUpdate = false) }
-            if (!silent) showSnackbar(friendlyError(t))
+            if (!silent) showErrorSnackbar(t)
         }
     }
 }

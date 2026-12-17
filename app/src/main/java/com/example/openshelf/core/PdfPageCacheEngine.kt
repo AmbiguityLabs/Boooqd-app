@@ -21,6 +21,7 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.PdfInvertMode
+import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.ReaderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -298,6 +299,7 @@ object PdfPageCacheEngine {
         accessToken: String,
         workerClient: OpenShelfWorkerClient,
         http: BoooqdHttpClient,
+        preAcquiredTicket: PdfTicket? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val destFile = offlinePdfFile(context, book.id)
@@ -307,7 +309,7 @@ object PdfPageCacheEngine {
             return@withContext destFile
         }
 
-        val ticket = workerClient.requestPdfTicket(
+        val ticket = preAcquiredTicket ?: workerClient.requestPdfTicket(
             bookId = book.id,
             scope = "download",
             accessToken = accessToken,

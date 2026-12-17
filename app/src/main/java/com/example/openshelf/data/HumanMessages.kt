@@ -53,14 +53,57 @@ object HumanMessages {
             "Something went wrong. Please try again in a moment."
         }
 
+    private fun translateKnownServerDetail(trimmed: String, lang: AppLang): String? {
+        if (lang == AppLang.BN) return null
+        return when {
+            trimmed == "অনুমতি নেই" ->
+                "Permission denied. Please sign out and sign in again, or verify your account profile."
+            trimmed.contains("আপনার অ্যাকাউন্ট নিষিদ্ধ") ->
+                "Your account is restricted and cannot perform this action."
+            trimmed.contains("বট যাচাই") ->
+                "Security verification is required for this action."
+            trimmed.contains("প্রাইভেট বই") ->
+                "This book is private."
+            trimmed.contains("অনুমোদনের অপেক্ষায়") ->
+                "This book is still awaiting approval."
+            trimmed.contains("দৈনিক সীমা শেষ") || trimmed.contains("আপলোডের সীমা শেষ") ->
+                "Daily limit reached. Please try again tomorrow."
+            trimmed.contains("অনেক বেশি অনুরোধ") || trimmed.contains("অনেক আপলোড চলছে") ->
+                "Too many requests right now. Please wait a moment and try again."
+            trimmed.contains("লগইন মেয়াদোত্তীর্ণ") || trimmed.contains("লগইন ভুল") ->
+                "Your session has expired. Please sign in again."
+            trimmed.contains("লগইন করুন") || trimmed.contains("সাইন ইন করুন") ->
+                "Please sign in to continue."
+            trimmed.contains("বইটি আগে থেকেই আছে") ->
+                "This book already exists in the library."
+            trimmed.contains("খুঁজে পাওয়া যায়নি") || trimmed.contains("বই পাওয়া যায়নি") ->
+                "The requested book could not be found."
+            trimmed.contains("আইপি মেলেনি") || trimmed.contains("টিকেট") ->
+                "Your reading ticket expired. Please reopen the book."
+            trimmed.contains("পাসওয়ার্ড-সুরক্ষিত") || trimmed.contains("পাসওয়ার্ড-সুরক্ষিত") ->
+                "Password-protected PDFs cannot be uploaded. Please unlock the file first."
+            trimmed.contains("ফাইলের আকার") ->
+                "The file exceeds the maximum allowed size."
+            trimmed.contains("বৈধ PDF") || trimmed.contains("PDF ফাইল নয়") ->
+                "The selected file is not a valid PDF."
+            trimmed.contains("স্টোরেজে সমস্যা") ->
+                "Temporary storage issue. Please try again shortly."
+            else -> null
+        }
+    }
+
     fun sanitizeReadableDetail(detail: String?, lang: AppLang): String? {
         if (detail.isNullOrBlank()) return null
         val trimmed = detail.replace(WHITESPACE_RE, " ").trim()
         if (trimmed.isEmpty() || trimmed.length > 220) return null
+        translateKnownServerDetail(trimmed, lang)?.let { return it }
         if (TECHNICAL_NOISE_RE.containsMatchIn(trimmed)) return null
         if (RAW_STATUS_RE.containsMatchIn(trimmed)) return null
         if (STACK_TRACE_RE.containsMatchIn(trimmed)) return null
         if (lang == AppLang.BN && !BENGALI_CHAR_RE.containsMatchIn(trimmed)) {
+            return null
+        }
+        if (lang == AppLang.EN && BENGALI_CHAR_RE.containsMatchIn(trimmed)) {
             return null
         }
         return trimmed

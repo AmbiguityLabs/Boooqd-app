@@ -56,10 +56,15 @@ class SupabaseAuthRepository(
 
     suspend fun getValidAccessToken(): String? = getValidSession()?.accessToken
 
-    private suspend fun refreshSessionLocked(stale: UserSession): UserSession? = refreshMutex.withLock {
+    suspend fun forceRefreshSession(): UserSession? {
+        val current = store.getPrefs().session ?: return null
+        return refreshSessionLocked(current, force = true)
+    }
+
+    private suspend fun refreshSessionLocked(stale: UserSession, force: Boolean = false): UserSession? = refreshMutex.withLock {
         val latest = store.getPrefs().session ?: return null
         val nowSec = System.currentTimeMillis() / 1000L
-        if (latest.expiresAtEpochSec > 0L && nowSec + 60L < latest.expiresAtEpochSec) {
+        if (!force && latest.expiresAtEpochSec > 0L && nowSec + 60L < latest.expiresAtEpochSec) {
             return latest
         }
         if (latest.refreshToken.isBlank()) return latest
@@ -280,58 +285,76 @@ class SupabaseAuthRepository(
         cache.invalidateUserCaches()
     }
 
-    suspend fun getOrCreateProfile(session: UserSession): UserProfile? {
-        val existing = fetchOwnProfile(session)
+    suspend fun getOrCreateProfile(session: UserSession, forceRefresh: Boolean = false): UserProfile? {
+        val activeSession = getValidSession() ?: session
+        val cacheKey = cache.userCacheKey(activeSession.userId, "profile")
+        if (forceRefresh) cache.invalidate(cacheKey)
+
+        val existing = fetchOwnProfile(activeSession, forceRefresh = forceRefresh)
         if (existing != null) return existing
 
-        // Create missing profile safely; DB trigger/RLS assigns default role='user'
-        val baseUsername = session.email
+        // 1. Try security-definer RPC self-heal if available in Supabase
+        val rpcReq = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/rpc/ensure_my_profile")
+            .post(BoooqdHttpClient.jsonBody(JSONObject()))
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${activeSession.accessToken}")
+            .header("Content-Type", "application/json")
+            .build()
+        val rpcRes = runCatching { http.executeText(rpcReq) }.getOrNull()
+        if (rpcRes != null && rpcRes.statusCode in 200..299) {
+            cache.invalidate(cacheKey)
+            fetchOwnProfile(activeSession, forceRefresh = true)?.let { return it }
+        }
+
+        // 2. Fallback: direct insert (succeeds if profiles_insert_own policy exists)
+        val baseUsername = activeSession.email
             .substringBefore("@")
             .lowercase()
             .replace(Regex("[^a-z0-9_]"), "")
-            .ifBlank { "user_${session.userId.take(6)}" }
-        val uniqueSuffix = session.userId.replace("-", "").takeLast(4)
+            .ifBlank { "user" }
+        val uniqueSuffix = activeSession.userId.replace("-", "").lowercase().takeLast(6)
+        val safeUsername = "${baseUsername.take(22)}_$uniqueSuffix".take(30)
         val payload = JSONObject()
-            .put("id", session.userId)
-            .put("display_name", session.displayName.ifBlank { session.email.substringBefore("@").ifBlank { "Reader" } })
-            .put("username", "${baseUsername.take(24)}_$uniqueSuffix")
+            .put("id", activeSession.userId)
+            .put("display_name", activeSession.displayName.ifBlank { activeSession.email.substringBefore("@").ifBlank { "Reader" } }.take(60))
+            .put("username", safeUsername)
 
         val insertReq = Request.Builder()
             .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles")
             .post(BoooqdHttpClient.jsonBody(payload))
             .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Authorization", "Bearer ${activeSession.accessToken}")
             .header("Content-Type", "application/json")
             .header("Prefer", "resolution=ignore-duplicates,return=representation")
             .build()
 
         runCatching { http.executeText(insertReq) }
-        cache.invalidate(cache.userCacheKey(session.userId, "profile"))
-        return fetchOwnProfile(session) ?: UserProfile(
-            id = session.userId,
-            displayName = session.displayName.ifBlank { session.email.substringBefore("@") },
-            email = session.email,
+        cache.invalidate(cacheKey)
+        return fetchOwnProfile(activeSession, forceRefresh = true) ?: UserProfile(
+            id = activeSession.userId,
+            displayName = activeSession.displayName.ifBlank { activeSession.email.substringBefore("@") },
+            email = activeSession.email,
             role = "user",
         )
     }
 
-    private suspend fun fetchOwnProfile(session: UserSession): UserProfile? {
-        return cache.cached(
-            key = cache.userCacheKey(session.userId, "profile"),
-            ttlMs = 60_000L,
-        ) {
-            val encodedId = URLEncoder.encode(session.userId, "UTF-8")
-            val req = Request.Builder()
-                .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles?id=eq.$encodedId&select=*&limit=1")
-                .get()
-                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-                .header("Authorization", "Bearer ${session.accessToken}")
-                .build()
-            val res = http.executeJsonChecked(req)
-            val arr = JSONArray(res.body.ifBlank { "[]" })
-            val obj = arr.optJSONObject(0) ?: return@cached null
-            parseUserProfile(obj, fallbackEmail = session.email)
-        }
+    private suspend fun fetchOwnProfile(session: UserSession, forceRefresh: Boolean = false): UserProfile? {
+        val cacheKey = cache.userCacheKey(session.userId, "profile")
+        if (forceRefresh) cache.invalidate(cacheKey)
+        val encodedId = URLEncoder.encode(session.userId, "UTF-8")
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles?id=eq.$encodedId&select=*&limit=1")
+            .get()
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .build()
+        val res = http.executeJsonChecked(req)
+        val arr = JSONArray(res.body.ifBlank { "[]" })
+        val obj = arr.optJSONObject(0) ?: return null
+        val parsed = parseUserProfile(obj, fallbackEmail = session.email)
+        cache.primeCache(cacheKey, parsed)
+        return parsed
     }
 
     suspend fun updateProfileDetails(

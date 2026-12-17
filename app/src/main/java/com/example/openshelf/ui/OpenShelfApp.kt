@@ -389,11 +389,18 @@ fun OpenShelfApp(
     var hubMenuOpen by remember { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
     var activeToastMessage by remember { mutableStateOf<String?>(null) }
+    var activeToastIsError by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.snackbarMessage) {
+    LaunchedEffect(state.snackbarToken, state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (!msg.isNullOrBlank()) {
             activeToastMessage = msg
+            activeToastIsError = state.snackbarIsError
+            delay(if (state.snackbarIsError) 3600L else 2800L)
+            activeToastMessage = null
+            viewModel.clearSnackbar()
+        } else {
+            activeToastMessage = null
         }
     }
 
@@ -1741,7 +1748,7 @@ fun OpenShelfApp(
 
                     BoooqdGlassToastHost(
                         message = activeToastMessage,
-                        isSuccess = true,
+                        isSuccess = !activeToastIsError,
                         onDismiss = {
                             activeToastMessage = null
                             viewModel.clearSnackbar()
