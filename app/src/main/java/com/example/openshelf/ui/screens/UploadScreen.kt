@@ -171,8 +171,14 @@ fun UploadScreen(
         ownedByStaging: Boolean,
         pageCount: Int,
         authorAvatarUrl: String?,
+        publishedDate: String?,
+        editionNumber: Int?,
+        parentBookId: String?,
+        workGroupId: String?,
         onSuccess: () -> Unit,
     ) -> Unit,
+    pendingEditionParentBook: Book? = null,
+    onClearPendingEdition: () -> Unit = {},
     discardDraftToken: Int = 0,
     onUnsavedDraftChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -210,6 +216,8 @@ fun UploadScreen(
     var description by remember { mutableStateOf("") }
     var language by remember { mutableStateOf("bn") }
     var publishedYearText by remember { mutableStateOf("") }
+    var publishedDateText by remember { mutableStateOf("") }
+    var editionNumberText by remember { mutableStateOf("") }
     var editionLabel by remember { mutableStateOf("") }
     var isPrivate by remember { mutableStateOf(false) }
     var rightsConfirmed by remember { mutableStateOf(false) }
@@ -250,6 +258,21 @@ fun UploadScreen(
     var restorableDraft by remember { mutableStateOf<UploadDraftSnapshot?>(null) }
     var draftPromptResolved by remember { mutableStateOf(false) }
 
+    LaunchedEffect(pendingEditionParentBook?.id) {
+        val parent = pendingEditionParentBook ?: return@LaunchedEffect
+        title = parent.title
+        author = parent.author
+        selectedAuthorAvatarUrl = parent.authorAvatarUrl
+        nicheText = parent.category
+        language = parent.language
+        val nextNum = (parent.editionNumber ?: 1) + 1
+        editionNumberText = nextNum.toString()
+        editionLabel = if (isBn) "${Formatters.number(nextNum, useBnDigits)}ম সংস্করণ" else "Edition $nextNum"
+        moreOptionsExpanded = true
+        restorableDraft = null
+        draftPromptResolved = true
+    }
+
     fun clearDraft() {
         attemptedSubmit = false
         stagedPdf = null
@@ -267,10 +290,13 @@ fun UploadScreen(
         hashtags = emptyList()
         description = ""
         publishedYearText = ""
+        publishedDateText = ""
+        editionNumberText = ""
         editionLabel = ""
         isPrivate = false
         rightsConfirmed = false
         restorableDraft = null
+        onClearPendingEdition()
         scope.launch { DraftAutosaveStore.clearUploadDraft(context) }
         onClearUploadError()
         onClearExistingDuplicateBook()
@@ -737,6 +763,51 @@ fun UploadScreen(
             )
         }
 
+        if (pendingEditionParentBook != null && !isUploading) {
+            item(key = "upload_edition_parent_banner") {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
+                    tone = BoooqdGlassTone.CARD,
+                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                    borderWidth = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_edition_parent_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isBn) "নতুন সংস্করণ আপলোড হচ্ছে" else "Uploading New Edition",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = pendingEditionParentBook.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = onClearPendingEdition,
+                            modifier = Modifier.testTag("upload_clear_edition_parent"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = if (isBn) "নতুন সংস্করণ বাতিল" else "Clear parent edition",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Crash-safe autosaved draft recovery banner
         val savedDraft = restorableDraft
         if (savedDraft != null && !isUploading) {
@@ -1200,6 +1271,10 @@ fun UploadScreen(
                     onPublishedYearChange = { publishedYearText = it },
                     editionLabel = editionLabel,
                     onEditionLabelChange = { editionLabel = it },
+                    publishedDateText = publishedDateText,
+                    onPublishedDateChange = { publishedDateText = it },
+                    editionNumberText = editionNumberText,
+                    onEditionNumberChange = { editionNumberText = it },
                     triage = stagedPdf?.rustTriage,
                     optimizationMode = optimizationMode,
                     onOptimizationModeChange = { optimizationMode = it },
@@ -1405,6 +1480,10 @@ fun UploadScreen(
                                 if (isOptimized) true else info.ownedByStaging,
                                 pages,
                                 resolvedAvatar,
+                                publishedDateText.trim().ifBlank { null },
+                                editionNumberText.toIntOrNull()?.takeIf { it > 0 },
+                                pendingEditionParentBook?.id,
+                                pendingEditionParentBook?.workGroupId ?: pendingEditionParentBook?.id,
                             ) {
                                 // Handled via uploadSuccessToken -> ASCENDING -> RESTORING_UI choreography
                             }

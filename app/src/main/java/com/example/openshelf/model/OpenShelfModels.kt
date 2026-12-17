@@ -268,7 +268,12 @@ data class Book(
     val ratingCount: Int = 0,
     val ratingAvg: Double = 0.0,
     val publishedYear: Int? = null,
+    val publishedDate: String? = null,
+    val editionNumber: Int? = null,
     val editionLabel: String? = null,
+    val parentBookId: String? = null,
+    val workGroupId: String? = null,
+    val tags: List<String> = emptyList(),
     val authorAvatarUrl: String? = null,
     val createdAt: String = "",
     val uploaderId: String? = null,
@@ -285,6 +290,8 @@ data class Category(
     val slug: String,
     val description: String? = null,
     val sortOrder: Int = 0,
+    val kind: String = "general",
+    val isActive: Boolean = true,
 )
 
 @Immutable
@@ -306,6 +313,9 @@ data class BookCollection(
     val coverUrl: String? = null,
     val isPublic: Boolean = true,
     val isLocal: Boolean = false,
+    val ownerId: String = "",
+    val saveCount: Int = 0,
+    val iSaved: Boolean = false,
     val bookIds: List<String> = emptyList(),
     val previewCovers: List<String?> = emptyList(),
     val bookCount: Int = 0,
@@ -542,6 +552,7 @@ data class AuthorSummary(
 data class CreatedAuthorEntry(
     val name: String,
     val avatarUrl: String? = null,
+    val bio: String? = null,
     val bookCount: Int = 0,
     val createdAtMillis: Long = System.currentTimeMillis(),
 )
@@ -634,8 +645,10 @@ data class BookRequest(
     val author: String,
     val categoryId: Int? = null,
     val note: String? = null,
+    val coverUrl: String? = null,
     val status: String = "open",
     val fulfilledBookId: String? = null,
+    val rejectReason: String? = null,
     val voteCount: Int = 0,
     val createdAt: String = "",
 )
@@ -705,6 +718,10 @@ data class UserProfile(
     val bio: String? = null,
     val avatarUrl: String? = null,
     val role: String = "reader",
+    val banned: Boolean = false,
+    val bannedReason: String? = null,
+    val followerCount: Int = 0,
+    val iFollow: Boolean = false,
     val createdAt: String = "",
 ) {
     val isAdminOrMod: Boolean
@@ -751,6 +768,244 @@ data class BookReport(
     val status: String = "open",
     val createdAt: String = "",
 )
+
+@Immutable
+data class AdminStats(
+    val totalBooks: Int = 0,
+    val approvedBooks: Int = 0,
+    val pendingBooks: Int = 0,
+    val totalUsers: Int = 0,
+    val totalViews: Int = 0,
+    val totalDownloads: Int = 0,
+    val totalReports: Int = 0,
+)
+
+@Immutable
+data class CloudPageMark(
+    val id: String,
+    val bookId: String,
+    val pageNumber: Int, // 1-based in cloud
+    val markType: String, // "bookmark" | "highlight"
+    val color: String = "amber",
+    val note: String? = null,
+    val rectJson: String? = null,
+)
+
+data class BookArchiveEmbeddedMeta(
+    val slug: String? = null,
+    val publishedYear: Int? = null,
+    val publishedDate: String? = null,
+    val editionNumber: Int? = null,
+    val editionLabel: String? = null,
+    val parentBookId: String? = null,
+    val workGroupId: String? = null,
+    val authorAvatarUrl: String? = null,
+    val tags: List<String> = emptyList(),
+)
+
+data class StrippedBookDescription(
+    val cleanDescription: String?,
+    val embeddedMeta: BookArchiveEmbeddedMeta?,
+)
+
+data class StrippedRequestNote(
+    val cleanNote: String?,
+    val coverUrl: String?,
+)
+
+object BookArchiveMetaCodec {
+    private val ARCHIVE_META_RE = Regex("""\n?<!--ebookbd-meta:([\s\S]*?)-->\s*$""")
+    private val REQUEST_COVER_TAG_RE = Regex("""\n?<!--req-cover:(https?://[^\s>]+|data:image/[^\s>]+)-->\s*$""", RegexOption.IGNORE_CASE)
+    private val EDITION_SUFFIX_RE = Regex("""\s*\((?:[^)]*(?:সংস্করণ|edition|ed\.|ভলিউম|খণ্ড)[^)]*)\)\s*$""", RegexOption.IGNORE_CASE)
+    private val MULTI_SPACE_RE = Regex("""\s+""")
+
+    fun normalizeAuthorKey(name: String?): String =
+        (name ?: "").trim().replace(MULTI_SPACE_RE, " ").lowercase(Locale.US)
+
+    fun normalizeWorkTitleKey(title: String?): String =
+        (title ?: "")
+            .trim()
+            .replace(MULTI_SPACE_RE, " ")
+            .replace(EDITION_SUFFIX_RE, "")
+            .trim()
+            .lowercase(Locale.US)
+
+    fun stripRequestCoverTag(rawNote: String?): StrippedRequestNote {
+        if (rawNote.isNullOrBlank()) return StrippedRequestNote(cleanNote = rawNote?.trim()?.ifBlank { null }, coverUrl = null)
+        val match = REQUEST_COVER_TAG_RE.find(rawNote)
+            ?: return StrippedRequestNote(cleanNote = rawNote.trim().ifBlank { null }, coverUrl = null)
+        val cover = match.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        val clean = rawNote.replace(REQUEST_COVER_TAG_RE, "").trim().ifBlank { null }
+        return StrippedRequestNote(cleanNote = clean, coverUrl = cover)
+    }
+
+    fun stripBookArchiveMetaTag(description: String?): StrippedBookDescription {
+        if (description == null) return StrippedBookDescription(null, null)
+        val match = ARCHIVE_META_RE.find(description)
+            ?: return StrippedBookDescription(description, null)
+        val clean = description.replace(ARCHIVE_META_RE, "").trimEnd().ifBlank { null }
+        val jsonText = match.groupValues.getOrNull(1)?.trim().orEmpty()
+        val parsed = parseCompactMetaJson(jsonText)
+        return StrippedBookDescription(cleanDescription = clean, embeddedMeta = parsed)
+    }
+
+    fun encodeBookArchiveDescription(
+        baseDescription: String?,
+        meta: BookArchiveEmbeddedMeta,
+    ): String? {
+        val clean = stripBookArchiveMetaTag(baseDescription).cleanDescription
+        val entries = ArrayList<Pair<String, String>>()
+        meta.slug?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "s" to encodeJsonString(it) }
+        meta.publishedYear?.takeIf { it > 0 }?.let { entries += "y" to it.toString() }
+        meta.publishedDate?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "d" to encodeJsonString(it) }
+        meta.editionNumber?.takeIf { it > 1 }?.let { entries += "en" to it.toString() }
+        meta.editionLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "el" to encodeJsonString(it.take(60)) }
+        meta.parentBookId?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "p" to encodeJsonString(it) }
+        meta.workGroupId?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "w" to encodeJsonString(it) }
+        meta.authorAvatarUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "aa" to encodeJsonString(it) }
+        val cleanTags = meta.tags.map { it.trim().removePrefix("#").take(32) }.filter { it.isNotEmpty() }.distinct().take(8)
+        if (cleanTags.isNotEmpty()) {
+            entries += "t" to cleanTags.joinToString(prefix = "[", postfix = "]", separator = ",") { encodeJsonString(it) }
+        }
+        if (entries.isEmpty()) return clean
+        val tag = "<!--ebookbd-meta:{${entries.joinToString(",") { (k, v) -> "\"$k\":$v" }}}-->"
+        val maxBodyLen = maxOf(0, 995 - tag.length - 1)
+        val body = (clean ?: "").take(maxBodyLen).trimEnd()
+        return if (body.isNotEmpty()) "$body\n$tag" else tag
+    }
+
+    private fun encodeJsonString(raw: String): String {
+        val sb = StringBuilder(raw.length + 2)
+        sb.append('"')
+        for (ch in raw) {
+            when (ch) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (ch.code < 0x20) {
+                    sb.append(String.format(Locale.US, "\\u%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+        sb.append('"')
+        return sb.toString()
+    }
+
+    private fun parseCompactMetaJson(src: String): BookArchiveEmbeddedMeta? {
+        if (src.isEmpty() || !src.startsWith("{")) return null
+        return runCatching {
+            val map = parseFlatJsonObject(src)
+            val tags = (map["t"] as? List<*>)?.mapNotNull {
+                it?.toString()?.trim()?.removePrefix("#")?.takeIf(String::isNotEmpty)?.take(32)
+            }?.take(8) ?: emptyList()
+            BookArchiveEmbeddedMeta(
+                slug = (map["s"] as? String)?.takeIf { it.isNotBlank() },
+                publishedYear = (map["y"] as? Number)?.toInt(),
+                publishedDate = (map["d"] as? String)?.takeIf { it.isNotBlank() },
+                editionNumber = (map["en"] as? Number)?.toInt(),
+                editionLabel = (map["el"] as? String)?.takeIf { it.isNotBlank() },
+                parentBookId = (map["p"] as? String)?.takeIf { it.isNotBlank() },
+                workGroupId = (map["w"] as? String)?.takeIf { it.isNotBlank() },
+                authorAvatarUrl = (map["aa"] as? String)?.takeIf { it.isNotBlank() },
+                tags = tags,
+            )
+        }.getOrNull()
+    }
+
+    private fun parseFlatJsonObject(s: String): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        var idx = 0
+        fun skipWs() {
+            while (idx < s.length && s[idx].isWhitespace()) idx++
+        }
+        fun readString(): String {
+            idx++ // skip opening quote
+            val sb = StringBuilder()
+            while (idx < s.length) {
+                val c = s[idx++]
+                if (c == '"') return sb.toString()
+                if (c == '\\' && idx < s.length) {
+                    when (val esc = s[idx++]) {
+                        '"', '\\', '/' -> sb.append(esc)
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'u' -> if (idx + 4 <= s.length) {
+                            val code = s.substring(idx, idx + 4).toIntOrNull(16)
+                            if (code != null) sb.append(code.toChar())
+                            idx += 4
+                        }
+                        else -> sb.append(esc)
+                    }
+                } else {
+                    sb.append(c)
+                }
+            }
+            return sb.toString()
+        }
+        fun readValue(): Any? {
+            skipWs()
+            if (idx >= s.length) return null
+            return when (s[idx]) {
+                '"' -> readString()
+                '[' -> {
+                    idx++
+                    val list = ArrayList<Any?>()
+                    while (idx < s.length) {
+                        skipWs()
+                        if (idx < s.length && s[idx] == ']') {
+                            idx++
+                            break
+                        }
+                        list.add(readValue())
+                        skipWs()
+                        if (idx < s.length && s[idx] == ',') idx++
+                    }
+                    list
+                }
+                'n' -> {
+                    if (s.startsWith("null", idx)) idx += 4 else idx++
+                    null
+                }
+                't' -> {
+                    if (s.startsWith("true", idx)) idx += 4 else idx++
+                    true
+                }
+                'f' -> {
+                    if (s.startsWith("false", idx)) idx += 5 else idx++
+                    false
+                }
+                else -> {
+                    val start = idx
+                    while (idx < s.length && (s[idx].isDigit() || s[idx] == '-' || s[idx] == '.')) idx++
+                    val token = s.substring(start, idx)
+                    if (token.contains('.')) token.toDoubleOrNull() else token.toLongOrNull()
+                }
+            }
+        }
+        skipWs()
+        if (idx < s.length && s[idx] == '{') idx++
+        while (idx < s.length) {
+            skipWs()
+            if (idx >= s.length || s[idx] == '}') break
+            if (s[idx] != '"') break
+            val key = readString()
+            skipWs()
+            if (idx < s.length && s[idx] == ':') idx++
+            val valObj = readValue()
+            out[key] = valObj
+            skipWs()
+            if (idx < s.length && s[idx] == ',') idx++
+        }
+        return out
+    }
+}
 
 object Formatters {
     private val bnDigits = charArrayOf('০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯')

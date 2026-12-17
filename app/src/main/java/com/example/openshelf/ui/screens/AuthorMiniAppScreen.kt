@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,11 +33,15 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CollectionsBookmark
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -47,14 +52,18 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -91,6 +100,7 @@ import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CollectionListSkeletonRows
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -132,11 +142,29 @@ fun AuthorMiniAppScreen(
     onToggleBookmark: (Book) -> Unit,
     onSelectCollection: (BookCollection) -> Unit,
     onBack: () -> Unit,
+    authorBio: String? = null,
+    authorAvatarOverride: String? = null,
+    isFollowing: Boolean = false,
+    isNotifying: Boolean = false,
+    canEditAuthorMeta: Boolean = false,
+    onToggleFollow: () -> Unit = {},
+    onToggleNotify: () -> Unit = {},
+    onSaveAuthorMeta: (avatarUrl: String?, bio: String?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
     var showCustomizer by remember { mutableStateOf(false) }
+    var showEditMetaDialog by remember { mutableStateOf(false) }
+    var selectedYearFilter by remember(authorName) { mutableStateOf<Int?>(null) }
+
+    val availableYears = remember(books) {
+        books.mapNotNull { it.publishedYear }.distinct().sortedDescending()
+    }
+    val filteredAuthorBooks = remember(books, selectedYearFilter) {
+        val yr = selectedYearFilter
+        if (yr == null) books else books.filter { it.publishedYear == yr }
+    }
 
     val top10Books = remember(books, showcasePrefs.top10BookIds) {
         val byId = books.associateBy { it.id }
@@ -153,7 +181,10 @@ fun AuthorMiniAppScreen(
         if (rated.isEmpty()) 0.0 else rated.sumOf { it.ratingAvg } / rated.size
     }
     val heroCovers = remember(books) { books.mapNotNull { it.coverUrl }.distinct().take(4) }
-    val avatarUrl = remember(books) { books.firstNotNullOfOrNull { it.authorAvatarUrl } }
+    val avatarUrl = remember(books, authorAvatarOverride) {
+        authorAvatarOverride?.takeIf { it.isNotBlank() }
+            ?: books.firstNotNullOfOrNull { it.authorAvatarUrl }
+    }
 
     val tabs = listOf(
         MiniAppTabSpec("Home", "হোম", Icons.Filled.Home, Icons.Outlined.Home),
@@ -293,14 +324,21 @@ fun AuthorMiniAppScreen(
                                 AuthorMiniAppHeroCard(
                                     authorName = authorName,
                                     tagline = showcasePrefs.customTagline,
+                                    bio = authorBio,
                                     avatarUrl = avatarUrl,
                                     coverUrls = heroCovers,
                                     bookCount = books.size,
                                     collectionCount = collections.size,
                                     totalDownloads = totalDownloads,
                                     avgRating = avgRating,
+                                    isFollowing = isFollowing,
+                                    isNotifying = isNotifying,
+                                    canEditAuthorMeta = canEditAuthorMeta,
                                     isBn = isBn,
                                     useBnDigits = useBnDigits,
+                                    onToggleFollow = onToggleFollow,
+                                    onToggleNotify = onToggleNotify,
+                                    onEditMeta = { showEditMetaDialog = true },
                                     onCustomize = { showCustomizer = true },
                                     onQuickReadFirst = {
                                         top10Books.firstOrNull()?.let(onQuickRead)
@@ -439,22 +477,51 @@ fun AuthorMiniAppScreen(
                         }
                     }
                     2 -> {
-                        // All Books by Author
+                        // All Books by Author with Publication Year Filter
                         LazyColumn(
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item(key = "all_books_hdr") {
                                 Text(
-                                    text = if (isBn) "সকল বই (${Formatters.number(books.size, useBnDigits)})" else "All Editions (${books.size})",
+                                    text = if (isBn) {
+                                        "সকল বই (${Formatters.number(filteredAuthorBooks.size, useBnDigits)})"
+                                    } else {
+                                        "All Editions (${filteredAuthorBooks.size})"
+                                    },
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
+                            if (availableYears.isNotEmpty()) {
+                                item(key = "all_books_year_filter") {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.testTag("author_books_year_filter_row"),
+                                    ) {
+                                        item(key = "yr_all") {
+                                            BoooqdFilterChip(
+                                                selected = selectedYearFilter == null,
+                                                onClick = { selectedYearFilter = null },
+                                                label = { Text(if (isBn) "সব বছর" else "All Years") },
+                                                modifier = Modifier.testTag("author_year_chip_all"),
+                                            )
+                                        }
+                                        items(availableYears, key = { "yr_$it" }) { yr ->
+                                            BoooqdFilterChip(
+                                                selected = selectedYearFilter == yr,
+                                                onClick = { selectedYearFilter = if (selectedYearFilter == yr) null else yr },
+                                                label = { Text(Formatters.digits(yr.toString(), useBnDigits)) },
+                                                modifier = Modifier.testTag("author_year_chip_$yr"),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (isLoading && books.isEmpty()) {
                                 item(key = "ab_skel") { BookListSkeletonRows(count = 5) }
                             } else {
-                                itemsIndexed(books, key = { _, b -> "ab_${b.id}" }) { idx, book ->
+                                itemsIndexed(filteredAuthorBooks, key = { _, b -> "ab_${b.id}" }) { idx, book ->
                                     AuthorBookListRow(
                                         book = book,
                                         isBookmarked = bookmarkedIds.contains(book.id),
@@ -531,20 +598,82 @@ fun AuthorMiniAppScreen(
             onDismiss = { showCustomizer = false },
         )
     }
+
+    if (showEditMetaDialog) {
+        var avatarDraft by remember(authorName, avatarUrl) { mutableStateOf(avatarUrl.orEmpty()) }
+        var bioDraft by remember(authorName, authorBio) { mutableStateOf(authorBio.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showEditMetaDialog = false },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(if (isBn) "লেখকের তথ্য সম্পাদনা" else "Edit Author Info")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = avatarDraft,
+                        onValueChange = { avatarDraft = it },
+                        label = { Text(if (isBn) "ছবির URL (ঐচ্ছিক)" else "Photo URL (optional)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("author_meta_avatar_input"),
+                    )
+                    OutlinedTextField(
+                        value = bioDraft,
+                        onValueChange = { bioDraft = it.take(500) },
+                        label = { Text(if (isBn) "সংক্ষিপ্ত পরিচিতি" else "Author Bio") },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("author_meta_bio_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveAuthorMeta(
+                            avatarDraft.trim().ifBlank { null },
+                            bioDraft.trim().ifBlank { null },
+                        )
+                        showEditMetaDialog = false
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("author_meta_save_button"),
+                ) {
+                    Text(if (isBn) "সংরক্ষণ" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditMetaDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun AuthorMiniAppHeroCard(
     authorName: String,
     tagline: String,
+    bio: String?,
     avatarUrl: String?,
     coverUrls: List<String>,
     bookCount: Int,
     collectionCount: Int,
     totalDownloads: Int,
     avgRating: Double,
+    isFollowing: Boolean,
+    isNotifying: Boolean,
+    canEditAuthorMeta: Boolean,
     isBn: Boolean,
     useBnDigits: Boolean,
+    onToggleFollow: () -> Unit,
+    onToggleNotify: () -> Unit,
+    onEditMeta: () -> Unit,
     onCustomize: () -> Unit,
     onQuickReadFirst: () -> Unit,
 ) {
@@ -635,6 +764,16 @@ private fun AuthorMiniAppHeroCard(
                 }
             }
 
+            if (!bio.isNullOrBlank()) {
+                Text(
+                    text = bio,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -648,6 +787,78 @@ private fun AuthorMiniAppHeroCard(
                 )
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isFollowing) {
+                    OutlinedButton(
+                        onClick = onToggleFollow,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("author_follow_button"),
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "অনুসরণ করছেন" else "Following", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Button(
+                        onClick = onToggleFollow,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("author_follow_button"),
+                    ) {
+                        Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isBn) "অনুসরণ করুন" else "Follow", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                Surface(
+                    onClick = onToggleNotify,
+                    shape = CircleShape,
+                    color = if (isNotifying) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("author_notify_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isNotifying) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                            contentDescription = if (isBn) "নতুন বইয়ের নোটিফিকেশন" else "Notify on new books",
+                            tint = if (isNotifying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                if (canEditAuthorMeta) {
+                    Surface(
+                        onClick = onEditMeta,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("author_edit_meta_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = if (isBn) "লেখকের তথ্য সম্পাদনা" else "Edit author info",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (bookCount > 0) {
                     Button(
@@ -656,7 +867,7 @@ private fun AuthorMiniAppHeroCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 46.dp),
+                            .heightIn(min = 48.dp),
                     ) {
                         Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -673,7 +884,7 @@ private fun AuthorMiniAppHeroCard(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 46.dp),
+                        .heightIn(min = 48.dp),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

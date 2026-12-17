@@ -1312,7 +1312,7 @@ class OpenShelfUnitTest {
 
         val listCols = OpenShelfApiClient.BOOK_LIST_SELECT_COLUMNS.split(",").toSet()
         assertFalse(listCols.contains("*"))
-        assertFalse(listCols.contains("description"))
+        assertTrue(listCols.contains("description"))
         assertFalse(listCols.contains("file_url"))
         assertFalse(listCols.contains("rejection_reason"))
         assertFalse(listCols.contains("bookmark_count"))
@@ -1566,5 +1566,75 @@ class OpenShelfUnitTest {
         // Public anon summary remains warm across session clear
         assertTrue(api.getCachedBookSummary("book_pub") != null)
     }
+
+    @Test
+    fun bookArchiveMetaCodec_roundTripClampingAndKeyNormalization() {
+        val meta = com.example.openshelf.model.BookArchiveEmbeddedMeta(
+            slug = "himu-edition-2",
+            publishedYear = 2024,
+            publishedDate = "2024-02-14",
+            editionNumber = 2,
+            editionLabel = "Revised 2nd Edition",
+            parentBookId = "book_parent_1",
+            workGroupId = "wg_himu",
+            authorAvatarUrl = "https://api.boooqd.com/avatar/humayun.webp",
+            tags = listOf("#fiction", "classic", "fiction"),
+        )
+        val encoded = com.example.openshelf.model.BookArchiveMetaCodec.encodeBookArchiveDescription(
+            baseDescription = "A beloved Bengali novel.",
+            meta = meta,
+        )!!
+        assertTrue(encoded.startsWith("A beloved Bengali novel."))
+        assertTrue(encoded.contains("<!--ebookbd-meta:"))
+
+        val stripped = com.example.openshelf.model.BookArchiveMetaCodec.stripBookArchiveMetaTag(encoded)
+        assertEquals("A beloved Bengali novel.", stripped.cleanDescription)
+        assertEquals("himu-edition-2", stripped.embeddedMeta?.slug)
+        assertEquals(2024, stripped.embeddedMeta?.publishedYear)
+        assertEquals("2024-02-14", stripped.embeddedMeta?.publishedDate)
+        assertEquals(2, stripped.embeddedMeta?.editionNumber)
+        assertEquals("Revised 2nd Edition", stripped.embeddedMeta?.editionLabel)
+        assertEquals("book_parent_1", stripped.embeddedMeta?.parentBookId)
+        assertEquals("wg_himu", stripped.embeddedMeta?.workGroupId)
+        assertEquals("https://api.boooqd.com/avatar/humayun.webp", stripped.embeddedMeta?.authorAvatarUrl)
+        assertEquals(listOf("fiction", "classic"), stripped.embeddedMeta?.tags)
+
+        // Long base description gets clamped so total payload stays <= 995 characters
+        val longBody = "ক".repeat(1200)
+        val clamped = com.example.openshelf.model.BookArchiveMetaCodec.encodeBookArchiveDescription(
+            baseDescription = longBody,
+            meta = com.example.openshelf.model.BookArchiveEmbeddedMeta(publishedYear = 2025, editionNumber = 3),
+        )!!
+        assertTrue("Expected encoded payload <= 995 chars, got ${clamped.length}", clamped.length <= 995)
+        val clampedStripped = com.example.openshelf.model.BookArchiveMetaCodec.stripBookArchiveMetaTag(clamped)
+        assertEquals(2025, clampedStripped.embeddedMeta?.publishedYear)
+        assertEquals(3, clampedStripped.embeddedMeta?.editionNumber)
+
+        // Request cover tag stripping
+        val reqNote = com.example.openshelf.model.BookArchiveMetaCodec.stripRequestCoverTag(
+            "Please upload the hardcover scan\n<!--req-cover:https://example.org/cover.jpg-->",
+        )
+        assertEquals("Please upload the hardcover scan", reqNote.cleanNote)
+        assertEquals("https://example.org/cover.jpg", reqNote.coverUrl)
+
+        val plainNote = com.example.openshelf.model.BookArchiveMetaCodec.stripRequestCoverTag("  Simple note  ")
+        assertEquals("Simple note", plainNote.cleanNote)
+        assertNull(plainNote.coverUrl)
+
+        // Normalization helpers
+        assertEquals(
+            "humayun ahmed",
+            com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey("  Humayun   Ahmed "),
+        )
+        assertEquals(
+            "pather panchali",
+            com.example.openshelf.model.BookArchiveMetaCodec.normalizeWorkTitleKey("Pather   Panchali (2nd Edition)"),
+        )
+        assertEquals(
+            "পথের পাঁচালী",
+            com.example.openshelf.model.BookArchiveMetaCodec.normalizeWorkTitleKey("পথের পাঁচালী (২য় সংস্করণ)"),
+        )
+    }
 }
+
 

@@ -37,9 +37,11 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -134,16 +136,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Exact native port of `BookvoidBd-main/src/components/screens/BookDetailScreen.tsx`:
+ * Book Detail view:
  * - Minimal editorial top bar (Back link left, Report flag right)
  * - Above-the-fold 2:3 depth cover + inline category/language/private badges, serif title,
  *   author, year/edition, and clean typographic stat strip
- * - #Tags pill strip
+ * - #Tags pill strip, Editions selector, and Featured Booklists
  * - Side-by-side Read Online + Download PDF primary CTAs + Icon-first secondary pill row
- *   (Bookmark, Add to List, Like + count, Share, Web)
- * - Animated `BookDownloadSignatureCard` during offline PDF export/download
- * - Folded Synopsis / Description panel with rotating chevron
- * - Clean editorial divider reviews + 2-column Related Books grid
+ * - Owner/Admin privacy toggle & delete controls when authorized
  */
 @Composable
 fun BookDetailScreen(
@@ -194,6 +193,14 @@ fun BookDetailScreen(
     backAttemptToken: Int = 0,
     onHasUnsavedReviewChanged: (Boolean) -> Unit = {},
     isOffline: Boolean = false,
+    editions: List<Book> = emptyList(),
+    publicCollections: List<BookCollection> = emptyList(),
+    canManageBook: Boolean = false,
+    onSelectEdition: (Book) -> Unit = onSelectRelatedBook,
+    onUploadNewEdition: (Book) -> Unit = {},
+    onSelectPublicCollection: (BookCollection) -> Unit = {},
+    onTogglePrivacy: (Book, Boolean) -> Unit = { _, _ -> },
+    onDeleteOwnBook: (Book) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -203,6 +210,7 @@ fun BookDetailScreen(
     val celebration = LocalBoooqdCelebration.current
     var showAddToColDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var showUnsavedReviewWarning by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var detailsExpanded by remember { mutableStateOf(false) }
@@ -759,6 +767,118 @@ fun BookDetailScreen(
                             },
                             modifier = Modifier.testTag("detail_open_web_button"),
                         )
+                        DetailActionPill(
+                            icon = Icons.Rounded.Add,
+                            label = if (isBn) "নতুন সংস্করণ" else "New Edition",
+                            active = false,
+                            onClick = { onUploadNewEdition(book) },
+                            modifier = Modifier.testTag("detail_upload_edition_button"),
+                        )
+                        if (canManageBook) {
+                            DetailActionPill(
+                                icon = if (book.isPrivate) Icons.Outlined.LockOpen else Icons.Filled.Lock,
+                                label = if (book.isPrivate) {
+                                    if (isBn) "পাবলিক করুন" else "Make Public"
+                                } else {
+                                    if (isBn) "প্রাইভেট করুন" else "Make Private"
+                                },
+                                active = book.isPrivate,
+                                onClick = { onTogglePrivacy(book, !book.isPrivate) },
+                                modifier = Modifier.testTag("detail_toggle_privacy_button"),
+                            )
+                            DetailActionPill(
+                                icon = Icons.Rounded.DeleteOutline,
+                                label = if (isBn) "মুছুন" else "Delete",
+                                active = true,
+                                activeColor = MaterialTheme.colorScheme.error,
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier.testTag("detail_delete_book_button"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (editions.size > 1) {
+                item(key = "editions_strip") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = if (isBn) "সংস্করণসমূহ (${Formatters.number(editions.size, useBnDigits)})" else "Editions & Versions (${editions.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            editions.forEachIndexed { idx, ed ->
+                                val isCurrent = ed.id == book.id
+                                val labelText = ed.editionLabel?.takeIf { it.isNotBlank() }
+                                    ?: ed.editionNumber?.let { num ->
+                                        if (isBn) "${Formatters.number(num, useBnDigits)}ম সংস্করণ" else "Edition $num"
+                                    }
+                                    ?: ed.publishedYear?.let { yr -> Formatters.digits(yr.toString(), useBnDigits) }
+                                    ?: if (isBn) "সংস্করণ ${Formatters.number(idx + 1, useBnDigits)}" else "Version ${idx + 1}"
+                                BoooqdFilterChip(
+                                    selected = isCurrent,
+                                    onClick = { if (!isCurrent) onSelectEdition(ed) },
+                                    label = { Text(labelText) },
+                                    modifier = Modifier.testTag("detail_edition_chip_${ed.id}"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (publicCollections.isNotEmpty()) {
+                item(key = "public_booklists_strip") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                Icons.Outlined.CollectionsBookmark,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (isBn) "যেসব বুকলিস্টে রয়েছে" else "Included in Booklists",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            publicCollections.forEach { col ->
+                                BoooqdPill(
+                                    label = col.name,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    onClick = { onSelectPublicCollection(col) },
+                                    modifier = Modifier.testTag("detail_booklist_chip_${col.id}"),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1119,6 +1239,40 @@ fun BookDetailScreen(
                 }
             } else {
                 null
+            },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = glass.sheetBg,
+            title = { Text(if (isBn) "বইটি মুছে ফেলবেন?" else "Delete this Book?") },
+            text = {
+                Text(
+                    if (isBn) {
+                        "\"${book.title}\" স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?"
+                    } else {
+                        "Are you sure you want to permanently remove \"${book.title}\"?"
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteOwnBook(book)
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("detail_confirm_delete_button"),
+                ) {
+                    Text(if (isBn) "মুছুন" else "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
             },
         )
     }

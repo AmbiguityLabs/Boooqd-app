@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Group
@@ -1016,6 +1018,10 @@ fun OpenShelfApp(
                         state.activeAuthorMiniApp?.let { authorName ->
                             val key = viewModel.showcaseKeyForAuthor(authorName)
                             val showcasePrefs = state.showcasePrefsMap[key] ?: com.example.openshelf.model.AuthorShowcasePrefs()
+                            val normAuthorKey = com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey(authorName)
+                            val authorMetaEntry = (state.remoteAuthors + state.createdAuthors).firstOrNull {
+                                com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey(it.name) == normAuthorKey
+                            }
                             EdgeSwipeBackWrapper(onBack = { viewModel.closeAuthorMiniApp() }) {
                                 AuthorMiniAppScreen(
                                     authorName = authorName,
@@ -1035,6 +1041,14 @@ fun OpenShelfApp(
                                     onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
                                     onSelectCollection = { col -> viewModel.openCollection(col) },
                                     onBack = { viewModel.closeAuthorMiniApp() },
+                                    authorBio = authorMetaEntry?.bio,
+                                    authorAvatarOverride = authorMetaEntry?.avatarUrl,
+                                    isFollowing = normAuthorKey in state.followedAuthors,
+                                    isNotifying = normAuthorKey in state.notifiedAuthors,
+                                    canEditAuthorMeta = state.prefs.session != null,
+                                    onToggleFollow = { viewModel.toggleAuthorFollow(authorName) },
+                                    onToggleNotify = { viewModel.toggleAuthorNotify(authorName) },
+                                    onSaveAuthorMeta = { av, bio -> viewModel.saveAuthorBioAndPhoto(authorName, av, bio) },
                                 )
                             }
                         }
@@ -1066,6 +1080,8 @@ fun OpenShelfApp(
                                     candidateBooks = candidatePool,
                                     myUploads = state.myUploads,
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
+                                    isSavedPublicCollection = state.savedPublicCollections.any { it.id == collection.id },
+                                    onToggleSavePublicCollection = { viewModel.toggleSavePublicCollection(collection) },
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
                                     onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
@@ -1118,6 +1134,9 @@ fun OpenShelfApp(
                                 },
                             ) {
                                 val pdfPrepareProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
+                                val currentUserId = state.prefs.session?.userId
+                                val canManage = (currentUserId != null && selectedBook.uploaderId == currentUserId) ||
+                                    state.userProfile?.isAdminOrMod == true
                                 BookDetailScreen(
                                     book = selectedBook,
                                     isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
@@ -1192,6 +1211,27 @@ fun OpenShelfApp(
                                     backAttemptToken = bookDetailBackAttemptToken,
                                     onHasUnsavedReviewChanged = { bookDetailHasUnsavedReview = it },
                                     isOffline = state.isOffline,
+                                    editions = state.selectedBookEditions,
+                                    publicCollections = state.selectedBookPublicCollections,
+                                    canManageBook = canManage,
+                                    onSelectEdition = { ed -> viewModel.openBookDetail(ed) },
+                                    onUploadNewEdition = { b -> viewModel.startNewEditionUpload(b) },
+                                    onSelectPublicCollection = { col -> viewModel.openCollection(col) },
+                                    onTogglePrivacy = { b, priv ->
+                                        if (state.userProfile?.isAdminOrMod == true && b.uploaderId != state.prefs.session?.userId) {
+                                            viewModel.adminToggleBookVisibility(b.id, priv)
+                                        } else {
+                                            viewModel.toggleBookVisibility(b.id, priv)
+                                        }
+                                    },
+                                    onDeleteOwnBook = { b ->
+                                        if (state.userProfile?.isAdminOrMod == true && b.uploaderId != state.prefs.session?.userId) {
+                                            viewModel.adminDeleteBook(b.id)
+                                        } else {
+                                            viewModel.deleteOwnBook(b.id)
+                                        }
+                                        viewModel.closeBookDetail()
+                                    },
                                 )
                             }
                         }
@@ -1225,6 +1265,15 @@ fun OpenShelfApp(
                                 },
                                 onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
                                 onBack = { viewModel.closePublicProfile() },
+                                publicCollections = state.publicProfileCollections,
+                                followerCount = state.publicProfileFollowerCount,
+                                isFollowing = state.publicProfileIFollow,
+                                currentUserId = state.prefs.session?.userId,
+                                onToggleFollow = { viewModel.toggleCreatorFollow() },
+                                onSelectCollection = { col ->
+                                    viewModel.closePublicProfile()
+                                    viewModel.openCollection(col)
+                                },
                             )
                         }
                     }
@@ -1598,7 +1647,7 @@ private fun SingleTabContent(
                 onClearUploadError = { viewModel.clearUploadError() },
                 onCancelUpload = { viewModel.cancelActiveUpload() },
                 onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-                onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, authorAvatarUrl, onDone ->
+                onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, authorAvatarUrl, publishedDate, editionNumber, parentBookId, workGroupId, onDone ->
                     viewModel.uploadBook(
                         pdfFile = pdf,
                         coverFile = cover,
@@ -1617,9 +1666,15 @@ private fun SingleTabContent(
                         precomputedHeadHex = headHex,
                         ownedByStaging = ownedByStaging,
                         pageCount = pageCount,
+                        publishedDate = publishedDate,
+                        editionNumber = editionNumber,
+                        parentBookId = parentBookId,
+                        workGroupId = workGroupId,
                         onSuccess = onDone,
                     )
                 },
+                pendingEditionParentBook = state.pendingEditionParentBook,
+                onClearPendingEdition = { viewModel.clearPendingEditionParentBook() },
                 discardDraftToken = discardUploadDraftToken,
                 onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
             )
@@ -1767,6 +1822,22 @@ private fun SingleTabContent(
             onDeleteBook = { viewModel.adminDeleteBook(it) },
             onResolveReport = { id, status -> viewModel.adminResolveReport(id, status) },
             onOpenBookById = { viewModel.openFulfilledBook(it) },
+            adminStats = state.adminStats,
+            catalogBooks = state.adminCatalogBooks,
+            catalogQuery = state.adminCatalogQuery,
+            requests = state.adminRequests,
+            categories = state.adminCategories,
+            users = state.adminUsers,
+            usersQuery = state.adminUsersQuery,
+            onSearchCatalog = { viewModel.searchAdminCatalogBooks(it) },
+            onToggleBookVisibility = { id, priv -> viewModel.adminToggleBookVisibility(id, priv) },
+            onFulfillRequest = { reqId, bookId -> viewModel.adminFulfillRequest(reqId, bookId) },
+            onRejectRequest = { reqId, reason -> viewModel.adminRejectRequest(reqId, reason) },
+            onCreateCategory = { name, slug, kind -> viewModel.adminCreateCategory(name, slug, kind) },
+            onToggleCategoryActive = { id, active -> viewModel.adminToggleCategoryActive(id, active) },
+            onSearchUsers = { viewModel.searchAdminUsers(it) },
+            onBanUser = { uid, reason -> viewModel.adminBanUser(uid, reason) },
+            onUnbanUser = { viewModel.adminUnbanUser(it) },
         )
     }
 }
@@ -1780,6 +1851,8 @@ private fun CollectionDetailOverlay(
     candidateBooks: List<Book>,
     myUploads: List<Book>,
     userCreatedAuthorGroups: List<com.example.openshelf.model.CreatedAuthorWithBooks>,
+    isSavedPublicCollection: Boolean = false,
+    onToggleSavePublicCollection: () -> Unit = {},
     lang: AppLang,
     useBnDigits: Boolean,
     onLoadBooksByIds: (suspend (List<String>) -> List<Book>)? = null,
@@ -1854,6 +1927,21 @@ private fun CollectionDetailOverlay(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = if (isBn) "বুকলিস্ট মুছুন" else "Delete booklist",
                             tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else if (!collection.id.startsWith("col_author_")) {
+                    IconButton(
+                        onClick = onToggleSavePublicCollection,
+                        modifier = Modifier.testTag("collection_save_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isSavedPublicCollection) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isSavedPublicCollection) {
+                                if (isBn) "সংরক্ষিত থেকে সরান" else "Remove saved booklist"
+                            } else {
+                                if (isBn) "বুকলিস্ট সংরক্ষণ করুন" else "Save booklist"
+                            },
+                            tint = if (isSavedPublicCollection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

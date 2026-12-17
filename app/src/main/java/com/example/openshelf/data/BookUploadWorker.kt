@@ -57,6 +57,10 @@ class BookUploadWorker(
         const val KEY_PAGE_COUNT = "page_count"
         const val KEY_BYTES_TOTAL = "bytes_total"
         const val KEY_AUTHOR_AVATAR_URL = "author_avatar_url"
+        const val KEY_PUBLISHED_DATE = "published_date"
+        const val KEY_EDITION_NUMBER = "edition_number"
+        const val KEY_PARENT_BOOK_ID = "parent_book_id"
+        const val KEY_WORK_GROUP_ID = "work_group_id"
 
         const val KEY_PROGRESS = "progress"
         const val KEY_BOOK_ID = "book_id"
@@ -84,6 +88,10 @@ class BookUploadWorker(
             isBn: Boolean,
             pageCount: Int,
             authorAvatarUrl: String? = null,
+            publishedDate: String? = null,
+            editionNumber: Int? = null,
+            parentBookId: String? = null,
+            workGroupId: String? = null,
         ): Data = workDataOf(
             KEY_PDF_PATH to pdfFile.absolutePath,
             KEY_COVER_PATH to (coverFile?.absolutePath ?: ""),
@@ -104,6 +112,10 @@ class BookUploadWorker(
             KEY_PAGE_COUNT to pageCount,
             KEY_BYTES_TOTAL to pdfFile.length(),
             KEY_AUTHOR_AVATAR_URL to (authorAvatarUrl ?: ""),
+            KEY_PUBLISHED_DATE to (publishedDate ?: ""),
+            KEY_EDITION_NUMBER to (editionNumber ?: -1),
+            KEY_PARENT_BOOK_ID to (parentBookId ?: ""),
+            KEY_WORK_GROUP_ID to (workGroupId ?: ""),
         )
     }
 
@@ -132,6 +144,10 @@ class BookUploadWorker(
         val isBn = inputData.getBoolean(KEY_IS_BN, false)
         val pageCount = inputData.getInt(KEY_PAGE_COUNT, 0)
         val authorAvatarUrl = inputData.getString(KEY_AUTHOR_AVATAR_URL)?.takeIf { it.isNotBlank() }
+        val publishedDate = inputData.getString(KEY_PUBLISHED_DATE)?.takeIf { it.isNotBlank() }
+        val editionNumber = inputData.getInt(KEY_EDITION_NUMBER, -1).takeIf { it > 0 }
+        val parentBookId = inputData.getString(KEY_PARENT_BOOK_ID)?.takeIf { it.isNotBlank() }
+        val workGroupId = inputData.getString(KEY_WORK_GROUP_ID)?.takeIf { it.isNotBlank() }
         val totalBytes = pdfFile.length()
 
         if (!pdfFile.exists() || pdfFile.length() < 16L) {
@@ -208,6 +224,10 @@ class BookUploadWorker(
                     precomputedSha256 = sha256,
                     precomputedHeadHex = headHex,
                     authorAvatarUrl = authorAvatarUrl,
+                    publishedDate = publishedDate,
+                    editionNumber = editionNumber,
+                    parentBookId = parentBookId,
+                    workGroupId = workGroupId,
                     getFreshAccessToken = { resolveFreshAccessToken(forceRefresh = false) },
                 ) { prog ->
                     val clamped = prog.coerceIn(0.05f, 1f)
@@ -252,6 +272,10 @@ class BookUploadWorker(
                     precomputedSha256 = sha256,
                     precomputedHeadHex = headHex,
                     authorAvatarUrl = authorAvatarUrl,
+                    publishedDate = publishedDate,
+                    editionNumber = editionNumber,
+                    parentBookId = parentBookId,
+                    workGroupId = workGroupId,
                     getFreshAccessToken = { resolveFreshAccessToken(forceRefresh = false) },
                 ) { prog ->
                     val clamped = prog.coerceIn(0.05f, 1f)

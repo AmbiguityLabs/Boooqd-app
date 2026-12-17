@@ -626,6 +626,10 @@ internal fun UploadMoreOptionsContent(
     lang: AppLang,
     useBnDigits: Boolean,
     enabled: Boolean,
+    publishedDateText: String = "",
+    onPublishedDateChange: (String) -> Unit = {},
+    editionNumberText: String = "",
+    onEditionNumberChange: (String) -> Unit = {},
 ) {
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
@@ -705,6 +709,35 @@ internal fun UploadMoreOptionsContent(
                 colors = uploadEditorialFieldColors(),
                 enabled = enabled,
                 modifier = Modifier.weight(1.4f),
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = editionNumberText,
+                onValueChange = { onEditionNumberChange(it.filter(Char::isDigit).take(3)) },
+                label = { Text(if (isBn) "সংস্করণ নং" else "Edition #") },
+                singleLine = true,
+                shape = UploadEditorialFieldShape,
+                colors = uploadEditorialFieldColors(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("upload_edition_number_input"),
+            )
+            OutlinedTextField(
+                value = publishedDateText,
+                onValueChange = { onPublishedDateChange(it.take(10)) },
+                label = { Text(if (isBn) "তারিখ" else "Pub Date") },
+                placeholder = { Text("YYYY-MM-DD") },
+                singleLine = true,
+                shape = UploadEditorialFieldShape,
+                colors = uploadEditorialFieldColors(),
+                enabled = enabled,
+                modifier = Modifier
+                    .weight(1.4f)
+                    .testTag("upload_published_date_input"),
             )
         }
 

@@ -9,24 +9,34 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -46,9 +56,11 @@ import com.example.R
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.components.BookCardItem
+import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
 import com.example.openshelf.ui.components.CreatorHeroCard
@@ -70,6 +82,12 @@ fun PublicProfileScreen(
     onSelectBook: (Book) -> Unit,
     onToggleBookmark: (Book) -> Unit,
     onBack: () -> Unit,
+    publicCollections: List<BookCollection> = emptyList(),
+    followerCount: Int = profile?.followerCount ?: 0,
+    isFollowing: Boolean = profile?.iFollow ?: false,
+    currentUserId: String? = null,
+    onToggleFollow: () -> Unit = {},
+    onSelectCollection: (BookCollection) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -159,12 +177,12 @@ fun PublicProfileScreen(
         }
 
         val totalDownloads = remember(books) { books.sumOf { it.downloadCount } }
-        val totalViews = remember(books) { books.sumOf { it.viewCount } }
         val avgRating = remember(books) {
             val rated = books.filter { it.ratingAvg > 0.0 }
             if (rated.isEmpty()) 0.0 else rated.sumOf { it.ratingAvg } / rated.size
         }
         val rows = remember(books) { books.chunked(2) }
+        val isOwnProfile = !currentUserId.isNullOrBlank() && currentUserId == profile.id
         val badges = remember(books.size, totalDownloads, avgRating, profile.isAdminOrMod, isBn) {
             listOf(
                 CreatorBadgeSpec(
@@ -224,7 +242,7 @@ fun PublicProfileScreen(
                     stats = listOf(
                         CreatorStatSpec(if (isBn) "বই" else "Books", Formatters.number(books.size, useBnDigits)),
                         CreatorStatSpec(if (isBn) "ডাউনলোড" else "Downloads", Formatters.number(totalDownloads, useBnDigits)),
-                        CreatorStatSpec(if (isBn) "ভিউ" else "Views", Formatters.number(totalViews, useBnDigits)),
+                        CreatorStatSpec(if (isBn) "অনুসারী" else "Followers", Formatters.number(followerCount, useBnDigits)),
                         CreatorStatSpec(
                             if (isBn) "রেটিং" else "Rating",
                             if (avgRating > 0.0) Formatters.digits(String.format(Locale.US, "%.1f", avgRating), useBnDigits) else "—",
@@ -241,7 +259,74 @@ fun PublicProfileScreen(
                     badgesTitle = if (isBn) "ব্যাজ ও সম্মাননা" else "Badges",
                     showAllBadgesLabel = { cnt -> if (isBn) "সব ($cnt)" else "All ($cnt)" },
                     hideBadgesLabel = if (isBn) "সংক্ষিপ্ত" else "Hide",
+                    footerSlot = if (!isOwnProfile) {
+                        {
+                            if (isFollowing) {
+                                OutlinedButton(
+                                    onClick = onToggleFollow,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("public_profile_follow_button"),
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isBn) "অনুসরণ করছেন" else "Following",
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = onToggleFollow,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("public_profile_follow_button"),
+                                ) {
+                                    Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isBn) "অনুসরণ করুন" else "Follow",
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 )
+            }
+
+            if (publicCollections.isNotEmpty()) {
+                item(key = "public_booklists_header") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = if (isBn) "পাবলিক বুকলিস্ট" else "Public Booklists",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                item(key = "public_booklists_row") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(publicCollections, key = { "pub_col_${it.id}" }) { col ->
+                            CollectionCardItem(
+                                collection = col,
+                                lang = lang,
+                                useBnDigits = useBnDigits,
+                                onClick = { onSelectCollection(col) },
+                                modifier = Modifier.width(236.dp),
+                            )
+                        }
+                    }
+                }
             }
 
             item(key = "shared_header") {
