@@ -261,7 +261,7 @@ fun LazyListScope.exploreDirectoryItems(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             ExploreEditorialSectionHeader(
-                                title = if (isBn) "নির্বাচিত বুকলিস্ট ও সমগ্র" else "Curated Booklists",
+                                title = if (isBn) "বুকলিস্ট ও সমগ্র" else "Booklists",
                                 subtitle = if (isBn) "বিষয় ও লেখকভিত্তিক গুচ্ছ সংগ্রহ" else "Complete works, editions & reading paths",
                                 countText = Formatters.number(state.publicCollections.size, bnDigits),
                                 icon = Icons.Outlined.PlaylistPlay,
@@ -499,7 +499,7 @@ fun LazyListScope.exploreDirectoryItems(
                         ) {
                             ExploreEditorialSectionHeader(
                                 title = if (isBn) "জনপ্রিয় লেখকবৃন্দ" else "Featured Voices",
-                                subtitle = if (isBn) "লেখকের সব বই একসাথে দেখুন" else "Authors & curated bibliographies",
+                                subtitle = if (isBn) "লেখকের সব বই একসাথে দেখুন" else "Authors & bibliographies",
                                 countText = Formatters.number(state.authors.size, bnDigits),
                                 icon = Icons.Outlined.Group,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
