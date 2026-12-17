@@ -127,8 +127,10 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BooklistAssignmentLogic
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.ReadingProgress
+import com.example.openshelf.ui.components.AnimatedBottomNavUploadIcon
 import com.example.openshelf.ui.components.AppUpdateAvailableDialog
 import com.example.openshelf.ui.components.AuthModalDialog
 import com.example.openshelf.ui.components.BookCoverVisual
@@ -154,6 +156,7 @@ import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.OfflineStatusBanner
+import com.example.openshelf.ui.components.PaginationControlsBar
 import com.example.openshelf.ui.components.SlickAnimatedNavIcon
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
@@ -563,15 +566,29 @@ fun OpenShelfApp(
                                             selected = selected,
                                             onClick = { guardedLeaveUpload(item.tab) { viewModel.selectTab(item.tab) } },
                                             icon = {
-                                                SlickAnimatedNavIcon(
-                                                    selected = selected,
-                                                    selectedIcon = item.selectedIcon,
-                                                    unselectedIcon = item.unselectedIcon,
-                                                    contentDescription = label,
-                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    size = 22.dp,
-                                                    showActivePill = false,
-                                                )
+                                                if (item.tab == OpenShelfTab.UPLOAD) {
+                                                    AnimatedBottomNavUploadIcon(
+                                                        isUploading = state.isUploadingBook,
+                                                        uploadProgressFlow = viewModel.uploadProgressFlow,
+                                                        selected = selected,
+                                                        selectedIcon = item.selectedIcon,
+                                                        unselectedIcon = item.unselectedIcon,
+                                                        contentDescription = label,
+                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        size = 22.dp,
+                                                        lang = state.prefs.lang,
+                                                    )
+                                                } else {
+                                                    SlickAnimatedNavIcon(
+                                                        selected = selected,
+                                                        selectedIcon = item.selectedIcon,
+                                                        unselectedIcon = item.unselectedIcon,
+                                                        contentDescription = label,
+                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        size = 22.dp,
+                                                        showActivePill = false,
+                                                    )
+                                                }
                                             },
                                             label = null,
                                             modifier = Modifier.testTag(item.tag),
@@ -891,6 +908,8 @@ fun OpenShelfApp(
                                         !scrollCollapseState.isBottomNavHoldRevealed &&
                                         !scrollCollapseState.isBottomNavForceRevealed,
                                     onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
+                                    isUploadingBook = state.isUploadingBook,
+                                    uploadProgressFlow = viewModel.uploadProgressFlow,
                                     avatarUrl = state.userProfile?.avatarUrl,
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
@@ -1045,9 +1064,11 @@ fun OpenShelfApp(
                                     isLoading = state.isLoadingCollectionBooks,
                                     localCollections = state.localCollections,
                                     candidateBooks = candidatePool,
+                                    myUploads = state.myUploads,
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
+                                    onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
                                     onBack = { viewModel.closeCollection() },
                                     onSelectBook = { book -> viewModel.openBookDetail(book) },
                                     onQuickRead = { book -> viewModel.openBookInReader(book) },
@@ -1134,6 +1155,8 @@ fun OpenShelfApp(
                                         (state.history + state.bookmarks + state.myUploads + state.allCachedBooks)
                                             .distinctBy { it.id }
                                     },
+                                    myUploadsForBooklist = state.myUploads,
+                                    onLoadBooksByIdsForBooklist = { ids -> viewModel.loadBooksByIdsCached(ids) },
                                     onToggleCollectionBooks = { colId, books ->
                                         viewModel.toggleBooksInLocalCollection(colId, books)
                                     },
@@ -1608,6 +1631,7 @@ private fun SingleTabContent(
             onReadOffline = { viewModel.openBookInReader(it) },
             requestedFeedId = state.requestedLibraryFeed,
             onConsumeRequestedFeed = { viewModel.consumeRequestedLibraryFeed() },
+            onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
         )
 
         OpenShelfTab.HUB -> ExploreHubScreen(
@@ -1727,9 +1751,11 @@ private fun CollectionDetailOverlay(
     isLoading: Boolean,
     localCollections: List<BookCollection>,
     candidateBooks: List<Book>,
+    myUploads: List<Book>,
     userCreatedAuthorGroups: List<com.example.openshelf.model.CreatedAuthorWithBooks>,
     lang: AppLang,
     useBnDigits: Boolean,
+    onLoadBooksByIds: (suspend (List<String>) -> List<Book>)? = null,
     onBack: () -> Unit,
     onSelectBook: (Book) -> Unit,
     onQuickRead: (Book) -> Unit,
@@ -1743,6 +1769,11 @@ private fun CollectionDetailOverlay(
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
     var showAddBooksDialog by remember { mutableStateOf(false) }
+    var detailPage by remember(collection.id) { mutableIntStateOf(0) }
+    val detailPageSize = 15
+    val pagedDetailBooks = remember(books, detailPage) {
+        BooklistAssignmentLogic.paginate(books, detailPage, detailPageSize)
+    }
 
     BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -1940,21 +1971,22 @@ private fun CollectionDetailOverlay(
                         }
                     }
                     else -> {
-                        itemsIndexed(books, key = { _, book -> book.id }) { index, book ->
+                        itemsIndexed(pagedDetailBooks.items, key = { _, book -> book.id }) { idxInPage, book ->
+                            val rankNum = pagedDetailBooks.page * detailPageSize + idxInPage + 1
                             BoooqdGlassSurface(
                                 onClick = { onSelectBook(book) },
                                 shape = RoundedCornerShape(16.dp),
                                 tone = BoooqdGlassTone.CARD,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .boooqdStaggeredEntrance(index),
+                                    .boooqdStaggeredEntrance(idxInPage),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(10.dp),
                                 ) {
                                     Text(
-                                        text = Formatters.digits((index + 1).toString().padStart(2, '0'), useBnDigits),
+                                        text = Formatters.digits(rankNum.toString().padStart(2, '0'), useBnDigits),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2004,6 +2036,21 @@ private fun CollectionDetailOverlay(
                                 }
                             }
                         }
+                        if (pagedDetailBooks.totalPages > 1) {
+                            item(key = "collection_detail_pagination") {
+                                PaginationControlsBar(
+                                    page = pagedDetailBooks.page,
+                                    totalPages = pagedDetailBooks.totalPages,
+                                    totalCount = pagedDetailBooks.totalCount,
+                                    isBn = isBn,
+                                    useBnDigits = useBnDigits,
+                                    onPrev = { detailPage = (pagedDetailBooks.page - 1).coerceAtLeast(0) },
+                                    onNext = { detailPage = (pagedDetailBooks.page + 1).coerceAtMost(pagedDetailBooks.totalPages - 1) },
+                                    prevTag = "collection_detail_prev",
+                                    nextTag = "collection_detail_next",
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2015,10 +2062,12 @@ private fun CollectionDetailOverlay(
             initialBook = null,
             localCollections = localCollections,
             candidateBooks = candidateBooks,
+            myUploads = myUploads,
             userCreatedAuthorGroups = userCreatedAuthorGroups,
             lang = lang,
             useBnDigits = useBnDigits,
             preselectedCollectionId = collection.id,
+            onLoadBooksByIds = onLoadBooksByIds,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
             onDismiss = { showAddBooksDialog = false },

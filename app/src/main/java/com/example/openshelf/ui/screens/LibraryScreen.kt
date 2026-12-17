@@ -165,6 +165,7 @@ fun LibraryScreen(
     onReadOffline: (Book) -> Unit = onSelectBook,
     requestedFeedId: LibraryFeedId? = null,
     onConsumeRequestedFeed: () -> Unit = {},
+    onLoadBooksByIds: (suspend (List<String>) -> List<Book>)? = null,
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -884,9 +885,11 @@ fun LibraryScreen(
             initialBook = quickAssignBook,
             localCollections = state.localCollections,
             candidateBooks = candidates,
+            myUploads = state.myUploads,
             userCreatedAuthorGroups = state.userCreatedAuthorGroups,
             lang = lang,
             useBnDigits = bnDigits,
+            onLoadBooksByIds = onLoadBooksByIds,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
             onDismiss = {

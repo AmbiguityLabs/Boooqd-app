@@ -439,6 +439,76 @@ object BooklistAssignmentLogic {
             }
         }
     }
+
+    data class PagedItems<T>(
+        val items: List<T>,
+        val page: Int,
+        val totalPages: Int,
+        val totalCount: Int,
+    )
+
+    fun <T> paginate(
+        items: List<T>,
+        page: Int,
+        pageSize: Int,
+    ): PagedItems<T> {
+        val safePageSize = pageSize.coerceAtLeast(1)
+        if (items.isEmpty()) {
+            return PagedItems(
+                items = emptyList(),
+                page = 0,
+                totalPages = 1,
+                totalCount = 0,
+            )
+        }
+        val totalPages = ((items.size + safePageSize - 1) / safePageSize).coerceAtLeast(1)
+        val clampedPage = page.coerceIn(0, totalPages - 1)
+        val from = clampedPage * safePageSize
+        val to = minOf(from + safePageSize, items.size)
+        return PagedItems(
+            items = items.subList(from, to),
+            page = clampedPage,
+            totalPages = totalPages,
+            totalCount = items.size,
+        )
+    }
+
+    fun resolveTopBookPreviews(
+        collection: BookCollection,
+        booksById: Map<String, Book>,
+        limit: Int = 3,
+    ): List<Book> {
+        val safeLimit = limit.coerceAtLeast(1)
+        if (collection.bookIds.isNotEmpty()) {
+            return collection.bookIds
+                .distinct()
+                .take(safeLimit)
+                .mapIndexed { idx, bookId ->
+                    booksById[bookId] ?: Book(
+                        id = bookId,
+                        title = "",
+                        author = "",
+                        category = "",
+                        coverUrl = collection.previewCovers.getOrNull(idx),
+                    )
+                }
+        }
+        return collection.previewCovers
+            .filterNotNull()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(safeLimit)
+            .mapIndexed { idx, cover ->
+                Book(
+                    id = "preview_${collection.id}_$idx",
+                    title = "",
+                    author = "",
+                    category = "",
+                    coverUrl = cover,
+                )
+            }
+    }
 }
 
 @Immutable

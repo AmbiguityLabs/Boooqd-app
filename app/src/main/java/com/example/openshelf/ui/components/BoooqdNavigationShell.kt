@@ -2,6 +2,7 @@
 
 package com.example.openshelf.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -9,14 +10,24 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,8 +113,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -117,11 +134,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.model.AppLang
@@ -138,9 +159,12 @@ import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 /**
  * Shared Transition & Global Shell CompositionLocals
@@ -1208,6 +1232,8 @@ fun BoooqdUpgradedBottomBar(
     modifier: Modifier = Modifier,
     isScrollingHidden: Boolean = false,
     onHoldReveal: () -> Unit = {},
+    isUploadingBook: Boolean = false,
+    uploadProgressFlow: StateFlow<Float>? = null,
 ) {
     val glass = LocalBoooqdGlass.current
     val haptic = LocalHapticFeedback.current
@@ -1667,6 +1693,18 @@ fun BoooqdUpgradedBottomBar(
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
+                                    } else if (item.tab == OpenShelfTab.UPLOAD) {
+                                        AnimatedBottomNavUploadIcon(
+                                            isUploading = isUploadingBook,
+                                            uploadProgressFlow = uploadProgressFlow,
+                                            selected = selected,
+                                            selectedIcon = item.selectedIcon,
+                                            unselectedIcon = item.unselectedIcon,
+                                            contentDescription = label,
+                                            tint = targetTint,
+                                            size = if (showTabLabels) 21.dp else 24.dp,
+                                            lang = lang,
+                                        )
                                     } else {
                                         SlickAnimatedNavIcon(
                                             selected = selected,
@@ -1797,3 +1835,203 @@ fun BoooqdUpgradedBottomBar(
         }
     }
 }
+
+/**
+ * Smoothly pops the resting `+` upload tab icon into a continuously animated
+ * YouTube-style upload icon (upward-gliding arrow inside a progress ring + tray)
+ * while an upload is active, then pops smoothly back to `+` once finished.
+ */
+@Composable
+fun AnimatedBottomNavUploadIcon(
+    isUploading: Boolean,
+    uploadProgressFlow: StateFlow<Float>?,
+    selected: Boolean,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    contentDescription: String?,
+    tint: Color,
+    size: Dp = 22.dp,
+    lang: AppLang = AppLang.EN,
+    modifier: Modifier = Modifier,
+) {
+    val activeAccent = MaterialTheme.colorScheme.primary
+    val secondaryAccent = MaterialTheme.colorScheme.tertiary
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier,
+    ) {
+        AnimatedContent(
+            targetState = isUploading,
+            transitionSpec = {
+                (scaleIn(
+                    initialScale = 0.45f,
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 360f),
+                ) + fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing))).togetherWith(
+                    scaleOut(
+                        targetScale = 0.48f,
+                        animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
+                    ) + fadeOut(tween(durationMillis = 170, easing = FastOutSlowInEasing)),
+                )
+            },
+            label = "bottom_nav_upload_morph",
+        ) { uploading ->
+            if (!uploading) {
+                SlickAnimatedNavIcon(
+                    selected = selected,
+                    selectedIcon = selectedIcon,
+                    unselectedIcon = unselectedIcon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    size = size,
+                    showActivePill = false,
+                )
+            } else {
+                val rawProgress = if (uploadProgressFlow != null) {
+                    uploadProgressFlow.collectAsStateWithLifecycle().value
+                } else {
+                    0f
+                }
+                val smoothProgress by animateFloatAsState(
+                    targetValue = rawProgress.coerceIn(0.08f, 1f),
+                    animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                    label = "nav_upload_ring_progress",
+                )
+
+                val infiniteTransition = rememberInfiniteTransition(label = "nav_upload_youtube_loop")
+                val arrowBobPhase by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1100, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                    label = "nav_upload_arrow_bob",
+                )
+                val ringRotation by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 360f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1700, easing = LinearEasing),
+                        repeatMode = RepeatMode.Restart,
+                    ),
+                    label = "nav_upload_ring_spin",
+                )
+                val pulseScale by infiniteTransition.animateFloat(
+                    initialValue = 0.96f,
+                    targetValue = 1.07f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 760, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "nav_upload_pulse",
+                )
+
+                val uploadingCd = if (lang == AppLang.BN) "আপলোড হচ্ছে" else "Uploading book"
+                Canvas(
+                    modifier = Modifier
+                        .size(size + 3.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                        }
+                        .semantics { this.contentDescription = uploadingCd }
+                        .testTag("nav_tab_upload_active_icon"),
+                ) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    val ringStrokePx = w * 0.095f
+                    val iconStrokePx = w * 0.095f
+                    val inset = ringStrokePx * 0.65f
+                    val arcSize = Size(w - inset * 2f, h - inset * 2f)
+                    val arcTopLeft = Offset(inset, inset)
+
+                    // Soft circular track
+                    drawCircle(
+                        color = activeAccent.copy(alpha = 0.18f),
+                        radius = arcSize.width / 2f,
+                        center = Offset(w / 2f, h / 2f),
+                        style = Stroke(width = ringStrokePx),
+                    )
+
+                    // Live determinate progress arc
+                    drawArc(
+                        color = activeAccent,
+                        startAngle = -90f,
+                        sweepAngle = (smoothProgress * 360f).coerceIn(42f, 360f),
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(width = ringStrokePx, cap = StrokeCap.Round),
+                    )
+
+                    // Secondary kinetic shimmer sweep so the ring visibly keeps moving
+                    drawArc(
+                        color = secondaryAccent.copy(alpha = 0.72f),
+                        startAngle = ringRotation,
+                        sweepAngle = 52f,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = Stroke(width = ringStrokePx * 0.85f, cap = StrokeCap.Round),
+                    )
+
+                    // Continuous upward-gliding YouTube-style arrow inside the ring
+                    val liftWave = sin(arrowBobPhase * 2f * PI.toFloat())
+                    val arrowShiftY = -w * 0.065f * liftWave - w * 0.025f
+                    val cx = w * 0.5f
+                    val arrowTopY = h * 0.27f + arrowShiftY
+                    val arrowBottomY = h * 0.59f + arrowShiftY
+                    val headHalfW = w * 0.145f
+                    val headDrop = h * 0.135f
+
+                    // Arrow stem
+                    drawLine(
+                        color = activeAccent,
+                        start = Offset(cx, arrowBottomY),
+                        end = Offset(cx, arrowTopY + iconStrokePx * 0.35f),
+                        strokeWidth = iconStrokePx,
+                        cap = StrokeCap.Round,
+                    )
+
+                    // Arrow head (chevron pointing upward)
+                    val headPath = Path().apply {
+                        moveTo(cx - headHalfW, arrowTopY + headDrop)
+                        lineTo(cx, arrowTopY)
+                        lineTo(cx + headHalfW, arrowTopY + headDrop)
+                    }
+                    drawPath(
+                        path = headPath,
+                        color = activeAccent,
+                        style = Stroke(
+                            width = iconStrokePx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+
+                    // YouTube-style upload tray bracket along the lower inside edge
+                    val trayY = h * 0.70f
+                    val trayHalfW = w * 0.21f
+                    val trayLipH = h * 0.055f
+                    val trayPath = Path().apply {
+                        moveTo(cx - trayHalfW, trayY - trayLipH)
+                        lineTo(cx - trayHalfW, trayY)
+                        lineTo(cx + trayHalfW, trayY)
+                        lineTo(cx + trayHalfW, trayY - trayLipH)
+                    }
+                    drawPath(
+                        path = trayPath,
+                        color = activeAccent,
+                        style = Stroke(
+                            width = iconStrokePx * 0.9f,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+

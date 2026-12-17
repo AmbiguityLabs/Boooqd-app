@@ -175,6 +175,8 @@ fun BookDetailScreen(
     onToggleCollection: (String, Book) -> Unit = { colId, b -> onAddToCollection(colId, b) },
     onCreateCollectionWithBook: (String, Book) -> Unit = { _, _ -> },
     candidateBooksForBooklist: List<Book> = emptyList(),
+    myUploadsForBooklist: List<Book> = emptyList(),
+    onLoadBooksByIdsForBooklist: (suspend (List<String>) -> List<Book>)? = null,
     onToggleCollectionBooks: (String, List<Book>) -> Unit = { colId, books ->
         books.forEach { onToggleCollection(colId, it) }
     },
@@ -1003,9 +1005,11 @@ fun BookDetailScreen(
             initialBook = book,
             localCollections = localCollections,
             candidateBooks = poolForDialog,
+            myUploads = myUploadsForBooklist,
             userCreatedAuthorGroups = userCreatedAuthorGroups,
             lang = lang,
             useBnDigits = useBnDigits,
+            onLoadBooksByIds = onLoadBooksByIdsForBooklist,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
             onDismiss = { showAddToColDialog = false },

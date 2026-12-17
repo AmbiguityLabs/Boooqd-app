@@ -414,7 +414,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         val cachedAtEpochSec: Long,
     )
 
+    private data class CachedAuthorMiniApp(
+        val books: List<Book>,
+        val cachedAtMs: Long,
+    )
+
     private val cachedPdfTickets = ConcurrentHashMap<String, CachedPdfTicket>()
+    private val authorMiniAppCache = ConcurrentHashMap<String, CachedAuthorMiniApp>()
     private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -775,7 +781,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 publicCollections = snapshot.collections,
                                 authors = authors,
                                 createdAuthors = createdAuthors,
-                                bookRequests = snapshot.requests,
+                                bookRequests = emptyList(),
                                 browseResults = if (state.browseResults.isEmpty()) snapshot.trending else state.browseResults,
                                 bookmarks = bookmarks,
                                 history = history,
@@ -1029,6 +1035,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshHome(isUserPull: Boolean = false) {
         viewModelScope.launch {
+            if (isUserPull) {
+                authorMiniAppCache.clear()
+            }
             val hasCachedContent = _uiState.value.trendingBooks.isNotEmpty()
             _uiState.update {
                 it.copy(
@@ -1041,12 +1050,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 supervisorScope {
                     val trendingDef = async { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }
                     val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrDefault(emptyList()) }
-                    val catsDef = async { runCatching { api.fetchCategories() }.getOrDefault(emptyList()) }
-                    val tagsDef = async { runCatching { api.fetchTags(80) }.getOrDefault(emptyList()) }
+                    val catsDef = async { runCatching { api.fetchCategories(forceRefresh = isUserPull) }.getOrDefault(emptyList()) }
+                    val tagsDef = async { runCatching { api.fetchTags(80, forceRefresh = isUserPull) }.getOrDefault(emptyList()) }
                     val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrDefault(emptyList()) }
                     val announcementDef = async { runCatching { api.fetchActiveAnnouncement() }.getOrNull() }
                     val topUsersDef = async { runCatching { api.fetchTopUsers(20) }.getOrDefault(_uiState.value.topUsers) }
-                    val remoteAuthorsDef = async { runCatching { api.fetchPublicAuthors() }.getOrDefault(_uiState.value.remoteAuthors) }
+                    val remoteAuthorsDef = async { runCatching { api.fetchPublicAuthors(forceRefresh = isUserPull) }.getOrDefault(_uiState.value.remoteAuthors) }
 
                     val trending = trendingDef.await()
                     val newest = newestDef.await()
@@ -1066,7 +1075,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     // Rebuild ultra-fast Rust/Native inverted trigram search index
                     BoooqdNativeCore.rebuildSearchIndex(mergedList)
 
-                    val cols = runCatching { api.fetchPublicCollections(mergedMap) }.getOrDefault(emptyList())
+                    val cols = runCatching { api.fetchPublicCollections(mergedMap, forceRefresh = isUserPull) }.getOrDefault(emptyList())
                     val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
 
                     runCatching {
@@ -1564,6 +1573,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    suspend fun loadBooksByIdsCached(bookIds: List<String>): List<Book> =
+        runCatching { api.fetchBooksByIds(bookIds) }.getOrDefault(emptyList())
+
     fun closeCollection() {
         _uiState.update {
             it.copy(
@@ -1972,7 +1984,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun showcaseKeyForAuthor(authorName: String): String =
         "author_${authorName.trim().lowercase(Locale.US)}"
 
-    fun openAuthorMiniApp(authorName: String) {
+    fun openAuthorMiniApp(authorName: String, forceRefresh: Boolean = false) {
         val cleanName = authorName.trim()
         if (cleanName.isEmpty()) return
         val state = _uiState.value
@@ -1980,19 +1992,29 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         val cachedMatches = (state.allCachedBooks + state.myUploads + state.bookmarks + state.browseResults)
             .distinctBy { it.id }
             .filter { it.author.trim().lowercase(Locale.US) == norm || it.author.trim().lowercase(Locale.US).contains(norm) }
+        val freshAuthorCache = if (!forceRefresh) {
+            authorMiniAppCache[norm]?.takeIf { System.currentTimeMillis() - it.cachedAtMs <= 5 * 60 * 1000L }
+        } else null
+        val initialAuthorBooks = if (freshAuthorCache != null) {
+            (freshAuthorCache.books + cachedMatches).distinctBy { it.id }
+        } else {
+            cachedMatches
+        }
+        val initialBookIds = initialAuthorBooks.map { it.id }.toSet()
         val matchingCols = (state.publicCollections + state.localCollections).filter { col ->
             col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
-                col.bookIds.any { id -> cachedMatches.any { it.id == id } }
+                col.bookIds.any { it in initialBookIds }
         }
         _uiState.update {
             it.copy(
                 activeAuthorMiniApp = cleanName,
-                activeAuthorMiniAppBooks = cachedMatches,
+                activeAuthorMiniAppBooks = initialAuthorBooks,
                 activeAuthorMiniAppCollections = matchingCols,
                 activeAuthorMiniAppTab = 0,
-                isLoadingAuthorMiniApp = true,
+                isLoadingAuthorMiniApp = freshAuthorCache == null,
             )
         }
+        if (freshAuthorCache != null) return
         viewModelScope.launch {
             val remoteBooks = runCatching {
                 api.fetchBooks(author = cleanName, sort = BookSort.POPULAR, limit = 40)
@@ -2005,6 +2027,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             } else emptyList()
 
             val mergedBooks = (remoteBooks + queryFallback + cachedMatches).distinctBy { it.id }
+            authorMiniAppCache[norm] = CachedAuthorMiniApp(mergedBooks, System.currentTimeMillis())
             val mergedBookIds = mergedBooks.map { it.id }.toSet()
             val refreshedCols = (_uiState.value.publicCollections + _uiState.value.localCollections).filter { col ->
                 col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
@@ -3294,6 +3317,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun signOut() {
         viewModelScope.launch {
             cachedPdfTickets.clear()
+            authorMiniAppCache.clear()
+            api.clearSessionCaches()
             store.saveSession(null)
             NativeGoogleAuthManager.clearGoogleCredentialState(getApplication())
             _uiState.update {
@@ -3583,7 +3608,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Account Data, Profile Editing, Quotas, Uploads, Reports, Public Profile, Legal, Mood & Admin ---
 
-    fun loadAccountData(session: UserSession? = _uiState.value.prefs.session) {
+    fun loadAccountData(
+        session: UserSession? = _uiState.value.prefs.session,
+        forceRefresh: Boolean = false,
+    ) {
         if (session == null) return
         viewModelScope.launch {
             runCatching {
@@ -3599,9 +3627,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
                 supervisorScope {
-                    val profileDef = async { runCatching { api.fetchUserProfile(activeSession.userId, activeSession.accessToken) }.getOrNull() }
+                    val profileDef = async { runCatching { api.fetchUserProfile(activeSession.userId, activeSession.accessToken, forceRefresh = forceRefresh) }.getOrNull() }
                     val quotaDef = async { runCatching { api.fetchMyQuota(activeSession.accessToken) }.getOrNull() }
-                    val uploadsDef = async { runCatching { api.fetchMyUploads(activeSession.userId, activeSession.accessToken) }.getOrDefault(emptyList()) }
+                    val uploadsDef = async { runCatching { api.fetchMyUploads(activeSession.userId, activeSession.accessToken, forceRefresh = forceRefresh) }.getOrDefault(emptyList()) }
                     val notifsDef = async { runCatching { api.fetchUserNotifications(activeSession.userId, activeSession.accessToken) }.getOrDefault(emptyList()) }
 
                     val rawProfile = profileDef.await()
@@ -3633,13 +3661,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                             if (approvedCount > 0) {
                                 uploads = runCatching {
-                                    api.fetchMyUploads(activeSession.userId, activeSession.accessToken)
+                                    api.fetchMyUploads(activeSession.userId, activeSession.accessToken, forceRefresh = true)
                                 }.getOrDefault(
                                     uploads.map { b ->
                                         if (b.status.equals("pending", ignoreCase = true)) b.copy(status = "approved") else b
                                     },
                                 )
-                                refreshHome()
+                                refreshHome(isUserPull = true)
                             }
                         }
                     }
@@ -3708,7 +3736,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 store.saveSession(usedSession)
                 _uiState.update { it.copy(prefs = it.prefs.copy(session = usedSession)) }
-                loadAccountData(usedSession)
+                loadAccountData(usedSession, forceRefresh = true)
                 _uiState.update {
                     it.copy(snackbarMessage = if (isBn) "প্রোফাইল আপডেট হয়েছে" else "Profile updated")
                 }
@@ -4047,8 +4075,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 cb?.invoke()
-                _uiState.value.prefs.session?.let { loadAccountData(it) }
-                refreshHome()
+                api.invalidateBookCaches()
+                api.invalidateCatalogMetadataCaches()
+                authorMiniAppCache.clear()
+                _uiState.value.prefs.session?.let { loadAccountData(it, forceRefresh = true) }
+                refreshHome(isUserPull = true)
             }
 
             WorkInfo.State.FAILED -> {
@@ -4237,7 +4268,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         snackbarMessage = if (isBn) "বইটি মুছে ফেলা হয়েছে" else "Book permanently deleted",
                     )
                 }
-                refreshHome()
+                authorMiniAppCache.clear()
+                refreshHome(isUserPull = true)
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
@@ -4344,7 +4376,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         snackbarMessage = if (isBn) "বইটি অনুমোদিত হয়েছে" else "Book approved",
                     )
                 }
-                refreshHome()
+                authorMiniAppCache.clear()
+                refreshHome(isUserPull = true)
             } catch (e: SessionExpiredException) {
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {

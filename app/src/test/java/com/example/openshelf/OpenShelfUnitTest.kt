@@ -1398,4 +1398,161 @@ class OpenShelfUnitTest {
         assertEquals(0, afterRemove.bookCount)
         assertTrue(afterRemove.bookIds.isEmpty())
     }
+
+    @Test
+    fun booklistAssignmentLogic_resolvesTopThreeBookPreviewsAndPaginates() {
+        val books = (1..7).map { i ->
+            Book(
+                id = "b$i",
+                title = "Title $i",
+                author = "Author $i",
+                category = "Science",
+                coverUrl = "https://api.boooqd.com/cover/b$i",
+            )
+        }
+        val booksById = books.associateBy { it.id }
+
+        // Top 3 from explicit bookIds + metadata resolution
+        val collection = com.example.openshelf.model.BookCollection(
+            id = "col_top3",
+            name = "Science Picks",
+            isLocal = true,
+            bookIds = listOf("b1", "b2", "b1", "b3", "b4", "b5"),
+            previewCovers = listOf(
+                "https://api.boooqd.com/cover/b1",
+                "https://api.boooqd.com/cover/b2",
+                "https://api.boooqd.com/cover/b3",
+            ),
+            bookCount = 5,
+        )
+        val topThree = com.example.openshelf.model.BooklistAssignmentLogic.resolveTopBookPreviews(
+            collection = collection,
+            booksById = booksById,
+            limit = 3,
+        )
+        assertEquals(listOf("b1", "b2", "b3"), topThree.map { it.id })
+        assertEquals(listOf("Title 1", "Title 2", "Title 3"), topThree.map { it.title })
+
+        // Fallback to previewCovers when bookIds is empty (e.g., public/cached collection)
+        val fallbackCollection = com.example.openshelf.model.BookCollection(
+            id = "col_fallback",
+            name = "Public Picks",
+            isLocal = false,
+            bookIds = emptyList(),
+            previewCovers = listOf(
+                " https://api.boooqd.com/cover/p1 ",
+                "https://api.boooqd.com/cover/p1",
+                "https://api.boooqd.com/cover/p2",
+                "https://api.boooqd.com/cover/p3",
+                "https://api.boooqd.com/cover/p4",
+            ),
+        )
+        val fallbackTopThree = com.example.openshelf.model.BooklistAssignmentLogic.resolveTopBookPreviews(
+            collection = fallbackCollection,
+            booksById = emptyMap(),
+            limit = 3,
+        )
+        assertEquals(3, fallbackTopThree.size)
+        assertEquals(
+            listOf(
+                "https://api.boooqd.com/cover/p1",
+                "https://api.boooqd.com/cover/p2",
+                "https://api.boooqd.com/cover/p3",
+            ),
+            fallbackTopThree.map { it.coverUrl },
+        )
+
+        // Empty list returns empty previews
+        val emptyPreviews = com.example.openshelf.model.BooklistAssignmentLogic.resolveTopBookPreviews(
+            collection = com.example.openshelf.model.BookCollection(id = "empty", name = "Empty"),
+            booksById = booksById,
+            limit = 3,
+        )
+        assertTrue(emptyPreviews.isEmpty())
+
+        // Pagination: normal pages, last partial page, out-of-range clamping, empty list
+        val page0 = com.example.openshelf.model.BooklistAssignmentLogic.paginate(books, page = 0, pageSize = 3)
+        assertEquals(0, page0.page)
+        assertEquals(3, page0.totalPages)
+        assertEquals(7, page0.totalCount)
+        assertEquals(listOf("b1", "b2", "b3"), page0.items.map { it.id })
+
+        val pageLast = com.example.openshelf.model.BooklistAssignmentLogic.paginate(books, page = 99, pageSize = 3)
+        assertEquals(2, pageLast.page)
+        assertEquals(listOf("b7"), pageLast.items.map { it.id })
+
+        val pageNegative = com.example.openshelf.model.BooklistAssignmentLogic.paginate(books, page = -4, pageSize = 3)
+        assertEquals(0, pageNegative.page)
+        assertEquals(listOf("b1", "b2", "b3"), pageNegative.items.map { it.id })
+
+        val emptyPage = com.example.openshelf.model.BooklistAssignmentLogic.paginate(emptyList<Book>(), page = 0, pageSize = 3)
+        assertEquals(0, emptyPage.page)
+        assertEquals(1, emptyPage.totalPages)
+        assertEquals(0, emptyPage.totalCount)
+        assertTrue(emptyPage.items.isEmpty())
+    }
+
+    @Test
+    fun apiClient_warmAndInvalidateBookCachesRespectTtlWithoutNetwork() {
+        var nowMs = 1_000_000L
+        val api = OpenShelfApiClient().apply {
+            cacheClockMs = { nowMs }
+        }
+        val publicBook = Book(
+            id = "book_pub",
+            title = "Public Book",
+            author = "Author A",
+            category = "History",
+            coverUrl = "https://api.boooqd.com/cover/book_pub.webp",
+            description = "Full details cached",
+            fileUrl = "https://api.boooqd.com/file/book_pub.pdf",
+            status = "approved",
+            isPrivate = false,
+        )
+        val privateBook = Book(
+            id = "book_priv",
+            title = "Private Book",
+            author = "Author B",
+            category = "Notes",
+            coverUrl = "https://api.boooqd.com/cover/book_priv.webp",
+            description = "Secret",
+            fileUrl = "https://api.boooqd.com/file/book_priv.pdf",
+            status = "approved",
+            isPrivate = true,
+        )
+
+        api.warmBookCaches(listOf(publicBook, privateBook))
+
+        // Public approved book is cached in summary, cover, and anon/authed detail; private book is not leaked
+        assertEquals("Public Book", api.getCachedBookSummary("book_pub")?.title)
+        assertEquals("Public Book", api.getCachedBookDetail("book_pub", authed = false)?.title)
+        assertEquals("Public Book", api.getCachedBookDetail("book_pub", authed = true)?.title)
+        assertTrue(api.getCachedBookCover("book_pub")?.contains("book_pub.webp") == true)
+        assertNull(api.getCachedBookSummary("book_priv"))
+        assertNull(api.getCachedBookCover("book_priv"))
+
+        // Advance clock 6 minutes -> book summary/detail (5m TTL) expire, while cover (10m TTL) stays warm
+        nowMs += 6 * 60 * 1000L
+        assertNull(api.getCachedBookSummary("book_pub"))
+        assertNull(api.getCachedBookDetail("book_pub"))
+        assertTrue(api.getCachedBookCover("book_pub")?.contains("book_pub.webp") == true)
+
+        // Advance past 10m cover TTL -> cover expires too
+        nowMs += 5 * 60 * 1000L
+        assertNull(api.getCachedBookCover("book_pub"))
+
+        // Re-warm and verify targeted invalidation + session clear
+        api.warmBookCaches(listOf(publicBook))
+        assertTrue(api.getCachedBookSummary("book_pub") != null)
+        api.invalidateBookCaches("book_pub")
+        assertNull(api.getCachedBookSummary("book_pub"))
+        assertNull(api.getCachedBookDetail("book_pub"))
+        assertNull(api.getCachedBookCover("book_pub"))
+
+        api.warmBookCaches(listOf(publicBook))
+        api.clearSessionCaches()
+        // Public anon summary remains warm across session clear
+        assertTrue(api.getCachedBookSummary("book_pub") != null)
+    }
 }
+
