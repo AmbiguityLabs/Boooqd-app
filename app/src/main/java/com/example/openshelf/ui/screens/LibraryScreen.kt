@@ -186,7 +186,7 @@ fun LibraryScreen(
     var selectedFeedId by remember { mutableStateOf(state.prefs.feedPrefs.defaultLibraryFeed) }
     LaunchedEffect(visibleFeeds) {
         if (selectedFeedId !in visibleFeeds) {
-            selectedFeedId = visibleFeeds.first()
+            selectedFeedId = visibleFeeds.firstOrNull() ?: LibraryFeedId.BOOKLISTS
         }
     }
     LaunchedEffect(requestedFeedId) {
@@ -222,7 +222,7 @@ fun LibraryScreen(
     }
 
     val allCols = remember(state.localCollections, state.publicCollections) {
-        state.localCollections + state.publicCollections
+        (state.localCollections + state.publicCollections).distinctBy { it.id }
     }
 
     val mergedDownloads = remember(
@@ -548,7 +548,7 @@ fun LibraryScreen(
                                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    itemsIndexed(filteredCols, key = { _, it -> "libcol_${it.id}" }) { idx, col ->
+                                    itemsIndexed(filteredCols, key = { idx, it -> "libcol_${idx}_${it.id}" }) { idx, col ->
                                         Box(modifier = Modifier.fillMaxWidth()) {
                                             CollectionCardItem(
                                                 collection = col,

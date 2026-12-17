@@ -787,7 +787,7 @@ fun BrowseScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(state.browseResults, key = { _, it -> it.id }) { idx, book ->
+                        itemsIndexed(state.browseResults, key = { idx, it -> "bgrid_${idx}_${it.id}" }) { idx, book ->
                             BookCardItem(
                                 book = book,
                                 isBookmarked = state.bookmarkedIds.contains(book.id),
@@ -815,7 +815,7 @@ fun BrowseScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(state.browseResults, key = { _, it -> "list_${it.id}" }) { idx, book ->
+                        itemsIndexed(state.browseResults, key = { idx, it -> "blist_${idx}_${it.id}" }) { idx, book ->
                             BrowseListBookRow(
                                 book = book,
                                 isBookmarked = state.bookmarkedIds.contains(book.id),
@@ -881,7 +881,7 @@ fun BrowseScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            itemsIndexed(filteredAuthors, key = { _, it -> "bauth_${it.name}" }) { idx, author ->
+                            itemsIndexed(filteredAuthors, key = { idx, it -> "bauth_${idx}_${it.name}" }) { idx, author ->
                                 BrowseAuthorShowcaseRow(
                                     author = author,
                                     isBn = isBn,

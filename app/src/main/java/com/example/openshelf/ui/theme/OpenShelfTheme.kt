@@ -367,10 +367,13 @@ fun BoooqdGlassSurface(
     val fillColor = tone.resolveColor(glass)
     val usePrism = prismStrength > 0.01f
 
-    val stroke = if (borderWidth > 0.dp) {
+    val safeBorderWidth = borderWidth.coerceAtLeast(0.dp)
+    val safeShadowElevation = shadowElevation.coerceAtLeast(0.dp)
+
+    val stroke = if (safeBorderWidth > 0.dp) {
         if (usePrism) {
             BorderStroke(
-                width = borderWidth,
+                width = safeBorderWidth,
                 brush = Brush.verticalGradient(
                     colors = listOf(
                         topHighlightColor,
@@ -383,7 +386,7 @@ fun BoooqdGlassSurface(
             boooqdGlassStroke(
                 borderColor = borderColor,
                 topHighlightColor = topHighlightColor,
-                width = borderWidth,
+                width = safeBorderWidth,
             )
         }
     } else {
@@ -402,7 +405,7 @@ fun BoooqdGlassSurface(
                     .drawBehind {
                         drawPrismWarpGlassInterior(
                             glass = glass,
-                            cornerRadiusPx = size.height * 0.5f,
+                            cornerRadiusPx = (size.height * 0.5f).coerceAtLeast(1f),
                             phaseRad = phaseState.value,
                             touchState = touchState,
                             prismStrength = prismStrength,
@@ -426,7 +429,7 @@ fun BoooqdGlassSurface(
             color = fillColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = stroke,
-            shadowElevation = shadowElevation,
+            shadowElevation = safeShadowElevation,
             content = glassContent,
         )
     } else {
@@ -436,7 +439,7 @@ fun BoooqdGlassSurface(
             color = fillColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
             border = stroke,
-            shadowElevation = shadowElevation,
+            shadowElevation = safeShadowElevation,
             content = glassContent,
         )
     }

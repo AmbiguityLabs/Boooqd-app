@@ -84,7 +84,7 @@ data class FeedPreferences(
         get() = libraryOrder.filterNot { it in libraryHidden }.ifEmpty { listOf(libraryOrder.firstOrNull() ?: LibraryFeedId.BOOKLISTS) }
 
     val defaultLibraryFeed: LibraryFeedId
-        get() = visibleLibraryFeeds.first()
+        get() = visibleLibraryFeeds.firstOrNull() ?: LibraryFeedId.BOOKLISTS
 
     val visibleMenuShortcuts: List<MenuShortcutId>
         get() = menuOrder.filterNot { it in menuHidden }.ifEmpty { listOf(MenuShortcutId.SETTINGS) }

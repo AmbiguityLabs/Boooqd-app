@@ -124,6 +124,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.openshelf.data.CrashLogEntry
+import com.example.openshelf.data.CrashLogStore
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
@@ -150,6 +152,7 @@ import com.example.openshelf.ui.components.CapsuleTabItemSpec
 import com.example.openshelf.ui.components.CollectionSpineShelfGraphic
 import com.example.openshelf.ui.components.CollapsingLiquidHeader
 import com.example.openshelf.ui.components.ConfettiBurstOverlay
+import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
@@ -164,6 +167,7 @@ import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.components.LocalUnsavedGuardController
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
+import com.example.openshelf.ui.components.UnreadCrashPromptDialog
 import com.example.openshelf.ui.components.UnsavedGuardController
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
@@ -281,11 +285,41 @@ fun OpenShelfApp(
     var hubMenuOpen by remember { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
     var activeToastMessage by remember { mutableStateOf<String?>(null) }
+    var showCrashLogsDialog by remember { mutableStateOf(false) }
+    var unreadCrashPromptEntry by remember { mutableStateOf<CrashLogEntry?>(null) }
+    var crashLogCount by remember { mutableIntStateOf(0) }
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
     val celebrationController = remember { BoooqdCelebrationController() }
     val unsavedGuardController = remember { UnsavedGuardController() }
     val motionPolicy = rememberBoooqdMotionPolicy()
+
+    LaunchedEffect(Unit) {
+        val savedLogs = CrashLogStore.loadLogs(context)
+        crashLogCount = savedLogs.size
+        unreadCrashPromptEntry = savedLogs.firstOrNull { it.isUnread }
+    }
+
+    LaunchedEffect(
+        state.activeTab,
+        state.activeHubSection,
+        state.selectedBook?.id,
+        state.selectedCollection?.id,
+        state.activeReader?.book?.id,
+        state.activeAuthorMiniApp,
+        state.publicProfile?.id,
+    ) {
+        val activeScreenLabel = when {
+            state.activeReader != null -> "Reader: ${state.activeReader?.book?.id ?: "unknown"}"
+            state.selectedBook != null -> "BookDetail: ${state.selectedBook?.id ?: "unknown"}"
+            state.selectedCollection != null -> "Collection: ${state.selectedCollection?.id ?: "unknown"}"
+            state.activeAuthorMiniApp != null -> "AuthorMiniApp: ${state.activeAuthorMiniApp}"
+            state.publicProfile != null -> "PublicProfile: ${state.publicProfile?.id}"
+            state.activeTab == OpenShelfTab.HUB -> "Tab: HUB (section=${state.activeHubSection})"
+            else -> "Tab: ${state.activeTab.name}"
+        }
+        CrashLogStore.updateLastScreen(activeScreenLabel)
+    }
 
     val systemLanguage = remember(configuration) {
         configuration.locales.get(0)?.language ?: Locale.getDefault().language
@@ -704,6 +738,8 @@ fun OpenShelfApp(
                                             pagerState = pagerState,
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
+                                            crashLogCount = crashLogCount,
+                                            onOpenCrashLogs = { showCrashLogsDialog = true },
                                             onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
                                             onResumeReading = resumeReadingAction,
                                             onExportBook = { book ->
@@ -855,6 +891,8 @@ fun OpenShelfApp(
                                             pagerState = pagerState,
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
+                                            crashLogCount = crashLogCount,
+                                            onOpenCrashLogs = { showCrashLogsDialog = true },
                                             onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
                                             onResumeReading = resumeReadingAction,
                                             onExportBook = { book ->
@@ -1366,6 +1404,7 @@ fun OpenShelfApp(
                         activeHubSection = state.activeHubSection,
                         userProfile = state.userProfile,
                         unreadNotificationCount = unreadNotifs,
+                        crashLogCount = crashLogCount,
                         isAdminOrMod = isSignedIn && isAdminOrMod,
                         feedPrefs = state.prefs.feedPrefs,
                         hasContinueReading = state.readingProgress.isNotEmpty(),
@@ -1375,6 +1414,7 @@ fun OpenShelfApp(
                         onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
                         onOpenMood = { viewModel.setMoodModalOpen(true) },
                         onOpenNotifications = { viewModel.setNotificationsOpen(true) },
+                        onOpenCrashLogs = { showCrashLogsDialog = true },
                         onOpenAuth = { viewModel.setAuthDialogOpen(true) },
                         onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
@@ -1472,6 +1512,35 @@ fun OpenShelfApp(
                         )
                     }
 
+                    unreadCrashPromptEntry?.let { unreadEntry ->
+                        if (!showCrashLogsDialog) {
+                            UnreadCrashPromptDialog(
+                                entry = unreadEntry,
+                                lang = state.prefs.lang,
+                                onViewLogs = {
+                                    unreadCrashPromptEntry = null
+                                    CrashLogStore.markAllRead(context)
+                                    showCrashLogsDialog = true
+                                },
+                                onDismiss = {
+                                    unreadCrashPromptEntry = null
+                                    CrashLogStore.markAllRead(context)
+                                },
+                            )
+                        }
+                    }
+
+                    if (showCrashLogsDialog) {
+                        CrashLogViewerDialog(
+                            lang = state.prefs.lang,
+                            useBnDigits = state.useBnDigits,
+                            onLogsChanged = {
+                                crashLogCount = CrashLogStore.loadLogs(context).size
+                            },
+                            onDismiss = { showCrashLogsDialog = false },
+                        )
+                    }
+
                     // Interaction #17: Floating Liquid-Glass Toast Open/Close Banner
                     BoooqdGlassToastHost(
                         message = activeToastMessage,
@@ -1510,6 +1579,8 @@ private fun TabHostContainer(
     pagerState: androidx.compose.foundation.pager.PagerState,
     hasUnsavedUploadDraft: Boolean,
     discardUploadDraftToken: Int,
+    crashLogCount: Int,
+    onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
     onResumeReading: (ReadingProgress) -> Unit,
     onExportBook: (Book) -> Unit,
@@ -1544,6 +1615,8 @@ private fun TabHostContainer(
                         state = state,
                         viewModel = viewModel,
                         discardUploadDraftToken = discardUploadDraftToken,
+                        crashLogCount = crashLogCount,
+                        onOpenCrashLogs = onOpenCrashLogs,
                         onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
                         onResumeReading = onResumeReading,
                         onExportBook = onExportBook,
@@ -1561,6 +1634,8 @@ private fun TabHostContainer(
                     state = state,
                     viewModel = viewModel,
                     discardUploadDraftToken = discardUploadDraftToken,
+                    crashLogCount = crashLogCount,
+                    onOpenCrashLogs = onOpenCrashLogs,
                     onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
                     onResumeReading = onResumeReading,
                     onExportBook = onExportBook,
@@ -1576,6 +1651,8 @@ private fun SingleTabContent(
     state: OpenShelfUiState,
     viewModel: OpenShelfViewModel,
     discardUploadDraftToken: Int,
+    crashLogCount: Int,
+    onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
     onResumeReading: (ReadingProgress) -> Unit,
     onExportBook: (Book) -> Unit,
@@ -1805,6 +1882,8 @@ private fun SingleTabContent(
             onSelectBook = { viewModel.openBookDetail(it) },
             onQuickReadBook = { viewModel.openBookInReader(it) },
             onOpenBrowseWithQuery = { viewModel.openBrowseWithQuery(it) },
+            crashLogCount = crashLogCount,
+            onOpenCrashLogs = onOpenCrashLogs,
         )
 
         OpenShelfTab.ADMIN -> AdminScreen(

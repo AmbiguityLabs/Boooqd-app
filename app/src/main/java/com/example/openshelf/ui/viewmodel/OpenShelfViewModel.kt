@@ -1408,7 +1408,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     offset = offset,
                 )
                 _uiState.update { state ->
-                    val combined = if (loadMore) (state.browseResults + fetched).distinctBy { it.id } else fetched
+                    val combined = (if (loadMore) (state.browseResults + fetched) else fetched).distinctBy { it.id }
                     state.copy(
                         browseResults = combined,
                         isLoadingBrowse = false,

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DashboardCustomize
@@ -159,6 +160,8 @@ fun SettingsScreen(
     @Suppress("UNUSED_PARAMETER") onSelectBook: (Book) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onQuickReadBook: (Book) -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onOpenBrowseWithQuery: (String) -> Unit = {},
+    crashLogCount: Int = 0,
+    onOpenCrashLogs: () -> Unit = {},
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -297,6 +300,17 @@ fun SettingsScreen(
             kw.contains(qNorm) || (qNorm.length >= 3 && qNorm.contains(kw))
         }
     }
+    val crashKeywords = remember {
+        listOf(
+            "crash", "log", "logs", "bug", "error", "diagnostic", "stacktrace",
+            "ক্র্যাশ", "লগ", "সমস্যা", "ত্রুটি",
+        )
+    }
+    val matchesCrashLogs = remember(qNorm, crashKeywords) {
+        qNorm.isNotEmpty() && crashKeywords.any { kw ->
+            kw.contains(qNorm) || (qNorm.length >= 3 && qNorm.contains(kw))
+        }
+    }
     val filteredMatches = remember(qNorm, allBranches) {
         if (qNorm.isEmpty()) emptyList()
         else allBranches.filter { spec ->
@@ -387,7 +401,7 @@ fun SettingsScreen(
 
                 if (qNorm.isNotEmpty()) {
                     item(key = "settings_search_results") {
-                        if (!matchesInlineTheme && !matchesUploadAnimation && filteredMatches.isEmpty()) {
+                        if (!matchesInlineTheme && !matchesUploadAnimation && !matchesCrashLogs && filteredMatches.isEmpty()) {
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -417,6 +431,14 @@ fun SettingsScreen(
                                         enabled = state.prefs.uploadCloudAnimationEnabled,
                                         isBn = isBn,
                                         onToggle = onToggleUploadCloudAnimation,
+                                    )
+                                }
+                                if (matchesCrashLogs) {
+                                    SettingsCrashLogsCard(
+                                        crashLogCount = crashLogCount,
+                                        isBn = isBn,
+                                        useBnDigits = bnDigits,
+                                        onOpenCrashLogs = onOpenCrashLogs,
                                     )
                                 }
                                 if (filteredMatches.isNotEmpty()) {
@@ -549,6 +571,13 @@ fun SettingsScreen(
                             specs = accountAndAppBranches,
                             isBn = isBn,
                             onSelectBranch = { activeBranch = it },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        SettingsCrashLogsCard(
+                            crashLogCount = crashLogCount,
+                            isBn = isBn,
+                            useBnDigits = bnDigits,
+                            onOpenCrashLogs = onOpenCrashLogs,
                         )
                     }
 
@@ -704,6 +733,8 @@ fun SettingsScreen(
                             SettingsBranch.ABOUT -> UpdatesAndAboutBranch(
                                 state = state,
                                 isBn = isBn,
+                                crashLogCount = crashLogCount,
+                                onOpenCrashLogs = onOpenCrashLogs,
                                 onCheckForUpdate = onCheckForUpdate,
                                 onOpenUpdateDialog = onOpenUpdateDialog,
                                 onOpenLegal = onOpenLegal,
@@ -881,3 +912,88 @@ private fun UploadAnimationPreferenceCard(
         }
     }
 }
+
+@Composable
+private fun SettingsCrashLogsCard(
+    crashLogCount: Int,
+    isBn: Boolean,
+    useBnDigits: Boolean,
+    onOpenCrashLogs: () -> Unit,
+) {
+    val hasCrash = crashLogCount > 0
+    val iconBg = if (hasCrash) MaterialTheme.colorScheme.error else Color(0xFF0284C7)
+    val countLabel = Formatters.number(crashLogCount, useBnDigits)
+
+    BoooqdGlassSurface(
+        onClick = onOpenCrashLogs,
+        shape = RoundedCornerShape(22.dp),
+        tone = BoooqdGlassTone.CARD,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_crash_logs_card"),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = iconBg.copy(alpha = 0.16f),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = iconBg,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isBn) "ক্র্যাশ লগ ও ডায়াগনস্টিকস" else "Crash Logs & Diagnostics",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when {
+                        hasCrash && isBn -> "$countLabel টি সেভড রিপোর্ট · স্ট্যাক ট্রেস দেখুন বা শেয়ার করুন"
+                        hasCrash -> "$countLabel saved report(s) · View, copy or share stack traces"
+                        isBn -> "অ্যাপ ক্র্যাশ হলে স্বয়ংক্রিয়ভাবে এখানে সেভ হবে"
+                        else -> "Auto-captured locally if the app ever crashes"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (hasCrash) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = countLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+

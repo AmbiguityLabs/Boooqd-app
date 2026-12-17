@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gavel
@@ -938,6 +939,8 @@ internal fun StorageSettingsBranch(
 internal fun UpdatesAndAboutBranch(
     state: OpenShelfUiState,
     isBn: Boolean,
+    crashLogCount: Int = 0,
+    onOpenCrashLogs: () -> Unit = {},
     onCheckForUpdate: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onOpenLegal: (LegalDocKind) -> Unit,
@@ -1093,6 +1096,18 @@ internal fun UpdatesAndAboutBranch(
                     title = if (isBn) "কপিরাইট ও DMCA" else "Copyright & DMCA",
                     onClick = { onOpenLegal(LegalDocKind.DMCA) },
                 )
+                HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(horizontal = 16.dp))
+                AboutActionRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = when {
+                        crashLogCount > 0 && isBn -> "ক্র্যাশ লগ ও ডায়াগনস্টিকস ($crashLogCount)"
+                        crashLogCount > 0 -> "Crash Logs & Diagnostics ($crashLogCount)"
+                        isBn -> "ক্র্যাশ লগ ও ডায়াগনস্টিকস"
+                        else -> "Crash Logs & Diagnostics"
+                    },
+                    onClick = onOpenCrashLogs,
+                    modifier = Modifier.testTag("about_crash_logs_row"),
+                )
             }
         }
     }
@@ -1103,12 +1118,13 @@ private fun AboutActionRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),

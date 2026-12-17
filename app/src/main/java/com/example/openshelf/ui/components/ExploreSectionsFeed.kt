@@ -275,7 +275,8 @@ fun LazyListScope.exploreDirectoryItems(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(colList, key = { "col_${it.id}" }) { col ->
+                                items(colList.size, key = { idx -> "col_${idx}_${colList[idx].id}" }) { idx ->
+                                    val col = colList[idx]
                                     CollectionCardItem(
                                         collection = col,
                                         lang = lang,
@@ -512,7 +513,8 @@ fun LazyListScope.exploreDirectoryItems(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(authorList, key = { "auth_${it.name}" }) { author ->
+                                items(authorList.size, key = { idx -> "auth_${idx}_${authorList[idx].name}" }) { idx ->
+                                    val author = authorList[idx]
                                     FeaturedAuthorVerticalCard(
                                         author = author,
                                         lang = lang,

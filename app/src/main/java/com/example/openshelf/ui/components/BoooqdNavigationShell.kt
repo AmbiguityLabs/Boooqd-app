@@ -68,6 +68,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CollectionsBookmark
@@ -901,6 +902,8 @@ fun BoooqdSlideOverDrawer(
     onToggleDarkLight: () -> Unit = {},
     onOpenThemes: () -> Unit = {},
     onCustomizeMenu: () -> Unit = {},
+    crashLogCount: Int = 0,
+    onOpenCrashLogs: () -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
@@ -1120,6 +1123,21 @@ fun BoooqdSlideOverDrawer(
                             onDismiss()
                             runCatching { uriHandler.openUri("https://boooqd.com") }
                         },
+                    )
+                    DrawerMenuItem(
+                        icon = Icons.Rounded.BugReport,
+                        label = when {
+                            crashLogCount > 0 && isBn -> "ক্র্যাশ লগ ($crashLogCount)"
+                            crashLogCount > 0 -> "Crash Logs ($crashLogCount)"
+                            isBn -> "ক্র্যাশ লগ"
+                            else -> "Crash Logs"
+                        },
+                        selected = false,
+                        onClick = {
+                            onDismiss()
+                            onOpenCrashLogs()
+                        },
+                        modifier = Modifier.testTag("drawer_crash_logs_button"),
                     )
                     if (isAdminOrMod) {
                         DrawerMenuItem(
@@ -1528,7 +1546,7 @@ fun BoooqdUpgradedBottomBar(
                             },
                     ) {
                         val capsuleMaxW = maxWidth
-                        val slotWidth = (capsuleMaxW - 8.dp) / tabCount.toFloat()
+                        val slotWidth = ((capsuleMaxW - 8.dp) / tabCount.toFloat()).coerceAtLeast(1.dp)
                         val showTabLabels = slotWidth >= 46.dp
 
                         // Layer 1: Clean frosted dark/light capsule shell (matching reference neutral optical glass)
@@ -1596,6 +1614,8 @@ fun BoooqdUpgradedBottomBar(
                             }
                             val lensFillColor = lerp(restPillBg, poppedGlassBg, lensPop.coerceIn(0f, 1f))
 
+                            val safeLensPop = lensPop.coerceAtLeast(0f)
+                            val safeLensStrength = lensStrength.coerceAtLeast(0f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1606,20 +1626,20 @@ fun BoooqdUpgradedBottomBar(
                                 Surface(
                                     shape = CircleShape,
                                     color = lensFillColor,
-                                    shadowElevation = (14f * lensPop).dp,
+                                    shadowElevation = (14f * safeLensPop).dp,
                                     modifier = Modifier
                                         .width(slotWidth)
                                         .fillMaxHeight()
                                         .graphicsLayer {
                                             translationX = lensOffsetState.value.toPx()
-                                            scaleX = lensStretchXState.value
-                                            scaleY = lensStretchYState.value
+                                            scaleX = lensStretchXState.value.coerceAtLeast(0.5f)
+                                            scaleY = lensStretchYState.value.coerceAtLeast(0.5f)
                                         }
                                         .boooqdPrismLensEffect(
                                             cornerRadiusDp = 34f,
                                             animated = isWarpActive,
-                                            prismStrength = lensStrength,
-                                            borderWidthDp = 1.45f * lensPop,
+                                            prismStrength = safeLensStrength,
+                                            borderWidthDp = 1.45f * safeLensPop,
                                         ),
                                 ) {}
                             }

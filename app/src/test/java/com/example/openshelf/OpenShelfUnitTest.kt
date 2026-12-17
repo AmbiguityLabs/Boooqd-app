@@ -1635,6 +1635,40 @@ class OpenShelfUnitTest {
             com.example.openshelf.model.BookArchiveMetaCodec.normalizeWorkTitleKey("পথের পাঁচালী (২য় সংস্করণ)"),
         )
     }
+
+    @Test
+    fun crashLogCodec_sanitizesTokensAndFormatsShareableReport() {
+        val rawMsg = "Failed with Bearer secret_token_123 and apikey=supersecret&foo=bar"
+        val rawTrace = "Authorization: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig123\n\tat com.example.Test.run(Test.kt:12)"
+
+        val cleanMsg = com.example.openshelf.data.CrashLogCodec.sanitize(rawMsg)
+        val cleanTrace = com.example.openshelf.data.CrashLogCodec.sanitize(rawTrace)
+
+        assertFalse(cleanMsg.contains("secret_token_123"))
+        assertFalse(cleanMsg.contains("supersecret"))
+        assertTrue(cleanMsg.contains("Bearer [REDACTED]"))
+        assertTrue(cleanMsg.contains("apikey=[REDACTED]"))
+
+        assertFalse(cleanTrace.contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertTrue(cleanTrace.contains("Authorization: [REDACTED]"))
+
+        val entry = com.example.openshelf.data.CrashLogEntry(
+            id = "crash_1",
+            timestampMs = 1_750_000_000_000L,
+            formattedTime = "2026-12-16 21:00:00",
+            threadName = "main",
+            exceptionName = "IllegalStateException",
+            message = cleanMsg,
+            appVersion = "v1.0 (1)",
+            deviceInfo = "Pixel · Android 15",
+            lastScreen = "Tab: LIBRARY",
+            stackTrace = cleanTrace,
+            isUnread = true,
+        )
+
+        val formatted = com.example.openshelf.data.CrashLogCodec.formatForShare(entry)
+        assertTrue(formatted.contains("boooqd Crash Report"))
+        assertTrue(formatted.contains("IllegalStateException"))
+        assertTrue(formatted.contains("Tab: LIBRARY"))
+    }
 }
-
-

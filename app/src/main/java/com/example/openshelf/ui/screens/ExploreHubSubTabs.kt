@@ -484,7 +484,7 @@ internal fun ExploreBooklistsTab(
                 }
             }
 
-            itemsIndexed(remainingCols, key = { _, it -> "hubcol_${it.id}" }) { idx, col ->
+            itemsIndexed(remainingCols, key = { idx, it -> "hubcol_${idx}_${it.id}" }) { idx, col ->
                 CollectionCardItem(
                     collection = col,
                     lang = lang,
@@ -618,7 +618,7 @@ internal fun ExploreAuthorsTab(
                 )
             }
         } else {
-            itemsIndexed(filteredAuthors, key = { _, it -> "hubauth_${it.name}" }) { idx, author ->
+            itemsIndexed(filteredAuthors, key = { idx, it -> "hubauth_${idx}_${it.name}" }) { idx, author ->
                 AuthorDirectoryShowcaseCard(
                     author = author,
                     isBn = isBn,

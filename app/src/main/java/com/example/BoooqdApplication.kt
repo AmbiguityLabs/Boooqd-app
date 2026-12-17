@@ -7,6 +7,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import coil.request.CachePolicy
+import com.example.openshelf.data.CrashLogStore
 import com.example.openshelf.data.OpenShelfApiClient
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -17,6 +18,11 @@ import java.util.concurrent.TimeUnit
  * aggressive offline cover caching) so scrolling book feeds stay smooth without duplicate caches.
  */
 class BoooqdApplication : Application(), ImageLoaderFactory, Configuration.Provider {
+
+    override fun onCreate() {
+        super.onCreate()
+        CrashLogStore.install(this)
+    }
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder().build()
