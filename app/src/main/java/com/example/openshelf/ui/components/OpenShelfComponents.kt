@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1188,7 +1189,7 @@ fun NotificationsDialog(
                         modifier = Modifier.height(300.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(notifications, key = { it.id }) { item ->
+                        itemsIndexed(notifications, key = { idx, it -> "notif_${idx}_${it.id}" }) { _, item ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (!item.isRead) {

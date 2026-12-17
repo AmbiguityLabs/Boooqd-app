@@ -27,6 +27,25 @@
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+    <init>(...);
+    *;
+}
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.work.InputMerger {
+    public <init>();
+}
+-keep class * extends androidx.work.WorkerFactory {
+    public <init>(...);
+}
+-keep class * extends androidx.startup.Initializer {
+    public <init>();
+}
+-keep class androidx.work.impl.background.systemjob.SystemJobService { *; }
+-keep class androidx.work.impl.background.systemalarm.SystemAlarmService { *; }
+-keep class androidx.work.impl.foreground.SystemForegroundService { *; }
 -keep class androidx.datastore.** { *; }
 
 # Keep Credential Manager & Google Identity Services reflective classes

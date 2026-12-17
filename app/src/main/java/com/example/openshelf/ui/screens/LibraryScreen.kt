@@ -1156,7 +1156,7 @@ private fun BooklistStudioDialog(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        itemsIndexed(selectedBooks, key = { _, b -> "sel_${b.id}" }) { index, book ->
+                        itemsIndexed(selectedBooks, key = { index, b -> "sel_${index}_${b.id}" }) { index, book ->
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(16.dp),
                                 tone = BoooqdGlassTone.CARD,

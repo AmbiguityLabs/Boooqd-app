@@ -348,7 +348,7 @@ internal fun ExploreRequestsTab(
                 )
             }
         } else {
-            itemsIndexed(filteredRequests, key = { _, it -> "req_${it.id}" }) { idx, req ->
+            itemsIndexed(filteredRequests, key = { idx, it -> "req_${idx}_${it.id}" }) { idx, req ->
                 val voted = state.votedRequestIds.contains(req.id)
                 val fulfilledId = req.fulfilledBookId?.takeIf { req.status == "fulfilled" && it.isNotBlank() }
                 val catLabel = req.categoryId?.let { categoryNameById[it] }

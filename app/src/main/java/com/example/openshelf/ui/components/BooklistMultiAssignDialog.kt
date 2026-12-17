@@ -915,7 +915,7 @@ private fun NormalBooklistAssignContent(
                     )
                 }
             } else {
-                itemsIndexed(pagedAdded.items, key = { _, b -> "added_${activeCollection.id}_${b.id}" }) { _, book ->
+                itemsIndexed(pagedAdded.items, key = { idx, b -> "added_${activeCollection.id}_${idx}_${b.id}" }) { _, book ->
                     BoooqdGlassSurface(
                         shape = RoundedCornerShape(14.dp),
                         tone = BoooqdGlassTone.SUBTLE,
@@ -1431,7 +1431,7 @@ private fun EditBooklistModeContent(
                     )
                 }
             } else {
-                itemsIndexed(pagedPickBooks.items, key = { _, b -> "edit_pick_${pickFilter.name}_${b.id}" }) { _, candBook ->
+                itemsIndexed(pagedPickBooks.items, key = { idx, b -> "edit_pick_${pickFilter.name}_${idx}_${b.id}" }) { _, candBook ->
                     val isInList = activeCollection.bookIds.contains(candBook.id)
                     SelectableBookPickRow(
                         book = candBook,

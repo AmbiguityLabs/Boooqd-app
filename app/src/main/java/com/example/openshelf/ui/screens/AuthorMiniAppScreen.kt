@@ -1082,7 +1082,7 @@ fun AuthorMiniAppCustomizerDialog(
 
     val sectionOrder = remember(initialPrefs) {
         mutableStateListOf<ShowcaseSection>().apply {
-            addAll(initialPrefs.sectionOrder)
+            addAll(initialPrefs.sectionOrder.distinct())
             ShowcaseSection.entries.forEach { if (!contains(it)) add(it) }
         }
     }
@@ -1093,7 +1093,7 @@ fun AuthorMiniAppCustomizerDialog(
 
     val initialOrder = remember(initialPrefs) {
         buildList {
-            addAll(initialPrefs.sectionOrder)
+            addAll(initialPrefs.sectionOrder.distinct())
             ShowcaseSection.entries.forEach { if (!contains(it)) add(it) }
         }
     }
