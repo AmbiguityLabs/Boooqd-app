@@ -374,6 +374,90 @@ class SupabaseCatalogRepository(
         }
     }
 
+    suspend fun resolveOrCreateTagIds(rawTags: List<String>): List<Int> {
+        val cleanNames = rawTags
+            .map { it.trim().removePrefix("#").replace(Regex("\\s+"), "_").take(32) }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase(Locale.US) }
+            .take(15)
+        if (cleanNames.isEmpty()) return emptyList()
+        val token = authRepo.getValidAccessToken() ?: return emptyList()
+        val resolvedIds = ArrayList<Int>(cleanNames.size)
+        for (name in cleanNames) {
+            val slug = BookHydration.toTagSlug(name).ifBlank { name.lowercase(Locale.US) }
+            val lookupRes = runCatching {
+                http.executeText(
+                    getRestRequest("tags?select=id&slug=eq.${urlEncode(slug)}&limit=1", token),
+                )
+            }.getOrNull()
+            val existingId = if (lookupRes != null && lookupRes.statusCode in 200..299) {
+                JSONArray(lookupRes.body.ifBlank { "[]" }).optJSONObject(0)?.optIntNullable("id")
+            } else null
+            if (existingId != null && existingId > 0) {
+                resolvedIds += existingId
+                continue
+            }
+
+            val payload = JSONObject()
+                .put("name", name)
+                .put("slug", slug)
+                .put("kind", "topic")
+            val createReq = Request.Builder()
+                .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/tags")
+                .post(BoooqdHttpClient.jsonBody(payload))
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $token")
+                .header("Content-Type", "application/json")
+                .header("Prefer", "return=representation")
+                .build()
+            val createRes = runCatching { http.executeText(createReq) }.getOrNull()
+            val createdId = if (createRes != null && createRes.statusCode in 200..299) {
+                JSONArray(createRes.body.ifBlank { "[]" }).optJSONObject(0)?.optIntNullable("id")
+            } else null
+            if (createdId != null && createdId > 0) {
+                resolvedIds += createdId
+            }
+        }
+        if (resolvedIds.isNotEmpty()) {
+            cache.invalidate("tags")
+        }
+        return resolvedIds.distinct()
+    }
+
+    suspend fun findDuplicateBook(
+        sha256: String?,
+        titleGuess: String?,
+        authorGuess: String?,
+    ): Book? {
+        val token = bearer()
+        val cleanSha = sha256?.trim()?.lowercase(Locale.US)?.takeIf { it.length == 64 }
+        if (cleanSha != null) {
+            val q = "books?select=${urlEncode(OpenShelfConfig.BOOK_PUBLIC_COLUMNS)}" +
+                "&sha256=eq.${urlEncode(cleanSha)}&limit=1"
+            val res = runCatching { http.executeText(getRestRequest(q, token)) }.getOrNull()
+            if (res != null && res.statusCode in 200..299) {
+                val parsed = BookHydration.parseBookList(res.body).firstOrNull()
+                if (parsed != null) return parsed
+            }
+        }
+
+        val cleanTitle = titleGuess?.trim()?.takeIf { it.length >= 3 } ?: return null
+        val cleanAuthor = authorGuess?.trim()?.takeIf { it.length >= 2 }
+        val q = buildString {
+            append("books?select=${urlEncode(OpenShelfConfig.BOOK_PUBLIC_COLUMNS)}")
+            append("&title=ilike.${urlEncode(cleanTitle)}")
+            if (cleanAuthor != null) {
+                append("&author=ilike.${urlEncode("*$cleanAuthor*")}")
+            }
+            append("&limit=1")
+        }
+        val res = runCatching { http.executeText(getRestRequest(q, token)) }.getOrNull()
+        if (res != null && res.statusCode in 200..299) {
+            return BookHydration.parseBookList(res.body).firstOrNull()
+        }
+        return null
+    }
+
     // ── Library: Continue Reading, Bookmarks, Likes, History, My Uploads ──
 
     suspend fun getContinueReading(userId: String, limit: Int = 20, offset: Int = 0): List<ReadingProgress> {

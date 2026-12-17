@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -180,6 +181,30 @@ object PdfInvertColorFilters {
             null
         }
     }
+}
+
+object PdfColorFilters {
+    fun isDarkChrome(readerTheme: ReaderTheme, invertMode: PdfInvertMode): Boolean =
+        readerTheme == ReaderTheme.SLATE ||
+            readerTheme == ReaderTheme.DARK ||
+            invertMode != PdfInvertMode.OFF
+
+    fun canvasBackgroundColor(readerTheme: ReaderTheme, invertMode: PdfInvertMode): Color = when {
+        invertMode != PdfInvertMode.OFF || readerTheme == ReaderTheme.DARK -> Color(0xFF070A12)
+        readerTheme == ReaderTheme.SLATE -> Color(0xFF1E293B)
+        readerTheme == ReaderTheme.SEPIA -> Color(0xFFEDE0C8)
+        else -> Color(0xFFE2E8F0)
+    }
+
+    fun pageSurfaceColor(readerTheme: ReaderTheme, invertMode: PdfInvertMode): Color = when {
+        invertMode != PdfInvertMode.OFF || readerTheme == ReaderTheme.DARK -> Color(0xFF0F172A)
+        readerTheme == ReaderTheme.SLATE -> Color(0xFF334155)
+        readerTheme == ReaderTheme.SEPIA -> Color(0xFFF6E8CF)
+        else -> Color(0xFFFFFFFF)
+    }
+
+    fun buildColorFilter(readerTheme: ReaderTheme, invertMode: PdfInvertMode): ColorFilter? =
+        PdfInvertColorFilters.resolve(invertMode, readerTheme)
 }
 
 object PdfPageCacheEngine {

@@ -227,7 +227,10 @@ data class MoodPreset(
     val darkSwatch: Color,
     val labelEn: String,
     val labelBn: String,
-)
+) {
+    val tone: ColorTone
+        get() = recommendedTone
+}
 
 // Exact 8 Mood Presets from BookvoidBd `src/context/ThemeContext.tsx`
 val BOOOQD_MOOD_PRESETS: List<MoodPreset> = listOf(

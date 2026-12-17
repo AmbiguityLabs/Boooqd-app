@@ -79,7 +79,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
-import com.example.ui.theme.MonoFontFamily
+import com.example.openshelf.ui.theme.MonoFontFamily
 import kotlinx.coroutines.delay
 
 @Composable

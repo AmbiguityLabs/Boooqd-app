@@ -223,4 +223,20 @@ object HumanMessages {
         sanitizeReadableDetail(rawMessage, lang)?.let { return it }
         return safeFallback
     }
+
+    fun fromThrowable(
+        throwable: Throwable?,
+        lang: AppLang = AppLang.BN,
+        fallbackEn: String? = null,
+        fallbackBn: String? = null,
+        isOffline: Boolean = false,
+    ): String {
+        val fallback = if (lang == AppLang.BN) fallbackBn ?: fallbackEn else fallbackEn ?: fallbackBn
+        return toUserFriendlyError(
+            err = throwable,
+            lang = lang,
+            isOffline = isOffline,
+            fallback = fallback,
+        )
+    }
 }

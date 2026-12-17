@@ -3,6 +3,9 @@ package com.example.openshelf.ui.viewmodel
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import com.example.openshelf.core.BookFormatSupport
+import com.example.openshelf.core.ReaderEngineKind
+import com.example.openshelf.data.InstallProgressState
 import com.example.openshelf.model.AdminStats
 import com.example.openshelf.model.Announcement
 import com.example.openshelf.model.AppLang
@@ -15,6 +18,7 @@ import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
 import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReaderAnnotations
+import com.example.openshelf.model.BooklistSearchCandidate
 import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookReview
@@ -46,25 +50,6 @@ enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, SETTINGS,
 
 enum class ExternalFileActionPref { ASK, VIEW, UPLOAD }
 
-enum class ReaderEngineKind { PDF, DOWNLOAD_ONLY }
-
-enum class InstallStage {
-    IDLE,
-    PREPARING,
-    DOWNLOADING,
-    WAITING_FOR_USER_CONFIRM,
-    INSTALLING,
-    SUCCEEDED,
-    FAILED,
-}
-
-@Immutable
-data class InstallProgressState(
-    val stage: InstallStage = InstallStage.IDLE,
-    val progress: Float = 0f,
-    val message: String? = null,
-)
-
 @Immutable
 data class AppUpdateInfo(
     val versionCode: Int = 0,
@@ -74,7 +59,11 @@ data class AppUpdateInfo(
     val publishedAt: String? = null,
     val assetSizeBytes: Long = 0L,
     val releasePageUrl: String? = null,
-)
+    val isUpdateAvailable: Boolean = false,
+) {
+    val latestVersionName: String
+        get() = versionName
+}
 
 @Immutable
 data class ShelfPrefs(
@@ -114,7 +103,7 @@ data class ActiveReaderSession(
     val isStreaming: Boolean
         get() = localPdfFile == null
     val engineKind: ReaderEngineKind
-        get() = ReaderEngineKind.PDF
+        get() = BookFormatSupport.classifyReaderEngine(resolvedFormat)
 }
 
 @Stable
@@ -232,7 +221,7 @@ data class OpenShelfUiState(
     val showcasePrefsMap: Map<String, AuthorShowcasePrefs> = emptyMap(),
     val isRefreshingHub: Boolean = false,
     val booklistSearchQuery: String = "",
-    val booklistSearchResults: List<Book> = emptyList(),
+    val booklistSearchResults: List<BooklistSearchCandidate> = emptyList(),
     val isBooklistSearching: Boolean = false,
     val isUploadingBook: Boolean = false,
     val uploadError: String? = null,
