@@ -7,8 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.lifecycleScope
 import com.example.openshelf.ui.OpenShelfApp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -74,10 +77,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         PdfIntentBus.emitFromIntent(intent)
-        com.example.openshelf.data.BatteryAwareSyncScheduler.schedulePeriodicSync(applicationContext)
         enableEdgeToEdge()
         setContent {
             OpenShelfApp()
+        }
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            com.example.openshelf.data.BatteryAwareSyncScheduler.schedulePeriodicSync(appCtx)
         }
     }
 

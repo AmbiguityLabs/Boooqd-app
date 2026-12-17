@@ -287,7 +287,11 @@ fun PdfReaderScreen(
                             )
                         )
                     }
-                    val engine = PdfPageCacheEngine(docKey = session.book.id, renderer = renderer, defaultWidthPx = 1024)
+                    val engine = PdfPageCacheEngine(
+                        docKey = session.book.id,
+                        renderer = renderer,
+                        defaultWidthPx = com.example.openshelf.core.HardwareProfile.snapshot().pdfDefaultRenderWidthPx,
+                    )
                     Result.success(Triple(pfd, renderer, engine))
                 } catch (t: Throwable) {
                     runCatching { openedHolder?.second?.close() }

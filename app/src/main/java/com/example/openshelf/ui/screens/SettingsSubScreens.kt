@@ -792,120 +792,259 @@ internal fun StorageSettingsBranch(
     state: OpenShelfUiState,
     isBn: Boolean,
     bnDigits: Boolean,
-    onClearPdfCache: () -> Unit,
+    onClearStreamCache: () -> Unit,
+    onClearOfflineDownloads: () -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
-    var showConfirmClear by remember { mutableStateOf(false) }
+    var showConfirmClearStream by remember { mutableStateOf(false) }
+    var showConfirmClearOffline by remember { mutableStateOf(false) }
 
-    BoooqdGlassSurface(
-        shape = RoundedCornerShape(22.dp),
-        tone = BoooqdGlassTone.CARD,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Stream & Temporary Cache Card (cacheDir)
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    Icons.Rounded.Storage,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (isBn) "স্ট্রিম ও টেম্প ক্যাশ" else "Stream & Temp Cache",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = glass.orbBg,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (isBn) "স্ট্রিমকৃত বই" else "Streamed Books",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            RollingNumberText(
+                                text = Formatters.number(state.streamCacheBookCount, bnDigits),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = glass.orbBg,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (isBn) "ক্যাশ সাইজ" else "Cache Used",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = Formatters.fileSize(state.streamCacheBytes, bnDigits).ifBlank { if (isBn) "০ KB" else "0 KB" },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
                 Text(
-                    text = if (isBn) "অফলাইন স্টোরেজ ও ক্যাশ" else "Offline Storage & Cache",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    text = if (isBn) {
+                        "অনলাইন পড়ার রেঞ্জ ব্লক ও টেম্প ফাইল অটোমেটিক ম্যানেজ হয়। এটি পরিষ্কার করলে অফলাইনে ডাউনলোড করা বই মুছবে না।"
+                    } else {
+                        "Streaming chunks & temporary files are auto-trimmed by hardware LRU. Clearing this keeps all offline downloaded books safe."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = glass.orbBg,
-                    modifier = Modifier.weight(1f),
+                Button(
+                    onClick = { showConfirmClearStream = true },
+                    enabled = state.streamCacheBytes > 0L || state.streamCacheBookCount > 0,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_clear_stream_cache_button"),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = if (isBn) "সংরক্ষিত বই" else "Saved Books",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        RollingNumberText(
-                            text = Formatters.number(state.cachedPdfIds.size, bnDigits),
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = glass.orbBg,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = if (isBn) "ব্যবহৃত জায়গা" else "Space Used",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = Formatters.fileSize(state.cachedPdfBytes, bnDigits).ifBlank { if (isBn) "০ KB" else "0 KB" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isBn) "স্ট্রিম ক্যাশ পরিষ্কার করুন" else "Clear Stream Cache")
                 }
             }
+        }
 
-            Text(
-                text = if (isBn) {
-                    "অফলাইনে সংরক্ষিত PDF মুছলে আপনার বুকমার্ক, পড়ার অগ্রগতি বা নোট হারাবে না।"
-                } else {
-                    "Clearing saved offline books frees up phone storage. Your bookmarks, reading progress, and notes stay safe."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Button(
-                onClick = { showConfirmClear = true },
-                enabled = state.cachedPdfBytes > 0L || state.cachedPdfIds.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ),
-                shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("settings_clear_cache_button"),
+        // 2. Offline Downloads Card (filesDir)
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(if (isBn) "অফলাইন ক্যাশ পরিষ্কার করুন" else "Clear Offline Cache")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (isBn) "অফলাইন ডাউনলোড" else "Offline Downloads",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = glass.orbBg,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (isBn) "সংরক্ষিত বই" else "Saved Books",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            RollingNumberText(
+                                text = Formatters.number(state.cachedPdfIds.size, bnDigits),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = glass.orbBg,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (isBn) "ব্যবহৃত জায়গা" else "Space Used",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = Formatters.fileSize(state.cachedPdfBytes, bnDigits).ifBlank { if (isBn) "০ KB" else "0 KB" },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (isBn) {
+                        "অফলাইনে সংরক্ষিত PDF মুছলে আপনার বুকমার্ক, পড়ার অগ্রগতি বা নোট হারাবে না।"
+                    } else {
+                        "Removing offline books frees phone storage while keeping your bookmarks, reading progress, and notes safe."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Button(
+                    onClick = { showConfirmClearOffline = true },
+                    enabled = state.cachedPdfBytes > 0L || state.cachedPdfIds.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_clear_cache_button"),
+                ) {
+                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (isBn) "অফলাইন ডাউনলোড মুছুন" else "Clear Offline Downloads")
+                }
             }
         }
     }
 
-    if (showConfirmClear) {
+    if (showConfirmClearStream) {
         AlertDialog(
-            onDismissRequest = { showConfirmClear = false },
+            onDismissRequest = { showConfirmClearStream = false },
             containerColor = glass.sheetBg,
-            title = { Text(if (isBn) "অফলাইন ক্যাশ মুছবেন?" else "Clear Offline Cache?") },
+            title = { Text(if (isBn) "স্ট্রিম ক্যাশ মুছবেন?" else "Clear Stream Cache?") },
             text = {
                 Text(
                     if (isBn) {
-                        "সংরক্ষিত PDF কপিগুলো ফোন থেকে মুছে যাবে। প্রয়োজন হলে আবার ডাউনলোড করতে পারবেন।"
+                        "অস্থায়ী স্ট্রিম ব্লকগুলো মুছে যাবে। অফলাইনে সংরক্ষিত বই, নোট ও প্রোগ্রেস অক্ষত থাকবে।"
+                    } else {
+                        "This removes temporary stream chunks. Your downloaded offline books, notes, and progress stay safe."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmClearStream = false
+                        onClearStreamCache()
+                    },
+                    shape = CircleShape,
+                ) {
+                    Text(if (isBn) "পরিষ্কার করুন" else "Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmClearStream = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
+    if (showConfirmClearOffline) {
+        AlertDialog(
+            onDismissRequest = { showConfirmClearOffline = false },
+            containerColor = glass.sheetBg,
+            title = { Text(if (isBn) "অফলাইন ডাউনলোড মুছবেন?" else "Clear Offline Downloads?") },
+            text = {
+                Text(
+                    if (isBn) {
+                        "ডাউনলোড করা সব PDF কপি ফোন থেকে মুছে যাবে। প্রয়োজন হলে আবার ডাউনলোড করতে পারবেন।"
                     } else {
                         "This removes downloaded PDF copies from your device. You can re-download them anytime."
                     }
@@ -914,8 +1053,8 @@ internal fun StorageSettingsBranch(
             confirmButton = {
                 Button(
                     onClick = {
-                        showConfirmClear = false
-                        onClearPdfCache()
+                        showConfirmClearOffline = false
+                        onClearOfflineDownloads()
                     },
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
@@ -923,11 +1062,11 @@ internal fun StorageSettingsBranch(
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
                 ) {
-                    Text(if (isBn) "পরিষ্কার করুন" else "Clear")
+                    Text(if (isBn) "মুছে ফেলুন" else "Delete")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmClear = false }) {
+                TextButton(onClick = { showConfirmClearOffline = false }) {
                     Text(if (isBn) "বাতিল" else "Cancel")
                 }
             },

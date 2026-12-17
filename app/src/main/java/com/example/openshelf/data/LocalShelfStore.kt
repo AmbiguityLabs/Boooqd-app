@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.Immutable
+import androidx.core.util.AtomicFile
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -153,12 +154,15 @@ class LocalShelfStore(private val context: Context) {
     private fun writeUtf8Atomically(dest: File, payload: String) {
         synchronized(writeLock) {
             dest.parentFile?.mkdirs()
-            val tmp = File(dest.parentFile, "${dest.name}.tmp")
-            tmp.writeText(payload, Charsets.UTF_8)
-            if (dest.exists()) dest.delete()
-            if (!tmp.renameTo(dest)) {
-                dest.writeText(payload, Charsets.UTF_8)
-                runCatching { tmp.delete() }
+            val atomic = AtomicFile(dest)
+            var fos: FileOutputStream? = null
+            try {
+                fos = atomic.startWrite()
+                fos.write(payload.toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(fos)
+            } catch (t: Throwable) {
+                atomic.failWrite(fos)
+                throw t
             }
         }
     }
@@ -942,7 +946,14 @@ class LocalShelfStore(private val context: Context) {
         }
     }
 
-    suspend fun getPdfCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
+    data class StorageBreakdown(
+        val savedBookCount: Int,
+        val savedDownloadsBytes: Long,
+        val streamBookCount: Int,
+        val streamCacheBytes: Long,
+    )
+
+    suspend fun getStorageBreakdown(): StorageBreakdown = withContext(Dispatchers.IO) {
         val persistentNames = HashSet<String>()
         var persistentCompleted = 0
         var persistentBytes = 0L
@@ -958,16 +969,16 @@ class LocalShelfStore(private val context: Context) {
                 persistentBytes += len
             }
         }
-        var cacheCompleted = 0
-        var cacheBytes = 0L
+        var tempPdfCount = 0
+        var tempPdfBytes = 0L
         pdfCacheDir.listFiles()?.forEach { f ->
             if (!f.isFile) return@forEach
             val name = f.name
             if (name.endsWith(".pdf") && name !in persistentNames) {
                 val len = f.length()
                 if (len > 100L) {
-                    cacheCompleted++
-                    cacheBytes += len
+                    tempPdfCount++
+                    tempPdfBytes += len
                 }
             }
         }
@@ -981,20 +992,110 @@ class LocalShelfStore(private val context: Context) {
                 streamBlockBytes += child.length()
             }
         }
-        val completedCount = persistentCompleted + cacheCompleted + streamBookDirs
-        val totalBytes = persistentBytes + cacheBytes + streamBlockBytes
-        completedCount to totalBytes
+        StorageBreakdown(
+            savedBookCount = persistentCompleted,
+            savedDownloadsBytes = persistentBytes,
+            streamBookCount = streamBookDirs + tempPdfCount,
+            streamCacheBytes = streamBlockBytes + tempPdfBytes,
+        )
+    }
+
+    suspend fun getPdfCacheStats(): Pair<Int, Long> {
+        val stats = getStorageBreakdown()
+        return (stats.savedBookCount + stats.streamBookCount) to
+            (stats.savedDownloadsBytes + stats.streamCacheBytes)
+    }
+
+    /**
+     * Evicts oldest stream block directories and temporary imported PDFs on disk using an LRU
+     * size + age policy while keeping files touched within the last 5 minutes safe.
+     */
+    suspend fun trimStreamAndTempCache(
+        maxStreamBytes: Long,
+        maxTempBytes: Long,
+        maxAgeMs: Long = 21L * 24L * 60L * 60L * 1000L,
+    ): Int = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val activeGraceMs = 5L * 60L * 1000L
+        var removed = 0
+
+        data class CacheEntry(val file: File, val bytes: Long, val lastActivityMs: Long)
+
+        // 1. Trim per-book stream block directories (LRU by most recent block activity)
+        val streamEntries = pdfStreamBlocksDir.listFiles().orEmpty().mapNotNull { child ->
+            if (child.isFile) {
+                CacheEntry(child, child.length(), child.lastModified())
+            } else if (child.isDirectory) {
+                var size = 0L
+                var newest = child.lastModified()
+                child.listFiles().orEmpty().forEach { f ->
+                    if (f.isFile) {
+                        size += f.length()
+                        val lm = f.lastModified()
+                        if (lm > newest) newest = lm
+                    }
+                }
+                CacheEntry(child, size, newest)
+            } else {
+                null
+            }
+        }.sortedBy { it.lastActivityMs }
+
+        var streamTotal = streamEntries.sumOf { it.bytes }
+        for (entry in streamEntries) {
+            val age = now - entry.lastActivityMs
+            if (age < activeGraceMs) continue
+            val expired = maxAgeMs > 0L && age > maxAgeMs
+            val overBudget = streamTotal > maxStreamBytes
+            if (!expired && !overBudget) break
+            val deleted = if (entry.file.isDirectory) entry.file.deleteRecursively() else entry.file.delete()
+            if (deleted) {
+                streamTotal = (streamTotal - entry.bytes).coerceAtLeast(0L)
+                removed++
+            }
+        }
+
+        // 2. Trim temporary / imported PDFs in cacheDir
+        val tempEntries = pdfCacheDir.listFiles().orEmpty()
+            .filter { it.isFile }
+            .map { CacheEntry(it, it.length(), it.lastModified()) }
+            .sortedBy { it.lastActivityMs }
+
+        var tempTotal = tempEntries.sumOf { it.bytes }
+        for (entry in tempEntries) {
+            val age = now - entry.lastActivityMs
+            if (age < activeGraceMs) continue
+            val expired = maxAgeMs > 0L && age > maxAgeMs
+            val overBudget = tempTotal > maxTempBytes
+            if (!expired && !overBudget) break
+            if (entry.file.delete()) {
+                tempTotal = (tempTotal - entry.bytes).coerceAtLeast(0L)
+                removed++
+            }
+        }
+
+        removed
+    }
+
+    suspend fun clearStreamCacheOnly(): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        pdfCacheDir.listFiles()?.filter { it.isFile }?.forEach { if (it.delete()) deleted++ }
+        pdfStreamBlocksDir.listFiles().orEmpty().forEach { dir ->
+            val ok = if (dir.isDirectory) dir.deleteRecursively() else dir.delete()
+            if (ok) deleted++
+        }
+        deleted
+    }
+
+    suspend fun clearOfflineDownloadsOnly(): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        persistentDownloadsDir.listFiles()?.forEach { if (it.isFile && it.delete()) deleted++ }
+        File(stateDir, "downloads_manifest.json").delete()
+        deleted
     }
 
     suspend fun clearPdfCache(): Int = withContext(Dispatchers.IO) {
-        var deleted = 0
-        persistentDownloadsDir.listFiles()?.forEach { if (it.isFile && it.delete()) deleted++ }
-        pdfCacheDir.listFiles()?.filter { it.isFile }?.forEach { if (it.delete()) deleted++ }
-        pdfStreamBlocksDir.listFiles().orEmpty().forEach { dir ->
-            if (dir.deleteRecursively()) deleted++
-        }
-        File(stateDir, "downloads_manifest.json").delete()
-        deleted
+        clearOfflineDownloadsOnly() + clearStreamCacheOnly()
     }
 
     suspend fun exportFileToUri(sourceFile: File, targetUri: Uri) = withContext(Dispatchers.IO) {

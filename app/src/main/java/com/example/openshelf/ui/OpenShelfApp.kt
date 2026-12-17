@@ -1858,6 +1858,8 @@ private fun SingleTabContent(
             onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
             onToggleUploadCloudAnimation = { viewModel.setUploadCloudAnimationEnabled(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },
+            onClearStreamCache = { viewModel.clearStreamCacheOnly() },
+            onClearOfflineDownloads = { viewModel.clearOfflineDownloadsOnly() },
             onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
             onSelectHeroMode = { viewModel.setHeroFeedMode(it) },

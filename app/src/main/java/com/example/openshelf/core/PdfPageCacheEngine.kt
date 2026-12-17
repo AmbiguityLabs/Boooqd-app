@@ -37,7 +37,7 @@ import kotlin.math.roundToInt
 class PdfPageCacheEngine(
     private val docKey: String,
     private val renderer: PdfRenderer,
-    private val defaultWidthPx: Int = 1024,
+    private val defaultWidthPx: Int = HardwareProfile.snapshot().pdfDefaultRenderWidthPx,
 ) {
     companion object {
         // Android's PdfRenderer.Page.render throws IllegalArgumentException unless Bitmap.Config == ARGB_8888.
@@ -74,10 +74,9 @@ class PdfPageCacheEngine(
 
     val pageCount: Int = runCatching { renderer.pageCount }.getOrDefault(0)
 
-    private val cacheBytesBudget: Int = run {
-        val budget = (Runtime.getRuntime().maxMemory() / 8L).toInt()
-        budget.coerceIn(12 * 1024 * 1024, 64 * 1024 * 1024)
-    }
+    private val hardwareCaps: HardwareCapabilities = HardwareProfile.snapshot()
+
+    private val cacheBytesBudget: Int = hardwareCaps.pdfCacheBudgetBytes
 
     private val pageCache = object : LruCache<String, Bitmap>(cacheBytesBudget) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
@@ -91,11 +90,15 @@ class PdfPageCacheEngine(
         }
     }
 
-    private fun bucketWidth(requestedWidthPx: Int): Int = when {
-        requestedWidthPx <= 640 -> 640
-        requestedWidthPx <= 1080 -> 1024
-        requestedWidthPx <= 1600 -> 1440
-        else -> 1920
+    private fun bucketWidth(requestedWidthPx: Int): Int {
+        val raw = when {
+            requestedWidthPx <= 640 -> 640
+            requestedWidthPx <= 1080 -> 1080
+            requestedWidthPx <= 1600 -> 1520
+            requestedWidthPx <= 2048 -> 1920
+            else -> 2400
+        }
+        return raw.coerceAtMost(hardwareCaps.pdfMaxRenderWidthPx)
     }
 
     private fun cacheKey(pageIndex: Int, widthPx: Int): String = "$docKey:$pageIndex:$widthPx"
@@ -168,9 +171,9 @@ class PdfPageCacheEngine(
             val ratio = (ph.toFloat() / pw.toFloat()).takeIf { it.isFinite() } ?: 1.414f
             aspectRatios[pageIndex] = ratio
 
-            val clampedWidth = widthPx.coerceIn(360, 1920)
+            val clampedWidth = widthPx.coerceIn(360, hardwareCaps.pdfMaxRenderWidthPx)
             val scale = clampedWidth.toFloat() / pw.toFloat()
-            val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3200)
+            val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3840)
             val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, RENDER_BITMAP_CONFIG)
             bmp.eraseColor(Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -207,18 +210,22 @@ class PdfPageCacheEngine(
     fun prefetchAround(scope: CoroutineScope, currentPage: Int, totalPages: Int, widthPx: Int = defaultWidthPx) {
         if (isClosed || totalPages <= 1) return
         prefetchJob?.cancel()
-        val p1 = currentPage + 1
-        val p2 = currentPage + 2
-        val pPrev = currentPage - 1
-        val need1 = p1 in 0 until totalPages && getCached(p1, widthPx) == null
-        val need2 = p2 in 0 until totalPages && getCached(p2, widthPx) == null
-        val needPrev = pPrev in 0 until totalPages && getCached(pPrev, widthPx) == null
-        if (!need1 && !need2 && !needPrev) return
+        val aheadCount = hardwareCaps.pdfPrefetchAheadPages.coerceIn(1, 3)
+        val targets = buildList(aheadCount + 1) {
+            for (offset in 1..aheadCount) {
+                val p = currentPage + offset
+                if (p in 0 until totalPages && getCached(p, widthPx) == null) add(p)
+            }
+            val pPrev = currentPage - 1
+            if (pPrev in 0 until totalPages && getCached(pPrev, widthPx) == null) add(pPrev)
+        }
+        if (targets.isEmpty()) return
 
         prefetchJob = scope.launch(Dispatchers.IO) {
-            if (need1 && coroutineContext.isActive && !isClosed) renderOrGetPage(p1, widthPx)
-            if (need2 && coroutineContext.isActive && !isClosed) renderOrGetPage(p2, widthPx)
-            if (needPrev && coroutineContext.isActive && !isClosed) renderOrGetPage(pPrev, widthPx)
+            for (pageIdx in targets) {
+                if (!coroutineContext.isActive || isClosed) break
+                renderOrGetPage(pageIdx, widthPx)
+            }
         }
     }
 

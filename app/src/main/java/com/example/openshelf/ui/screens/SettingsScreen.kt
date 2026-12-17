@@ -126,6 +126,8 @@ fun SettingsScreen(
     onToggleBengaliDigits: (Boolean) -> Unit,
     onToggleUploadCloudAnimation: (Boolean) -> Unit = {},
     onClearPdfCache: () -> Unit,
+    onClearStreamCache: () -> Unit = onClearPdfCache,
+    onClearOfflineDownloads: () -> Unit = onClearPdfCache,
     onCheckForUpdate: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onSelectHeroMode: (HeroFeedMode) -> Unit = {},
@@ -193,9 +195,10 @@ fun SettingsScreen(
         AppLangSetting.BN -> "বাংলা"
     }
     val cacheSummary = buildString {
+        val totalSavedAndStream = state.cachedPdfBytes + state.streamCacheBytes
         append(Formatters.number(state.cachedPdfIds.size, bnDigits))
         append(if (isBn) "টি বই" else " books")
-        val sizeStr = Formatters.fileSize(state.cachedPdfBytes, bnDigits)
+        val sizeStr = Formatters.fileSize(totalSavedAndStream, bnDigits)
         if (sizeStr.isNotBlank()) {
             append(" · ")
             append(sizeStr)
@@ -736,7 +739,8 @@ fun SettingsScreen(
                                 state = state,
                                 isBn = isBn,
                                 bnDigits = bnDigits,
-                                onClearPdfCache = onClearPdfCache,
+                                onClearStreamCache = onClearStreamCache,
+                                onClearOfflineDownloads = onClearOfflineDownloads,
                             )
                             SettingsBranch.ABOUT -> UpdatesAndAboutBranch(
                                 state = state,

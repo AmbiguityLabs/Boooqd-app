@@ -1,5 +1,6 @@
 package com.example.openshelf.core
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Build
 import android.os.Handler
@@ -22,6 +23,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Collections
 import java.util.LinkedHashMap
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -56,11 +58,24 @@ class PdfGateRangeStreamSource(
         const val DEFAULT_BLOCK_SIZE: Int = 512 * 1024 // 512 KB — halves round trips while staying well under PDFGate 1 MB L1 cap
         const val MIN_BLOCK_SIZE: Int = 64 * 1024
         const val MAX_BLOCK_SIZE: Int = 1024 * 1024
-        private const val MAX_MEMORY_BYTES: Long = 16L * 1024L * 1024L
         private val SAFE_BOOK_ID_REGEX = Regex("""[^A-Za-z0-9_\-]""")
         private val SAFE_SHA_TAG_REGEX = Regex("""[^A-Za-z0-9]""")
-        private val SHARED_PREFETCH_EXECUTOR: ExecutorService = Executors.newFixedThreadPool(3) { runnable ->
-            Thread(runnable, "boooqd-pdf-prefetch").apply { isDaemon = true }
+        private val registryLock = Any()
+        private val activeSources: MutableSet<PdfGateRangeStreamSource> =
+            Collections.newSetFromMap(WeakHashMap())
+
+        private val SHARED_PREFETCH_EXECUTOR: ExecutorService by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val threads = HardwareProfile.snapshot().streamPrefetchThreads
+            Executors.newFixedThreadPool(threads) { runnable ->
+                Thread(runnable, "boooqd-pdf-prefetch").apply { isDaemon = true }
+            }
+        }
+
+        fun trimAllMemory(level: Int) {
+            val snapshot = synchronized(registryLock) { activeSources.toList() }
+            for (src in snapshot) {
+                src.trimMemory(level)
+            }
         }
 
         /**
@@ -159,10 +174,19 @@ class PdfGateRangeStreamSource(
     private val prefetchInFlight = ConcurrentHashMap.newKeySet<Int>()
     private val ticketRefreshLock = Any()
 
-    // Strict 16 MB byte-budgeted in-memory LRU of fetched blocks
+    private val hardwareCaps: HardwareCapabilities = HardwareProfile.snapshot()
+    private val maxMemoryBytes: Long = hardwareCaps.streamBlockMemoryBytes
+
+    // Hardware-scaled byte-budgeted in-memory LRU of fetched blocks
     private val memoryCacheLock = Any()
     private var memoryCacheBytes: Long = 0L
     private val memoryCache = LinkedHashMap<Int, ByteArray>(32, 0.75f, true)
+
+    init {
+        synchronized(registryLock) {
+            activeSources.add(this)
+        }
+    }
 
     private fun getCachedBlock(blockIndex: Int): ByteArray? = synchronized(memoryCacheLock) {
         memoryCache[blockIndex]
@@ -179,12 +203,35 @@ class PdfGateRangeStreamSource(
                 memoryCacheBytes -= prev.size.toLong()
             }
             memoryCacheBytes += bytes.size.toLong()
-            if (memoryCacheBytes > MAX_MEMORY_BYTES && memoryCache.size > 1) {
-                val it = memoryCache.entries.iterator()
-                while (it.hasNext() && memoryCacheBytes > MAX_MEMORY_BYTES && memoryCache.size > 1) {
-                    val evicted = it.next()
-                    memoryCacheBytes -= evicted.value.size.toLong()
-                    it.remove()
+            evictToBudgetLocked(maxMemoryBytes)
+        }
+    }
+
+    private fun evictToBudgetLocked(budgetBytes: Long) {
+        if (memoryCacheBytes <= budgetBytes || memoryCache.size <= 1) return
+        val it = memoryCache.entries.iterator()
+        while (it.hasNext() && memoryCacheBytes > budgetBytes && memoryCache.size > 1) {
+            val evicted = it.next()
+            memoryCacheBytes -= evicted.value.size.toLong()
+            it.remove()
+        }
+    }
+
+    fun trimMemory(level: Int) {
+        if (closed.get()) return
+        synchronized(memoryCacheLock) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                    level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
+                    memoryCache.clear()
+                    memoryCacheBytes = 0L
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                    level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    evictToBudgetLocked(maxMemoryBytes / 4L)
+                }
+                else -> {
+                    evictToBudgetLocked(maxMemoryBytes / 2L)
                 }
             }
         }
@@ -201,7 +248,10 @@ class PdfGateRangeStreamSource(
         val safeBookId = bookId.replace(SAFE_BOOK_ID_REGEX, "_").take(48)
         val shaTag = activeTicket?.sha256?.take(10)?.replace(SAFE_SHA_TAG_REGEX, "").orEmpty()
         val dirName = if (shaTag.isNotEmpty()) "${safeBookId}_${shaTag}_${blockSize}" else "${safeBookId}_${blockSize}"
-        File(blocksRootDir, dirName).apply { mkdirs() }
+        File(blocksRootDir, dirName).apply {
+            mkdirs()
+            runCatching { setLastModified(System.currentTimeMillis()) }
+        }
     }
 
     val totalSize: Long
@@ -350,7 +400,8 @@ class PdfGateRangeStreamSource(
         if (closed.get()) return
         val sz = totalSizeBytes
         val maxIdx = if (sz > 0L) ((sz - 1L) / blockSize.toLong()).toInt() else Int.MAX_VALUE
-        for (delta in 1..2) {
+        val aheadCount = hardwareCaps.streamPrefetchAheadBlocks.coerceIn(1, 3)
+        for (delta in 1..aheadCount) {
             val nextIdx = currentBlockIndex + delta
             if (nextIdx > maxIdx) break
             if (hasCachedBlock(nextIdx)) continue
@@ -508,6 +559,10 @@ class PdfGateRangeStreamSource(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        synchronized(registryLock) {
+            activeSources.remove(this)
+        }
+        runCatching { bookBlockDir.setLastModified(System.currentTimeMillis()) }
         prefetchInFlight.clear()
         clearCachedBlocks()
         val t = handlerThread

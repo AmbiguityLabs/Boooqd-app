@@ -218,6 +218,8 @@ data class OpenShelfUiState(
     val cachedPdfSizes: Map<String, Long> = emptyMap(),
     val cachedPdfCount: Int = 0,
     val cachedPdfBytes: Long = 0L,
+    val streamCacheBookCount: Int = 0,
+    val streamCacheBytes: Long = 0L,
     val downloadRecords: Map<String, BookDownloadRecord> = emptyMap(),
     val requestedLibraryFeed: LibraryFeedId? = null,
     val pendingExportBook: Book? = null,
@@ -460,6 +462,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingUploadSuccessCallback: (() -> Unit)? = null
     private var duplicateCheckJob: Job? = null
     private var lastCheckedUploadSha256: String? = null
+    @Volatile
+    private var hasTrimmedStreamCacheOnce: Boolean = false
 
     private fun currentUserId(): String? = _uiState.value.prefs.session?.userId?.takeIf { it.isNotBlank() }
 
@@ -1020,7 +1024,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshCacheStats() {
         viewModelScope.launch {
-            val (count, bytes) = store.getPdfCacheStats()
+            if (!hasTrimmedStreamCacheOnce) {
+                hasTrimmedStreamCacheOnce = true
+                val hw = com.example.openshelf.core.HardwareProfile.snapshot(getApplication())
+                runCatching {
+                    store.trimStreamAndTempCache(
+                        maxStreamBytes = hw.streamDiskCacheMaxBytes,
+                        maxTempBytes = hw.tempPdfCacheMaxBytes,
+                    )
+                }
+            }
+            val breakdown = store.getStorageBreakdown()
             val fileById = LinkedHashMap<String, File>()
             val sizeById = LinkedHashMap<String, Long>()
             val partById = LinkedHashMap<String, File>()
@@ -1151,14 +1165,49 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 cur.copy(
                     cachedPdfIds = cachedIds,
                     cachedPdfSizes = sizeById,
-                    cachedPdfCount = maxOf(count, cachedIds.size),
-                    cachedPdfBytes = maxOf(bytes, sizeById.values.sum()),
+                    cachedPdfCount = maxOf(breakdown.savedBookCount, cachedIds.size),
+                    cachedPdfBytes = maxOf(breakdown.savedDownloadsBytes, sizeById.values.sum()),
+                    streamCacheBookCount = breakdown.streamBookCount,
+                    streamCacheBytes = breakdown.streamCacheBytes,
                     downloadRecords = mutableRecords,
                 )
             }
             if (manifestChanged && latestRecords.isNotEmpty()) {
                 persistDownloadRecordsAsync(latestRecords)
             }
+        }
+    }
+
+    fun clearStreamCacheOnly() {
+        viewModelScope.launch {
+            store.clearStreamCacheOnly()
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (isBn) {
+                        "স্ট্রিম ক্যাশ পরিষ্কার হয়েছে (অফলাইন বই অক্ষত আছে)"
+                    } else {
+                        "Stream cache cleared (saved offline books preserved)"
+                    },
+                )
+            }
+            refreshCacheStats()
+        }
+    }
+
+    fun clearOfflineDownloadsOnly() {
+        viewModelScope.launch {
+            activeDownloadJobs.values.forEach { it.cancel() }
+            activeDownloadJobs.clear()
+            store.clearOfflineDownloadsOnly()
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    downloadRecords = emptyMap(),
+                    snackbarMessage = if (isBn) "অফলাইনে সংরক্ষিত বই মুছে ফেলা হয়েছে" else "Offline downloads cleared",
+                )
+            }
+            refreshCacheStats()
         }
     }
 
@@ -1171,7 +1220,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update {
                 it.copy(
                     downloadRecords = emptyMap(),
-                    snackbarMessage = if (isBn) "অফলাইন পিডিএফ ক্যাশ পরিষ্কার হয়েছে" else "Offline PDF cache cleared",
+                    snackbarMessage = if (isBn) "সব পিডিএফ ক্যাশ ও ডাউনলোড পরিষ্কার হয়েছে" else "All PDF cache & downloads cleared",
                 )
             }
             refreshCacheStats()

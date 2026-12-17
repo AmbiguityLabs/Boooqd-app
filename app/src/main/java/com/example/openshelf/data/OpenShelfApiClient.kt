@@ -387,7 +387,10 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
          * Process-wide shared OkHttpClient reusing a single HTTP/2 ConnectionPool, Dispatcher,
          * and single-owner disk HTTP cache across ViewModel, Workers, Coil covers, and UpdateChecker.
          */
-        fun sharedHttpClient(cacheDir: File? = null): OkHttpClient {
+        fun sharedHttpClient(
+            cacheDir: File? = null,
+            cacheBytes: Long = com.example.openshelf.core.HardwareProfile.snapshot().httpDiskCacheBytes,
+        ): OkHttpClient {
             cachedSharedClient?.let { return it }
             synchronized(poolLock) {
                 cachedSharedClient?.let { return it }
@@ -409,7 +412,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
 
                 val httpCacheDir = File(cacheDir, "boooqd_http_cache").apply { mkdirs() }
                 return base.newBuilder()
-                    .cache(Cache(httpCacheDir, 24L * 1024L * 1024L))
+                    .cache(Cache(httpCacheDir, cacheBytes.coerceAtLeast(16L * 1024L * 1024L)))
                     .build()
                     .also { cachedSharedClient = it }
             }
