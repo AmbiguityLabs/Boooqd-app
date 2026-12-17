@@ -57,7 +57,7 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
-import com.example.ui.theme.MonoFontFamily
+import com.example.openshelf.ui.theme.MonoFontFamily
 import kotlin.math.roundToInt
 
 /**

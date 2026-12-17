@@ -74,7 +74,7 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
-import com.example.ui.theme.MonoFontFamily
+import com.example.openshelf.ui.theme.MonoFontFamily
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
