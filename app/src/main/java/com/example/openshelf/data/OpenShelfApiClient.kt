@@ -1317,13 +1317,24 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
     }
 
     suspend fun fetchReviews(bookId: String): List<BookReview> = withContext(Dispatchers.IO) {
-        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_reviews".toHttpUrl().newBuilder()
-            .addQueryParameter("select", "id,book_id,author_name,rating,body,created_at")
-            .addQueryParameter("book_id", "eq.$bookId")
-            .addQueryParameter("order", "created_at.desc")
-            .addQueryParameter("limit", "30")
-            .build().toString()
-        val arr = executeSupabaseGetArray(url)
+        val arr = runCatching {
+            val feedUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/review_feed".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "id,book_id,user_id,rating,body,display_name,created_at")
+                .addQueryParameter("book_id", "eq.$bookId")
+                .addQueryParameter("order", "created_at.desc")
+                .addQueryParameter("limit", "30")
+                .build().toString()
+            executeSupabaseGetArray(feedUrl)
+        }.getOrElse {
+            val fallbackUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_reviews".toHttpUrl().newBuilder()
+                .addQueryParameter("select", "id,book_id,user_id,rating,body,created_at")
+                .addQueryParameter("book_id", "eq.$bookId")
+                .addQueryParameter("status", "eq.visible")
+                .addQueryParameter("order", "created_at.desc")
+                .addQueryParameter("limit", "30")
+                .build().toString()
+            executeSupabaseGetArray(fallbackUrl)
+        }
         val out = ArrayList<BookReview>(arr.length())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
@@ -1331,7 +1342,10 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 BookReview(
                     id = o.optString("id"),
                     bookId = o.optString("book_id"),
-                    authorName = o.optString("author_name", "Reader"),
+                    authorName = o.optNullableString("display_name")
+                        ?: o.optNullableString("reviewer_name")
+                        ?: o.optNullableString("author_name")
+                        ?: "Reader",
                     rating = o.optInt("rating", 5).coerceIn(1, 5),
                     body = o.optString("body"),
                     createdAt = o.optString("created_at"),
@@ -1386,13 +1400,23 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             .map { it.key }
 
         val inClause = rankedUids.joinToString(",")
-        val profilesUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
+        val publicProfilesUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/public_profiles".toHttpUrl().newBuilder()
             .addQueryParameter("select", PROFILE_SELECT_COLUMNS)
             .addQueryParameter("id", "in.($inClause)")
             .addQueryParameter("limit", rankedUids.size.toString())
             .build().toString()
 
-        val profArr = runCatching { executeSupabaseGetArray(profilesUrl) }.getOrElse { JSONArray() }
+        val profArr = runCatching { executeSupabaseGetArray(publicProfilesUrl) }
+            .getOrNull()
+            ?.takeIf { it.length() > 0 }
+            ?: runCatching {
+                val profilesUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
+                    .addQueryParameter("select", PROFILE_SELECT_COLUMNS)
+                    .addQueryParameter("id", "in.($inClause)")
+                    .addQueryParameter("limit", rankedUids.size.toString())
+                    .build().toString()
+                executeSupabaseGetArray(profilesUrl)
+            }.getOrElse { JSONArray() }
         val profileById = HashMap<String, UserProfile>(profArr.length())
         for (i in 0 until profArr.length()) {
             val p = parseProfile(profArr.getJSONObject(i))
@@ -1429,15 +1453,17 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         val payload = JSONObject().apply {
             put("book_id", bookId)
             put("user_id", session.userId)
-            put("author_name", session.displayName)
             put("rating", rating.coerceIn(1, 5))
             put("body", body.trim())
         }
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_reviews".toHttpUrl().newBuilder()
+            .addQueryParameter("on_conflict", "book_id,user_id")
+            .build().toString()
         val req = Request.Builder()
-            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_reviews")
+            .url(url)
             .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
             .header("Authorization", "Bearer ${session.accessToken}")
-            .header("Prefer", "return=minimal")
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
         client.newCall(req).execute().use { resp ->
