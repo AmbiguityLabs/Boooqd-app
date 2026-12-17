@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.openshelf.data.ExternalFileActionPref
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
@@ -794,6 +795,8 @@ internal fun StorageSettingsBranch(
     bnDigits: Boolean,
     onClearStreamCache: () -> Unit,
     onClearOfflineDownloads: () -> Unit,
+    onSelectOpenWithFilePref: (ExternalFileActionPref) -> Unit = {},
+    onSelectShareToFilePref: (ExternalFileActionPref) -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
     var showConfirmClearStream by remember { mutableStateOf(false) }
@@ -998,6 +1001,107 @@ internal fun StorageSettingsBranch(
                     Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (isBn) "অফলাইন ডাউনলোড মুছুন" else "Clear Offline Downloads")
+                }
+            }
+        }
+
+        // 3. External File Open & Share Default Action Card
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (isBn) "বাইরের ফাইল খোলার ডিফল্ট" else "External File Default",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Text(
+                    text = if (isBn) {
+                        "অন্য অ্যাপ বা ফাইল ম্যানেজার থেকে PDF/ই-বুক খুললে বা শেয়ার করলে সরাসরি কী হবে তা ঠিক করুন।"
+                    } else {
+                        "Choose what happens automatically when opening or sharing PDF/ebook files from other apps."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Text(
+                    text = if (isBn) "ফাইল ওপেন ডিফল্ট (Open with)" else "Open with boooqd",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BoooqdFilterChip(
+                        selected = state.prefs.openWithFilePref == ExternalFileActionPref.ASK,
+                        onClick = { onSelectOpenWithFilePref(ExternalFileActionPref.ASK) },
+                        label = { Text(if (isBn) "প্রতিবার জিজ্ঞাসা" else "Ask every time") },
+                        modifier = Modifier.testTag("settings_open_with_ask"),
+                    )
+                    BoooqdFilterChip(
+                        selected = state.prefs.openWithFilePref == ExternalFileActionPref.VIEW,
+                        onClick = { onSelectOpenWithFilePref(ExternalFileActionPref.VIEW) },
+                        label = { Text(if (isBn) "সরাসরি রিডার" else "Open in Reader") },
+                        modifier = Modifier.testTag("settings_open_with_view"),
+                    )
+                    BoooqdFilterChip(
+                        selected = state.prefs.openWithFilePref == ExternalFileActionPref.UPLOAD,
+                        onClick = { onSelectOpenWithFilePref(ExternalFileActionPref.UPLOAD) },
+                        label = { Text(if (isBn) "সরাসরি আপলোড" else "Upload to Library") },
+                        modifier = Modifier.testTag("settings_open_with_upload"),
+                    )
+                }
+
+                HorizontalDivider(color = glass.borderSubtle)
+
+                Text(
+                    text = if (isBn) "শেয়ার ডিফল্ট (Share to)" else "Share to boooqd",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BoooqdFilterChip(
+                        selected = state.prefs.shareToFilePref == ExternalFileActionPref.ASK,
+                        onClick = { onSelectShareToFilePref(ExternalFileActionPref.ASK) },
+                        label = { Text(if (isBn) "প্রতিবার জিজ্ঞাসা" else "Ask every time") },
+                        modifier = Modifier.testTag("settings_share_to_ask"),
+                    )
+                    BoooqdFilterChip(
+                        selected = state.prefs.shareToFilePref == ExternalFileActionPref.VIEW,
+                        onClick = { onSelectShareToFilePref(ExternalFileActionPref.VIEW) },
+                        label = { Text(if (isBn) "সরাসরি রিডার" else "Open in Reader") },
+                        modifier = Modifier.testTag("settings_share_to_view"),
+                    )
+                    BoooqdFilterChip(
+                        selected = state.prefs.shareToFilePref == ExternalFileActionPref.UPLOAD,
+                        onClick = { onSelectShareToFilePref(ExternalFileActionPref.UPLOAD) },
+                        label = { Text(if (isBn) "সরাসরি আপলোড" else "Upload to Library") },
+                        modifier = Modifier.testTag("settings_share_to_upload"),
+                    )
                 }
             }
         }
@@ -1212,9 +1316,7 @@ internal fun UpdatesAndAboutBranch(
                     title = if (isBn) "ওয়েবসাইট ভিজিট করুন" else "Visit boooqd.com",
                     trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                     onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OpenShelfConfig.WEB_BASE_URL)))
-                        }
+                        OpenShelfConfig.openExternalWebsite(context, OpenShelfConfig.WEB_BASE_URL)
                     },
                 )
                 HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(horizontal = 16.dp))

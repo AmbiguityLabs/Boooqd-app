@@ -38,16 +38,19 @@ import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import com.example.openshelf.core.PdfUploadStaging
 import com.example.openshelf.core.UriFileMeta
+import com.example.openshelf.data.ExternalFileActionPref
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.data.ShelfPrefs
@@ -74,6 +78,7 @@ import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.OpenShelfTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -95,19 +100,34 @@ class PdfShareChooserActivity : ComponentActivity() {
         }
 
         val initialMeta = PdfUploadStaging.queryUriMetadata(this, uri)
+        val isShareIntent = intent?.action == Intent.ACTION_SEND
+        val store = LocalShelfStore(applicationContext)
 
         setContent {
             var prefs by remember { mutableStateOf(ShelfPrefs()) }
             var isValidPdf by remember { mutableStateOf<Boolean?>(null) }
             var sheetVisible by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
 
             LaunchedEffect(Unit) {
-                sheetVisible = true
-                runCatching {
-                    val loaded = LocalShelfStore(applicationContext).prefsFlow.first()
+                val loaded = runCatching { store.prefsFlow.first() }.getOrNull()
+                if (loaded != null) {
                     val resolvedLang = resolveAppLang(loaded.langSetting, Locale.getDefault().language)
                     prefs = loaded.copy(lang = resolvedLang)
+                    val savedPref = if (isShareIntent) loaded.shareToFilePref else loaded.openWithFilePref
+                    val exceedsUploadLimit = initialMeta.sizeBytes > OpenShelfConfig.MAX_UPLOAD_PDF_BYTES
+                    when {
+                        savedPref == ExternalFileActionPref.VIEW -> {
+                            launchMainWithAction(uri, initialMeta.displayName, PdfLaunchAction.VIEW)
+                            return@LaunchedEffect
+                        }
+                        savedPref == ExternalFileActionPref.UPLOAD && !exceedsUploadLimit -> {
+                            launchMainWithAction(uri, initialMeta.displayName, PdfLaunchAction.UPLOAD)
+                            return@LaunchedEffect
+                        }
+                    }
                 }
+                sheetVisible = true
                 isValidPdf = withContext(Dispatchers.IO) {
                     sniffPdfMagicHeader(uri)
                 }
@@ -126,8 +146,34 @@ class PdfShareChooserActivity : ComponentActivity() {
                     isValidPdf = isValidPdf,
                     lang = prefs.lang,
                     useBnDigits = prefs.lang == AppLang.BN && prefs.bengaliDigits,
-                    onChooseView = { launchMainWithAction(uri, initialMeta.displayName, PdfLaunchAction.VIEW) },
-                    onChooseUpload = { launchMainWithAction(uri, initialMeta.displayName, PdfLaunchAction.UPLOAD) },
+                    onChooseView = { rememberChoice ->
+                        scope.launch {
+                            if (rememberChoice) {
+                                runCatching {
+                                    if (isShareIntent) {
+                                        store.setShareToFilePref(ExternalFileActionPref.VIEW)
+                                    } else {
+                                        store.setOpenWithFilePref(ExternalFileActionPref.VIEW)
+                                    }
+                                }
+                            }
+                            launchMainWithAction(uri, initialMeta.displayName, PdfLaunchAction.VIEW)
+                        }
+                    },
+                    onChooseUpload = { rememberChoice ->
+                        scope.launch {
+                            if (rememberChoice) {
+                                runCatching {
+                                    if (isShareIntent) {
+                                        store.setShareToFilePref(ExternalFileActionPref.UPLOAD)
+                                    } else {
+                                        store.setOpenWithFilePref(ExternalFileActionPref.UPLOAD)
+                                    }
+                                }
+                            }
+                            launchMainWithAction(uri, initialMeta.displayName, PdfLaunchAction.UPLOAD)
+                        }
+                    },
                     onDismiss = { finish() },
                 )
             }
@@ -195,14 +241,15 @@ private fun ShareChooserOverlay(
     isValidPdf: Boolean?,
     lang: AppLang,
     useBnDigits: Boolean,
-    onChooseView: () -> Unit,
-    onChooseUpload: () -> Unit,
+    onChooseView: (rememberChoice: Boolean) -> Unit,
+    onChooseUpload: (rememberChoice: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
     val exceedsUploadLimit = meta.sizeBytes > OpenShelfConfig.MAX_UPLOAD_PDF_BYTES
     val invalidHeader = isValidPdf == false
+    var rememberChoice by remember { mutableStateOf(true) }
 
     Box(
         modifier = Modifier
@@ -340,7 +387,7 @@ private fun ShareChooserOverlay(
                         accentContainer = MaterialTheme.colorScheme.secondaryContainer,
                         accentContent = MaterialTheme.colorScheme.onSecondaryContainer,
                         enabled = !invalidHeader,
-                        onClick = onChooseView,
+                        onClick = { onChooseView(rememberChoice) },
                         testTag = "share_chooser_view_button",
                     )
 
@@ -353,9 +400,36 @@ private fun ShareChooserOverlay(
                         accentContent = MaterialTheme.colorScheme.primary,
                         enabled = !invalidHeader && !exceedsUploadLimit,
                         highlighted = true,
-                        onClick = onChooseUpload,
+                        onClick = { onChooseUpload(rememberChoice) },
                         testTag = "share_chooser_upload_button",
                     )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .minimumInteractiveComponentSize()
+                            .clickable { rememberChoice = !rememberChoice }
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .testTag("share_chooser_remember_row"),
+                    ) {
+                        Checkbox(
+                            checked = rememberChoice,
+                            onCheckedChange = null,
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "সবসময় এই পছন্দ মনে রাখুন (পরের বার আর জিজ্ঞাসা করবে না)"
+                            } else {
+                                "Remember my choice (don't ask every time)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
 
                     TextButton(
                         onClick = onDismiss,

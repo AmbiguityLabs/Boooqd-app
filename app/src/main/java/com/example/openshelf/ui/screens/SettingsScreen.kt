@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.openshelf.data.ExternalFileActionPref
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
@@ -128,6 +129,8 @@ fun SettingsScreen(
     onClearPdfCache: () -> Unit,
     onClearStreamCache: () -> Unit = onClearPdfCache,
     onClearOfflineDownloads: () -> Unit = onClearPdfCache,
+    onSelectOpenWithFilePref: (ExternalFileActionPref) -> Unit = {},
+    onSelectShareToFilePref: (ExternalFileActionPref) -> Unit = {},
     onCheckForUpdate: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onSelectHeroMode: (HeroFeedMode) -> Unit = {},
@@ -256,7 +259,7 @@ fun SettingsScreen(
                 subtitle = cacheSummary,
                 icon = Icons.Rounded.Storage,
                 iconBg = Color(0xFF059669),
-                keywords = listOf("storage", "cache", "offline", "clear", "space", "download", "স্টোরেজ", "ক্যাশ", "অফলাইন"),
+                keywords = listOf("storage", "cache", "offline", "clear", "space", "download", "open with", "share", "default", "external", "স্টোরেজ", "ক্যাশ", "অফলাইন", "ওপেন", "শেয়ার"),
             ),
         )
     }
@@ -741,6 +744,8 @@ fun SettingsScreen(
                                 bnDigits = bnDigits,
                                 onClearStreamCache = onClearStreamCache,
                                 onClearOfflineDownloads = onClearOfflineDownloads,
+                                onSelectOpenWithFilePref = onSelectOpenWithFilePref,
+                                onSelectShareToFilePref = onSelectShareToFilePref,
                             )
                             SettingsBranch.ABOUT -> UpdatesAndAboutBranch(
                                 state = state,

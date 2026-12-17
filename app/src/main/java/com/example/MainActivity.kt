@@ -27,6 +27,25 @@ data class PdfLaunchRequest(
     val requestId: Long = System.nanoTime(),
 )
 
+object WebLinkIntentBus {
+    private val _pendingUri = MutableStateFlow<Uri?>(null)
+    val pendingUri: StateFlow<Uri?> = _pendingUri.asStateFlow()
+
+    fun emitFromIntent(intent: Intent?) {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        if ((scheme == "https" || scheme == "http") && (host == "boooqd.com" || host == "www.boooqd.com")) {
+            _pendingUri.value = uri
+        }
+    }
+
+    fun clear() {
+        _pendingUri.value = null
+    }
+}
+
 object PdfIntentBus {
     private val _pendingRequest = MutableStateFlow<PdfLaunchRequest?>(null)
     val pendingRequest: StateFlow<PdfLaunchRequest?> = _pendingRequest.asStateFlow()
@@ -76,6 +95,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WebLinkIntentBus.emitFromIntent(intent)
         PdfIntentBus.emitFromIntent(intent)
         enableEdgeToEdge()
         setContent {
@@ -90,6 +110,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        WebLinkIntentBus.emitFromIntent(intent)
         PdfIntentBus.emitFromIntent(intent)
     }
 }

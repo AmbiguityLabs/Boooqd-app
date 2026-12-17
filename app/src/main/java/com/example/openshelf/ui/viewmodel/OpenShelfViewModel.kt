@@ -19,6 +19,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.PdfIntentBus
 import com.example.PdfLaunchAction
+import com.example.WebLinkIntentBus
 import com.example.openshelf.auth.GoogleSignInCancelledException
 import com.example.openshelf.auth.NativeGoogleAuthManager
 import com.example.openshelf.core.BookFormatSupport
@@ -33,6 +34,7 @@ import com.example.openshelf.data.AuthRefreshResult
 import com.example.openshelf.data.BatteryAwarePolicy
 import com.example.openshelf.data.BookUploadWorker
 import com.example.openshelf.data.BoooqdApkInstaller
+import com.example.openshelf.data.ExternalFileActionPref
 import com.example.openshelf.data.HumanMessages
 import com.example.openshelf.data.InstallProgressState
 import com.example.openshelf.data.InstallStage
@@ -871,6 +873,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         PdfLaunchAction.VIEW -> openLocalPdfFromUri(req.uri)
                         PdfLaunchAction.UPLOAD -> receiveSharedPdfForUpload(req.uri, req.displayName)
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            WebLinkIntentBus.pendingUri.collect { uri ->
+                if (uri != null) {
+                    WebLinkIntentBus.clear()
+                    handleWebsiteAppLink(uri)
                 }
             }
         }
@@ -1894,6 +1904,74 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             }
+        }
+    }
+
+    fun handleWebsiteAppLink(uri: Uri) {
+        val segs = uri.pathSegments.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
+        val first = segs.firstOrNull()?.lowercase(Locale.ROOT).orEmpty()
+        val second = segs.getOrNull(1).orEmpty()
+        val qParam = runCatching { uri.getQueryParameter("q")?.trim() }.getOrNull()
+        val bookQuery = runCatching { uri.getQueryParameter("book")?.trim() }.getOrNull()
+
+        _uiState.update {
+            it.copy(
+                activeReader = null,
+                showSpotlightSearch = false,
+                selectedBook = null,
+                selectedCollection = null,
+            )
+        }
+
+        when {
+            first in setOf("book", "books", "b") && second.isNotBlank() -> {
+                openFulfilledBook(second)
+            }
+            first == "read" && second.isNotBlank() -> {
+                val pool = (_uiState.value.allCachedBooks + _uiState.value.bookmarks + _uiState.value.browseResults)
+                    .associateBy { it.id }
+                val cached = pool[second]
+                if (cached != null) {
+                    openBookInReader(cached)
+                } else {
+                    viewModelScope.launch {
+                        val fetched = runCatching { api.fetchBookById(second, _uiState.value.prefs.session?.accessToken) }.getOrNull()
+                        if (fetched != null) {
+                            openBookInReader(fetched)
+                        } else {
+                            val isBn = _uiState.value.prefs.lang == AppLang.BN
+                            _uiState.update {
+                                it.copy(snackbarMessage = if (isBn) "বইটি পাওয়া যায়নি" else "Book not found")
+                            }
+                        }
+                    }
+                }
+            }
+            !bookQuery.isNullOrBlank() -> {
+                openFulfilledBook(bookQuery)
+            }
+            first in setOf("u", "user", "profile") && second.isNotBlank() -> {
+                openPublicProfile(Uri.decode(second))
+            }
+            first in setOf("author", "authors") && second.isNotBlank() -> {
+                openAuthorMiniApp(Uri.decode(second))
+            }
+            first in setOf("category", "categories", "niche") && second.isNotBlank() -> {
+                navigateToCategory(Uri.decode(second))
+            }
+            first in setOf("explore", "browse", "search") -> {
+                if (!qParam.isNullOrBlank()) {
+                    selectTab(OpenShelfTab.BROWSE)
+                    submitDatabaseSearch(qParam)
+                    _uiState.update { it.copy(showSpotlightSearch = true) }
+                } else {
+                    openCatalogBrowse()
+                }
+            }
+            first == "library" -> selectTab(OpenShelfTab.LIBRARY)
+            first == "upload" -> selectTab(OpenShelfTab.UPLOAD)
+            first in setOf("hub", "requests", "booklists") -> selectTab(OpenShelfTab.HUB)
+            else -> selectTab(OpenShelfTab.HOME)
         }
     }
 
@@ -4741,6 +4819,20 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(prefs = it.prefs.copy(uploadCloudAnimationEnabled = enabled))
         }
         viewModelScope.launch { store.setUploadCloudAnimationEnabled(enabled) }
+    }
+
+    fun setOpenWithFilePref(pref: ExternalFileActionPref) {
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(openWithFilePref = pref))
+        }
+        viewModelScope.launch { store.setOpenWithFilePref(pref) }
+    }
+
+    fun setShareToFilePref(pref: ExternalFileActionPref) {
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(shareToFilePref = pref))
+        }
+        viewModelScope.launch { store.setShareToFilePref(pref) }
     }
 
     fun setReaderTheme(theme: ReaderTheme) {

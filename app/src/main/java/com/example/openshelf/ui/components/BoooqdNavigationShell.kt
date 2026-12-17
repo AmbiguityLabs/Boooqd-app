@@ -151,6 +151,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.FeedPreferences
@@ -931,7 +932,7 @@ fun BoooqdSlideOverDrawer(
 ) {
     val glass = LocalBoooqdGlass.current
     val isBn = lang == AppLang.BN
-    val uriHandler = LocalUriHandler.current
+    val drawerContext = LocalContext.current
 
     val shortcutsToShow = remember(feedPrefs.visibleMenuShortcuts, hasContinueReading) {
         feedPrefs.visibleMenuShortcuts.filter { it != MenuShortcutId.CONTINUE_READING || hasContinueReading }
@@ -1145,7 +1146,7 @@ fun BoooqdSlideOverDrawer(
                         selected = false,
                         onClick = {
                             onDismiss()
-                            runCatching { uriHandler.openUri("https://boooqd.com") }
+                            OpenShelfConfig.openExternalWebsite(drawerContext, OpenShelfConfig.WEB_BASE_URL)
                         },
                     )
                     DrawerMenuItem(

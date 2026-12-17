@@ -1,5 +1,9 @@
 package com.example.openshelf.data
 
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import java.net.URI
 
 /**
@@ -59,5 +63,41 @@ object OpenShelfConfig {
         } catch (_: Exception) {
             trimmed
         }
+    }
+
+    /**
+     * Opens [url] in an external web browser (explicitly excluding this app's own package
+     * so `Open by default` App Links on `boooqd.com` never loop back into MainActivity).
+     */
+    fun openExternalWebsite(context: Context, url: String = WEB_BASE_URL) {
+        val targetUri = Uri.parse(url)
+        val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))
+        val browserPkg = runCatching {
+            val defaultHandler = context.packageManager.resolveActivity(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+            if (!defaultHandler.isNullOrBlank() && defaultHandler != context.packageName) {
+                defaultHandler
+            } else {
+                context.packageManager.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                    .firstOrNull { it.activityInfo?.packageName != null && it.activityInfo.packageName != context.packageName }
+                    ?.activityInfo?.packageName
+            }
+        }.getOrNull()
+
+        val viewIntent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!browserPkg.isNullOrBlank()) {
+                setPackage(browserPkg)
+            }
+        }
+        runCatching { context.startActivity(viewIntent) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(Intent(Intent.ACTION_VIEW, targetUri), url)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
     }
 }

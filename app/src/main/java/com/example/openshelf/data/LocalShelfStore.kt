@@ -64,6 +64,12 @@ import java.io.FileOutputStream
 
 private val Context.openShelfDataStore by preferencesDataStore(name = "openshelf_prefs_v1")
 
+enum class ExternalFileActionPref {
+    ASK,
+    VIEW,
+    UPLOAD,
+}
+
 @Immutable
 data class ShelfPrefs(
     val langSetting: AppLangSetting = AppLangSetting.SYSTEM,
@@ -73,6 +79,8 @@ data class ShelfPrefs(
     val colorTone: ColorTone = ColorTone.NEUTRAL,
     val bengaliDigits: Boolean = true,
     val uploadCloudAnimationEnabled: Boolean = true,
+    val openWithFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
+    val shareToFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
     val readerTheme: ReaderTheme = ReaderTheme.PAPER,
     val readerViewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
     val readerFitMode: PdfFitMode = PdfFitMode.FIT_WIDTH,
@@ -97,6 +105,8 @@ class LocalShelfStore(private val context: Context) {
         val COLOR_TONE = stringPreferencesKey("color_tone")
         val BN_DIGITS = booleanPreferencesKey("bn_digits")
         val UPLOAD_CLOUD_ANIMATION = booleanPreferencesKey("upload_cloud_animation")
+        val OPEN_WITH_FILE_PREF = stringPreferencesKey("open_with_file_pref")
+        val SHARE_TO_FILE_PREF = stringPreferencesKey("share_to_file_pref")
         val READER_THEME = stringPreferencesKey("reader_theme")
         val READER_VIEW_MODE = stringPreferencesKey("reader_view_mode")
         val READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
@@ -217,6 +227,12 @@ class LocalShelfStore(private val context: Context) {
             }.getOrDefault(ColorTone.NEUTRAL),
             bengaliDigits = p[Keys.BN_DIGITS] ?: true,
             uploadCloudAnimationEnabled = p[Keys.UPLOAD_CLOUD_ANIMATION] ?: true,
+            openWithFilePref = runCatching {
+                ExternalFileActionPref.valueOf(p[Keys.OPEN_WITH_FILE_PREF] ?: ExternalFileActionPref.ASK.name)
+            }.getOrDefault(ExternalFileActionPref.ASK),
+            shareToFilePref = runCatching {
+                ExternalFileActionPref.valueOf(p[Keys.SHARE_TO_FILE_PREF] ?: ExternalFileActionPref.ASK.name)
+            }.getOrDefault(ExternalFileActionPref.ASK),
             readerTheme = runCatching {
                 ReaderTheme.valueOf(p[Keys.READER_THEME] ?: ReaderTheme.PAPER.name)
             }.getOrDefault(ReaderTheme.PAPER),
@@ -376,6 +392,14 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun setUploadCloudAnimationEnabled(enabled: Boolean) {
         context.openShelfDataStore.edit { it[Keys.UPLOAD_CLOUD_ANIMATION] = enabled }
+    }
+
+    suspend fun setOpenWithFilePref(pref: ExternalFileActionPref) {
+        context.openShelfDataStore.edit { it[Keys.OPEN_WITH_FILE_PREF] = pref.name }
+    }
+
+    suspend fun setShareToFilePref(pref: ExternalFileActionPref) {
+        context.openShelfDataStore.edit { it[Keys.SHARE_TO_FILE_PREF] = pref.name }
     }
 
     suspend fun setReaderTheme(theme: ReaderTheme) {

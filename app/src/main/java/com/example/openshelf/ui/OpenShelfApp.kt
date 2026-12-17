@@ -1929,6 +1929,8 @@ private fun SingleTabContent(
             onClearPdfCache = { viewModel.clearPdfCache() },
             onClearStreamCache = { viewModel.clearStreamCacheOnly() },
             onClearOfflineDownloads = { viewModel.clearOfflineDownloadsOnly() },
+            onSelectOpenWithFilePref = { viewModel.setOpenWithFilePref(it) },
+            onSelectShareToFilePref = { viewModel.setShareToFilePref(it) },
             onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
             onSelectHeroMode = { viewModel.setHeroFeedMode(it) },
