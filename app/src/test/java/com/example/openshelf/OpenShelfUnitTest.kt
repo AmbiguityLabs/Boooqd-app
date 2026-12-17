@@ -1849,5 +1849,67 @@ class OpenShelfUnitTest {
         assertTrue(uiState.userCreatedAuthorGroups === uiState.userCreatedAuthorGroups)
         assertEquals(1, uiState.userCreatedAuthorGroups.size)
     }
+
+    @Test
+    fun pdfRangeStream_classifiesTransientErrorsAndParsesContentRangeTotal() {
+        assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(500))
+        assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(502))
+        assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(503))
+        assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(429))
+        assertTrue(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(408))
+        assertFalse(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(404))
+        assertFalse(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(401))
+        assertFalse(com.example.openshelf.core.PdfGateRangeStreamSource.isTransientRetryStatus(206))
+
+        assertEquals(
+            73_400_320L,
+            com.example.openshelf.core.PdfGateRangeStreamSource.parseUnsatisfiableTotal("bytes */73400320"),
+        )
+        assertEquals(
+            1024L,
+            com.example.openshelf.core.PdfGateRangeStreamSource.parseUnsatisfiableTotal("bytes 0-511/1024"),
+        )
+        assertNull(com.example.openshelf.core.PdfGateRangeStreamSource.parseUnsatisfiableTotal("bytes */*"))
+        assertNull(com.example.openshelf.core.PdfGateRangeStreamSource.parseUnsatisfiableTotal(null))
+    }
+
+    @Test
+    fun booklistAssignment_togglesAndAssignsBooksWithoutDuplication() {
+        val b1 = Book(id = "bk_1", title = "One", author = "A", category = "C", coverUrl = "https://cdn.example.com/1.jpg")
+        val b2 = Book(id = "bk_2", title = "Two", author = "A", category = "C", coverUrl = "https://cdn.example.com/2.jpg")
+        val b3 = Book(id = "bk_3", title = "Three", author = "A", category = "C", coverUrl = "https://cdn.example.com/3.jpg")
+        val initial = com.example.openshelf.model.BookCollection(
+            id = "col_1",
+            name = "Science List",
+            isLocal = true,
+            bookIds = listOf("bk_1"),
+            bookCount = 1,
+            previewCovers = listOf("https://cdn.example.com/1.jpg"),
+        )
+
+        val (addedCol, addedFlag) = com.example.openshelf.model.BooklistAssignmentLogic.toggleBooksInCollection(
+            collection = initial,
+            books = listOf(b2, b3),
+        )
+        assertTrue(addedFlag)
+        assertEquals(listOf("bk_1", "bk_2", "bk_3"), addedCol.bookIds)
+        assertEquals(3, addedCol.bookCount)
+
+        val (removedCol, removedFlag) = com.example.openshelf.model.BooklistAssignmentLogic.toggleBooksInCollection(
+            collection = addedCol,
+            books = listOf(b1, b2),
+        )
+        assertFalse(removedFlag)
+        assertEquals(listOf("bk_3"), removedCol.bookIds)
+        assertEquals(1, removedCol.bookCount)
+
+        val assigned = com.example.openshelf.model.BooklistAssignmentLogic.assignBooksToMultipleCollections(
+            collections = listOf(removedCol),
+            books = listOf(b3, b1),
+            selectedCollectionIds = setOf("col_1"),
+        )
+        assertEquals(listOf("bk_3", "bk_1"), assigned.first().bookIds)
+    }
 }
+
 

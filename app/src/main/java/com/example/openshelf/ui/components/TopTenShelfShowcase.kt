@@ -353,8 +353,6 @@ fun TopTenShelfShowcase(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
                                         .width(106.dp)
-                                        .boooqdStaggeredEntrance(sIdx)
-                                        .boooqdPressScale(shelfInteraction)
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable(
                                             interactionSource = shelfInteraction,
@@ -398,7 +396,6 @@ fun TopTenShelfShowcase(
                                             modifier = Modifier
                                                 .padding(bottom = 2.dp)
                                                 .width(74.dp)
-                                                .boooqd3DTilt(maxAngleDeg = 6f)
                                                 .graphicsLayer {
                                                     rotationZ = -9.5f
                                                     rotationY = 10f
@@ -435,7 +432,7 @@ fun TopTenShelfShowcase(
                                             color = if (isHighlighted) primary else glass.orbBg,
                                             shadowElevation = 2.dp,
                                         ) {
-                                            RollingNumberText(
+                                            Text(
                                                 text = rankLabel,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = if (isHighlighted) {

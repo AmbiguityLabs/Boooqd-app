@@ -15,6 +15,7 @@ import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfApiException
 import com.example.openshelf.model.PdfTicket
 import kotlinx.coroutines.runBlocking
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.Closeable
@@ -154,6 +155,14 @@ class PdfGateRangeStreamSource(
             }
             return false
         }
+
+        fun isTransientRetryStatus(code: Int): Boolean =
+            code == 408 || code == 429 || code in 500..599
+
+        fun parseUnsatisfiableTotal(contentRange: String?): Long? {
+            if (contentRange.isNullOrBlank()) return null
+            return OpenShelfApiClient.parseContentRangeTotal(contentRange)?.takeIf { it > 0L }
+        }
     }
 
     @Volatile
@@ -169,6 +178,13 @@ class PdfGateRangeStreamSource(
 
     @Volatile
     private var handlerThread: HandlerThread? = null
+
+    private val streamHttpClient: OkHttpClient = httpClient.newBuilder()
+        .cache(null)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
 
     private val blockStripes = Array(64) { Any() }
     private val prefetchInFlight = ConcurrentHashMap.newKeySet<Int>()
@@ -284,9 +300,19 @@ class PdfGateRangeStreamSource(
             null
         }
 
-        val block0 = getOrFetchBlock(0, triggerPrefetch = true)
+        var block0 = getOrFetchBlock(0, triggerPrefetch = true)
         if (!hasValidPdfHeader(block0)) {
-            throw IOException("This file seems damaged or isn't a valid PDF.")
+            // Evict potentially corrupt cached block 0 from an aborted write/cache and re-fetch cleanly
+            synchronized(blockStripes[0]) {
+                synchronized(memoryCacheLock) {
+                    memoryCache.remove(0)?.let { memoryCacheBytes -= it.size.toLong() }
+                }
+                runCatching { File(bookBlockDir, "b_0.bin").delete() }
+            }
+            block0 = getOrFetchBlock(0, triggerPrefetch = true)
+            if (!hasValidPdfHeader(block0)) {
+                throw IOException("This file seems damaged or isn't a valid PDF.")
+            }
         }
         if (totalSizeBytes <= 0L) {
             totalSizeBytes = block0.size.toLong()
@@ -440,29 +466,66 @@ class PdfGateRangeStreamSource(
 
     private fun fetchBlockWithRetry(blockIndex: Int): ByteArray {
         var didRefreshTicket = false
-        while (true) {
+        var transientRetries = 0
+        var lastError: Throwable? = null
+        while (!closed.get()) {
             val ticketBeforeCall = activeTicket
             try {
                 return fetchBlockOnce(blockIndex)
             } catch (e: OpenShelfApiException) {
-                if ((e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 410) &&
-                    !didRefreshTicket && ticketRefresher != null
-                ) {
-                    didRefreshTicket = true
-                    synchronized(ticketRefreshLock) {
-                        if (activeTicket === ticketBeforeCall) {
-                            val refreshed = runBlocking { ticketRefresher.invoke() }
-                            activeTicket = refreshed
-                            if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
-                                totalSizeBytes = refreshed.sizeBytes!!
-                            }
-                        }
-                    }
+                lastError = e
+                val isAuthOrExpired = e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 410
+                val isRetryableHttp = isTransientRetryStatus(e.statusCode)
+                if (isRetryableHttp && transientRetries < 2) {
+                    val delayMs = if (transientRetries == 0) 250L else 650L
+                    transientRetries++
+                    runCatching { Thread.sleep(delayMs) }
                     continue
                 }
-                throw e
+                val refresher = ticketRefresher
+                if ((isAuthOrExpired || isRetryableHttp || e.statusCode == 404) &&
+                    !didRefreshTicket && refresher != null
+                ) {
+                    didRefreshTicket = true
+                    val refreshedOk = runCatching {
+                        synchronized(ticketRefreshLock) {
+                            if (activeTicket === ticketBeforeCall) {
+                                val refreshed = runBlocking { refresher.invoke() }
+                                activeTicket = refreshed
+                                if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
+                                    totalSizeBytes = refreshed.sizeBytes!!
+                                }
+                            }
+                        }
+                    }.isSuccess
+                    if (refreshedOk) {
+                        transientRetries = 0
+                        continue
+                    }
+                }
+                break
+            } catch (io: IOException) {
+                lastError = io
+                if (transientRetries < 2 && !closed.get()) {
+                    val delayMs = if (transientRetries == 0) 250L else 650L
+                    transientRetries++
+                    runCatching { Thread.sleep(delayMs) }
+                    continue
+                }
+                break
             }
         }
+
+        // Last-resort public directUrl fallback if the gated worker URL experienced 5xx/404 hiccups
+        val publicFallback = directUrl?.trim()?.takeIf {
+            it.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it)
+        }
+        if (publicFallback != null && activeTicket != null && !closed.get()) {
+            val (start, end) = computeBlockRange(blockIndex, blockSize, totalSizeBytes.takeIf { it > 0L })
+            return executeRangeRequestWith416Recovery(publicFallback, emptyMap(), start, end, blockIndex)
+        }
+
+        throw (lastError ?: IOException("Couldn't load pages right now. Please try again."))
     }
 
     private fun fetchBlockOnce(blockIndex: Int): ByteArray {
@@ -479,9 +542,10 @@ class PdfGateRangeStreamSource(
                 emptyMap()
             }
             try {
-                return executeRangeRequest(cleanReq.cleanUrl, primaryHeaders, start, end, blockIndex)
+                return executeRangeRequestWith416Recovery(cleanReq.cleanUrl, primaryHeaders, start, end, blockIndex)
             } catch (e: OpenShelfApiException) {
-                if (e.statusCode != 401 && e.statusCode != 403) throw e
+                val shouldTryRawFallback = e.statusCode in setOf(400, 401, 403, 404, 410) || e.statusCode in 500..599
+                if (!shouldTryRawFallback) throw e
                 val cleanAuth = accessTokenProvider()?.trim()?.takeIf { it.isNotBlank() }
                 val canAttachBearer = cleanAuth != null && OpenShelfApiClient.isWorkerDomainUrl(resolvedRawUrl)
                 val hasDiff = (cleanReq.cleanUrl != resolvedRawUrl) || canAttachBearer
@@ -491,16 +555,16 @@ class PdfGateRangeStreamSource(
                 if (canAttachBearer && cleanAuth != null) {
                     fallbackHeaders["Authorization"] = "Bearer $cleanAuth"
                 }
-                return executeRangeRequest(resolvedRawUrl, fallbackHeaders, start, end, blockIndex)
+                return executeRangeRequestWith416Recovery(resolvedRawUrl, fallbackHeaders, start, end, blockIndex)
             }
         }
 
         val url = directUrl?.takeIf { it.isNotBlank() }
             ?: throw IOException("No PDF stream URL or ticket available")
-        return executeRangeRequest(url, emptyMap(), start, end, blockIndex)
+        return executeRangeRequestWith416Recovery(url, emptyMap(), start, end, blockIndex)
     }
 
-    private fun executeRangeRequest(
+    private fun executeRangeRequestWith416Recovery(
         url: String,
         headers: Map<String, String>,
         start: Long,
@@ -509,52 +573,87 @@ class PdfGateRangeStreamSource(
     ): ByteArray {
         val reqBuilder = Request.Builder()
             .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .header("Range", "bytes=$start-$end")
             .header("Accept", "application/pdf, application/octet-stream, */*")
         headers.forEach { (k, v) -> reqBuilder.header(k, v) }
 
-        httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (!resp.isSuccessful) {
+        streamHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (resp.code == 416) {
+                val serverTotal = parseUnsatisfiableTotal(resp.header("Content-Range"))
+                if (serverTotal != null && serverTotal > 0L) {
+                    totalSizeBytes = serverTotal
+                    val (adjStart, adjEnd) = computeBlockRange(blockIndex, blockSize, serverTotal)
+                    if (adjStart < serverTotal && (adjStart != start || adjEnd != end)) {
+                        return executeSingleRangeCall(url, headers, adjStart, adjEnd, blockIndex)
+                    }
+                }
                 val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                throw OpenShelfApiException(
-                    resp.code,
-                    errBody.ifBlank { "Couldn't load pages right now." },
-                )
+                throw OpenShelfApiException(416, errBody.ifBlank { "Couldn't load pages right now." })
             }
-            val bodyBytes = resp.body?.bytes()
-                ?: throw IOException("Couldn't load the next section of this book.")
-            networkBytesCounter.addAndGet(bodyBytes.size.toLong())
-
-            if (resp.code == 206) {
-                val rangeTotal = OpenShelfApiClient.parseContentRangeTotal(resp.header("Content-Range"))
-                if (rangeTotal != null && rangeTotal > 0L) {
-                    totalSizeBytes = rangeTotal
-                }
-                return bodyBytes
-            }
-
-            // 200 OK fallback (e.g., direct public host that ignores Range headers)
-            if (resp.code == 200) {
-                totalSizeBytes = bodyBytes.size.toLong()
-                // Split into blocks in cache so subsequent reads never re-download!
-                var idx = 0
-                var pos = 0
-                var requestedSlice: ByteArray? = null
-                while (pos < bodyBytes.size) {
-                    val sliceEnd = minOf(pos + blockSize, bodyBytes.size)
-                    val slice = bodyBytes.copyOfRange(pos, sliceEnd)
-                    putCachedBlock(idx, slice)
-                    writeBlockAtomically(File(bookBlockDir, "b_$idx.bin"), slice)
-                    if (idx == blockIndex) requestedSlice = slice
-                    pos = sliceEnd
-                    idx++
-                }
-                return requestedSlice ?: getCachedBlock(blockIndex)
-                    ?: throw IOException("Couldn't read that page from the book.")
-            }
-
-            throw IOException("Couldn't load pages right now. Please try again.")
+            return handleRangeResponse(resp, blockIndex)
         }
+    }
+
+    private fun executeSingleRangeCall(
+        url: String,
+        headers: Map<String, String>,
+        start: Long,
+        end: Long,
+        blockIndex: Int,
+    ): ByteArray {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Range", "bytes=$start-$end")
+            .header("Accept", "application/pdf, application/octet-stream, */*")
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        streamHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            return handleRangeResponse(resp, blockIndex)
+        }
+    }
+
+    private fun handleRangeResponse(resp: okhttp3.Response, blockIndex: Int): ByteArray {
+        if (!resp.isSuccessful) {
+            val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+            throw OpenShelfApiException(
+                resp.code,
+                errBody.ifBlank { "Couldn't load pages right now." },
+            )
+        }
+        val bodyBytes = resp.body?.bytes()
+            ?: throw IOException("Couldn't load the next section of this book.")
+        networkBytesCounter.addAndGet(bodyBytes.size.toLong())
+
+        if (resp.code == 206) {
+            val rangeTotal = OpenShelfApiClient.parseContentRangeTotal(resp.header("Content-Range"))
+            if (rangeTotal != null && rangeTotal > 0L) {
+                totalSizeBytes = rangeTotal
+            }
+            return bodyBytes
+        }
+
+        // 200 OK fallback (e.g., direct public host that ignores Range headers)
+        if (resp.code == 200) {
+            totalSizeBytes = bodyBytes.size.toLong()
+            var idx = 0
+            var pos = 0
+            var requestedSlice: ByteArray? = null
+            while (pos < bodyBytes.size) {
+                val sliceEnd = minOf(pos + blockSize, bodyBytes.size)
+                val slice = bodyBytes.copyOfRange(pos, sliceEnd)
+                putCachedBlock(idx, slice)
+                writeBlockAtomically(File(bookBlockDir, "b_$idx.bin"), slice)
+                if (idx == blockIndex) requestedSlice = slice
+                pos = sliceEnd
+                idx++
+            }
+            return requestedSlice ?: getCachedBlock(blockIndex)
+                ?: throw IOException("Couldn't read that page from the book.")
+        }
+
+        throw IOException("Couldn't load pages right now. Please try again.")
     }
 
     override fun close() {

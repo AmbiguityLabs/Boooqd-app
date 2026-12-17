@@ -436,7 +436,8 @@ class BookUploadWorker(
 
     private fun buildProgressNotification(title: String, percent: Int, isBn: Boolean) =
         NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification_bell)
+            .setColor(0xFF0F5E54.toInt())
             .setContentTitle(if (isBn) "আপলোড হচ্ছে • $title" else "Uploading • $title")
             .setContentText(if (isBn) "$percent% সম্পন্ন হয়েছে" else "$percent% complete")
             .setProgress(100, percent.coerceIn(0, 100), percent <= 5)
@@ -460,7 +461,8 @@ class BookUploadWorker(
         runCatching {
             notifManager.cancel(NOTIF_ID_PROGRESS)
             val notif = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notification_bell)
+                .setColor(0xFF0F5E54.toInt())
                 .setContentTitle(
                     if (success) {
                         if (isBn) "আপলোড সম্পন্ন • $title" else "Uploaded • $title"

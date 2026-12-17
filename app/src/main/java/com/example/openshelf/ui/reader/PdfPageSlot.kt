@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -46,11 +45,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.core.PdfPageCacheEngine
@@ -109,7 +109,6 @@ fun PdfPageSlot(
     modifier: Modifier = Modifier,
 ) {
     val isBn = lang == AppLang.BN
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -225,9 +224,14 @@ fun PdfPageSlot(
             .border(0.5.dp, pageBorderColor, RoundedCornerShape(6.dp))
             .testTag("pdf_page_slot_$pageIndex"),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        var containerSize by remember { mutableStateOf(IntSize.Zero) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { containerSize = it },
+        ) {
+            val widthPx = containerSize.width.toFloat().coerceAtLeast(1f)
+            val heightPx = containerSize.height.toFloat().coerceAtLeast(1f)
 
             val bmp = bitmap
             if (bmp != null && !bmp.isRecycled) {
@@ -290,16 +294,16 @@ fun PdfPageSlot(
                         activeOpacity,
                         strokeWidthNorm,
                         smartShapes,
-                        widthPx,
-                        heightPx,
                     ) {
+                        val ptrWidthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val ptrHeightPx = size.height.toFloat().coerceAtLeast(1f)
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (editingMarkId != null) onStopEditMark()
 
                             val startPt = PageMarkPoint(
-                                (down.position.x / widthPx).coerceIn(0f, 1f),
-                                (down.position.y / heightPx).coerceIn(0f, 1f),
+                                (down.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                (down.position.y / ptrHeightPx).coerceIn(0f, 1f),
                             )
 
                             when (activeTool) {
@@ -311,7 +315,7 @@ fun PdfPageSlot(
                                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!ch.pressed) break
                                         ch.consume()
-                                        spotlightCenterY = (ch.position.y / heightPx).coerceIn(0.05f, 0.95f)
+                                        spotlightCenterY = (ch.position.y / ptrHeightPx).coerceIn(0.05f, 0.95f)
                                     }
                                 }
                                 PdfMarkupTool.ERASER -> {
@@ -325,8 +329,8 @@ fun PdfPageSlot(
                                         if (!ch.pressed) break
                                         ch.consume()
                                         val cur = PageMarkPoint(
-                                            (ch.position.x / widthPx).coerceIn(0f, 1f),
-                                            (ch.position.y / heightPx).coerceIn(0f, 1f),
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
                                         eraserCursor = cur
                                         onEraseStep(prevPt, cur, eraserRadiusNorm)
@@ -343,8 +347,8 @@ fun PdfPageSlot(
                                         if (!ch.pressed) break
                                         ch.consume()
                                         val cur = PageMarkPoint(
-                                            (ch.position.x / widthPx).coerceIn(0f, 1f),
-                                            (ch.position.y / heightPx).coerceIn(0f, 1f),
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
                                         laserTrail.add(TimedLaserPoint(cur.x, cur.y, System.currentTimeMillis()))
                                     }
@@ -365,8 +369,8 @@ fun PdfPageSlot(
                                         if (!ch.pressed) break
                                         ch.consume()
                                         val cur = PageMarkPoint(
-                                            (ch.position.x / widthPx).coerceIn(0f, 1f),
-                                            (ch.position.y / heightPx).coerceIn(0f, 1f),
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
                                         if (curMark != null) {
                                             val moved = NotebookGeometry.translateMark(curMark, cur.x - prevPt.x, cur.y - prevPt.y)
@@ -385,8 +389,8 @@ fun PdfPageSlot(
                                         if (!ch.pressed) break
                                         ch.consume()
                                         val cur = PageMarkPoint(
-                                            (ch.position.x / widthPx).coerceIn(0f, 1f),
-                                            (ch.position.y / heightPx).coerceIn(0f, 1f),
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
                                         activeHighlightRect = PageMarkRect(
                                             x = min(startPt.x, cur.x),
@@ -420,8 +424,8 @@ fun PdfPageSlot(
                                         if (!ch.pressed) break
                                         ch.consume()
                                         val cur = PageMarkPoint(
-                                            (ch.position.x / widthPx).coerceIn(0f, 1f),
-                                            (ch.position.y / heightPx).coerceIn(0f, 1f),
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
                                         activeShapeRect = if (activeTool == PdfMarkupTool.LINE || activeTool == PdfMarkupTool.ARROW) {
                                             PageMarkRect(startPt.x, startPt.y, cur.x - startPt.x, cur.y - startPt.y)
@@ -473,8 +477,8 @@ fun PdfPageSlot(
                                         if (!ch.pressed) break
                                         ch.consume()
                                         val cur = PageMarkPoint(
-                                            (ch.position.x / widthPx).coerceIn(0f, 1f),
-                                            (ch.position.y / heightPx).coerceIn(0f, 1f),
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
                                         if (snappedShape == null) {
                                             val prev = activePoints.lastOrNull()
@@ -536,13 +540,15 @@ fun PdfPageSlot(
             } else {
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(pageIndex, activeTool, widthPx, heightPx) {
+                    .pointerInput(pageIndex, activeTool) {
+                        val ptrWidthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val ptrHeightPx = size.height.toFloat().coerceAtLeast(1f)
                         detectTapGestures(
                             onDoubleTap = { onDoubleTapZoom() },
                             onTap = { pos ->
                                 onTapPageSurface(
-                                    (pos.x / widthPx).coerceIn(0f, 1f),
-                                    (pos.y / heightPx).coerceIn(0f, 1f),
+                                    (pos.x / ptrWidthPx).coerceIn(0f, 1f),
+                                    (pos.y / ptrHeightPx).coerceIn(0f, 1f),
                                 )
                             },
                         )

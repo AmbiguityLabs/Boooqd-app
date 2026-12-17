@@ -30,7 +30,10 @@ import com.example.openshelf.data.AppUpdateInfo
 import com.example.openshelf.data.AuthRefreshResult
 import com.example.openshelf.data.BatteryAwarePolicy
 import com.example.openshelf.data.BookUploadWorker
+import com.example.openshelf.data.BoooqdApkInstaller
 import com.example.openshelf.data.HumanMessages
+import com.example.openshelf.data.InstallProgressState
+import com.example.openshelf.data.InstallStage
 import com.example.openshelf.data.LocalShelfStore
 import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfApiException
@@ -293,6 +296,8 @@ data class OpenShelfUiState(
     val downloadedUpdateApkPath: String? = null,
     val updateDownloadError: String? = null,
     val needsInstallPermission: Boolean = false,
+    val hasInstallPermission: Boolean = true,
+    val updateInstallState: InstallProgressState = InstallProgressState(),
 ) {
     val bookmarkedIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         if (bookmarks.isEmpty()) emptySet() else bookmarks.mapTo(HashSet(bookmarks.size)) { it.id }
@@ -735,7 +740,28 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
-        _uiState.update { it.copy(isOffline = computeCurrentOfflineState()) }
+        _uiState.update {
+            it.copy(
+                isOffline = computeCurrentOfflineState(),
+                hasInstallPermission = AppUpdateChecker.canRequestPackageInstalls(getApplication()),
+            )
+        }
+        viewModelScope.launch {
+            BoooqdApkInstaller.state.collect { instState ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        updateInstallState = instState,
+                        needsInstallPermission = if (instState.stage == InstallStage.INSTALLING ||
+                            instState.stage == InstallStage.SUCCEEDED
+                        ) {
+                            false
+                        } else {
+                            cur.needsInstallPermission
+                        },
+                    )
+                }
+            }
+        }
         runCatching {
             val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             if (cm != null) {
@@ -1780,7 +1806,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
         if (missingIds.isNotEmpty()) {
             viewModelScope.launch {
-                val fetchedMissing = runCatching { api.fetchBooksByIds(missingIds) }
+                val tok = _uiState.value.prefs.session?.accessToken
+                val fetchedMissing = runCatching { api.fetchBooksByIds(missingIds, accessToken = tok) }
                     .getOrDefault(emptyList())
                 _uiState.update { cur ->
                     if (cur.selectedCollection?.id == collection.id) {
@@ -1809,7 +1836,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     suspend fun loadBooksByIdsCached(bookIds: List<String>): List<Book> =
-        runCatching { api.fetchBooksByIds(bookIds) }.getOrDefault(emptyList())
+        runCatching {
+            api.fetchBooksByIds(bookIds, accessToken = _uiState.value.prefs.session?.accessToken)
+        }.getOrDefault(emptyList())
 
     fun closeCollection() {
         _uiState.update {
@@ -2286,6 +2315,401 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun isCollectionEditableByUser(collection: BookCollection): Boolean {
+        if (collection.isLocal) return true
+        if (collection.id.startsWith("col_author_")) return false
+        val uid = currentUserId() ?: return false
+        val isAdmin = _uiState.value.userProfile?.isAdminOrMod == true
+        return isAdmin || (!collection.ownerId.isNullOrBlank() && collection.ownerId == uid)
+    }
+
+    private fun findEditableCloudCollection(state: OpenShelfUiState, collectionId: String): BookCollection? {
+        val candidate = state.selectedCollection?.takeIf { it.id == collectionId && !it.isLocal }
+            ?: state.publicCollections.firstOrNull { it.id == collectionId }
+            ?: state.savedPublicCollections.firstOrNull { it.id == collectionId }
+            ?: state.publicProfileCollections.firstOrNull { it.id == collectionId }
+            ?: return null
+        return candidate.takeIf { isCollectionEditableByUser(it) }
+    }
+
+    private fun applyCloudCollectionUpdateToState(
+        updatedCol: BookCollection,
+        orderedBooks: List<Book>? = null,
+        snackbar: String? = null,
+    ) {
+        _uiState.update { state ->
+            fun List<BookCollection>.replaceMatch() = map { if (it.id == updatedCol.id) updatedCol else it }
+            val nextSelected = if (state.selectedCollection?.id == updatedCol.id) updatedCol else state.selectedCollection
+            val nextSelectedBooks = if (state.selectedCollection?.id == updatedCol.id) {
+                orderedBooks ?: run {
+                    val byId = (state.selectedCollectionBooks + state.myUploads + state.allCachedBooks + state.bookmarks)
+                        .associateBy { it.id }
+                    updatedCol.bookIds.mapNotNull { byId[it] }
+                }
+            } else {
+                state.selectedCollectionBooks
+            }
+            state.copy(
+                publicCollections = state.publicCollections.replaceMatch(),
+                savedPublicCollections = state.savedPublicCollections.replaceMatch(),
+                publicProfileCollections = state.publicProfileCollections.replaceMatch(),
+                activeAuthorMiniAppCollections = state.activeAuthorMiniAppCollections.replaceMatch(),
+                selectedCollection = nextSelected,
+                selectedCollectionBooks = nextSelectedBooks,
+                snackbarMessage = snackbar ?: state.snackbarMessage,
+            )
+        }
+    }
+
+    fun toggleBooksInManagedCollection(collectionId: String, books: List<Book>) {
+        val stateSnap = _uiState.value
+        if (stateSnap.localCollections.any { it.id == collectionId }) {
+            toggleBooksInLocalCollection(collectionId, books)
+            return
+        }
+        val targetCol = findEditableCloudCollection(stateSnap, collectionId) ?: return
+        val distinctBooks = books.distinctBy { it.id }
+        if (distinctBooks.isEmpty()) return
+
+        viewModelScope.launch {
+            val lookup = coverLookupFromState(stateSnap)
+            val (nextCol, wasAdded) = BooklistAssignmentLogic.toggleBooksInCollection(targetCol, distinctBooks, lookup)
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            val count = distinctBooks.size
+            val removedIds = distinctBooks.map { it.id }.toSet()
+            val optimisticBooks = if (stateSnap.selectedCollection?.id == collectionId) {
+                if (wasAdded) (stateSnap.selectedCollectionBooks + distinctBooks).distinctBy { it.id }
+                else stateSnap.selectedCollectionBooks.filterNot { it.id in removedIds }
+            } else null
+
+            applyCloudCollectionUpdateToState(nextCol, optimisticBooks)
+            try {
+                withFreshAuth { fresh ->
+                    if (wasAdded) {
+                        distinctBooks.forEach { b ->
+                            api.addBookToCloudCollection(collectionId, b.id, fresh.accessToken)
+                        }
+                    } else {
+                        distinctBooks.forEach { b ->
+                            api.removeBookFromCloudCollection(collectionId, b.id, fresh.accessToken)
+                        }
+                    }
+                }
+                val msg = if (wasAdded) {
+                    if (count == 1) {
+                        if (isBn) "\"${targetCol.name}\" বুকলিস্টে যোগ হয়েছে" else "Added to \"${targetCol.name}\""
+                    } else {
+                        if (isBn) "${Formatters.number(count, _uiState.value.useBnDigits)}টি বই যোগ হয়েছে" else "Added $count books"
+                    }
+                } else {
+                    if (count == 1) {
+                        if (isBn) "\"${targetCol.name}\" থেকে সরানো হয়েছে" else "Removed from \"${targetCol.name}\""
+                    } else {
+                        if (isBn) "${Formatters.number(count, _uiState.value.useBnDigits)}টি বই সরানো হয়েছে" else "Removed $count books"
+                    }
+                }
+                _uiState.update { it.copy(snackbarMessage = msg) }
+            } catch (e: SessionExpiredException) {
+                applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not update booklist.", "বুকলিস্ট আপডেট করা যায়নি।"))
+                }
+            }
+        }
+    }
+
+    fun removeBookFromManagedCollection(collectionId: String, bookId: String) {
+        val stateSnap = _uiState.value
+        if (stateSnap.localCollections.any { it.id == collectionId }) {
+            removeBookFromLocalCollection(collectionId, bookId)
+            return
+        }
+        val targetCol = findEditableCloudCollection(stateSnap, collectionId) ?: return
+        viewModelScope.launch {
+            val lookup = coverLookupFromState(stateSnap)
+            val newIds = targetCol.bookIds.filterNot { it == bookId }
+            val nextCol = targetCol.copy(
+                bookIds = newIds,
+                bookCount = newIds.size,
+                previewCovers = BooklistAssignmentLogic.buildPreviewCovers(newIds, lookup, targetCol.previewCovers),
+            )
+            val optimisticBooks = if (stateSnap.selectedCollection?.id == collectionId) {
+                stateSnap.selectedCollectionBooks.filterNot { it.id == bookId }
+            } else null
+            applyCloudCollectionUpdateToState(nextCol, optimisticBooks)
+            try {
+                withFreshAuth { fresh ->
+                    api.removeBookFromCloudCollection(collectionId, bookId, fresh.accessToken)
+                }
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(snackbarMessage = if (isBn) "বইটি লিস্ট থেকে সরানো হয়েছে" else "Removed from booklist")
+                }
+            } catch (e: SessionExpiredException) {
+                applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not remove book.", "বইটি সরানো যায়নি।"))
+                }
+            }
+        }
+    }
+
+    fun reorderBooksInManagedCollection(collectionId: String, orderedBookIds: List<String>) {
+        val stateSnap = _uiState.value
+        if (stateSnap.localCollections.any { it.id == collectionId }) {
+            reorderBooksInLocalCollection(collectionId, orderedBookIds)
+            return
+        }
+        val targetCol = findEditableCloudCollection(stateSnap, collectionId) ?: return
+        val cleanIds = orderedBookIds.distinct()
+        val preserved = cleanIds.filter { it in targetCol.bookIds } + targetCol.bookIds.filterNot { it in cleanIds }
+        viewModelScope.launch {
+            val lookup = coverLookupFromState(stateSnap)
+            val nextCol = targetCol.copy(
+                bookIds = preserved,
+                bookCount = preserved.size,
+                previewCovers = BooklistAssignmentLogic.buildPreviewCovers(preserved, lookup, targetCol.previewCovers),
+            )
+            val byId = stateSnap.selectedCollectionBooks.associateBy { it.id }
+            val reorderedBooks = if (stateSnap.selectedCollection?.id == collectionId) {
+                preserved.mapNotNull { byId[it] }
+            } else null
+            applyCloudCollectionUpdateToState(nextCol, reorderedBooks)
+            try {
+                withFreshAuth { fresh ->
+                    api.replaceCloudCollectionBooks(collectionId, preserved, fresh.accessToken).getOrThrow()
+                }
+            } catch (e: SessionExpiredException) {
+                applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not reorder booklist.", "বুকলিস্ট সাজানো যায়নি।"))
+                }
+            }
+        }
+    }
+
+    fun updateManagedCollectionMetadata(
+        collectionId: String,
+        newName: String,
+        newDescription: String? = null,
+        newAccentTone: String? = null,
+    ) {
+        val cleanName = newName.trim()
+        if (cleanName.isEmpty()) return
+        val cleanDesc = newDescription?.trim()?.ifBlank { null }
+        val stateSnap = _uiState.value
+        val isBn = stateSnap.prefs.lang == AppLang.BN
+
+        if (stateSnap.localCollections.any { it.id == collectionId }) {
+            viewModelScope.launch {
+                val updated = _uiState.value.localCollections.map { col ->
+                    if (col.id == collectionId) {
+                        col.copy(
+                            name = cleanName,
+                            description = if (newDescription != null) cleanDesc else col.description,
+                            accentTone = newAccentTone?.takeIf { it.isNotBlank() } ?: col.accentTone,
+                        )
+                    } else col
+                }
+                store.saveLocalCollections(updated, currentUserId())
+                _uiState.update { state ->
+                    val activeCol = state.selectedCollection
+                    state.copy(
+                        localCollections = updated,
+                        selectedCollection = if (activeCol?.id == collectionId) {
+                            updated.firstOrNull { it.id == collectionId }
+                        } else activeCol,
+                        snackbarMessage = if (isBn) "বুকলিস্টের তথ্য আপডেট হয়েছে" else "Booklist updated",
+                    )
+                }
+            }
+            return
+        }
+
+        val targetCol = findEditableCloudCollection(stateSnap, collectionId) ?: return
+        viewModelScope.launch {
+            val nextCol = targetCol.copy(
+                name = cleanName,
+                description = if (newDescription != null) cleanDesc else targetCol.description,
+                accentTone = newAccentTone?.takeIf { it.isNotBlank() } ?: targetCol.accentTone,
+            )
+            applyCloudCollectionUpdateToState(nextCol)
+            try {
+                withFreshAuth { fresh ->
+                    api.updateCloudCollection(
+                        collectionId = collectionId,
+                        name = cleanName,
+                        description = if (newDescription != null) cleanDesc else targetCol.description,
+                        accentTone = newAccentTone?.takeIf { it.isNotBlank() } ?: targetCol.accentTone,
+                        accessToken = fresh.accessToken,
+                    ).getOrThrow()
+                }
+                _uiState.update {
+                    it.copy(snackbarMessage = if (isBn) "বুকলিস্টের তথ্য আপডেট হয়েছে" else "Booklist updated")
+                }
+            } catch (e: SessionExpiredException) {
+                applyCloudCollectionUpdateToState(targetCol)
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                applyCloudCollectionUpdateToState(targetCol)
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not update booklist.", "বুকলিস্ট আপডেট করা যায়নি।"))
+                }
+            }
+        }
+    }
+
+    fun deleteManagedCollection(collectionId: String) {
+        val stateSnap = _uiState.value
+        if (stateSnap.localCollections.any { it.id == collectionId }) {
+            deleteLocalCollection(collectionId)
+            return
+        }
+        val targetCol = findEditableCloudCollection(stateSnap, collectionId) ?: return
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                withFreshAuth { fresh ->
+                    api.deleteCloudCollection(collectionId, fresh.accessToken)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        publicCollections = state.publicCollections.filterNot { it.id == collectionId },
+                        savedPublicCollections = state.savedPublicCollections.filterNot { it.id == collectionId },
+                        publicProfileCollections = state.publicProfileCollections.filterNot { it.id == collectionId },
+                        activeAuthorMiniAppCollections = state.activeAuthorMiniAppCollections.filterNot { it.id == collectionId },
+                        selectedCollection = if (state.selectedCollection?.id == collectionId) null else state.selectedCollection,
+                        selectedCollectionBooks = if (state.selectedCollection?.id == collectionId) emptyList() else state.selectedCollectionBooks,
+                        snackbarMessage = if (isBn) "বুকলিস্ট মুছে ফেলা হয়েছে" else "Booklist deleted",
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not delete booklist.", "বুকলিস্ট মুছে ফেলা যায়নি।"))
+                }
+            }
+        }
+    }
+
+    fun duplicatePublicCollectionToPersonal(source: BookCollection, loadedBooks: List<Book>) {
+        viewModelScope.launch {
+            val orderedBooks = if (loadedBooks.isNotEmpty()) loadedBooks.distinctBy { it.id } else emptyList()
+            val bookIds = if (orderedBooks.isNotEmpty()) {
+                (orderedBooks.map { it.id } + source.bookIds).distinct()
+            } else {
+                source.bookIds.distinct()
+            }
+            val lookup = coverLookupFromState(_uiState.value) + orderedBooks.associate { it.id to it.coverUrl }
+            val covers = BooklistAssignmentLogic.buildPreviewCovers(bookIds, lookup, source.previewCovers)
+            val created = BookCollection(
+                id = "local_${UUID.randomUUID()}",
+                name = source.name,
+                description = source.description,
+                kind = "personal",
+                authorFocus = source.authorFocus,
+                accentTone = source.accentTone,
+                isPublic = false,
+                isLocal = true,
+                bookIds = bookIds,
+                previewCovers = covers,
+                bookCount = bookIds.size,
+            )
+            val updated = listOf(created) + _uiState.value.localCollections
+            store.saveLocalCollections(updated, currentUserId())
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update { state ->
+                state.copy(
+                    localCollections = updated,
+                    selectedCollection = created,
+                    selectedCollectionBooks = orderedBooks,
+                    snackbarMessage = if (isBn) {
+                        "\"${created.name}\"-এর কপি তৈরি হয়েছে — এখন বই যোগ, বাদ ও সাজাতে পারবেন"
+                    } else {
+                        "Editable copy saved — you can now add, remove & reorder books"
+                    },
+                )
+            }
+        }
+    }
+
+    fun quickEditUploadedBook(
+        book: Book,
+        newTitle: String,
+        newAuthor: String,
+        newCategory: String,
+        newDescription: String,
+        newLanguage: String,
+    ) {
+        val cleanTitle = newTitle.trim()
+        val cleanAuthor = newAuthor.trim()
+        if (cleanTitle.isEmpty() || cleanAuthor.isEmpty()) return
+        if (_uiState.value.prefs.session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            try {
+                val updatedRemote = withFreshAuth { fresh ->
+                    api.updateBookMetadata(
+                        bookId = book.id,
+                        title = cleanTitle,
+                        author = cleanAuthor,
+                        category = newCategory.trim().ifBlank { book.category },
+                        description = newDescription.trim().ifBlank { null },
+                        language = newLanguage.trim().ifBlank { book.language },
+                        accessToken = fresh.accessToken,
+                    ).getOrThrow()
+                }
+                val updatedBook = (updatedRemote ?: book).copy(
+                    title = cleanTitle,
+                    author = cleanAuthor,
+                    category = newCategory.trim().ifBlank { book.category },
+                    description = newDescription.trim().ifBlank { null },
+                    language = newLanguage.trim().ifBlank { book.language },
+                    localFilePath = book.localFilePath ?: updatedRemote?.localFilePath,
+                )
+                _uiState.update { state ->
+                    fun List<Book>.patchList() = map { if (it.id == book.id) updatedBook else it }
+                    state.copy(
+                        myUploads = state.myUploads.patchList(),
+                        allCachedBooks = state.allCachedBooks.patchList(),
+                        trendingBooks = state.trendingBooks.patchList(),
+                        newestBooks = state.newestBooks.patchList(),
+                        browseResults = state.browseResults.patchList(),
+                        bookmarks = state.bookmarks.patchList(),
+                        selectedCollectionBooks = state.selectedCollectionBooks.patchList(),
+                        selectedBook = if (state.selectedBook?.id == book.id) updatedBook else state.selectedBook,
+                        snackbarMessage = if (isBn) "বইয়ের তথ্য আপডেট হয়েছে" else "Book updated",
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not update book details.", "বইয়ের তথ্য আপডেট করা যায়নি।"))
+                }
+            }
+        }
+    }
+
     // --- Customizable Author Profile Mini-App ---
 
     fun showcaseKeyForAuthor(authorName: String): String =
@@ -2588,26 +3012,65 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     // --- Native PDF Reader Opening & Progress ---
 
-    private suspend fun forceRefreshReadTicket(bookId: String): PdfTicket {
+    private fun clearCachedTicketsForBook(bookId: String) {
         val uid = _uiState.value.prefs.session?.userId.orEmpty()
         if (uid.isNotBlank()) {
             cachedPdfTickets.remove("$uid:$bookId:read")
+            cachedPdfTickets.remove("$uid:$bookId:download")
         }
+    }
+
+    private suspend fun forceRefreshReadTicket(bookId: String): PdfTicket {
+        clearCachedTicketsForBook(bookId)
         val freshTicket = withFreshAuth { fresh ->
-            api.requestPdfTicket(bookId, "read", fresh.accessToken)
+            try {
+                api.requestPdfTicket(bookId, "read", fresh.accessToken)
+            } catch (e: OpenShelfApiException) {
+                if (e.statusCode in 500..599 || e.statusCode == 404 || e.statusCode == 410) {
+                    api.requestPdfTicket(bookId, "download", fresh.accessToken)
+                } else {
+                    throw e
+                }
+            }
         }
         val finalUid = _uiState.value.prefs.session?.userId.orEmpty()
         if (finalUid.isNotBlank()) {
-            cachedPdfTickets["$finalUid:$bookId:read"] =
+            cachedPdfTickets["$finalUid:$bookId:${freshTicket.scope}"] =
                 CachedPdfTicket(freshTicket, System.currentTimeMillis() / 1000L)
         }
         return freshTicket
     }
 
+    suspend fun retryPdfDescriptorForSession(session: ActiveReaderSession): OpenedPdfDescriptor {
+        if (session.localPdfFile != null) {
+            return openPdfDescriptorForSession(session)
+        }
+        clearCachedTicketsForBook(session.book.id)
+        val freshToken = _uiState.value.prefs.session?.accessToken
+        val freshTicket = if (!freshToken.isNullOrBlank()) {
+            runCatching { forceRefreshReadTicket(session.book.id) }.getOrNull()
+        } else null
+        val freshDirectUrl = session.directStreamUrl?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                api.fetchBookById(session.book.id, freshToken)?.fileUrl
+                    ?.takeIf { it.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it) }
+            }.getOrNull()
+        val refreshedSession = session.copy(
+            streamTicket = freshTicket ?: session.streamTicket,
+            directStreamUrl = freshDirectUrl,
+        )
+        _uiState.update { cur ->
+            if (cur.activeReader?.sessionKey == session.sessionKey) {
+                cur.copy(activeReader = refreshedSession)
+            } else cur
+        }
+        return openPdfDescriptorForSession(refreshedSession)
+    }
+
     /**
      * Opens a seekable [ParcelFileDescriptor] for [session] on `Dispatchers.IO`:
      * - Offline / local PDFs open directly via `ParcelFileDescriptor.open`.
-     * - Cloud PDFs (API 26+) stream on-demand 256 KB Range chunks via [PdfGateRangeStreamSource]
+     * - Cloud PDFs (API 26+) stream on-demand 512 KB Range chunks via [PdfGateRangeStreamSource]
      *   and `StorageManager.openProxyFileDescriptor` — ZERO upfront full-file download!
      */
     suspend fun openPdfDescriptorForSession(session: ActiveReaderSession): OpenedPdfDescriptor =
@@ -2648,7 +3111,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 initialTicket = session.streamTicket,
                 directUrl = session.directStreamUrl,
                 accessTokenProvider = { _uiState.value.prefs.session?.accessToken },
-                ticketRefresher = if (session.streamTicket != null) {
+                ticketRefresher = if (_uiState.value.prefs.session != null || session.streamTicket != null) {
                     { forceRefreshReadTicket(session.book.id) }
                 } else {
                     null
@@ -2659,6 +3122,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val pfd = streamSource.openProxyParcelFileDescriptor(getApplication())
                 OpenedPdfDescriptor(pfd = pfd, streamCloser = streamSource)
             } catch (t: Throwable) {
+                clearCachedTicketsForBook(session.book.id)
                 runCatching { streamSource.close() }
                 throw t
             }
@@ -2716,12 +3180,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             val session = _uiState.value.prefs.session
-            val resolvedBook = if (session == null && book.fileUrl.isBlank()) {
-                val fetched = runCatching { api.fetchBookById(book.id) }.getOrNull()
+            val resolvedBook = if (book.fileUrl.isBlank()) {
+                val fetched = runCatching { api.fetchBookById(book.id, session?.accessToken) }.getOrNull()
                 if (fetched != null) {
                     fetched.copy(localFilePath = book.localFilePath ?: fetched.localFilePath)
                 } else book
             } else book
+            val publicDirectUrl = resolvedBook.fileUrl.takeIf {
+                it.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it)
+            }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (session != null) {
@@ -2734,7 +3201,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
                     try {
-                        val ticket = getOrRequestPdfTicket(resolvedBook.id, "read")
+                        val ticket = try {
+                            getOrRequestPdfTicket(resolvedBook.id, "read")
+                        } catch (e: OpenShelfApiException) {
+                            if (e.statusCode in 500..599 || e.statusCode == 404 || e.statusCode == 410) {
+                                getOrRequestPdfTicket(resolvedBook.id, "download")
+                            } else throw e
+                        }
                         val initialPage = if (savedPage == 0 && ticket.lastPage > 1) ticket.lastPage - 1 else savedPage
                         _pdfPrepareProgressFlow.value = 0.85f
                         loadAnnotationsForBook(resolvedBook.id)
@@ -2749,12 +3222,32 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                     book = resolvedBook,
                                     localPdfFile = null,
                                     streamTicket = ticket,
+                                    directStreamUrl = publicDirectUrl,
                                     initialPage = initialPage,
                                 ),
                             )
                         }
                         return@launch
                     } catch (e: SessionExpiredException) {
+                        if (publicDirectUrl != null) {
+                            loadAnnotationsForBook(resolvedBook.id)
+                            _pdfPrepareProgressFlow.value = 0f
+                            _uiState.update {
+                                it.copy(
+                                    isPreparingPdf = false,
+                                    preparingBook = null,
+                                    isPreparingForDownload = false,
+                                    pdfDownloadProgress = 0f,
+                                    activeReader = ActiveReaderSession(
+                                        book = resolvedBook,
+                                        localPdfFile = null,
+                                        directStreamUrl = publicDirectUrl,
+                                        initialPage = savedPage,
+                                    ),
+                                )
+                            }
+                            return@launch
+                        }
                         _pdfPrepareProgressFlow.value = 0f
                         _uiState.update {
                             it.copy(
@@ -5689,6 +6182,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         updateDownloadProgress = if (existingApk != null) 1f else 0f,
                         updateDownloadError = null,
                         needsInstallPermission = existingApk != null && !hasPerm,
+                        hasInstallPermission = hasPerm,
                         snackbarMessage = toast,
                     )
                 }
@@ -5725,6 +6219,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     state.copy(
                         downloadedUpdateApkPath = existingApk?.absolutePath ?: state.downloadedUpdateApkPath,
                         needsInstallPermission = (existingApk != null || state.downloadedUpdateApkPath != null) && !hasPerm,
+                        hasInstallPermission = hasPerm,
                     )
                 }
             }
@@ -5757,6 +6252,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 installDownloadedUpdate(app)
                 return@launch
             }
+            BoooqdApkInstaller.reset()
             _uiState.update {
                 it.copy(
                     isDownloadingUpdate = true,
@@ -5794,6 +6290,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         downloadedUpdateApkPath = apkFile.absolutePath,
                         updateDownloadError = null,
                         needsInstallPermission = !hasPerm,
+                        hasInstallPermission = hasPerm,
                     )
                 }
                 if (hasPerm) {
@@ -5834,13 +6331,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshInstallPermissionState(context: Context = getApplication()) {
         val hasPerm = AppUpdateChecker.canRequestPackageInstalls(context)
-        val shouldAutoInstall = _uiState.value.needsInstallPermission && hasPerm
+        val snap = _uiState.value
+        val wasBlockedByPermission = snap.needsInstallPermission || (!snap.hasInstallPermission && !snap.downloadedUpdateApkPath.isNullOrBlank())
+        val shouldAutoInstall = hasPerm && wasBlockedByPermission &&
+            snap.updateInstallState.stage != InstallStage.INSTALLING &&
+            snap.updateInstallState.stage != InstallStage.STAGING_APK
         _uiState.update { st ->
-            if (st.needsInstallPermission && hasPerm) {
-                st.copy(needsInstallPermission = false)
-            } else {
-                st
-            }
+            st.copy(
+                hasInstallPermission = hasPerm,
+                needsInstallPermission = if (hasPerm) false else st.needsInstallPermission,
+            )
         }
         if (shouldAutoInstall) {
             installDownloadedUpdate(context)
@@ -5880,26 +6380,43 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             if (!AppUpdateChecker.canRequestPackageInstalls(context)) {
-                _uiState.update { it.copy(needsInstallPermission = true) }
+                _uiState.update { it.copy(needsInstallPermission = true, hasInstallPermission = false) }
                 return@launch
             }
 
-            AppUpdateChecker.launchApkInstaller(context, apkFile).onSuccess {
-                _uiState.update { it.copy(needsInstallPermission = false) }
-            }.onFailure { err ->
-                val lang = _uiState.value.prefs.lang
-                _uiState.update {
-                    it.copy(
-                        updateDownloadError = HumanMessages.fromThrowable(
-                            throwable = err,
-                            lang = lang,
-                            fallbackEn = "Couldn't open the Android installer.",
-                            fallbackBn = "অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি।",
-                        ),
-                    )
-                }
+            _uiState.update {
+                it.copy(
+                    needsInstallPermission = false,
+                    hasInstallPermission = true,
+                    updateDownloadError = null,
+                )
+            }
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            BoooqdApkInstaller.installApk(context, apkFile, isBn = isBn)
+        }
+    }
+
+    fun fallbackToSystemApkInstaller(context: Context) {
+        val path = _uiState.value.downloadedUpdateApkPath ?: return
+        val apkFile = File(path).takeIf { it.exists() } ?: return
+        BoooqdApkInstaller.reset()
+        AppUpdateChecker.launchApkInstaller(context, apkFile).onFailure { err ->
+            val lang = _uiState.value.prefs.lang
+            _uiState.update {
+                it.copy(
+                    updateDownloadError = HumanMessages.fromThrowable(
+                        throwable = err,
+                        lang = lang,
+                        fallbackEn = "Couldn't open the Android installer.",
+                        fallbackBn = "অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি।",
+                    ),
+                )
             }
         }
+    }
+
+    fun consumePendingInstallConfirmIntent() {
+        BoooqdApkInstaller.clearPendingConfirmIntent()
     }
 
     fun dismissUpdateDialog(suppressForVersion: Boolean = false) {

@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,7 +57,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
+import com.example.openshelf.data.AppUpdateChecker
 import com.example.openshelf.data.AppUpdateInfo
+import com.example.openshelf.data.InstallProgressState
+import com.example.openshelf.data.InstallStage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
@@ -67,6 +71,8 @@ private enum class UpdateDialogStage {
     DOWNLOADING,
     NEEDS_PERMISSION,
     READY_TO_INSTALL,
+    INSTALLING,
+    INSTALLED,
     ERROR,
 }
 
@@ -82,9 +88,13 @@ fun AppUpdateAvailableDialog(
     downloadedApkPath: String?,
     downloadError: String?,
     needsInstallPermission: Boolean,
+    hasInstallPermission: Boolean = true,
+    installState: InstallProgressState = InstallProgressState(),
     onStartDownload: () -> Unit,
     onCancelDownload: () -> Unit,
     onInstallNow: () -> Unit,
+    onFallbackSystemInstall: () -> Unit = {},
+    onConsumePendingInstallIntent: () -> Unit = {},
     onOpenPermissionSettings: () -> Unit,
     onRefreshPermission: () -> Unit,
     onDismissLater: () -> Unit,
@@ -105,16 +115,35 @@ fun AppUpdateAvailableDialog(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(installState.pendingConfirmIntent) {
+        val confirmIntent = installState.pendingConfirmIntent ?: return@LaunchedEffect
+        runCatching {
+            context.startActivity(confirmIntent)
+        }
+        onConsumePendingInstallIntent()
+    }
+
+    val isInstallerActive = installState.stage == InstallStage.STAGING_APK ||
+        installState.stage == InstallStage.AWAITING_CONFIRMATION ||
+        installState.stage == InstallStage.INSTALLING
+    val combinedError = when {
+        !downloadError.isNullOrBlank() -> downloadError
+        installState.stage == InstallStage.FAILED && !installState.message.isNullOrBlank() -> installState.message
+        else -> null
+    }
+
     val stage = when {
         isDownloading -> UpdateDialogStage.DOWNLOADING
-        !downloadError.isNullOrBlank() -> UpdateDialogStage.ERROR
+        installState.stage == InstallStage.SUCCEEDED -> UpdateDialogStage.INSTALLED
+        isInstallerActive -> UpdateDialogStage.INSTALLING
+        combinedError != null -> UpdateDialogStage.ERROR
         needsInstallPermission -> UpdateDialogStage.NEEDS_PERMISSION
         !downloadedApkPath.isNullOrBlank() -> UpdateDialogStage.READY_TO_INSTALL
         else -> UpdateDialogStage.READY_TO_DOWNLOAD
     }
 
     val canDownloadInApp = updateInfo.hasDirectApkAsset ||
-        com.example.openshelf.data.AppUpdateChecker.isLikelyDirectApkUrl(updateInfo.apkDownloadUrl)
+        AppUpdateChecker.isLikelyDirectApkUrl(updateInfo.apkDownloadUrl)
 
     AlertDialog(
         onDismissRequest = onDismissClose,
@@ -124,19 +153,29 @@ fun AppUpdateAvailableDialog(
                 shape = CircleShape,
                 color = when (stage) {
                     UpdateDialogStage.ERROR -> MaterialTheme.colorScheme.errorContainer
-                    UpdateDialogStage.READY_TO_INSTALL -> MaterialTheme.colorScheme.tertiaryContainer
+                    UpdateDialogStage.READY_TO_INSTALL,
+                    UpdateDialogStage.INSTALLED,
+                    -> MaterialTheme.colorScheme.tertiaryContainer
                     else -> MaterialTheme.colorScheme.primaryContainer
                 },
                 modifier = Modifier.size(52.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     when (stage) {
-                        UpdateDialogStage.DOWNLOADING -> M3ExpressiveLoadingIndicator(
+                        UpdateDialogStage.DOWNLOADING,
+                        UpdateDialogStage.INSTALLING,
+                        -> M3ExpressiveLoadingIndicator(
                             size = 28.dp,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         UpdateDialogStage.READY_TO_INSTALL -> Icon(
                             imageVector = Icons.Rounded.InstallMobile,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(26.dp),
+                        )
+                        UpdateDialogStage.INSTALLED -> Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(26.dp),
@@ -167,9 +206,11 @@ fun AppUpdateAvailableDialog(
             Text(
                 text = when (stage) {
                     UpdateDialogStage.DOWNLOADING -> if (isBn) "আপডেট ডাউনলোড হচ্ছে" else "Downloading Update"
+                    UpdateDialogStage.INSTALLING -> if (isBn) "অ্যাপ ইনস্টল হচ্ছে" else "Installing Update"
+                    UpdateDialogStage.INSTALLED -> if (isBn) "ইনস্টল সম্পন্ন হয়েছে" else "Update Installed"
                     UpdateDialogStage.READY_TO_INSTALL -> if (isBn) "ইনস্টল করার জন্য প্রস্তুত" else "Ready to Install"
                     UpdateDialogStage.NEEDS_PERMISSION -> if (isBn) "ইনস্টল অনুমতি প্রয়োজন" else "Allow App Installs"
-                    UpdateDialogStage.ERROR -> if (isBn) "ডাউনলোডে সমস্যা হয়েছে" else "Download Couldn't Finish"
+                    UpdateDialogStage.ERROR -> if (isBn) "আপডেটে সমস্যা হয়েছে" else "Update Couldn't Finish"
                     UpdateDialogStage.READY_TO_DOWNLOAD -> if (isBn) "নতুন আপডেট পাওয়া গেছে" else "New Update Available"
                 },
                 style = MaterialTheme.typography.titleLarge,
@@ -181,7 +222,7 @@ fun AppUpdateAvailableDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 // Version comparison card
@@ -281,14 +322,95 @@ fun AppUpdateAvailableDialog(
                                     )
                                     Text(
                                         text = if (isBn) {
-                                            "অ্যাপের ভেতরেই প্যাকেজটি ডাউনলোড হচ্ছে। শেষ হলে সরাসরি ইনস্টল শুরু হবে।"
+                                            "অ্যাপের ভেতরেই প্যাকেজটি ডাউনলোড হচ্ছে। শেষ হলে আমাদের নিজস্ব ইনস্টলার দিয়ে ইনস্টল হবে।"
                                         } else {
-                                            "Downloading package inside the app. Installer opens automatically once verified."
+                                            "Downloading inside boooqd. Built-in app installer will apply it once verified."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            }
+                        }
+
+                        UpdateDialogStage.INSTALLING -> {
+                            val pct = (installState.progress * 100f).roundToInt().coerceIn(0, 100)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(14.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = when (installState.stage) {
+                                                InstallStage.STAGING_APK ->
+                                                    if (isBn) "প্যাকেজ যাচাই ও প্রস্তুত হচ্ছে" else "Verifying & staging package"
+                                                InstallStage.AWAITING_CONFIRMATION ->
+                                                    if (isBn) "ইনস্টল নিশ্চিত করুন" else "Awaiting confirmation"
+                                                else ->
+                                                    if (isBn) "ইন-অ্যাপ ইনস্টলার চালু আছে" else "boooqd In-App Installer"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "${Formatters.digits(pct.toString(), useBnDigits)}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    M3ExpressiveLinearProgress(
+                                        progress = { installState.progress.coerceIn(0.06f, 1f) },
+                                        wavy = true,
+                                    )
+                                    Text(
+                                        text = installState.message ?: if (isBn) {
+                                            "আপনার বই ও সেটিংস অক্ষত রেখে অ্যাপটি আপডেট হচ্ছে..."
+                                        } else {
+                                            "Updating boooqd in-place — your shelf and bookmarks remain intact."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        UpdateDialogStage.INSTALLED -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f))
+                                    .padding(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = if (isBn) {
+                                        "আপডেটটি সফলভাবে ইনস্টল হয়েছে!"
+                                    } else {
+                                        "Update installed successfully via boooqd installer!"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                         }
 
@@ -310,9 +432,9 @@ fun AppUpdateAvailableDialog(
                                 )
                                 Text(
                                     text = if (isBn) {
-                                        "আপডেট প্যাকেজটি যাচাই করা সম্পন্ন হয়েছে। এখনই ইনস্টল করতে পারেন।"
+                                        "প্যাকেজ যাচাই সম্পন্ন। অ্যাপের নিজস্ব ইনস্টলার দিয়ে এখনই ইনস্টল করুন।"
                                     } else {
-                                        "Update package downloaded and verified. Tap Install Now to apply."
+                                        "Package verified. Ready to install with boooqd's built-in installer."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -338,9 +460,9 @@ fun AppUpdateAvailableDialog(
                                 )
                                 Text(
                                     text = if (isBn) {
-                                        "ডাউনলোড শেষ হয়েছে! অ্যাপের ভেতর থেকে ইনস্টল করতে সেটিংস থেকে ‘এই উৎস থেকে ইনস্টল করুন’ একবার চালু করে দিন।"
+                                        "ডাউনলোড শেষ! সেটিংস থেকে ‘এই উৎস থেকে ইনস্টল করুন’ চালু করে ফিরে এলেই অ্যাপের নিজস্ব ইনস্টলার দিয়ে ইনস্টল শুরু হবে।"
                                     } else {
-                                        "Download complete! Enable “Allow from this source” once so boooqd can launch the installer."
+                                        "Package ready! Allow “Install unknown apps” once and return here — boooqd will install it automatically using its own installer."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -365,7 +487,7 @@ fun AppUpdateAvailableDialog(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Text(
-                                    text = downloadError.orEmpty(),
+                                    text = combinedError.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                 )
@@ -373,69 +495,109 @@ fun AppUpdateAvailableDialog(
                         }
 
                         UpdateDialogStage.READY_TO_DOWNLOAD -> {
-                            if (updateInfo.certMatches) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.VerifiedUser,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    val sizeHint = if (updateInfo.apkSizeBytes > 0L) {
-                                        " (${Formatters.fileSize(updateInfo.apkSizeBytes, useBnDigits)})"
-                                    } else {
-                                        ""
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (updateInfo.certMatches) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        val sizeHint = if (updateInfo.apkSizeBytes > 0L) {
+                                            " (${Formatters.fileSize(updateInfo.apkSizeBytes, useBnDigits)})"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = if (isBn) {
+                                                "অ্যাপের নিজস্ব ইনস্টলার দিয়ে আপডেট$sizeHint হবে — আপনার সব বই ও বুকমার্ক সুরক্ষিত থাকবে।"
+                                            } else {
+                                                "Installs directly via boooqd's own updater$sizeHint — bookmarks and saved books stay safe."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
                                     }
-                                    Text(
-                                        text = if (isBn) {
-                                            "অ্যাপের ভেতরেই আপডেট$sizeHint হবে — আপনার সব বই ও বুকমার্ক সুরক্ষিত থাকবে।"
-                                        } else {
-                                            "Updates smoothly in-app$sizeHint — your bookmarks and saved books stay safe."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = if (isBn) {
+                                                "এই নতুন ভার্সনটি ইনস্টল করার আগে আপনার ফোনের পুরোনো boooqd অ্যাপটি একবার আনইনস্টল করে নিন।"
+                                            } else {
+                                                "This version needs a fresh install. Please uninstall your current boooqd app before installing the new one."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
                                 }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.Top,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.WarningAmber,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = if (isBn) {
-                                            "এই নতুন ভার্সনটি ইনস্টল করার আগে আপনার ফোনের পুরোনো boooqd অ্যাপটি একবার আনইনস্টল করে নিন।"
-                                        } else {
-                                            "This version needs a fresh install. Please uninstall your current boooqd app before installing the new one."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                    )
+
+                                if (!hasInstallPermission && canDownloadInApp) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(glass.cardSubtleBg)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AdminPanelSettings,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = if (isBn) {
+                                                "ইনস্টল অনুমতি এখনো চালু নয় — এখনই অনুমতি দিলে সরাসরি ইনস্টল হবে।"
+                                            } else {
+                                                "Install permission isn't enabled yet — allow once for direct in-app installs."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = onOpenPermissionSettings,
+                                            modifier = Modifier.testTag("update_dialog_pre_permission_button"),
+                                        ) {
+                                            Text(if (isBn) "অনুমতি" else "Allow")
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                if (updateInfo.releaseNotes.isNotBlank() && stage != UpdateDialogStage.DOWNLOADING) {
+                if (updateInfo.releaseNotes.isNotBlank() &&
+                    stage != UpdateDialogStage.DOWNLOADING &&
+                    stage != UpdateDialogStage.INSTALLING
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = if (isBn) "নতুন যা আছে" else "Release notes",
@@ -495,6 +657,50 @@ fun AppUpdateAvailableDialog(
                     }
                 }
 
+                UpdateDialogStage.INSTALLING -> {
+                    val confirmIntent = installState.pendingConfirmIntent
+                    if (confirmIntent != null) {
+                        Button(
+                            onClick = {
+                                runCatching { context.startActivity(confirmIntent) }
+                                onConsumePendingInstallIntent()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("update_dialog_confirm_install_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.InstallMobile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBn) "ইনস্টল নিশ্চিত করুন" else "Confirm Install")
+                        }
+                    } else {
+                        TextButton(
+                            onClick = onDismissClose,
+                            shape = CircleShape,
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Text(if (isBn) "লুকান" else "Hide")
+                        }
+                    }
+                }
+
+                UpdateDialogStage.INSTALLED -> {
+                    Button(
+                        onClick = onDismissClose,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_dialog_done_button"),
+                    ) {
+                        Text(if (isBn) "ঠিক আছে" else "Done")
+                    }
+                }
+
                 UpdateDialogStage.NEEDS_PERMISSION -> {
                     Button(
                         onClick = onOpenPermissionSettings,
@@ -509,7 +715,7 @@ fun AppUpdateAvailableDialog(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isBn) "অনুমতি দিন" else "Allow Installs")
+                        Text(if (isBn) "অনুমতি দিন ও ইনস্টল করুন" else "Allow & Install")
                     }
                 }
 
@@ -532,8 +738,9 @@ fun AppUpdateAvailableDialog(
                 }
 
                 UpdateDialogStage.ERROR -> {
+                    val hasApk = !downloadedApkPath.isNullOrBlank()
                     Button(
-                        onClick = onStartDownload,
+                        onClick = if (hasApk && downloadError.isNullOrBlank()) onInstallNow else onStartDownload,
                         shape = CircleShape,
                         modifier = Modifier
                             .height(48.dp)
@@ -572,7 +779,7 @@ fun AppUpdateAvailableDialog(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isBn) "আপডেট ডাউনলোড" else "Download & Install")
+                        Text(if (isBn) "আপডেট ও ইনস্টল" else "Download & Install")
                     }
                 }
             }
@@ -591,8 +798,22 @@ fun AppUpdateAvailableDialog(
                     }
                 }
 
+                UpdateDialogStage.INSTALLING,
+                UpdateDialogStage.INSTALLED,
+                -> Unit
+
                 UpdateDialogStage.ERROR -> {
-                    if (updateInfo.apkDownloadUrl.isNotBlank()) {
+                    if (installState.canFallbackToSystem && !downloadedApkPath.isNullOrBlank()) {
+                        TextButton(
+                            onClick = onFallbackSystemInstall,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("update_dialog_system_fallback_button"),
+                        ) {
+                            Text(if (isBn) "সিস্টেম ইনস্টলার" else "System Installer")
+                        }
+                    } else if (updateInfo.apkDownloadUrl.isNotBlank()) {
                         TextButton(
                             onClick = {
                                 runCatching {

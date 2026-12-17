@@ -718,7 +718,6 @@ fun LazyListScope.exploreDirectoryItems(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .boooqdStaggeredEntrance(rowIdx)
                                 .padding(horizontal = 16.dp)
                                 .testTag("home_shelf_row_$rowIdx"),
                         ) {

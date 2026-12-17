@@ -73,10 +73,12 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -106,6 +108,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -214,6 +217,7 @@ fun PdfReaderScreen(
     onRedoMark: () -> Unit,
     onAddExtraNotebookPage: () -> Unit,
     onOpenPdfDescriptor: suspend (ActiveReaderSession) -> OpenedPdfDescriptor,
+    onRetryOpenPdfDescriptor: (suspend (ActiveReaderSession) -> OpenedPdfDescriptor)? = null,
     onClose: () -> Unit,
     onUploadLocalPdf: ((File, String) -> Unit)? = null,
 ) {
@@ -257,8 +261,9 @@ fun PdfReaderScreen(
     var cacheEngine by remember(sessionKey) { mutableStateOf<PdfPageCacheEngine?>(null) }
     var outlines by remember(sessionKey) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
     var didRestoreInitialPage by remember(sessionKey) { mutableStateOf(false) }
+    var retryNonce by remember(sessionKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(sessionKey) {
+    LaunchedEffect(sessionKey, retryNonce) {
         pageCount = 0
         openError = null
         outlines = emptyList()
@@ -268,7 +273,12 @@ fun PdfReaderScreen(
         var openedCloser: Closeable? = null
         try {
             val result = withContext(Dispatchers.IO) {
-                val handle = onOpenPdfDescriptor(session)
+                val opener = if (retryNonce > 0 && onRetryOpenPdfDescriptor != null) {
+                    onRetryOpenPdfDescriptor
+                } else {
+                    onOpenPdfDescriptor
+                }
+                val handle = opener(session)
                 openedCloser = handle.streamCloser
                 val pfd = handle.pfd
                 try {
@@ -600,12 +610,32 @@ fun PdfReaderScreen(
                         text = openError!!,
                         style = MaterialTheme.typography.titleMedium,
                         color = if (isDarkUi) Color.White else MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(16.dp))
-                    Button(
-                        onClick = onClose,
-                        shape = CircleShape,
-                    ) { Text(if (isBn) "ফিরে যান" else "Go Back") }
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            onClick = { retryNonce++ },
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("pdf_reader_retry_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBn) "আবার চেষ্টা করুন" else "Retry")
+                        }
+                        OutlinedButton(
+                            onClick = onClose,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("pdf_reader_back_button"),
+                        ) { Text(if (isBn) "ফিরে যান" else "Go Back") }
+                    }
                 }
             }
             cacheEngine == null || pageCount <= 0 -> {

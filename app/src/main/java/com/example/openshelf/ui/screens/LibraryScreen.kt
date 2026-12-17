@@ -565,9 +565,7 @@ fun LibraryScreen(
                                                 lang = lang,
                                                 useBnDigits = bnDigits,
                                                 onClick = { onSelectCollection(col) },
-                                                modifier = Modifier
-                                                    .boooqdStaggeredEntrance(idx)
-                                                    .fillMaxWidth(),
+                                                modifier = Modifier.fillMaxWidth(),
                                             )
                                             if (col.isLocal) {
                                                 Surface(
@@ -613,15 +611,11 @@ fun LibraryScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 itemsIndexed(state.readingProgress, key = { idx, it -> "rp_${idx}_${it.bookId}" }) { idx, prog ->
-                                    val rpInteraction = remember { MutableInteractionSource() }
                                     BoooqdGlassSurface(
                                         onClick = { onResumeReading(prog) },
                                         shape = RoundedCornerShape(18.dp),
                                         tone = BoooqdGlassTone.CARD,
-                                        modifier = Modifier
-                                            .boooqdStaggeredEntrance(idx)
-                                            .boooqdPressScale(rpInteraction)
-                                            .fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(12.dp),
@@ -700,7 +694,6 @@ fun LibraryScreen(
                                             showMultiAssignDialog = true
                                         },
                                         onClick = { onSelectBook(book) },
-                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
                                 }
                             }
@@ -741,7 +734,6 @@ fun LibraryScreen(
                                             showMultiAssignDialog = true
                                         },
                                         onClick = { onSelectBook(book) },
-                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
                                 }
                             }
@@ -771,7 +763,6 @@ fun LibraryScreen(
                                             showMultiAssignDialog = true
                                         },
                                         onClick = { onSelectBook(book) },
-                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
                                 }
                             }
@@ -831,7 +822,6 @@ fun LibraryScreen(
                                         onResume = { onResumeDownload(rec.book) },
                                         onExport = { onExportDownload(rec.book) },
                                         onDelete = { onDeleteDownload(rec.book.id) },
-                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
                                 }
                             }

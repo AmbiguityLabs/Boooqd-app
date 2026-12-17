@@ -794,7 +794,6 @@ fun BrowseScreen(
                                 useBnDigits = bnDigits,
                                 onClick = { onSelectBook(book) },
                                 onBookmarkClick = { onToggleBookmark(book) },
-                                modifier = Modifier.boooqdStaggeredEntrance(idx),
                             )
                         }
                         if (state.hasMoreBrowse) {
@@ -824,7 +823,6 @@ fun BrowseScreen(
                                 onClick = { onSelectBook(book) },
                                 onQuickRead = { onQuickRead(book) },
                                 onBookmarkClick = { onToggleBookmark(book) },
-                                modifier = Modifier.boooqdStaggeredEntrance(idx),
                             )
                         }
                         if (state.hasMoreBrowse) {
@@ -890,7 +888,6 @@ fun BrowseScreen(
                                         entityMode = BrowseEntityMode.BOOKS
                                         onSelectAuthor(author.name)
                                     },
-                                    modifier = Modifier.boooqdStaggeredEntrance(idx),
                                 )
                             }
                         }

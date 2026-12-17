@@ -33,8 +33,8 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoStories
-import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -330,7 +330,7 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    Icons.Outlined.Campaign,
+                                    Icons.Rounded.Notifications,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp),

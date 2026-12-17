@@ -2,6 +2,7 @@
 
 package com.example.openshelf.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -98,6 +99,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
@@ -191,12 +193,21 @@ class BoooqdScrollCollapseState {
     var isBottomNavForceRevealed by mutableStateOf(false)
         private set
 
+    @Volatile
+    var lastScrollDeltaAtMs: Long = 0L
+        private set
+
     private var accumulatedScrollPx = 0f
 
     fun reportScroll(tab: OpenShelfTab, title: String, fraction: Float) {
         if (activeTab == tab) {
-            collapsedTitle = title
-            collapseFraction = fraction.coerceIn(0f, 1f)
+            if (collapsedTitle != title) collapsedTitle = title
+            val clamped = fraction.coerceIn(0f, 1f)
+            val crossedThreshold = (collapseFraction > 0.5f) != (clamped > 0.5f) ||
+                (collapseFraction > 0.48f) != (clamped > 0.48f)
+            if (crossedThreshold || clamped == 0f || clamped == 1f || abs(collapseFraction - clamped) >= 0.04f) {
+                collapseFraction = clamped
+            }
         }
     }
 
@@ -205,16 +216,21 @@ class BoooqdScrollCollapseState {
         if (mag < 0.5f) return
         accumulatedScrollPx += mag
         if (accumulatedScrollPx >= 6f) {
-            isBottomNavHoldRevealed = false
-            isBottomNavForceRevealed = false
-            isActivelyScrolling = true
-            scrollPulseToken++
+            lastScrollDeltaAtMs = SystemClock.uptimeMillis()
+            if (isBottomNavHoldRevealed) isBottomNavHoldRevealed = false
+            if (isBottomNavForceRevealed) isBottomNavForceRevealed = false
+            if (!isActivelyScrolling) {
+                isActivelyScrolling = true
+                scrollPulseToken++
+            }
         }
     }
 
     fun onVerticalScrollStopped() {
         accumulatedScrollPx = 0f
-        isActivelyScrolling = false
+        if (isActivelyScrolling) {
+            isActivelyScrolling = false
+        }
     }
 
     fun revealBottomNav(fromHold: Boolean = false) {
@@ -232,6 +248,7 @@ class BoooqdScrollCollapseState {
         collapsedTitle = title
         collapseFraction = 0f
         accumulatedScrollPx = 0f
+        lastScrollDeltaAtMs = 0L
         isActivelyScrolling = false
         isBottomNavHoldRevealed = false
         isBottomNavForceRevealed = false
@@ -398,8 +415,8 @@ fun EdgeSwipeBackWrapper(
 fun CollapsingLiquidHeader(
     lang: AppLang,
     isWide: Boolean,
-    collapseFraction: Float,
-    sectionTitle: String?,
+    collapseFractionProvider: () -> Float,
+    sectionTitleProvider: () -> String?,
     isSearchOpen: Boolean,
     searchQuery: String,
     onOpenDrawer: () -> Unit,
@@ -409,23 +426,27 @@ fun CollapsingLiquidHeader(
     onSearchSubmit: (String) -> Unit,
 ) {
     val isBn = lang == AppLang.BN
-    val fraction = collapseFraction.coerceIn(0f, 1f)
+    val isCollapsed by remember(collapseFractionProvider) {
+        derivedStateOf { collapseFractionProvider().coerceIn(0f, 1f) > 0.5f }
+    }
+    val collapsedTitleText by remember(collapseFractionProvider, sectionTitleProvider) {
+        derivedStateOf {
+            val f = collapseFractionProvider().coerceIn(0f, 1f)
+            if (f > 0.48f) sectionTitleProvider()?.takeIf { it.isNotBlank() } else null
+        }
+    }
     val orbSize by animateDpAsState(
-        targetValue = if (fraction > 0.5f) 38.dp else 44.dp,
+        targetValue = if (isCollapsed) 38.dp else 44.dp,
         animationSpec = BoooqdMotion.moveTween(200),
         label = "header_orb_size",
     )
     val verticalPad by animateDpAsState(
-        targetValue = if (fraction > 0.5f) 5.dp else 10.dp,
+        targetValue = if (isCollapsed) 5.dp else 10.dp,
         animationSpec = BoooqdMotion.moveTween(200),
         label = "header_vpad",
     )
 
-    val displayTitle = if (fraction > 0.48f && !sectionTitle.isNullOrBlank()) {
-        sectionTitle
-    } else {
-        stringResource(R.string.app_name)
-    }
+    val displayTitle = collapsedTitleText ?: stringResource(R.string.app_name)
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -454,7 +475,7 @@ fun CollapsingLiquidHeader(
                         imageVector = Icons.Rounded.Menu,
                         contentDescription = if (isBn) "মেনু খুলুন" else "Open menu",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
+                        modifier = Modifier.size(if (isCollapsed) 18.dp else 20.dp),
                     )
                 }
             }
@@ -491,7 +512,7 @@ fun CollapsingLiquidHeader(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             BoooqdBrandLogo(
-                                modifier = Modifier.size(if (fraction > 0.5f) 19.dp else 23.dp),
+                                modifier = Modifier.size(if (isCollapsed) 19.dp else 23.dp),
                                 contentDescriptionText = stringResource(R.string.cd_brand_logo),
                             )
                         }
@@ -499,7 +520,7 @@ fun CollapsingLiquidHeader(
                     Spacer(Modifier.width(10.dp))
                     SwappingStateText(
                         text = displayTitle,
-                        style = if (fraction > 0.5f) {
+                        style = if (isCollapsed) {
                             MaterialTheme.typography.titleMedium
                         } else {
                             MaterialTheme.typography.titleLarge
@@ -538,7 +559,7 @@ fun CollapsingLiquidHeader(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = stringResource(R.string.action_search),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(if (fraction > 0.5f) 18.dp else 20.dp),
+                                modifier = Modifier.size(if (isCollapsed) 18.dp else 20.dp),
                             )
                         }
                     }
@@ -1251,7 +1272,7 @@ fun BoooqdUpgradedBottomBar(
     onToggleHubMenu: () -> Unit,
     onHubAction: (HubDestinationAction) -> Unit,
     modifier: Modifier = Modifier,
-    isScrollingHidden: Boolean = false,
+    isScrollingHiddenProvider: () -> Boolean = { false },
     onHoldReveal: () -> Unit = {},
     isUploadingBook: Boolean = false,
     uploadProgressFlow: StateFlow<Float>? = null,
@@ -1300,6 +1321,9 @@ fun BoooqdUpgradedBottomBar(
         }
     }
 
+    val isScrollingHidden by remember(isScrollingHiddenProvider) {
+        derivedStateOf { isScrollingHiddenProvider() }
+    }
     val shouldShowBar = !isScrollingHidden ||
         hubMenuOpen ||
         isScrubbing ||

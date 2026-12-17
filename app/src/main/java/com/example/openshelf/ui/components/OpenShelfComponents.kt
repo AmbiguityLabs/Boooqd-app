@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -51,6 +50,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
@@ -209,52 +209,72 @@ fun BookCoverVisual(
     cornerRadius: Dp = 10.dp,
     rankBadge: Int? = null,
     useBnDigits: Boolean = false,
+    shadowElevation: Dp = 0.dp,
+    enableCrossfade: Boolean = false,
+    targetWidthPx: Int = 360,
 ) {
-    val bookShape = RoundedCornerShape(
-        topStart = 2.dp,
-        bottomStart = 2.dp,
-        topEnd = cornerRadius,
-        bottomEnd = cornerRadius,
-    )
+    val bookShape = remember(cornerRadius) {
+        RoundedCornerShape(
+            topStart = 2.dp,
+            bottomStart = 2.dp,
+            topEnd = cornerRadius,
+            bottomEnd = cornerRadius,
+        )
+    }
     val titleStr = book.title
-    val editionHash = (titleStr.firstOrNull()?.code ?: 0) +
-        (titleStr.lastOrNull()?.code ?: 0) +
-        titleStr.length
-    val edition = ARCHIVAL_BOOK_EDITIONS[editionHash % ARCHIVAL_BOOK_EDITIONS.size]
+    val edition = remember(titleStr) {
+        val editionHash = (titleStr.firstOrNull()?.code ?: 0) +
+            (titleStr.lastOrNull()?.code ?: 0) +
+            titleStr.length
+        ARCHIVAL_BOOK_EDITIONS[editionHash % ARCHIVAL_BOOK_EDITIONS.size]
+    }
+    val coverUrl = remember(book.coverUrl) {
+        OpenShelfConfig.normalizeWorkerCoverUrl(book.coverUrl)
+    }
 
-    BoxWithConstraints(
+    val hasCoverUrl = !coverUrl.isNullOrBlank()
+    var coverFailed by remember(coverUrl) { mutableStateOf(false) }
+
+    Box(
         modifier = modifier
             .aspectRatio(2f / 3f)
-            .shadow(elevation = 6.dp, shape = bookShape, clip = false)
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(elevation = shadowElevation, shape = bookShape, clip = false)
+                } else {
+                    Modifier
+                },
+            )
             .clip(bookShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(
+                if (hasCoverUrl && !coverFailed) {
+                    edition.bg.copy(alpha = 0.25f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+            )
+            .border(0.5.dp, Color.Black.copy(alpha = 0.12f), bookShape),
     ) {
-        val coverUrl = book.coverUrl
-        var coverLoaded by remember(coverUrl) { mutableStateOf(false) }
-        if (coverUrl.isNullOrBlank() || !coverLoaded) {
+        if (!hasCoverUrl || coverFailed) {
             ArchivalTypographicCover(book, edition)
         }
-        if (!coverUrl.isNullOrBlank()) {
+        if (hasCoverUrl && !coverFailed) {
             val context = LocalContext.current
-            val density = LocalDensity.current
-            val reqWidthPx = remember(maxWidth, density) {
-                with(density) { maxWidth.roundToPx() }.coerceIn(96, 720)
-            }
-            val reqHeightPx = remember(reqWidthPx) { (reqWidthPx * 3) / 2 }
-            val coverReq = remember(coverUrl, reqWidthPx, reqHeightPx, context) {
+            val reqWidthPx = targetWidthPx.coerceIn(96, 720)
+            val reqHeightPx = (reqWidthPx * 3) / 2
+            val coverReq = remember(coverUrl, reqWidthPx, reqHeightPx, enableCrossfade, context) {
                 ImageRequest.Builder(context)
                     .data(coverUrl)
                     .size(reqWidthPx, reqHeightPx)
                     .precision(Precision.INEXACT)
-                    .crossfade(true)
+                    .crossfade(enableCrossfade)
                     .build()
             }
             AsyncImage(
                 model = coverReq,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
-                onSuccess = { coverLoaded = true },
-                onError = { coverLoaded = false },
+                onError = { coverFailed = true },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -372,35 +392,20 @@ fun BookCardItem(
     modifier: Modifier = Modifier,
 ) {
     val glass = LocalBoooqdGlass.current
-    val cardInteraction = remember { MutableInteractionSource() }
-    val bookmarkPulse = remember { Animatable(1f) }
-    var wasBookmarked by remember { mutableStateOf(isBookmarked) }
-    LaunchedEffect(isBookmarked) {
-        if (isBookmarked && !wasBookmarked) {
-            bookmarkPulse.snapTo(0.86f)
-            bookmarkPulse.animateTo(BoooqdMotion.SuccessPulseScale, tween(160, easing = BoooqdMotion.EaseOutCurve))
-            bookmarkPulse.animateTo(1f, BoooqdMotion.entranceTween(180))
-        }
-        wasBookmarked = isBookmarked
-    }
 
     BoooqdGlassSurface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = modifier
-            .boooqdPressScale(cardInteraction)
-            .boooqd3DTilt(maxAngleDeg = 5.5f)
-            .testTag("book_card_${book.id}"),
+        modifier = modifier.testTag("book_card_${book.id}"),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
             Box {
                 BookCoverVisual(
                     book = book,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .boooqdSharedElement(BoooqdSharedKeys.bookCover(book.id)),
+                    modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 8.dp,
+                    targetWidthPx = 320,
                 )
                 Surface(
                     onClick = onBookmarkClick,
@@ -410,18 +415,14 @@ fun BookCardItem(
                         .align(Alignment.TopEnd)
                         .padding(6.dp)
                         .minimumInteractiveComponentSize()
-                        .size(34.dp)
-                        .graphicsLayer {
-                            scaleX = bookmarkPulse.value
-                            scaleY = bookmarkPulse.value
-                        },
+                        .size(34.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        BoooqdIconSwap(
-                            icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                             contentDescription = stringResource(R.string.action_bookmark),
                             tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 16.dp,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -433,7 +434,6 @@ fun BookCardItem(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.boooqdSharedBounds(BoooqdSharedKeys.bookTitle(book.id)),
             )
             Spacer(Modifier.height(1.dp))
             Text(
@@ -526,15 +526,11 @@ fun CollectionCardItem(
         else -> if (lang == AppLang.BN) "সিরিজ" else "Series"
     }
 
-    val cardInteraction = remember { MutableInteractionSource() }
     BoooqdGlassSurface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
-        modifier = modifier
-            .boooqdPressScale(cardInteraction)
-            .boooqd3DTilt(maxAngleDeg = 4.5f)
-            .testTag("collection_card_${collection.id}"),
+        modifier = modifier.testTag("collection_card_${collection.id}"),
     ) {
         Column {
             // Top Showcase: Collection Cover OR Archival Multi-Volume Spine Shelf
@@ -544,27 +540,29 @@ fun CollectionCardItem(
                     .height(142.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                val colCoverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
-                var colCoverLoaded by remember(colCoverUrl) { mutableStateOf(false) }
-                if (colCoverUrl.isNullOrBlank() || !colCoverLoaded) {
+                val colCoverUrl = remember(collection.coverUrl) {
+                    OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
+                }
+                val hasColCoverUrl = !colCoverUrl.isNullOrBlank()
+                var colCoverFailed by remember(colCoverUrl) { mutableStateOf(false) }
+                if (!hasColCoverUrl || colCoverFailed) {
                     CollectionSpineShelfGraphic(collection)
                 }
-                if (!colCoverUrl.isNullOrBlank()) {
+                if (hasColCoverUrl && !colCoverFailed) {
                     val context = LocalContext.current
                     val colCoverReq = remember(colCoverUrl, context) {
                         ImageRequest.Builder(context)
                             .data(colCoverUrl)
-                            .size(640, 320)
+                            .size(560, 280)
                             .precision(Precision.INEXACT)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     AsyncImage(
                         model = colCoverReq,
                         contentDescription = collection.name,
                         contentScale = ContentScale.Crop,
-                        onSuccess = { colCoverLoaded = true },
-                        onError = { colCoverLoaded = false },
+                        onError = { colCoverFailed = true },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -588,12 +586,12 @@ fun CollectionCardItem(
                         .align(Alignment.BottomEnd)
                         .padding(10.dp),
                 ) {
-                    RollingNumberText(
+                    Text(
                         text = "${Formatters.number(countVal, useBnDigits)}" +
                             if (lang == AppLang.BN) "টি বই" else " books",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White,
-                        useMonoTabular = false,
+                        maxLines = 1,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -1160,11 +1158,30 @@ fun NotificationsDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = if (isBn) "নোটিফিকেশন" else "Notifications",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Notifications,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isBn) "নোটিফিকেশন" else "Notifications",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (hasUnread) {
                             TextButton(onClick = onMarkAllRead) {

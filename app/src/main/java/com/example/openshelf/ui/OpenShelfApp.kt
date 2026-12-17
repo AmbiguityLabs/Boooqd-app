@@ -5,6 +5,7 @@ package com.example.openshelf.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
@@ -64,6 +68,9 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mood
@@ -72,6 +79,8 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -80,7 +89,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -183,6 +195,7 @@ import com.example.openshelf.ui.screens.PublicProfileScreen
 import com.example.openshelf.ui.screens.SettingsScreen
 import com.example.openshelf.ui.screens.UploadScreen
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -190,7 +203,6 @@ import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.OpenShelfTheme
 import com.example.openshelf.ui.theme.boooqdPressScale
-import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.theme.rememberBoooqdMotionPolicy
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -336,10 +348,14 @@ fun OpenShelfApp(
         scrollCollapseState.onTabChanged(state.activeTab, titleForTab(state.activeTab, state.prefs.lang))
     }
 
-    LaunchedEffect(scrollCollapseState.scrollPulseToken) {
-        if (scrollCollapseState.scrollPulseToken > 0) {
-            kotlinx.coroutines.delay(130L)
-            scrollCollapseState.onVerticalScrollStopped()
+    LaunchedEffect(scrollCollapseState.isActivelyScrolling) {
+        while (scrollCollapseState.isActivelyScrolling) {
+            kotlinx.coroutines.delay(65L)
+            val elapsed = SystemClock.uptimeMillis() - scrollCollapseState.lastScrollDeltaAtMs
+            if (elapsed >= 130L) {
+                scrollCollapseState.onVerticalScrollStopped()
+                break
+            }
         }
     }
 
@@ -709,8 +725,8 @@ fun OpenShelfApp(
                                     CollapsingLiquidHeader(
                                         lang = state.prefs.lang,
                                         isWide = true,
-                                        collapseFraction = scrollCollapseState.collapseFraction,
-                                        sectionTitle = scrollCollapseState.collapsedTitle,
+                                        collapseFractionProvider = { scrollCollapseState.collapseFraction },
+                                        sectionTitleProvider = { scrollCollapseState.collapsedTitle },
                                         isSearchOpen = state.showSpotlightSearch,
                                         searchQuery = state.spotlightQuery,
                                         onOpenDrawer = {
@@ -801,8 +817,8 @@ fun OpenShelfApp(
                                     CollapsingLiquidHeader(
                                         lang = state.prefs.lang,
                                         isWide = false,
-                                        collapseFraction = scrollCollapseState.collapseFraction,
-                                        sectionTitle = scrollCollapseState.collapsedTitle,
+                                        collapseFractionProvider = { scrollCollapseState.collapseFraction },
+                                        sectionTitleProvider = { scrollCollapseState.collapsedTitle },
                                         isSearchOpen = state.showSpotlightSearch,
                                         searchQuery = state.spotlightQuery,
                                         onOpenDrawer = {
@@ -953,10 +969,12 @@ fun OpenShelfApp(
                                     activeTab = state.activeTab,
                                     activeHubSection = state.activeHubSection,
                                     pagerSlotFractionProvider = pagerSlotFractionProvider,
-                                    collapseFraction = scrollCollapseState.collapseFraction,
-                                    isScrollingHidden = scrollCollapseState.isActivelyScrolling &&
-                                        !scrollCollapseState.isBottomNavHoldRevealed &&
-                                        !scrollCollapseState.isBottomNavForceRevealed,
+                                    collapseFraction = 0f,
+                                    isScrollingHiddenProvider = {
+                                        scrollCollapseState.isActivelyScrolling &&
+                                            !scrollCollapseState.isBottomNavHoldRevealed &&
+                                            !scrollCollapseState.isBottomNavForceRevealed
+                                    },
                                     onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
                                     isUploadingBook = state.isUploadingBook,
                                     uploadProgressFlow = viewModel.uploadProgressFlow,
@@ -1120,11 +1138,31 @@ fun OpenShelfApp(
                                     (state.history + state.bookmarks + state.myUploads + state.allCachedBooks + state.browseResults)
                                         .distinctBy { it.id }
                                 }
+                                val currentUserId = state.prefs.session?.userId
+                                val isAdminOrMod = state.userProfile?.isAdminOrMod == true
+                                val canManageCol = viewModel.isCollectionEditableByUser(collection)
+                                val managedPool = remember(
+                                    state.localCollections,
+                                    state.publicCollections,
+                                    state.savedPublicCollections,
+                                    collection,
+                                    currentUserId,
+                                    isAdminOrMod,
+                                ) {
+                                    val cloudEditable = (state.publicCollections + state.savedPublicCollections)
+                                        .filter { viewModel.isCollectionEditableByUser(it) }
+                                    val combined = (listOfNotNull(collection.takeIf { canManageCol }) +
+                                        state.localCollections + cloudEditable).distinctBy { it.id }
+                                    combined
+                                }
                                 CollectionDetailOverlay(
                                     collection = collection,
                                     books = state.selectedCollectionBooks,
                                     isLoading = state.isLoadingCollectionBooks,
-                                    localCollections = state.localCollections,
+                                    canManageCollection = canManageCol,
+                                    currentUserId = currentUserId,
+                                    isAdminOrMod = isAdminOrMod,
+                                    localCollections = managedPool,
                                     candidateBooks = candidatePool,
                                     myUploads = state.myUploads,
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
@@ -1138,25 +1176,34 @@ fun OpenShelfApp(
                                     onQuickRead = { book -> viewModel.openBookInReader(book) },
                                     onExploreAuthor = { author -> viewModel.openAuthorMiniApp(author) },
                                     onRemoveBookFromLocal = { bookId ->
-                                        viewModel.removeBookFromLocalCollection(collection.id, bookId)
+                                        viewModel.removeBookFromManagedCollection(collection.id, bookId)
                                     },
-                                    onToggleCollectionBooks = { colId, books ->
-                                        viewModel.toggleBooksInLocalCollection(colId, books)
+                                    onToggleCollectionBooks = { colId, bks ->
+                                        viewModel.toggleBooksInManagedCollection(colId, bks)
                                     },
-                                    onCreateCollectionWithBooks = { name, books ->
-                                        viewModel.createBooklistAndAddBooks(name, books)
+                                    onCreateCollectionWithBooks = { name, bks ->
+                                        viewModel.createBooklistAndAddBooks(name, bks)
                                     },
                                     onReorderCollectionBooks = { colId, orderedIds ->
-                                        viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+                                        viewModel.reorderBooksInManagedCollection(colId, orderedIds)
                                     },
                                     onRenameCollection = { colId, newName ->
-                                        viewModel.renameLocalCollection(colId, newName)
+                                        viewModel.updateManagedCollectionMetadata(colId, newName)
+                                    },
+                                    onUpdateCollectionMetadata = { newName, newDesc, newTone ->
+                                        viewModel.updateManagedCollectionMetadata(collection.id, newName, newDesc, newTone)
                                     },
                                     onDeleteCollectionById = { colId ->
-                                        viewModel.deleteLocalCollection(colId)
+                                        viewModel.deleteManagedCollection(colId)
                                     },
                                     onDeleteLocalCollection = {
-                                        viewModel.deleteLocalCollection(collection.id)
+                                        viewModel.deleteManagedCollection(collection.id)
+                                    },
+                                    onCustomizeCopy = {
+                                        viewModel.duplicatePublicCollectionToPersonal(collection, state.selectedCollectionBooks)
+                                    },
+                                    onQuickEditBook = { b, title, author, cat, desc, langCode ->
+                                        viewModel.quickEditUploadedBook(b, title, author, cat, desc, langCode)
                                     },
                                 )
                             }
@@ -1386,6 +1433,7 @@ fun OpenShelfApp(
                                 onRedoMark = { viewModel.redoPageMark() },
                                 onAddExtraNotebookPage = { viewModel.addNotebookExtraPage() },
                                 onOpenPdfDescriptor = { s -> viewModel.openPdfDescriptorForSession(s) },
+                                onRetryOpenPdfDescriptor = { s -> viewModel.retryPdfDescriptorForSession(s) },
                                 onClose = { viewModel.closeReader() },
                                 onUploadLocalPdf = { file, title -> viewModel.sendLocalPdfToUpload(file, title) },
                             )
@@ -1497,9 +1545,13 @@ fun OpenShelfApp(
                                 downloadedApkPath = state.downloadedUpdateApkPath,
                                 downloadError = state.updateDownloadError,
                                 needsInstallPermission = state.needsInstallPermission,
+                                hasInstallPermission = state.hasInstallPermission,
+                                installState = state.updateInstallState,
                                 onStartDownload = { viewModel.startInAppUpdateDownload() },
                                 onCancelDownload = { viewModel.cancelInAppUpdateDownload() },
                                 onInstallNow = { viewModel.installDownloadedUpdate(context) },
+                                onFallbackSystemInstall = { viewModel.fallbackToSystemApkInstaller(context) },
+                                onConsumePendingInstallIntent = { viewModel.consumePendingInstallConfirmIntent() },
                                 onOpenPermissionSettings = { viewModel.openInstallPermissionSettings(context) },
                                 onRefreshPermission = { viewModel.refreshInstallPermissionState(context) },
                                 onDismissLater = { viewModel.dismissUpdateDialog(suppressForVersion = true) },
@@ -1938,6 +1990,9 @@ private fun CollectionDetailOverlay(
     collection: BookCollection,
     books: List<Book>,
     isLoading: Boolean,
+    canManageCollection: Boolean,
+    currentUserId: String?,
+    isAdminOrMod: Boolean,
     localCollections: List<BookCollection>,
     candidateBooks: List<Book>,
     myUploads: List<Book>,
@@ -1956,15 +2011,23 @@ private fun CollectionDetailOverlay(
     onCreateCollectionWithBooks: (String, List<Book>) -> Unit,
     onReorderCollectionBooks: (String, List<String>) -> Unit = { _, _ -> },
     onRenameCollection: (String, String) -> Unit = { _, _ -> },
+    onUpdateCollectionMetadata: (String, String, String) -> Unit = { _, _, _ -> },
     onDeleteCollectionById: (String) -> Unit = {},
     onDeleteLocalCollection: () -> Unit,
+    onCustomizeCopy: () -> Unit = {},
+    onQuickEditBook: (Book, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
 ) {
     BackHandler(onBack = onBack)
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
     var showAddBooksDialog by remember { mutableStateOf(false) }
+    var showEditCollectionDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var inlineReorderMode by remember(collection.id) { mutableStateOf(false) }
+    var editingBook by remember { mutableStateOf<Book?>(null) }
     var detailPage by remember(collection.id) { mutableIntStateOf(0) }
     val detailPageSize = 15
+    val myUploadIds = remember(myUploads) { myUploads.mapTo(HashSet(myUploads.size)) { it.id } }
     val pagedDetailBooks = remember(books, detailPage) {
         BooklistAssignmentLogic.paginate(books, detailPage, detailPageSize)
     }
@@ -1999,19 +2062,29 @@ private fun CollectionDetailOverlay(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (collection.isLocal) {
+                if (canManageCollection) {
+                    IconButton(
+                        onClick = { showEditCollectionDialog = true },
+                        modifier = Modifier.testTag("collection_edit_info_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = if (isBn) "তথ্য সম্পাদনা" else "Edit booklist details",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IconButton(
                         onClick = { showAddBooksDialog = true },
                         modifier = Modifier.testTag("collection_top_add_books_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlaylistAdd,
-                            contentDescription = if (isBn) "বই যোগ করুন" else "Add books to booklist",
+                            contentDescription = if (isBn) "বই যোগ ও সাজান" else "Manage books in booklist",
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                     IconButton(
-                        onClick = onDeleteLocalCollection,
+                        onClick = { showDeleteConfirmDialog = true },
                         modifier = Modifier.testTag("collection_delete_button"),
                     ) {
                         Icon(
@@ -2021,6 +2094,16 @@ private fun CollectionDetailOverlay(
                         )
                     }
                 } else if (!collection.id.startsWith("col_author_")) {
+                    IconButton(
+                        onClick = onCustomizeCopy,
+                        modifier = Modifier.testTag("collection_top_customize_copy_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryAdd,
+                            contentDescription = if (isBn) "আমার লিস্ট হিসেবে এডিট করুন" else "Customize as my booklist",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     IconButton(
                         onClick = onToggleSavePublicCollection,
                         modifier = Modifier.testTag("collection_save_toggle_button"),
@@ -2055,7 +2138,9 @@ private fun CollectionDetailOverlay(
                                     .fillMaxWidth()
                                     .height(164.dp),
                             ) {
-                                val normalizedCover = OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
+                                val normalizedCover = remember(collection.coverUrl) {
+                                    OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
+                                }
                                 var coverLoaded by remember(normalizedCover) { mutableStateOf(false) }
                                 if (normalizedCover.isNullOrBlank() || !coverLoaded) {
                                     CollectionSpineShelfGraphic(collection)
@@ -2094,7 +2179,7 @@ private fun CollectionDetailOverlay(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (books.isNotEmpty() || collection.isLocal) {
+                                if (books.isNotEmpty() || canManageCollection || !collection.id.startsWith("col_author_")) {
                                     Spacer(Modifier.height(4.dp))
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -2120,7 +2205,7 @@ private fun CollectionDetailOverlay(
                                                 )
                                             }
                                         }
-                                        if (collection.isLocal) {
+                                        if (canManageCollection) {
                                             FilledTonalButton(
                                                 onClick = { showAddBooksDialog = true },
                                                 shape = CircleShape,
@@ -2131,7 +2216,20 @@ private fun CollectionDetailOverlay(
                                             ) {
                                                 Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(if (isBn) "বই যোগ করুন" else "Add Books")
+                                                Text(if (isBn) "ম্যানেজ" else "Manage Books")
+                                            }
+                                        } else if (!collection.id.startsWith("col_author_")) {
+                                            FilledTonalButton(
+                                                onClick = onCustomizeCopy,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .then(if (books.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                                                    .height(48.dp)
+                                                    .testTag("collection_customize_copy_button"),
+                                            ) {
+                                                Icon(Icons.Rounded.LibraryAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (isBn) "কাস্টমাইজ করুন" else "Customize List")
                                             }
                                         }
                                     }
@@ -2156,7 +2254,7 @@ private fun CollectionDetailOverlay(
                                     .padding(vertical = 28.dp),
                             ) {
                                 Text(
-                                    text = if (collection.isLocal) {
+                                    text = if (canManageCollection) {
                                         if (isBn) "এই বুকলিস্টে এখনো কোনো বই যোগ করা হয়নি" else "No books added to this booklist yet"
                                     } else {
                                         if (isBn) "এই কালেকশনের বইগুলো ক্যাটালগে খুঁজুন" else "Explore books from this collection in the catalog"
@@ -2180,15 +2278,49 @@ private fun CollectionDetailOverlay(
                         }
                     }
                     else -> {
+                        if (canManageCollection && books.size > 1) {
+                            item(key = "col_manage_bar") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = if (isBn) {
+                                            "তালিকার বই (${Formatters.number(books.size, useBnDigits)})"
+                                        } else {
+                                            "Books in List (${books.size})"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    BoooqdFilterChip(
+                                        selected = inlineReorderMode,
+                                        onClick = { inlineReorderMode = !inlineReorderMode },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapVert,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        label = { Text(if (isBn) "ক্রম সাজান" else "Reorder") },
+                                        modifier = Modifier.testTag("collection_inline_reorder_toggle"),
+                                    )
+                                }
+                            }
+                        }
                         itemsIndexed(pagedDetailBooks.items, key = { idxInPage, book -> "col_bk_${idxInPage}_${book.id}" }) { idxInPage, book ->
-                            val rankNum = pagedDetailBooks.page * detailPageSize + idxInPage + 1
+                            val globalIdx = pagedDetailBooks.page * detailPageSize + idxInPage
+                            val rankNum = globalIdx + 1
+                            val canEditThisBook = (currentUserId != null && book.uploaderId == currentUserId) ||
+                                myUploadIds.contains(book.id) || isAdminOrMod
                             BoooqdGlassSurface(
                                 onClick = { onSelectBook(book) },
                                 shape = RoundedCornerShape(16.dp),
                                 tone = BoooqdGlassTone.CARD,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .boooqdStaggeredEntrance(idxInPage),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2233,8 +2365,56 @@ private fun CollectionDetailOverlay(
                                             )
                                         }
                                     }
-                                    if (collection.isLocal) {
-                                        IconButton(onClick = { onRemoveBookFromLocal(book.id) }) {
+                                    if (canManageCollection && inlineReorderMode) {
+                                        if (globalIdx > 0) {
+                                            IconButton(
+                                                onClick = {
+                                                    val ids = books.map { it.id }
+                                                    val moved = BooklistAssignmentLogic.reorderBookIds(ids, globalIdx, globalIdx - 1)
+                                                    onReorderCollectionBooks(collection.id, moved)
+                                                },
+                                                modifier = Modifier.testTag("collection_move_up_${book.id}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                    contentDescription = if (isBn) "উপরে নিন" else "Move up",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                        if (globalIdx < books.lastIndex) {
+                                            IconButton(
+                                                onClick = {
+                                                    val ids = books.map { it.id }
+                                                    val moved = BooklistAssignmentLogic.reorderBookIds(ids, globalIdx, globalIdx + 1)
+                                                    onReorderCollectionBooks(collection.id, moved)
+                                                },
+                                                modifier = Modifier.testTag("collection_move_down_${book.id}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = if (isBn) "নিচে নিন" else "Move down",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    } else if (canEditThisBook) {
+                                        IconButton(
+                                            onClick = { editingBook = book },
+                                            modifier = Modifier.testTag("collection_edit_book_${book.id}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = if (isBn) "বই সম্পাদনা করুন" else "Edit uploaded book",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    if (canManageCollection) {
+                                        IconButton(
+                                            onClick = { onRemoveBookFromLocal(book.id) },
+                                            modifier = Modifier.testTag("collection_remove_book_${book.id}"),
+                                        ) {
                                             Icon(
                                                 imageVector = Icons.Outlined.RemoveCircleOutline,
                                                 contentDescription = if (isBn) "সরিয়ে ফেলুন" else "Remove book",
@@ -2276,6 +2456,7 @@ private fun CollectionDetailOverlay(
             lang = lang,
             useBnDigits = useBnDigits,
             preselectedCollectionId = collection.id,
+            startInEditMode = true,
             onLoadBooksByIds = onLoadBooksByIds,
             onToggleBooksInCollection = onToggleCollectionBooks,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
@@ -2283,6 +2464,210 @@ private fun CollectionDetailOverlay(
             onRenameCollection = onRenameCollection,
             onDeleteCollection = onDeleteCollectionById,
             onDismiss = { showAddBooksDialog = false },
+        )
+    }
+
+    if (showEditCollectionDialog) {
+        var nameDraft by remember(collection.id) { mutableStateOf(collection.name) }
+        var descDraft by remember(collection.id) { mutableStateOf(collection.description.orEmpty()) }
+        var toneDraft by remember(collection.id) { mutableStateOf(collection.accentTone) }
+        val tones = remember { listOf("evergreen", "teal", "indigo", "terracotta", "plum", "amber") }
+        AlertDialog(
+            onDismissRequest = { showEditCollectionDialog = false },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(
+                    text = if (isBn) "বুকলিস্ট তথ্য সম্পাদনা" else "Edit Booklist Info",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it },
+                        label = { Text(if (isBn) "বুকলিস্টের নাম" else "Booklist Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("collection_meta_name_input"),
+                    )
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text(if (isBn) "বিবরণ (ঐচ্ছিক)" else "Description (optional)") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("collection_meta_desc_input"),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        tones.forEach { t ->
+                            BoooqdFilterChip(
+                                selected = toneDraft.equals(t, ignoreCase = true),
+                                onClick = { toneDraft = t },
+                                label = { Text(t.replaceFirstChar { it.uppercase() }) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateCollectionMetadata(nameDraft, descDraft, toneDraft)
+                        showEditCollectionDialog = false
+                    },
+                    enabled = nameDraft.trim().isNotEmpty(),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("collection_meta_save_button"),
+                ) {
+                    Text(if (isBn) "সংরক্ষণ" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditCollectionDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(
+                    text = if (isBn) "বুকলিস্ট মুছবেন?" else "Delete Booklist?",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = if (isBn) {
+                        "\"${collection.name}\" বুকলিস্টটি স্থায়ীভাবে মুছে যাবে। বইগুলো লাইব্রেরিতে আগের মতোই থাকবে।"
+                    } else {
+                        "\"${collection.name}\" will be deleted permanently. The books themselves stay in the library."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDeleteLocalCollection()
+                    },
+                    modifier = Modifier.testTag("collection_confirm_delete_button"),
+                ) {
+                    Text(
+                        text = if (isBn) "মুছুন" else "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
+    editingBook?.let { targetBook ->
+        var titleDraft by remember(targetBook.id) { mutableStateOf(targetBook.title) }
+        var authorDraft by remember(targetBook.id) { mutableStateOf(targetBook.author) }
+        var catDraft by remember(targetBook.id) { mutableStateOf(targetBook.category) }
+        var descDraft by remember(targetBook.id) { mutableStateOf(targetBook.description.orEmpty()) }
+        var langDraft by remember(targetBook.id) { mutableStateOf(targetBook.language.ifBlank { "bn" }) }
+        AlertDialog(
+            onDismissRequest = { editingBook = null },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(
+                    text = if (isBn) "আপলোড করা বই সম্পাদনা" else "Edit Uploaded Book",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = { titleDraft = it },
+                        label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_title"),
+                    )
+                    OutlinedTextField(
+                        value = authorDraft,
+                        onValueChange = { authorDraft = it },
+                        label = { Text(if (isBn) "লেখক" else "Author") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_author"),
+                    )
+                    OutlinedTextField(
+                        value = catDraft,
+                        onValueChange = { catDraft = it },
+                        label = { Text(if (isBn) "বিভাগ" else "Category") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_category"),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("bn" to "বাংলা", "en" to "English").forEach { (code, label) ->
+                            BoooqdFilterChip(
+                                selected = langDraft.equals(code, ignoreCase = true),
+                                onClick = { langDraft = code },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text(if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_desc"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onQuickEditBook(targetBook, titleDraft, authorDraft, catDraft, descDraft, langDraft)
+                        editingBook = null
+                    },
+                    enabled = titleDraft.trim().isNotEmpty() && authorDraft.trim().isNotEmpty(),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("quick_edit_book_save"),
+                ) {
+                    Text(if (isBn) "সংরক্ষণ" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBook = null }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
         )
     }
 }

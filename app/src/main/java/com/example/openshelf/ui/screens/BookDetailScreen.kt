@@ -966,8 +966,7 @@ fun BookDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 5.dp)
-                            .boooqdStaggeredEntrance(rowIdx),
+                            .padding(horizontal = 18.dp, vertical = 5.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         BookCardItem(
@@ -1090,8 +1089,7 @@ fun BookDetailScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
-                        .boooqdStaggeredEntrance(idx),
+                        .padding(horizontal = 18.dp),
                 ) {
                     Column(modifier = Modifier.padding(vertical = 10.dp)) {
                         Row(

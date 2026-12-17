@@ -799,14 +799,17 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
     suspend fun fetchBooksByIds(
         bookIds: List<String>,
         forceRefresh: Boolean = false,
+        accessToken: String? = null,
     ): List<Book> = withContext(Dispatchers.IO) {
         val cleanIds = bookIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (cleanIds.isEmpty()) return@withContext emptyList()
         val resolved = LinkedHashMap<String, Book>(cleanIds.size)
         val missingIds = ArrayList<String>()
+        val cacheScope = if (accessToken.isNullOrBlank()) "anon" else "auth"
         for (id in cleanIds) {
             val cached = if (!forceRefresh) {
-                bookDetailCache["$id|anon"].freshOrNull(BOOK_CACHE_TTL_MS)
+                bookDetailCache["$id|$cacheScope"].freshOrNull(BOOK_CACHE_TTL_MS)
+                    ?: bookDetailCache["$id|anon"].freshOrNull(BOOK_CACHE_TTL_MS)
                     ?: bookSummaryCache[id].freshOrNull(BOOK_CACHE_TTL_MS)
             } else null
             if (cached != null) {
@@ -825,7 +828,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                             .addQueryParameter("id", "in.($inClause)")
                             .addQueryParameter("limit", chunk.size.toString())
                             .build().toString()
-                        parseBookList(executeSupabaseGetArray(url))
+                        parseBookList(executeSupabaseGetArray(url, accessToken))
                     }
                 }.awaitAll().flatten()
             }
@@ -3690,6 +3693,172 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 publicCollectionsCache = null
             }
         }
+
+    suspend fun updateCloudCollection(
+        collectionId: String,
+        name: String,
+        description: String?,
+        accentTone: String?,
+        isPublic: Boolean? = null,
+        accessToken: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections".toHttpUrl().newBuilder()
+                .addQueryParameter("id", "eq.$collectionId")
+                .build().toString()
+            val fullPayload = JSONObject().apply {
+                put("name", name.trim())
+                if (description.isNullOrBlank()) put("description", JSONObject.NULL) else put("description", description.trim())
+                if (!accentTone.isNullOrBlank()) put("accent_tone", accentTone)
+                if (isPublic != null) put("is_public", isPublic)
+            }
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .header("Prefer", "return=minimal")
+                .patch(fullPayload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val bodyStr = resp.body?.string()
+                    if (resp.code == 400) {
+                        val minPayload = JSONObject().apply {
+                            put("name", name.trim())
+                            if (description.isNullOrBlank()) put("description", JSONObject.NULL) else put("description", description.trim())
+                        }
+                        val retryReq = Request.Builder()
+                            .url(url)
+                            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                            .header("Authorization", "Bearer $accessToken")
+                            .header("Prefer", "return=minimal")
+                            .patch(minPayload.toString().toRequestBody(jsonMediaType))
+                            .build()
+                        client.newCall(retryReq).execute().use { retryResp ->
+                            if (!retryResp.isSuccessful) {
+                                throw OpenShelfApiException(retryResp.code, parseErrorBody(retryResp.body?.string(), "Could not update booklist"))
+                            }
+                        }
+                    } else {
+                        throw OpenShelfApiException(resp.code, parseErrorBody(bodyStr, "Could not update booklist"))
+                    }
+                }
+            }
+            publicCollectionsCache = null
+        }
+    }
+
+    suspend fun replaceCloudCollectionBooks(
+        collectionId: String,
+        orderedBookIds: List<String>,
+        accessToken: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanIds = orderedBookIds.distinct()
+            val delUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books".toHttpUrl().newBuilder()
+                .addQueryParameter("collection_id", "eq.$collectionId")
+                .build().toString()
+            val delReq = Request.Builder()
+                .url(delUrl)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .delete()
+                .build()
+            client.newCall(delReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not update booklist items"))
+                }
+            }
+            if (cleanIds.isNotEmpty()) {
+                val rowsWithPos = JSONArray().apply {
+                    cleanIds.forEachIndexed { idx, bid ->
+                        put(JSONObject().apply {
+                            put("collection_id", collectionId)
+                            put("book_id", bid)
+                            put("position", idx)
+                        })
+                    }
+                }
+                val insertUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books"
+                val insertReq = Request.Builder()
+                    .url(insertUrl)
+                    .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                    .header("Authorization", "Bearer $accessToken")
+                    .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                    .post(rowsWithPos.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(insertReq).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        val errStr = resp.body?.string()
+                        if (resp.code == 400) {
+                            val rowsNoPos = JSONArray().apply {
+                                cleanIds.forEach { bid ->
+                                    put(JSONObject().apply {
+                                        put("collection_id", collectionId)
+                                        put("book_id", bid)
+                                    })
+                                }
+                            }
+                            val fallbackReq = Request.Builder()
+                                .url(insertUrl)
+                                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                                .header("Authorization", "Bearer $accessToken")
+                                .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+                                .post(rowsNoPos.toString().toRequestBody(jsonMediaType))
+                                .build()
+                            client.newCall(fallbackReq).execute().use { fbResp ->
+                                if (!fbResp.isSuccessful) {
+                                    throw OpenShelfApiException(fbResp.code, parseErrorBody(fbResp.body?.string(), "Could not save booklist items"))
+                                }
+                            }
+                        } else {
+                            throw OpenShelfApiException(resp.code, parseErrorBody(errStr, "Could not save booklist items"))
+                        }
+                    }
+                }
+            }
+            publicCollectionsCache = null
+        }
+    }
+
+    suspend fun updateBookMetadata(
+        bookId: String,
+        title: String,
+        author: String,
+        category: String,
+        description: String?,
+        language: String,
+        accessToken: String,
+    ): Result<Book?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
+                .addQueryParameter("id", "eq.$bookId")
+                .addQueryParameter("select", BOOK_DETAIL_SELECT_COLUMNS)
+                .build().toString()
+            val payload = JSONObject().apply {
+                put("title", title.trim())
+                put("author", author.trim())
+                put("category", category.trim())
+                put("language", language.trim().ifBlank { "bn" })
+                if (description.isNullOrBlank()) put("description", JSONObject.NULL) else put("description", description.trim())
+            }
+            val req = Request.Builder()
+                .url(url)
+                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                .header("Authorization", "Bearer $accessToken")
+                .header("Prefer", "return=representation")
+                .patch(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not update book details"))
+                }
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                invalidateBookCaches(bookId)
+                if (arr.length() > 0) parseBook(arr.getJSONObject(0)) else null
+            }
+        }
+    }
 
     // --- Cloud Page Marks (Bookmarks & Highlights on PDF pages) ---
 

@@ -396,7 +396,6 @@ fun AuthorMiniAppScreen(
                                                         useBnDigits = useBnDigits,
                                                         onSelect = { onSelectBook(book) },
                                                         onToggleBookmark = { onToggleBookmark(book) },
-                                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                                     )
                                                 }
                                             }
@@ -416,9 +415,7 @@ fun AuthorMiniAppScreen(
                                                         lang = lang,
                                                         useBnDigits = useBnDigits,
                                                         onClick = { onSelectCollection(col) },
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .boooqdStaggeredEntrance(idx),
+                                                        modifier = Modifier.fillMaxWidth(),
                                                     )
                                                 }
                                             }
@@ -473,7 +470,6 @@ fun AuthorMiniAppScreen(
                                         useBnDigits = useBnDigits,
                                         onSelect = { onSelectBook(book) },
                                         onToggleBookmark = { onToggleBookmark(book) },
-                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
                                 }
                             }
@@ -532,7 +528,6 @@ fun AuthorMiniAppScreen(
                                         useBnDigits = useBnDigits,
                                         onSelect = { onSelectBook(book) },
                                         onToggleBookmark = { onToggleBookmark(book) },
-                                        modifier = Modifier.boooqdStaggeredEntrance(idx),
                                     )
                                 }
                             }
@@ -575,9 +570,7 @@ fun AuthorMiniAppScreen(
                                         lang = lang,
                                         useBnDigits = useBnDigits,
                                         onClick = { onSelectCollection(col) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .boooqdStaggeredEntrance(idx),
+                                        modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
                             }

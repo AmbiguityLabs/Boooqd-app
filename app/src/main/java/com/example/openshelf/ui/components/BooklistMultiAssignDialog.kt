@@ -128,6 +128,7 @@ fun BooklistMultiAssignDialog(
     lang: AppLang,
     useBnDigits: Boolean,
     preselectedCollectionId: String? = null,
+    startInEditMode: Boolean = false,
     onLoadBooksByIds: (suspend (List<String>) -> List<Book>)? = null,
     onToggleBooksInCollection: (collectionId: String, books: List<Book>) -> Unit,
     onCreateCollectionWithBooks: (name: String, books: List<Book>) -> Unit,
@@ -141,7 +142,7 @@ fun BooklistMultiAssignDialog(
     val celebration = LocalBoooqdCelebration.current
     val scope = rememberCoroutineScope()
 
-    var isEditMode by remember { mutableStateOf(false) }
+    var isEditMode by remember(startInEditMode) { mutableStateOf(startInEditMode) }
     var inspectingCollectionId by remember { mutableStateOf<String?>(null) }
     var inspectPage by remember { mutableIntStateOf(0) }
     var inspectSearchQuery by remember { mutableStateOf("") }

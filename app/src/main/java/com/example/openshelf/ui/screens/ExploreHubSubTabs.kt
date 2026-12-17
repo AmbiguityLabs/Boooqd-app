@@ -361,7 +361,6 @@ internal fun ExploreRequestsTab(
                     bnDigits = bnDigits,
                     onToggleVote = { onToggleVote(req) },
                     onOpenFulfilledBook = onOpenFulfilledBook,
-                    modifier = Modifier.boooqdStaggeredEntrance(idx),
                 )
             }
         }
@@ -490,9 +489,7 @@ internal fun ExploreBooklistsTab(
                     lang = lang,
                     useBnDigits = bnDigits,
                     onClick = { onSelectCollection(col) },
-                    modifier = Modifier
-                        .boooqdStaggeredEntrance(idx)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -625,7 +622,6 @@ internal fun ExploreAuthorsTab(
                     useBnDigits = bnDigits,
                     onClick = { onSelectAuthor(author.name) },
                     onQuickSpotlight = { onSpotlightAuthor(author) },
-                    modifier = Modifier.boooqdStaggeredEntrance(idx),
                 )
             }
         }
