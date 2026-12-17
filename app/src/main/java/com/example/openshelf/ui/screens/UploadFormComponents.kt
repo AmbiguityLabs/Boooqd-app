@@ -257,7 +257,8 @@ internal fun DynamicAuthorSelectorSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.testTag("upload_author_suggestions"),
             ) {
-                items(filteredAuthors, key = { it.name.lowercase() }) { item ->
+                items(filteredAuthors.size, key = { idx -> "uauth_${idx}_${filteredAuthors[idx].name.lowercase()}" }) { idx ->
+                    val item = filteredAuthors[idx]
                     val isSel = cleanQuery.equals(item.name.trim(), ignoreCase = true)
                     val cardAvatar = item.avatarUrl ?: item.previewCovers.firstOrNull { !it.isNullOrBlank() }
                     BoooqdGlassSurface(
@@ -456,7 +457,8 @@ internal fun DynamicNicheSelectorSection(
 
         if (filteredCategories.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filteredCategories, key = { "${it.id}_${it.name}" }) { cat ->
+                items(filteredCategories.size, key = { idx -> "ucat_${idx}_${filteredCategories[idx].id}_${filteredCategories[idx].name}" }) { idx ->
+                    val cat = filteredCategories[idx]
                     val isSel = cleanQuery.equals(cat.name, ignoreCase = true)
                     BoooqdFilterChip(
                         selected = isSel,
@@ -470,6 +472,8 @@ internal fun DynamicNicheSelectorSection(
         }
     }
 }
+
+private val HASHTAG_SPLIT_REGEX = Regex("""[\s,\n]+""")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -503,7 +507,7 @@ internal fun DynamicHashtagSelectorSection(
             value = hashtagInput,
             onValueChange = { raw ->
                 if (raw.endsWith(" ") || raw.endsWith(",") || raw.endsWith("\n")) {
-                    val tokens = raw.split(Regex("""[\s,\n]+"""))
+                    val tokens = raw.split(HASHTAG_SPLIT_REGEX)
                     tokens.forEach { tok ->
                         val cleaned = HashtagUtils.normalizeTagName(tok)
                         if (cleaned.isNotEmpty()) onAddHashtag(cleaned)
@@ -589,7 +593,8 @@ internal fun DynamicHashtagSelectorSection(
 
         if (suggestedTags.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(suggestedTags, key = { "${it.id}_${it.slug}" }) { suggestion ->
+                items(suggestedTags.size, key = { idx -> "utag_${idx}_${suggestedTags[idx].id}_${suggestedTags[idx].slug}" }) { idx ->
+                    val suggestion = suggestedTags[idx]
                     val norm = HashtagUtils.normalizeTagName(suggestion.name)
                     BoooqdFilterChip(
                         selected = false,

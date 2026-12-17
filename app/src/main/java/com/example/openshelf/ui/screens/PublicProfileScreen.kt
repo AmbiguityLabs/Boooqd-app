@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -316,7 +316,7 @@ fun PublicProfileScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(publicCollections, key = { "pub_col_${it.id}" }) { col ->
+                        itemsIndexed(publicCollections, key = { idx, col -> "pub_col_${idx}_${col.id}" }) { _, col ->
                             CollectionCardItem(
                                 collection = col,
                                 lang = lang,
@@ -350,7 +350,7 @@ fun PublicProfileScreen(
                     )
                 }
             } else {
-                items(rows, key = { "pubrow_${it.first().id}" }) { pair ->
+                itemsIndexed(rows, key = { idx, pair -> "pubrow_${idx}_${pair.first().id}" }) { _, pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),

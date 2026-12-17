@@ -336,7 +336,7 @@ fun TopTenShelfShowcase(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            items(shelfBooks.size, key = { "shelf_${shelfBooks[it].id}" }) { sIdx ->
+                            items(shelfBooks.size, key = { sIdx -> "shelf_${sIdx}_${shelfBooks[sIdx].id}" }) { sIdx ->
                                 val book = shelfBooks[sIdx]
                                 val rankNum = sIdx + 4
                                 val isHighlighted = book.id == activeHeroBookId

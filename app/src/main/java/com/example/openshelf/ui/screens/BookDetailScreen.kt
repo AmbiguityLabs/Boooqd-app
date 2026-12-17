@@ -962,7 +962,7 @@ fun BookDetailScreen(
                     )
                 }
                 val relatedPairs = relatedBooks.take(6).chunked(2)
-                itemsIndexed(relatedPairs, key = { _, pair -> "relrow_${pair.first().id}" }) { rowIdx, pair ->
+                itemsIndexed(relatedPairs, key = { rowIdx, pair -> "relrow_${rowIdx}_${pair.first().id}" }) { rowIdx, pair ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1086,7 +1086,7 @@ fun BookDetailScreen(
                 }
             }
 
-            itemsIndexed(reviews, key = { _, rev -> "rev_${rev.id}" }) { idx, rev ->
+            itemsIndexed(reviews, key = { idx, rev -> "rev_${idx}_${rev.id}" }) { idx, rev ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

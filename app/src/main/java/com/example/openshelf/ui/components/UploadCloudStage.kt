@@ -492,8 +492,9 @@ private fun WhiteUploadingBookCover(
                     )
                 }
                 coverBitmap != null -> {
+                    val coverImageBitmap = remember(coverBitmap) { coverBitmap.asImageBitmap() }
                     Image(
-                        bitmap = coverBitmap.asImageBitmap(),
+                        bitmap = coverImageBitmap,
                         contentDescription = title.ifBlank { if (isBn) "বইয়ের কভার" else "Book cover" },
                         contentScale = ContentScale.Crop,
                         colorFilter = whiteWashFilter,

@@ -241,11 +241,20 @@ object NotebookGeometry {
         val rx = max(boxW / 2f, 0.008f)
         val ry = max(boxH / 2f, 0.008f)
 
-        // 2. Circle / Ellipse check: normalized radius CV
-        val radii = points.map { hypot((it.x - cx) / rx, (it.y - cy) / ry) }
-        val meanR = radii.average().toFloat().coerceAtLeast(1e-4f)
-        val variance = radii.map { (it - meanR) * (it - meanR) }.average().toFloat()
-        val cv = sqrt(variance) / meanR
+        // 2. Circle / Ellipse check: normalized radius CV without intermediate list allocations
+        var radiusSum = 0.0
+        for (i in 0 until points.size) {
+            val p = points[i]
+            radiusSum += hypot((p.x - cx) / rx, (p.y - cy) / ry).toDouble()
+        }
+        val meanR = (radiusSum / points.size).toFloat().coerceAtLeast(1e-4f)
+        var varianceSum = 0.0
+        for (i in 0 until points.size) {
+            val p = points[i]
+            val d = hypot((p.x - cx) / rx, (p.y - cy) / ry) - meanR
+            varianceSum += (d * d).toDouble()
+        }
+        val cv = sqrt((varianceSum / points.size).toFloat()) / meanR
         if (cv < 0.19f) {
             return DetectedSmartShape(MarkShapeKind.CIRCLE, box)
         }
@@ -684,5 +693,20 @@ object NotebookGeometry {
         return intColor.toLong() and 0xFFFFFFFFL
     }
 
-    fun argbToHex(argb: Long): String = String.format("#%06X", (argb.toInt() and 0xFFFFFF))
+    private val HEX_UPPER = "0123456789ABCDEF".toCharArray()
+
+    fun argbToHex(argb: Long): String {
+        val rgb = argb.toInt() and 0xFFFFFF
+        return String(
+            charArrayOf(
+                '#',
+                HEX_UPPER[(rgb ushr 20) and 0xF],
+                HEX_UPPER[(rgb ushr 16) and 0xF],
+                HEX_UPPER[(rgb ushr 12) and 0xF],
+                HEX_UPPER[(rgb ushr 8) and 0xF],
+                HEX_UPPER[(rgb ushr 4) and 0xF],
+                HEX_UPPER[rgb and 0xF],
+            )
+        )
+    }
 }

@@ -72,11 +72,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
@@ -204,12 +207,14 @@ fun ExploreHubScreen(
         }
     }
 
-    val tabs = listOf(
-        HubTabSpec(3, "Explore", "সব", Icons.Filled.Explore, Icons.Outlined.Explore),
-        HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot),
-        HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark),
-        HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group),
-    )
+    val tabs = remember {
+        listOf(
+            HubTabSpec(3, "Explore", "সব", Icons.Filled.Explore, Icons.Outlined.Explore),
+            HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot),
+            HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark),
+            HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group),
+        )
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Borderless Top Section Switcher (outer border removed) + Folded Topics Trigger
@@ -827,8 +832,17 @@ private fun AuthorSpotlightModalSheet(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
+                            val context = LocalContext.current
+                            val spotlightAvatarReq = remember(author.avatarUrl, context) {
+                                ImageRequest.Builder(context)
+                                    .data(author.avatarUrl)
+                                    .size(160, 160)
+                                    .precision(Precision.INEXACT)
+                                    .crossfade(false)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = author.avatarUrl,
+                                model = spotlightAvatarReq,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),

@@ -114,6 +114,7 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -127,6 +128,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
@@ -678,9 +681,8 @@ private class BoooqdErrorShakeNode(
         shakeJob = coroutineScope.launch {
             try {
                 val stepMs = policy.scaleDuration(42)
-                val offsets = listOf(-18f, 18f, -12f, 12f, -6f, 4f, 0f)
-                offsets.forEach { target ->
-                    offsetPx.animateTo(target, tween(durationMillis = stepMs, easing = LinearEasing))
+                for (i in 0 until SHAKE_OFFSETS.size) {
+                    offsetPx.animateTo(SHAKE_OFFSETS[i], tween(durationMillis = stepMs, easing = LinearEasing))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -846,6 +848,11 @@ private class BoooqdOrganicShimmerNode(
 
     private var elapsedMs: Float = 0f
     private var frameJob: Job? = null
+    private var cachedBrush: Brush? = null
+    private var cachedHighlightArgb: Color = Color.Unspecified
+    private var cachedXStart: Float = Float.NaN
+    private var cachedXEnd: Float = Float.NaN
+    private var cachedH: Float = Float.NaN
 
     override fun onAttach() {
         val policy = if (isAttached) {
@@ -889,16 +896,8 @@ private class BoooqdOrganicShimmerNode(
 
         val glass = runCatching { currentValueOf(LocalBoooqdGlass) }.getOrNull() ?: return
         val policy = runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
-        val base = baseColor ?: if (glass.isDark) {
-            Color(0xFF1F242E)
-        } else {
-            Color(0xFFE5EAF2)
-        }
-        val highlight = highlightColor ?: if (glass.isDark) {
-            Color.White.copy(alpha = 0.14f)
-        } else {
-            Color.White.copy(alpha = 0.78f)
-        }
+        val base = baseColor ?: if (glass.isDark) SHIMMER_DARK_BASE else SHIMMER_LIGHT_BASE
+        val highlight = highlightColor ?: if (glass.isDark) SHIMMER_DARK_HIGHLIGHT else SHIMMER_LIGHT_HIGHLIGHT
 
         if (policy.reducedMotion) {
             drawRect(color = base.copy(alpha = base.alpha * 0.90f))
@@ -917,16 +916,37 @@ private class BoooqdOrganicShimmerNode(
         val xEnd = w * phase + w * 0.35f
         drawRect(color = base.copy(alpha = base.alpha * breath))
         if (xEnd != xStart || h > 0f) {
-            drawRect(
-                brush = Brush.linearGradient(
+            val brush = if (
+                cachedBrush != null &&
+                cachedHighlightArgb == highlight &&
+                abs(xStart - cachedXStart) < 2f &&
+                abs(xEnd - cachedXEnd) < 2f &&
+                abs(h - cachedH) < 2f
+            ) {
+                cachedBrush!!
+            } else {
+                Brush.linearGradient(
                     colors = listOf(Color.Transparent, highlight, Color.Transparent),
                     start = Offset(xStart, 0f),
                     end = Offset(xEnd, h * 0.65f),
-                ),
-            )
+                ).also {
+                    cachedBrush = it
+                    cachedHighlightArgb = highlight
+                    cachedXStart = xStart
+                    cachedXEnd = xEnd
+                    cachedH = h
+                }
+            }
+            drawRect(brush = brush)
         }
     }
 }
+
+private val SHAKE_OFFSETS = floatArrayOf(-18f, 18f, -12f, 12f, -6f, 4f, 0f)
+private val SHIMMER_DARK_BASE = Color(0xFF1F242E)
+private val SHIMMER_LIGHT_BASE = Color(0xFFE5EAF2)
+private val SHIMMER_DARK_HIGHLIGHT = Color.White.copy(alpha = 0.14f)
+private val SHIMMER_LIGHT_HIGHLIGHT = Color.White.copy(alpha = 0.78f)
 
 @Composable
 private fun SkeletonBar(
@@ -1647,8 +1667,17 @@ fun AvatarStackGroup(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (!author.avatarUrl.isNullOrBlank()) {
+                            val context = LocalContext.current
+                            val avatarReq = remember(author.avatarUrl, context) {
+                                ImageRequest.Builder(context)
+                                    .data(author.avatarUrl)
+                                    .size(84, 84)
+                                    .precision(Precision.INEXACT)
+                                    .crossfade(false)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = author.avatarUrl,
+                                model = avatarReq,
                                 contentDescription = author.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
@@ -2237,8 +2266,17 @@ fun InteractiveBookCardStack(
             modifier = Modifier.fillMaxSize(),
         ) { coverUrl ->
             if (!coverUrl.isNullOrBlank()) {
+                val context = LocalContext.current
+                val ambientReq = remember(coverUrl, context) {
+                    ImageRequest.Builder(context)
+                        .data(coverUrl)
+                        .size(160, 240)
+                        .precision(Precision.INEXACT)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = coverUrl,
+                    model = ambientReq,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

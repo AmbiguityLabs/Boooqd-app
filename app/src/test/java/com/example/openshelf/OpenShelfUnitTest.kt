@@ -1671,4 +1671,183 @@ class OpenShelfUnitTest {
         assertTrue(formatted.contains("IllegalStateException"))
         assertTrue(formatted.contains("Tab: LIBRARY"))
     }
+
+    @Test
+    fun filterAuthorCollections_deduplicatesOverlappingPublicAndLocalCollections() {
+        val sharedColId = "06a78877-06e5-4206-97ef-140e8ed99e2e"
+        val bookId = "book_biggan_1"
+        val publicVersion = com.example.openshelf.model.BookCollection(
+            id = sharedColId,
+            name = "Bigganchinta Series",
+            authorFocus = "Bigganchinta",
+            isPublic = true,
+            isLocal = false,
+            bookIds = listOf(bookId),
+            bookCount = 1,
+        )
+        val cloudOwnedLocalCopy = publicVersion.copy(ownerId = "user_1")
+        val otherAuthorCol = com.example.openshelf.model.BookCollection(
+            id = "col_other",
+            name = "Other Author",
+            authorFocus = "Someone Else",
+            isPublic = true,
+            bookIds = listOf("other_book"),
+            bookCount = 1,
+        )
+        val bookMatchedCol = com.example.openshelf.model.BookCollection(
+            id = "col_book_match",
+            name = "Science Picks",
+            authorFocus = null,
+            isPublic = false,
+            isLocal = true,
+            bookIds = listOf(bookId),
+            bookCount = 1,
+        )
+
+        val result = com.example.openshelf.model.BooklistAssignmentLogic.filterAuthorCollections(
+            publicCollections = listOf(publicVersion, otherAuthorCol),
+            localCollections = listOf(cloudOwnedLocalCopy, bookMatchedCol),
+            authorName = "Bigganchinta",
+            authorBookIds = setOf(bookId),
+        )
+
+        assertEquals(listOf(sharedColId, "col_book_match"), result.map { it.id })
+        assertEquals(result.size, result.distinctBy { it.id }.size)
+    }
+
+    @Test
+    fun formatters_handlesZeroNegativeLargeAndBoundaryValuesWithoutPrecisionLoss() {
+        assertEquals("0", Formatters.number(0, useBengali = false))
+        assertEquals("০", Formatters.number(0, useBengali = true))
+        assertEquals("-42", Formatters.number(-42, useBengali = false))
+        assertEquals("-৪২", Formatters.number(-42, useBengali = true))
+        assertEquals("999", Formatters.number(999, useBengali = false))
+        assertEquals("1.0K", Formatters.number(1000, useBengali = false))
+        assertEquals("1.2K", Formatters.number(1240, useBengali = false))
+        assertEquals("10.0K", Formatters.number(10_000, useBengali = false))
+        assertEquals("1.0M", Formatters.number(1_000_000, useBengali = false))
+        assertEquals("1.0M", Formatters.number(1_040_000, useBengali = false))
+        assertEquals("", Formatters.fileSize(0L, useBengali = false))
+        assertEquals("", Formatters.fileSize(-5L, useBengali = true))
+        assertEquals("512 B", Formatters.fileSize(512L, useBengali = false))
+        assertEquals("1 KB", Formatters.fileSize(1024L, useBengali = false))
+        assertEquals("1.5 GB", Formatters.fileSize((1.5 * 1024 * 1024 * 1024).toLong(), useBengali = false))
+        assertEquals("১.৫ GB", Formatters.fileSize((1.5 * 1024 * 1024 * 1024).toLong(), useBengali = true))
+    }
+
+    @Test
+    fun booklistAssignment_buildsDeduplicatedPreviewCoversWithIndexedPool() {
+        val books = listOf(
+            Book(
+                id = "b1",
+                title = "One",
+                author = "A",
+                category = "C",
+                coverUrl = " https://api.boooqd.com/cover/11111111-1111-1111-1111-111111111111 ",
+            ),
+            Book(
+                id = "b2",
+                title = "Two",
+                author = "A",
+                category = "C",
+                coverUrl = "https://api.boooqd.com/cover/11111111-1111-1111-1111-111111111111",
+            ),
+            Book(
+                id = "b3",
+                title = "Three",
+                author = "A",
+                category = "C",
+                coverUrl = "   ",
+            ),
+            Book(
+                id = "b4",
+                title = "Four",
+                author = "A",
+                category = "C",
+                coverUrl = "https://cdn.example.com/c4.jpg",
+            ),
+            Book(
+                id = "b5",
+                title = "Five",
+                author = "A",
+                category = "C",
+                coverUrl = "https://cdn.example.com/removed.jpg",
+            ),
+        )
+        val previews = com.example.openshelf.model.BooklistAssignmentLogic.buildPreviewCoversFromBooks(
+            bookIds = listOf("missing", "b1", "b2", "b3", "b4", "b5"),
+            booksById = books.associateBy { it.id },
+            fallbackExistingCovers = listOf(
+                "https://cdn.example.com/c4.jpg",
+                "https://cdn.example.com/fallback.jpg",
+            ),
+            removedUrls = setOf("https://cdn.example.com/removed.jpg"),
+        )
+        assertEquals(
+            listOf(
+                "https://api.boooqd.com/cover/11111111-1111-1111-1111-111111111111",
+                "https://cdn.example.com/c4.jpg",
+                "https://cdn.example.com/fallback.jpg",
+            ),
+            previews,
+        )
+    }
+
+    @Test
+    fun uiState_memoizesDerivedCollectionsAndDirectoriesPerStateInstance() {
+        val bookA = Book(id = "a", title = "Book A", author = "হুমায়ূন আহমেদ", category = "Fiction", downloadCount = 120)
+        val bookB = Book(
+            id = "b",
+            title = "Book B",
+            author = "Robert Martin",
+            category = "CS",
+            localFilePath = "/tmp/does_not_exist_book_b.pdf",
+        )
+        val uiState = com.example.openshelf.ui.viewmodel.OpenShelfUiState(
+            prefs = com.example.openshelf.data.ShelfPrefs(
+                session = com.example.openshelf.model.UserSession(
+                    accessToken = "tok",
+                    userId = "u1",
+                    email = "reader@boooqd.com",
+                    displayName = "Reader",
+                ),
+            ),
+            allCachedBooks = listOf(bookA, bookB),
+            bookmarks = listOf(bookA),
+            cachedPdfIds = setOf("a"),
+            downloadRecords = mapOf(
+                "b" to com.example.openshelf.model.BookDownloadRecord(
+                    book = bookB,
+                    status = com.example.openshelf.model.DownloadStatus.COMPLETED,
+                ),
+            ),
+            authors = listOf(
+                com.example.openshelf.model.AuthorSummary(
+                    name = "Robert Martin",
+                    avatarUrl = null,
+                    bookCount = 1,
+                    totalDownloads = 10,
+                    totalViews = 20,
+                    avgRating = 4.5,
+                    categories = listOf("CS"),
+                    previewCovers = emptyList(),
+                ),
+            ),
+            createdAuthors = listOf(
+                com.example.openshelf.model.CreatedAuthorEntry(
+                    name = "হুমায়ূন আহমেদ",
+                    bookCount = 1,
+                ),
+            ),
+        )
+
+        assertTrue(uiState.bookmarkedIds === uiState.bookmarkedIds)
+        assertEquals(setOf("a"), uiState.bookmarkedIds)
+        assertEquals(2, uiState.offlineReadyCount)
+        assertTrue(uiState.authorDirectory === uiState.authorDirectory)
+        assertEquals(2, uiState.authorDirectory.size)
+        assertTrue(uiState.userCreatedAuthorGroups === uiState.userCreatedAuthorGroups)
+        assertEquals(1, uiState.userCreatedAuthorGroups.size)
+    }
 }
+

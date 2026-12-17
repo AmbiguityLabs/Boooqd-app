@@ -363,6 +363,30 @@ object BooklistAssignmentLogic {
         return ordered.toList()
     }
 
+    fun buildPreviewCoversFromBooks(
+        bookIds: List<String>,
+        booksById: Map<String, Book>,
+        fallbackExistingCovers: List<String?> = emptyList(),
+        removedUrls: Set<String> = emptySet(),
+    ): List<String> {
+        val ordered = LinkedHashSet<String>(MAX_PREVIEW_COVERS)
+        for (id in bookIds) {
+            val url = booksById[id]?.coverUrl?.trim()
+            if (!url.isNullOrEmpty() && !removedUrls.contains(url)) {
+                ordered.add(url)
+                if (ordered.size >= MAX_PREVIEW_COVERS) return ordered.toList()
+            }
+        }
+        for (raw in fallbackExistingCovers) {
+            val url = raw?.trim()
+            if (!url.isNullOrEmpty() && !removedUrls.contains(url)) {
+                ordered.add(url)
+                if (ordered.size >= MAX_PREVIEW_COVERS) return ordered.toList()
+            }
+        }
+        return ordered.toList()
+    }
+
     fun toggleBooksInCollection(
         collection: BookCollection,
         books: List<Book>,
@@ -533,6 +557,22 @@ object BooklistAssignmentLogic {
         val moved = mutable.removeAt(fromIndex)
         mutable.add(toIndex, moved)
         return mutable
+    }
+
+    fun filterAuthorCollections(
+        publicCollections: List<BookCollection>,
+        localCollections: List<BookCollection>,
+        authorName: String,
+        authorBookIds: Set<String>,
+    ): List<BookCollection> {
+        val norm = authorName.trim().lowercase(Locale.US)
+        if (norm.isEmpty()) return emptyList()
+        return (publicCollections + localCollections)
+            .filter { col ->
+                col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
+                    col.bookIds.any { it in authorBookIds }
+            }
+            .distinctBy { it.id }
     }
 }
 
@@ -814,6 +854,7 @@ data class StrippedRequestNote(
 )
 
 object BookArchiveMetaCodec {
+    private val HEX_LOWER = "0123456789abcdef".toCharArray()
     private val ARCHIVE_META_RE = Regex("""\n?<!--ebookbd-meta:([\s\S]*?)-->\s*$""")
     private val REQUEST_COVER_TAG_RE = Regex("""\n?<!--req-cover:(https?://[^\s>]+|data:image/[^\s>]+)-->\s*$""", RegexOption.IGNORE_CASE)
     private val EDITION_SUFFIX_RE = Regex("""\s*\((?:[^)]*(?:সংস্করণ|edition|ed\.|ভলিউম|খণ্ড)[^)]*)\)\s*$""", RegexOption.IGNORE_CASE)
@@ -885,7 +926,10 @@ object BookArchiveMetaCodec {
                 '\r' -> sb.append("\\r")
                 '\t' -> sb.append("\\t")
                 else -> if (ch.code < 0x20) {
-                    sb.append(String.format(Locale.US, "\\u%04x", ch.code))
+                    val c = ch.code
+                    sb.append("\\u00")
+                    sb.append(HEX_LOWER[(c ushr 4) and 0xF])
+                    sb.append(HEX_LOWER[c and 0xF])
                 } else {
                     sb.append(ch)
                 }
@@ -1020,23 +1064,81 @@ object Formatters {
     }
 
     fun number(n: Int, useBengali: Boolean): String {
-        val raw = when {
-            n >= 1_000_000 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
-            n >= 1_000 -> String.format(Locale.US, "%.1fK", n / 1_000.0)
-            else -> n.toString()
+        val sb = StringBuilder(10)
+        when {
+            n >= 1_000_000 -> {
+                val tenths = kotlin.math.round(n / 100_000.0).toLong()
+                appendTenths(sb, tenths, useBengali)
+                sb.append('M')
+            }
+            n >= 1_000 -> {
+                val tenths = kotlin.math.round(n / 100.0).toLong()
+                appendTenths(sb, tenths, useBengali)
+                sb.append('K')
+            }
+            else -> appendPositiveOrZeroLong(sb, n.toLong(), useBengali)
         }
-        return digits(raw, useBengali)
+        return sb.toString()
     }
 
     fun fileSize(bytes: Long, useBengali: Boolean): String {
         if (bytes <= 0L) return ""
-        val raw = when {
-            bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
-            bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-            bytes >= 1024L -> String.format(Locale.US, "%.0f KB", bytes / 1024.0)
-            else -> "$bytes B"
+        val sb = StringBuilder(12)
+        when {
+            bytes >= 1024L * 1024L * 1024L -> {
+                val tenths = kotlin.math.round(bytes / (1024.0 * 1024.0 * 1024.0 / 10.0)).toLong()
+                appendTenths(sb, tenths, useBengali)
+                sb.append(" GB")
+            }
+            bytes >= 1024L * 1024L -> {
+                val tenths = kotlin.math.round(bytes / (1024.0 * 1024.0 / 10.0)).toLong()
+                appendTenths(sb, tenths, useBengali)
+                sb.append(" MB")
+            }
+            bytes >= 1024L -> {
+                val kb = kotlin.math.round(bytes / 1024.0).toLong()
+                appendPositiveOrZeroLong(sb, kb, useBengali)
+                sb.append(" KB")
+            }
+            else -> {
+                appendPositiveOrZeroLong(sb, bytes, useBengali)
+                sb.append(" B")
+            }
         }
-        return digits(raw, useBengali)
+        return sb.toString()
+    }
+
+    private fun appendTenths(sb: StringBuilder, tenths: Long, useBengali: Boolean) {
+        appendPositiveOrZeroLong(sb, tenths / 10L, useBengali)
+        sb.append('.')
+        val frac = (tenths % 10L).toInt()
+        sb.append(if (useBengali) bnDigits[frac] else ('0' + frac))
+    }
+
+    private fun appendPositiveOrZeroLong(sb: StringBuilder, value: Long, useBengali: Boolean) {
+        if (value < 0L) {
+            sb.append('-')
+            if (value != Long.MIN_VALUE) {
+                appendPositiveOrZeroLong(sb, -value, useBengali)
+            } else {
+                sb.append(digits(Long.MAX_VALUE.toString(), useBengali))
+            }
+            return
+        }
+        if (value < 10L) {
+            val d = value.toInt()
+            sb.append(if (useBengali) bnDigits[d] else ('0' + d))
+            return
+        }
+        val buf = CharArray(20)
+        var i = 20
+        var v = value
+        while (v > 0L) {
+            val d = (v % 10L).toInt()
+            buf[--i] = if (useBengali) bnDigits[d] else ('0' + d)
+            v /= 10L
+        }
+        sb.append(buf, i, 20 - i)
     }
 
     fun langLabel(code: String, uiLang: AppLang): String = when (code.trim().lowercase(Locale.US)) {

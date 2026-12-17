@@ -130,6 +130,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -145,6 +146,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -1238,7 +1241,7 @@ fun BoooqdUpgradedBottomBar(
     hubItems: List<HubMenuItemSpec>,
     activeTab: OpenShelfTab,
     activeHubSection: Int,
-    pagerSlotFraction: Float?,
+    pagerSlotFractionProvider: () -> Float?,
     collapseFraction: Float,
     avatarUrl: String?,
     lang: AppLang,
@@ -1564,86 +1567,20 @@ fun BoooqdUpgradedBottomBar(
                                 .shadow(elevation = 12.dp, shape = CircleShape, clip = false),
                         ) {}
 
-                        // Layer 2: Unclipped Optical Liquid Glass Bubble (quiet pill at rest; clear popped loupe when clicked/dragged)
-                        val effectiveFloatSlot = when {
-                            isPointerDown || isScrubbing -> scrubFloat
-                            pagerSlotFraction != null && activeMainIdx >= 0 -> pagerSlotFraction.coerceIn(0f, maxFloatIdx)
-                            visualSlot >= 0 -> visualSlot.toFloat()
-                            else -> -1f
-                        }
-
-                        if (effectiveFloatSlot >= 0f) {
-                            val targetOffset = slotWidth * effectiveFloatSlot
-                            val directTracking = isScrubbing || (pagerSlotFraction != null && abs(pagerSlotFraction - activeMainIdx) > 0.01f)
-                            val lensOffsetState = animateDpAsState(
-                                targetValue = targetOffset,
-                                animationSpec = if (directTracking) tween(16) else BoooqdMotion.spatialSpring(),
-                                label = "capsule_lens_offset",
-                            )
-                            val motionEnergy = if (isLensPopped || directTracking) 1f else 0f
-                            val lensPop by animateFloatAsState(
-                                targetValue = if (isLensPopped) 1f else 0f,
-                                animationSpec = BoooqdMotion.spatialSpring(),
-                                label = "capsule_lens_pop",
-                            )
-                            val lensStrength by animateFloatAsState(
-                                targetValue = if (isLensPopped) 1.05f else 0f,
-                                animationSpec = BoooqdMotion.effectsSpring(),
-                                label = "capsule_lens_strength",
-                            )
-                            val lensStretchXState = animateFloatAsState(
-                                targetValue = 1f + (0.24f * lensPop) + (BoooqdMotion.KnobMovingStretchX - 1f) * motionEnergy * 0.35f,
-                                animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
-                                label = "capsule_lens_stretch_x",
-                            )
-                            val lensStretchYState = animateFloatAsState(
-                                targetValue = 1f + (0.28f * lensPop) - (1f - BoooqdMotion.KnobMovingSquishY) * (1f - lensPop) * motionEnergy,
-                                animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
-                                label = "capsule_lens_stretch_y",
-                            )
-
-                            val restPillBg = if (glass.isDark) {
-                                Color.White.copy(alpha = 0.09f)
-                            } else {
-                                Color.Black.copy(alpha = 0.06f)
-                            }
-                            val poppedGlassBg = if (glass.isDark) {
-                                Color(0x660B0D12)
-                            } else {
-                                Color(0x78FFFFFF)
-                            }
-                            val lensFillColor = lerp(restPillBg, poppedGlassBg, lensPop.coerceIn(0f, 1f))
-
-                            val safeLensPop = lensPop.coerceAtLeast(0f)
-                            val safeLensStrength = lensStrength.coerceAtLeast(0f)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(62.dp)
-                                    .padding(4.dp)
-                                    .zIndex(2f),
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = lensFillColor,
-                                    shadowElevation = (14f * safeLensPop).dp,
-                                    modifier = Modifier
-                                        .width(slotWidth)
-                                        .fillMaxHeight()
-                                        .graphicsLayer {
-                                            translationX = lensOffsetState.value.toPx()
-                                            scaleX = lensStretchXState.value.coerceAtLeast(0.5f)
-                                            scaleY = lensStretchYState.value.coerceAtLeast(0.5f)
-                                        }
-                                        .boooqdPrismLensEffect(
-                                            cornerRadiusDp = 34f,
-                                            animated = isWarpActive,
-                                            prismStrength = safeLensStrength,
-                                            borderWidthDp = 1.45f * safeLensPop,
-                                        ),
-                                ) {}
-                            }
-                        }
+                        // Layer 2: Isolated Optical Liquid Glass Bubble (reads pager offset locally so swipe
+                        // gestures never recompose OpenShelfApp or the icon bar)
+                        CapsuleOpticalLensOverlay(
+                            slotWidth = slotWidth,
+                            activeMainIdx = activeMainIdx,
+                            visualSlot = visualSlot,
+                            maxFloatIdx = maxFloatIdx,
+                            isPointerDown = isPointerDown,
+                            isScrubbing = isScrubbing,
+                            scrubFloat = scrubFloat,
+                            isLensPopped = isLensPopped,
+                            isWarpActive = isWarpActive,
+                            pagerSlotFractionProvider = pagerSlotFractionProvider,
+                        )
 
                         // Layer 3: Crisp Interactive Tab Icons + Compact Labels sitting over the lens
                         Row(
@@ -1697,6 +1634,15 @@ fun BoooqdUpgradedBottomBar(
                                         .testTag(item.tag),
                                 ) {
                                     if (isProfileWithAvatar) {
+                                        val context = LocalContext.current
+                                        val avatarReq = remember(avatarUrl, context) {
+                                            ImageRequest.Builder(context)
+                                                .data(avatarUrl)
+                                                .size(96, 96)
+                                                .precision(Precision.INEXACT)
+                                                .crossfade(false)
+                                                .build()
+                                        }
                                         Surface(
                                             shape = CircleShape,
                                             border = if (selected) {
@@ -1707,7 +1653,7 @@ fun BoooqdUpgradedBottomBar(
                                             modifier = Modifier.size(if (showTabLabels) 23.dp else 26.dp),
                                         ) {
                                             AsyncImage(
-                                                model = avatarUrl,
+                                                model = avatarReq,
                                                 contentDescription = label,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize(),
@@ -1948,6 +1894,8 @@ fun AnimatedBottomNavUploadIcon(
                 )
 
                 val uploadingCd = if (lang == AppLang.BN) "আপলোড হচ্ছে" else "Uploading book"
+                val headPath = remember { Path() }
+                val trayPath = remember { Path() }
                 Canvas(
                     modifier = Modifier
                         .size(size + 3.dp)
@@ -1965,13 +1913,18 @@ fun AnimatedBottomNavUploadIcon(
                     val inset = ringStrokePx * 0.65f
                     val arcSize = Size(w - inset * 2f, h - inset * 2f)
                     val arcTopLeft = Offset(inset, inset)
+                    val trackStroke = Stroke(width = ringStrokePx)
+                    val roundRingStroke = Stroke(width = ringStrokePx, cap = StrokeCap.Round)
+                    val shimmerStroke = Stroke(width = ringStrokePx * 0.85f, cap = StrokeCap.Round)
+                    val arrowHeadStroke = Stroke(width = iconStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val trayStroke = Stroke(width = iconStrokePx * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
                     // Soft circular track
                     drawCircle(
                         color = activeAccent.copy(alpha = 0.18f),
                         radius = arcSize.width / 2f,
                         center = Offset(w / 2f, h / 2f),
-                        style = Stroke(width = ringStrokePx),
+                        style = trackStroke,
                     )
 
                     // Live determinate progress arc
@@ -1982,7 +1935,7 @@ fun AnimatedBottomNavUploadIcon(
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcSize,
-                        style = Stroke(width = ringStrokePx, cap = StrokeCap.Round),
+                        style = roundRingStroke,
                     )
 
                     // Secondary kinetic shimmer sweep so the ring visibly keeps moving
@@ -1993,7 +1946,7 @@ fun AnimatedBottomNavUploadIcon(
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcSize,
-                        style = Stroke(width = ringStrokePx * 0.85f, cap = StrokeCap.Round),
+                        style = shimmerStroke,
                     )
 
                     // Continuous upward-gliding YouTube-style arrow inside the ring
@@ -2015,43 +1968,120 @@ fun AnimatedBottomNavUploadIcon(
                     )
 
                     // Arrow head (chevron pointing upward)
-                    val headPath = Path().apply {
-                        moveTo(cx - headHalfW, arrowTopY + headDrop)
-                        lineTo(cx, arrowTopY)
-                        lineTo(cx + headHalfW, arrowTopY + headDrop)
-                    }
+                    headPath.reset()
+                    headPath.moveTo(cx - headHalfW, arrowTopY + headDrop)
+                    headPath.lineTo(cx, arrowTopY)
+                    headPath.lineTo(cx + headHalfW, arrowTopY + headDrop)
                     drawPath(
                         path = headPath,
                         color = activeAccent,
-                        style = Stroke(
-                            width = iconStrokePx,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
+                        style = arrowHeadStroke,
                     )
 
                     // YouTube-style upload tray bracket along the lower inside edge
                     val trayY = h * 0.70f
                     val trayHalfW = w * 0.21f
                     val trayLipH = h * 0.055f
-                    val trayPath = Path().apply {
-                        moveTo(cx - trayHalfW, trayY - trayLipH)
-                        lineTo(cx - trayHalfW, trayY)
-                        lineTo(cx + trayHalfW, trayY)
-                        lineTo(cx + trayHalfW, trayY - trayLipH)
-                    }
+                    trayPath.reset()
+                    trayPath.moveTo(cx - trayHalfW, trayY - trayLipH)
+                    trayPath.lineTo(cx - trayHalfW, trayY)
+                    trayPath.lineTo(cx + trayHalfW, trayY)
+                    trayPath.lineTo(cx + trayHalfW, trayY - trayLipH)
                     drawPath(
                         path = trayPath,
                         color = activeAccent,
-                        style = Stroke(
-                            width = iconStrokePx * 0.9f,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
+                        style = trayStroke,
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CapsuleOpticalLensOverlay(
+    slotWidth: Dp,
+    activeMainIdx: Int,
+    visualSlot: Int,
+    maxFloatIdx: Float,
+    isPointerDown: Boolean,
+    isScrubbing: Boolean,
+    scrubFloat: Float,
+    isLensPopped: Boolean,
+    isWarpActive: Boolean,
+    pagerSlotFractionProvider: () -> Float?,
+) {
+    val glass = LocalBoooqdGlass.current
+    val pagerSlotFraction = pagerSlotFractionProvider()
+    val effectiveFloatSlot = when {
+        isPointerDown || isScrubbing -> scrubFloat
+        pagerSlotFraction != null && activeMainIdx >= 0 -> pagerSlotFraction.coerceIn(0f, maxFloatIdx)
+        visualSlot >= 0 -> visualSlot.toFloat()
+        else -> -1f
+    }
+    if (effectiveFloatSlot < 0f) return
+
+    val targetOffset = slotWidth * effectiveFloatSlot
+    val directTracking = isScrubbing || (pagerSlotFraction != null && abs(pagerSlotFraction - activeMainIdx) > 0.01f)
+    val lensOffsetState = animateDpAsState(
+        targetValue = targetOffset,
+        animationSpec = if (directTracking) tween(16) else BoooqdMotion.spatialSpring(),
+        label = "capsule_lens_offset",
+    )
+    val motionEnergy = if (isLensPopped || directTracking) 1f else 0f
+    val lensPop by animateFloatAsState(
+        targetValue = if (isLensPopped) 1f else 0f,
+        animationSpec = BoooqdMotion.spatialSpring(),
+        label = "capsule_lens_pop",
+    )
+    val lensStrength by animateFloatAsState(
+        targetValue = if (isLensPopped) 1.05f else 0f,
+        animationSpec = BoooqdMotion.effectsSpring(),
+        label = "capsule_lens_strength",
+    )
+    val lensStretchXState = animateFloatAsState(
+        targetValue = 1f + (0.24f * lensPop) + (BoooqdMotion.KnobMovingStretchX - 1f) * motionEnergy * 0.35f,
+        animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
+        label = "capsule_lens_stretch_x",
+    )
+    val lensStretchYState = animateFloatAsState(
+        targetValue = 1f + (0.28f * lensPop) - (1f - BoooqdMotion.KnobMovingSquishY) * (1f - lensPop) * motionEnergy,
+        animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
+        label = "capsule_lens_stretch_y",
+    )
+
+    val restPillBg = if (glass.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+    val poppedGlassBg = if (glass.isDark) Color(0x660B0D12) else Color(0x78FFFFFF)
+    val lensFillColor = lerp(restPillBg, poppedGlassBg, lensPop.coerceIn(0f, 1f))
+    val safeLensPop = lensPop.coerceAtLeast(0f)
+    val safeLensStrength = lensStrength.coerceAtLeast(0f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .padding(4.dp)
+            .zIndex(2f),
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = lensFillColor,
+            shadowElevation = (14f * safeLensPop).dp,
+            modifier = Modifier
+                .width(slotWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    translationX = lensOffsetState.value.toPx()
+                    scaleX = lensStretchXState.value.coerceAtLeast(0.5f)
+                    scaleY = lensStretchYState.value.coerceAtLeast(0.5f)
+                }
+                .boooqdPrismLensEffect(
+                    cornerRadiusDp = 34f,
+                    animated = isWarpActive,
+                    prismStrength = safeLensStrength,
+                    borderWidthDp = 1.45f * safeLensPop,
+                ),
+        ) {}
     }
 }
 

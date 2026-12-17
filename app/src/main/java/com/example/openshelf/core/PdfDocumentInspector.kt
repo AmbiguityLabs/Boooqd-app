@@ -8,7 +8,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.Inflater
 import kotlin.coroutines.coroutineContext
@@ -30,7 +29,6 @@ object PdfDocumentInspector {
     private val NEXT_REF_REGEX = Regex("""/Next\s+(\d+)\s+\d+\s+R""")
     private val TYPE_PAGE_REGEX = Regex("""/Type\s*/Page(?![sA-Za-z0-9])""")
     private val TYPE_CATALOG_REGEX = Regex("""/Type\s*/Catalog(?![A-Za-z0-9])""")
-    private val WHITESPACE_REGEX = Regex("""\s+""")
     private val TITLE_CONTROL_REGEX = Regex("""[\r\n\t]+""")
 
     private const val MAX_HEADER_BYTES = 16 * 1024
@@ -86,8 +84,8 @@ object PdfDocumentInspector {
         maxHits: Int = 80,
     ): List<PdfSearchHit> {
         if (!pdfFile.exists() || pdfFile.length() > 500L * 1024L * 1024L) return emptyList()
-        val lowerQ = query.trim().lowercase()
-        if (lowerQ.isEmpty() || pageCount <= 0) return emptyList()
+        val cleanQ = query.trim()
+        if (cleanQ.isEmpty() || pageCount <= 0) return emptyList()
 
         val pageObjNums = mutableListOf<Int>()
         val objStreams = HashMap<Int, String>()
@@ -150,14 +148,19 @@ object PdfDocumentInspector {
         if (pageStreamMap.isNotEmpty()) {
             for ((idx, streamIds) in pageStreamMap) {
                 if (idx >= pageCount) break
-                val text = streamIds.mapNotNull { objStreams[it] }.joinToString(" ")
-                val hitCount = countOccurrences(text.lowercase(), lowerQ)
+                val text = if (streamIds.size == 1) {
+                    objStreams[streamIds[0]].orEmpty()
+                } else {
+                    streamIds.mapNotNull { objStreams[it] }.joinToString(" ")
+                }
+                if (text.isEmpty()) continue
+                val hitCount = countOccurrencesIgnoreCase(text, cleanQ)
                 if (hitCount > 0) {
                     hits.add(
                         PdfSearchHit(
                             pageIndex = idx,
                             matchCount = hitCount,
-                            snippet = buildSnippet(text, lowerQ),
+                            snippet = buildSnippet(text, cleanQ),
                         )
                     )
                     if (hits.size >= maxHits) break
@@ -166,9 +169,9 @@ object PdfDocumentInspector {
         } else if (objStreams.isNotEmpty()) {
             // Fallback approximate mapping when pages use /Contents compressed object streams
             val combined = objStreams.values.joinToString("\n")
-            val hitCount = countOccurrences(combined.lowercase(), lowerQ)
+            val hitCount = countOccurrencesIgnoreCase(combined, cleanQ)
             if (hitCount > 0) {
-                hits.add(PdfSearchHit(pageIndex = 0, matchCount = hitCount, snippet = buildSnippet(combined, lowerQ)))
+                hits.add(PdfSearchHit(pageIndex = 0, matchCount = hitCount, snippet = buildSnippet(combined, cleanQ)))
             }
         }
         return hits
@@ -249,6 +252,45 @@ object PdfDocumentInspector {
 
     private enum class ScanState { OUTSIDE, IN_HEADER, IN_STREAM }
 
+    private class RawByteBuffer(initialCapacity: Int = 512) {
+        var data = ByteArray(initialCapacity)
+            private set
+        var size = 0
+            private set
+
+        fun writeByte(b: Int) {
+            if (size == data.size) {
+                data = data.copyOf(data.size * 2)
+            }
+            data[size++] = b.toByte()
+        }
+
+        fun writeBytes(src: ByteArray, off: Int, len: Int) {
+            if (len <= 0) return
+            if (size + len > data.size) {
+                data = data.copyOf(maxOf(data.size * 2, size + len))
+            }
+            System.arraycopy(src, off, data, size, len)
+            size += len
+        }
+
+        fun reset() {
+            size = 0
+        }
+
+        fun toLatin1String(trimTailBytes: Int = 0): String {
+            val len = (size - trimTailBytes).coerceAtLeast(0)
+            return String(data, 0, len, Charsets.ISO_8859_1)
+        }
+
+        fun trimmedCopy(trimTailBytes: Int): ByteArray {
+            val len = (size - trimTailBytes).coerceAtLeast(0)
+            return data.copyOf(len)
+        }
+
+        fun toUtf8String(): String = String(data, 0, size, Charsets.UTF_8)
+    }
+
     /**
      * Single-pass buffered streaming parser for PDF indirect objects (`<id> <gen> obj ... endobj`).
      * Skips binary `stream ... endstream` payloads without heap allocation when [shouldCaptureStream] is false.
@@ -264,8 +306,8 @@ object PdfDocumentInspector {
             BufferedInputStream(pdfFile.inputStream(), 65536).use { input ->
                 var state = ScanState.OUTSIDE
                 var currentObjId = -1
-                val headerBuf = ByteArrayOutputStream(512)
-                var streamBuf: ByteArrayOutputStream? = null
+                val headerBuf = RawByteBuffer(512)
+                var streamBuf: RawByteBuffer? = null
                 var currentHeader = ""
 
                 // Token tracking for OUTSIDE state (<id> <gen> obj)
@@ -276,7 +318,7 @@ object PdfDocumentInspector {
                 // Keyword detection inside IN_HEADER (ignoring literal (...) strings)
                 var parenDepth = 0
                 var escapeNext = false
-                var headerWord = StringBuilder(16)
+                val headerWord = StringBuilder(16)
                 var pendingStreamCr = false
 
                 // Keyword detection inside IN_STREAM (`endstream` / `endobj`)
@@ -330,7 +372,7 @@ object PdfDocumentInspector {
                 }
 
                 fun finishObject(capturedBytes: ByteArray?) {
-                    val hdr = if (currentHeader.isNotEmpty()) currentHeader else String(headerBuf.toByteArray(), Charsets.ISO_8859_1)
+                    val hdr = if (currentHeader.isNotEmpty()) currentHeader else headerBuf.toLatin1String()
                     val keepGoing = onObject(currentObjId, hdr, capturedBytes)
                     resetOutside()
                     if (!keepGoing) throw StopScanException()
@@ -355,14 +397,14 @@ object PdfDocumentInspector {
                                     if (tokBuf.isNotEmpty()) {
                                         val word = tokBuf.toString()
                                         tokBuf.setLength(0)
-                                        if (word == "obj" && b <= 32 || word == "obj" && (b == '<'.code || b == '['.code || b == '/'.code || b == '('.code || b == '%'.code)) {
+                                        if (word == "obj" && (b <= 32 || b == '<'.code || b == '['.code || b == '/'.code || b == '('.code || b == '%'.code)) {
                                             val id = tok2?.toIntOrNull()
                                             val gen = tok1?.toIntOrNull()
                                             if (id != null && gen != null && id > 0) {
                                                 currentObjId = id
                                                 headerBuf.reset()
                                                 if (b == '<'.code || b == '['.code || b == '/'.code || b == '('.code) {
-                                                    headerBuf.write(b)
+                                                    headerBuf.writeByte(b)
                                                     if (b == '('.code) parenDepth = 1
                                                 }
                                                 state = ScanState.IN_HEADER
@@ -392,8 +434,8 @@ object PdfDocumentInspector {
                                     }
                                 }
 
-                                if (headerBuf.size() < MAX_HEADER_BYTES) {
-                                    headerBuf.write(b)
+                                if (headerBuf.size < MAX_HEADER_BYTES) {
+                                    headerBuf.writeByte(b)
                                 }
 
                                 if (parenDepth > 0) {
@@ -421,18 +463,14 @@ object PdfDocumentInspector {
                                         val w = headerWord.toString()
                                         headerWord.setLength(0)
                                         if (w == "endobj" && (b <= 32 || b == '%'.code)) {
-                                            val rawHdr = headerBuf.toByteArray()
-                                            val trimLen = (rawHdr.size - 7).coerceAtLeast(0)
-                                            currentHeader = String(rawHdr, 0, trimLen, Charsets.ISO_8859_1)
+                                            currentHeader = headerBuf.toLatin1String(trimTailBytes = 7)
                                             finishObject(null)
                                             continue
                                         }
                                         if (w == "stream" && (b == '\r'.code || b == '\n'.code)) {
-                                            val rawHdr = headerBuf.toByteArray()
-                                            val trimLen = (rawHdr.size - 7).coerceAtLeast(0)
-                                            currentHeader = String(rawHdr, 0, trimLen, Charsets.ISO_8859_1)
+                                            currentHeader = headerBuf.toLatin1String(trimTailBytes = 7)
                                             val capture = maxStreamBytes > 0 && shouldCaptureStream(currentHeader)
-                                            streamBuf = if (capture) ByteArrayOutputStream(1024) else null
+                                            streamBuf = if (capture) RawByteBuffer(1024) else null
                                             streamTailLen = 0
                                             seenEndStream = false
                                             state = ScanState.IN_STREAM
@@ -456,8 +494,8 @@ object PdfDocumentInspector {
                                 }
                                 if (!seenEndStream) {
                                     streamBuf?.let { sb ->
-                                        if (sb.size() < maxStreamBytes) {
-                                            sb.write(b)
+                                        if (sb.size < maxStreamBytes) {
+                                            sb.writeByte(b)
                                         }
                                     }
                                     pushStreamTail(rawByte)
@@ -465,21 +503,13 @@ object PdfDocumentInspector {
                                         seenEndStream = true
                                         streamTailLen = 0
                                     } else if (tailMatches("endobj")) {
-                                        val bytes = streamBuf?.let { sb ->
-                                            val arr = sb.toByteArray()
-                                            val keep = (arr.size - 6).coerceAtLeast(0)
-                                            arr.copyOf(keep)
-                                        }
+                                        val bytes = streamBuf?.trimmedCopy(trimTailBytes = 6)
                                         finishObject(bytes)
                                     }
                                 } else {
                                     pushStreamTail(rawByte)
                                     if (tailMatches("endobj")) {
-                                        val bytes = streamBuf?.let { sb ->
-                                            val arr = sb.toByteArray()
-                                            val keep = (arr.size - 9).coerceAtLeast(0)
-                                            arr.copyOf(keep)
-                                        }
+                                        val bytes = streamBuf?.trimmedCopy(trimTailBytes = 9)
                                         finishObject(bytes)
                                     }
                                 }
@@ -499,27 +529,39 @@ object PdfDocumentInspector {
         return runCatching {
             val inflater = Inflater()
             inflater.setInput(data)
-            val out = ByteArrayOutputStream((data.size * 2).coerceAtMost(2 * 1024 * 1024))
+            val out = RawByteBuffer((data.size * 2).coerceIn(512, 2 * 1024 * 1024))
             val buf = ByteArray(4096)
             var guard = 0
-            while (!inflater.finished() && guard < 512 && out.size() < 2 * 1024 * 1024) {
+            while (!inflater.finished() && guard < 512 && out.size < 2 * 1024 * 1024) {
                 val n = inflater.inflate(buf)
                 if (n <= 0) break
-                out.write(buf, 0, n)
+                out.writeBytes(buf, 0, n)
                 guard++
             }
             inflater.end()
-            out.toString("UTF-8")
+            out.toUtf8String()
         }.getOrDefault("")
     }
 
     private fun extractPdfTextOperators(stream: String): String {
-        val sb = StringBuilder()
+        val sb = StringBuilder(minOf(stream.length, 4096))
         var inParens = false
         var escape = false
-        for (ch in stream) {
+        var lastWasSpace = true
+        for (i in 0 until stream.length) {
+            val ch = stream[i]
             if (escape) {
-                if (inParens) sb.append(ch)
+                if (inParens) {
+                    if (ch.isWhitespace()) {
+                        if (!lastWasSpace) {
+                            sb.append(' ')
+                            lastWasSpace = true
+                        }
+                    } else {
+                        sb.append(ch)
+                        lastWasSpace = false
+                    }
+                }
                 escape = false
                 continue
             }
@@ -532,15 +574,29 @@ object PdfDocumentInspector {
                 continue
             }
             if (ch == ')') {
-                if (inParens) sb.append(' ')
+                if (inParens && !lastWasSpace) {
+                    sb.append(' ')
+                    lastWasSpace = true
+                }
                 inParens = false
                 continue
             }
             if (inParens && ch.code >= 32) {
-                sb.append(ch)
+                if (ch.isWhitespace()) {
+                    if (!lastWasSpace) {
+                        sb.append(' ')
+                        lastWasSpace = true
+                    }
+                } else {
+                    sb.append(ch)
+                    lastWasSpace = false
+                }
             }
         }
-        return sb.toString().replace(WHITESPACE_REGEX, " ").trim()
+        if (sb.isNotEmpty() && sb[sb.length - 1] == ' ') {
+            sb.setLength(sb.length - 1)
+        }
+        return sb.toString()
     }
 
     private fun extractPdfTitle(body: String): String? {
@@ -575,12 +631,12 @@ object PdfDocumentInspector {
         return sb.toString().replace(TITLE_CONTROL_REGEX, " ").trim()
     }
 
-    private fun countOccurrences(haystack: String, needle: String): Int {
+    private fun countOccurrencesIgnoreCase(haystack: String, needle: String): Int {
         if (needle.isEmpty()) return 0
         var idx = 0
         var count = 0
         while (true) {
-            val found = haystack.indexOf(needle, idx)
+            val found = haystack.indexOf(needle, idx, ignoreCase = true)
             if (found < 0) break
             count++
             idx = found + needle.length
@@ -588,12 +644,11 @@ object PdfDocumentInspector {
         return count
     }
 
-    private fun buildSnippet(text: String, lowerNeedle: String): String {
-        val lower = text.lowercase()
-        val idx = lower.indexOf(lowerNeedle)
+    private fun buildSnippet(text: String, needle: String): String {
+        val idx = text.indexOf(needle, ignoreCase = true)
         if (idx < 0) return text.take(120)
         val from = (idx - 36).coerceAtLeast(0)
-        val to = (idx + lowerNeedle.length + 56).coerceAtMost(text.length)
+        val to = (idx + needle.length + 56).coerceAtMost(text.length)
         return buildString {
             if (from > 0) append("…")
             append(text.substring(from, to).trim())

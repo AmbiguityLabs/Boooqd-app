@@ -158,32 +158,35 @@ fun AuthorMiniAppScreen(
     var showEditMetaDialog by remember { mutableStateOf(false) }
     var selectedYearFilter by remember(authorName) { mutableStateOf<Int?>(null) }
 
-    val availableYears = remember(books) {
-        books.mapNotNull { it.publishedYear }.distinct().sortedDescending()
+    val distinctBooks = remember(books) { books.distinctBy { it.id } }
+    val distinctCollections = remember(collections) { collections.distinctBy { it.id } }
+
+    val availableYears = remember(distinctBooks) {
+        distinctBooks.mapNotNull { it.publishedYear }.distinct().sortedDescending()
     }
-    val filteredAuthorBooks = remember(books, selectedYearFilter) {
+    val filteredAuthorBooks = remember(distinctBooks, selectedYearFilter) {
         val yr = selectedYearFilter
-        if (yr == null) books else books.filter { it.publishedYear == yr }
+        if (yr == null) distinctBooks else distinctBooks.filter { it.publishedYear == yr }
     }
 
-    val top10Books = remember(books, showcasePrefs.top10BookIds) {
-        val byId = books.associateBy { it.id }
+    val top10Books = remember(distinctBooks, showcasePrefs.top10BookIds) {
+        val byId = distinctBooks.associateBy { it.id }
         val explicit = showcasePrefs.top10BookIds.mapNotNull { byId[it] }
-        val remaining = books
+        val remaining = distinctBooks
             .filterNot { b -> explicit.any { it.id == b.id } }
             .sortedByDescending { it.downloadCount + it.viewCount + (it.ratingAvg * 50).toInt() }
         (explicit + remaining).distinctBy { it.id }.take(10)
     }
 
-    val totalDownloads = remember(books) { books.sumOf { it.downloadCount } }
-    val avgRating = remember(books) {
-        val rated = books.filter { it.ratingAvg > 0.0 }
+    val totalDownloads = remember(distinctBooks) { distinctBooks.sumOf { it.downloadCount } }
+    val avgRating = remember(distinctBooks) {
+        val rated = distinctBooks.filter { it.ratingAvg > 0.0 }
         if (rated.isEmpty()) 0.0 else rated.sumOf { it.ratingAvg } / rated.size
     }
-    val heroCovers = remember(books) { books.mapNotNull { it.coverUrl }.distinct().take(4) }
-    val avatarUrl = remember(books, authorAvatarOverride) {
+    val heroCovers = remember(distinctBooks) { distinctBooks.mapNotNull { it.coverUrl }.distinct().take(4) }
+    val avatarUrl = remember(distinctBooks, authorAvatarOverride) {
         authorAvatarOverride?.takeIf { it.isNotBlank() }
-            ?: books.firstNotNullOfOrNull { it.authorAvatarUrl }
+            ?: distinctBooks.firstNotNullOfOrNull { it.authorAvatarUrl }
     }
 
     val tabs = listOf(
@@ -227,9 +230,9 @@ fun AuthorMiniAppScreen(
                     )
                     Text(
                         text = if (isBn) {
-                            "${Formatters.number(books.size, useBnDigits)}টি বই · মিনি-অ্যাপ"
+                            "${Formatters.number(distinctBooks.size, useBnDigits)}টি বই · মিনি-অ্যাপ"
                         } else {
-                            "${books.size} editions · Author Space"
+                            "${distinctBooks.size} editions · Author Space"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
@@ -327,8 +330,8 @@ fun AuthorMiniAppScreen(
                                     bio = authorBio,
                                     avatarUrl = avatarUrl,
                                     coverUrls = heroCovers,
-                                    bookCount = books.size,
-                                    collectionCount = collections.size,
+                                    bookCount = distinctBooks.size,
+                                    collectionCount = distinctCollections.size,
                                     totalDownloads = totalDownloads,
                                     avgRating = avgRating,
                                     isFollowing = isFollowing,
@@ -346,10 +349,10 @@ fun AuthorMiniAppScreen(
                                 )
                             }
 
-                            if (isLoading && books.isEmpty()) {
+                            if (isLoading && distinctBooks.isEmpty()) {
                                 item(key = "miniapp_loading") { AuthorShowcaseSkeleton() }
                             } else {
-                                showcasePrefs.sectionOrder.forEach { section ->
+                                showcasePrefs.sectionOrder.distinct().forEach { section ->
                                     when (section) {
                                         ShowcaseSection.TOP_TEN -> {
                                             if (top10Books.isNotEmpty()) {
@@ -363,7 +366,7 @@ fun AuthorMiniAppScreen(
                                                         LazyRow(
                                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                         ) {
-                                                            itemsIndexed(top10Books, key = { _, b -> "m_top_${b.id}" }) { rankIdx, book ->
+                                                            itemsIndexed(top10Books, key = { idx, b -> "m_top_${idx}_${b.id}" }) { rankIdx, book ->
                                                                 AuthorTopTenCard(
                                                                     rank = rankIdx + 1,
                                                                     book = book,
@@ -377,15 +380,15 @@ fun AuthorMiniAppScreen(
                                             }
                                         }
                                         ShowcaseSection.BOOKS -> {
-                                            if (books.isNotEmpty()) {
+                                            if (distinctBooks.isNotEmpty()) {
                                                 item(key = "sec_books_header") {
                                                     MiniAppSectionTitle(
                                                         title = if (isBn) "প্রকাশিত বইসমূহ" else "Published Editions",
-                                                        actionLabel = if (isBn) "সব দেখুন" else "All (${books.size})",
+                                                        actionLabel = if (isBn) "সব দেখুন" else "All (${distinctBooks.size})",
                                                         onAction = { onSelectTab(2) },
                                                     )
                                                 }
-                                                itemsIndexed(books.take(6), key = { _, b -> "m_bk_${b.id}" }) { idx, book ->
+                                                itemsIndexed(distinctBooks.take(6), key = { idx, b -> "m_bk_${idx}_${b.id}" }) { idx, book ->
                                                     AuthorBookListRow(
                                                         book = book,
                                                         isBookmarked = bookmarkedIds.contains(book.id),
@@ -399,15 +402,15 @@ fun AuthorMiniAppScreen(
                                             }
                                         }
                                         ShowcaseSection.BOOKLISTS -> {
-                                            if (collections.isNotEmpty()) {
+                                            if (distinctCollections.isNotEmpty()) {
                                                 item(key = "sec_cols_header") {
                                                     MiniAppSectionTitle(
                                                         title = if (isBn) "সংকলন ও বুকলিস্ট" else "Author Booklists",
-                                                        actionLabel = if (isBn) "সব" else "All (${collections.size})",
+                                                        actionLabel = if (isBn) "সব" else "All (${distinctCollections.size})",
                                                         onAction = { onSelectTab(3) },
                                                     )
                                                 }
-                                                itemsIndexed(collections.take(4), key = { _, c -> "m_col_${c.id}" }) { idx, col ->
+                                                itemsIndexed(distinctCollections.take(4), key = { idx, c -> "m_col_${idx}_${c.id}" }) { idx, col ->
                                                     CollectionCardItem(
                                                         collection = col,
                                                         lang = lang,
@@ -461,7 +464,7 @@ fun AuthorMiniAppScreen(
                             if (isLoading && top10Books.isEmpty()) {
                                 item(key = "top10_skel") { BookListSkeletonRows(count = 5, showRankNumber = true) }
                             } else {
-                                itemsIndexed(top10Books, key = { _, b -> "t10_${b.id}" }) { idx, book ->
+                                itemsIndexed(top10Books, key = { idx, b -> "t10_${idx}_${b.id}" }) { idx, book ->
                                     AuthorBookListRow(
                                         rankNumber = idx + 1,
                                         book = book,
@@ -518,10 +521,10 @@ fun AuthorMiniAppScreen(
                                     }
                                 }
                             }
-                            if (isLoading && books.isEmpty()) {
+                            if (isLoading && distinctBooks.isEmpty()) {
                                 item(key = "ab_skel") { BookListSkeletonRows(count = 5) }
                             } else {
-                                itemsIndexed(filteredAuthorBooks, key = { _, b -> "ab_${b.id}" }) { idx, book ->
+                                itemsIndexed(filteredAuthorBooks, key = { idx, b -> "ab_${idx}_${b.id}" }) { idx, book ->
                                     AuthorBookListRow(
                                         book = book,
                                         isBookmarked = bookmarkedIds.contains(book.id),
@@ -548,9 +551,9 @@ fun AuthorMiniAppScreen(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            if (isLoading && collections.isEmpty()) {
+                            if (isLoading && distinctCollections.isEmpty()) {
                                 item(key = "author_cols_skel") { CollectionListSkeletonRows(count = 3) }
-                            } else if (collections.isEmpty()) {
+                            } else if (distinctCollections.isEmpty()) {
                                 item(key = "no_author_cols") {
                                     BoooqdGlassSurface(
                                         shape = RoundedCornerShape(18.dp),
@@ -566,7 +569,7 @@ fun AuthorMiniAppScreen(
                                     }
                                 }
                             } else {
-                                itemsIndexed(collections, key = { _, c -> "ac_${c.id}" }) { idx, col ->
+                                itemsIndexed(distinctCollections, key = { idx, c -> "ac_${idx}_${c.id}" }) { idx, col ->
                                     CollectionCardItem(
                                         collection = col,
                                         lang = lang,
@@ -588,7 +591,7 @@ fun AuthorMiniAppScreen(
     if (showCustomizer) {
         AuthorMiniAppCustomizerDialog(
             authorName = authorName,
-            availableBooks = books,
+            availableBooks = distinctBooks,
             initialPrefs = showcasePrefs,
             lang = lang,
             onSave = { updated ->
@@ -1075,6 +1078,7 @@ fun AuthorMiniAppCustomizerDialog(
     val isBn = lang == AppLang.BN
     val glass = LocalBoooqdGlass.current
     val celebration = LocalBoooqdCelebration.current
+    val distinctAvailableBooks = remember(availableBooks) { availableBooks.distinctBy { it.id } }
 
     val sectionOrder = remember(initialPrefs) {
         mutableStateListOf<ShowcaseSection>().apply {
@@ -1263,7 +1267,7 @@ fun AuthorMiniAppCustomizerDialog(
                         }
                     }
 
-                    if (availableBooks.isNotEmpty()) {
+                    if (distinctAvailableBooks.isNotEmpty()) {
                         item(key = "cust_top10_hdr") {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
@@ -1287,7 +1291,7 @@ fun AuthorMiniAppCustomizerDialog(
                             }
                         }
 
-                        itemsIndexed(availableBooks, key = { _, b -> "pick10_${b.id}" }) { _, book ->
+                        itemsIndexed(distinctAvailableBooks, key = { idx, b -> "pick10_${idx}_${b.id}" }) { _, book ->
                             val rankIdx = selectedTopIds.indexOf(book.id)
                             val picked = rankIdx >= 0
                             BoooqdGlassSurface(

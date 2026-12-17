@@ -20,6 +20,7 @@ import javax.net.ssl.SSLException
  * service names (such as PDFGate, Supabase, Cloudflare, or SHA-1 diagnostics).
  */
 object HumanMessages {
+    private val ERROR_CODE_REGEX = Regex("""\b\d{3}\b""")
 
     private val technicalMarkers = listOf(
         "http ",
@@ -294,7 +295,7 @@ object HumanMessages {
         if (trimmed.startsWith("{") || trimmed.startsWith("<") || trimmed.contains("\n")) return null
         val low = trimmed.lowercase(Locale.US)
         if (technicalMarkers.any { low.contains(it) }) return null
-        if (Regex("""\b\d{3}\b""").containsMatchIn(low) && (low.contains("error") || low.contains("fail"))) {
+        if (ERROR_CODE_REGEX.containsMatchIn(low) && (low.contains("error") || low.contains("fail"))) {
             return null
         }
         return trimmed

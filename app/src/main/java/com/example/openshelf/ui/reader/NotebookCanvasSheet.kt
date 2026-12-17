@@ -42,8 +42,10 @@ import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PdfMarkupTool
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -306,7 +308,10 @@ fun NotebookCanvasSheet(
                                     var holdJob = scope.launch {
                                         delay(620L)
                                         if (smartShapes && activeTool != PdfMarkupTool.MARKER) {
-                                            val candidate = NotebookGeometry.detectSmartShape(activePoints.toList())
+                                            val snapshot = activePoints.toList()
+                                            val candidate = withContext(Dispatchers.Default) {
+                                                NotebookGeometry.detectSmartShape(snapshot)
+                                            }
                                             if (candidate != null) {
                                                 snappedShape = candidate
                                                 snappedBanner = if (isBn) "স্মার্ট শেপ তৈরি হয়েছে" else "Shape snapped"
@@ -334,7 +339,10 @@ fun NotebookCanvasSheet(
                                                 holdJob = scope.launch {
                                                     delay(620L)
                                                     if (smartShapes && activeTool != PdfMarkupTool.MARKER) {
-                                                        val candidate = NotebookGeometry.detectSmartShape(activePoints.toList())
+                                                        val snapshot = activePoints.toList()
+                                                        val candidate = withContext(Dispatchers.Default) {
+                                                            NotebookGeometry.detectSmartShape(snapshot)
+                                                        }
                                                         if (candidate != null) {
                                                             snappedShape = candidate
                                                             snappedBanner = if (isBn) "স্মার্ট শেপ তৈরি হয়েছে" else "Shape snapped"
@@ -390,7 +398,7 @@ fun NotebookCanvasSheet(
                     drawScope = this,
                     marks = pageMarks,
                     selectedMarkId = selectedLassoId,
-                    activePoints = activePoints.toList(),
+                    activePoints = activePoints,
                     activeColorArgb = activeColorArgb,
                     activeOpacity = activeOpacity,
                     activeStrokeWidthNorm = strokeWidthNorm,
@@ -399,7 +407,7 @@ fun NotebookCanvasSheet(
                     activeShapeRect = activeShapeRect,
                     eraserCursor = eraserCursor,
                     eraserRadiusNorm = eraserRadiusNorm,
-                    laserTrail = laserTrail.toList(),
+                    laserTrail = laserTrail,
                     nowMs = laserTickMs,
                 )
             }
@@ -472,9 +480,10 @@ fun NotebookCanvasSheet(
             }
 
             // Draggable & Editable Note Cards on this sheet
-            pageMarks
-                .filter { it.kind == PageMarkKind.TEXT || it.kind == PageMarkKind.STICKY }
-                .forEach { noteMark ->
+            val noteMarks = remember(pageMarks) {
+                pageMarks.filter { it.kind == PageMarkKind.TEXT || it.kind == PageMarkKind.STICKY }
+            }
+            noteMarks.forEach { noteMark ->
                     NotebookNoteCard(
                         mark = noteMark,
                         containerWidthPx = widthPx,

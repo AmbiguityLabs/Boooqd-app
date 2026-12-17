@@ -84,6 +84,8 @@ import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 
+private val CATEGORY_SLUG_REGEX = Regex("""[^a-z0-9]+""")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdminScreen(
@@ -324,7 +326,7 @@ fun AdminScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(pendingBooks, key = { _, b -> b.id }) { idx, book ->
+                        itemsIndexed(pendingBooks, key = { idx, b -> "apend_${idx}_${b.id}" }) { idx, book ->
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -430,7 +432,7 @@ fun AdminScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(catalogBooks, key = { _, b -> "catbk_${b.id}" }) { idx, book ->
+                        itemsIndexed(catalogBooks, key = { idx, b -> "catbk_${idx}_${b.id}" }) { idx, book ->
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -520,7 +522,7 @@ fun AdminScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(requests, key = { _, req -> "areq_${req.id}" }) { idx, req ->
+                        itemsIndexed(requests, key = { idx, req -> "areq_${idx}_${req.id}" }) { idx, req ->
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -636,7 +638,7 @@ fun AdminScreen(
                                     onClick = {
                                         if (newCatName.trim().length >= 2) {
                                             val slugVal = newCatSlug.trim().ifBlank {
-                                                newCatName.trim().lowercase().replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
+                                                newCatName.trim().lowercase().replace(CATEGORY_SLUG_REGEX, "-").trim('-')
                                             }
                                             onCreateCategory(newCatName.trim(), slugVal, newCatKind)
                                             newCatName = ""
@@ -657,7 +659,7 @@ fun AdminScreen(
                         }
                     }
 
-                    itemsIndexed(categories, key = { _, cat -> "acat_${cat.id}_${cat.slug}" }) { idx, cat ->
+                    itemsIndexed(categories, key = { idx, cat -> "acat_${idx}_${cat.id}_${cat.slug}" }) { idx, cat ->
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(16.dp),
                             tone = BoooqdGlassTone.CARD,
@@ -713,7 +715,7 @@ fun AdminScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(users, key = { _, u -> "ausr_${u.id}" }) { idx, reader ->
+                        itemsIndexed(users, key = { idx, u -> "ausr_${idx}_${u.id}" }) { idx, reader ->
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(18.dp),
                                 tone = BoooqdGlassTone.CARD,
@@ -819,7 +821,7 @@ fun AdminScreen(
                             )
                         }
                     } else {
-                        itemsIndexed(reports, key = { _, r -> r.id }) { idx, report ->
+                        itemsIndexed(reports, key = { idx, r -> "arep_${idx}_${r.id}" }) { idx, report ->
                             BoooqdGlassSurface(
                                 shape = RoundedCornerShape(20.dp),
                                 tone = BoooqdGlassTone.CARD,

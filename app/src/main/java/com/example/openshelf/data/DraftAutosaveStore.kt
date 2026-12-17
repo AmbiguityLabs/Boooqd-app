@@ -52,11 +52,13 @@ object DraftAutosaveStore {
     private const val UPLOAD_DRAFT_FILE = "upload_draft_v1.json"
     private const val MAX_DRAFT_AGE_MS = 14L * 24L * 60L * 60L * 1000L // 14 days
 
+    private val SAFE_ID_REGEX = Regex("[^a-zA-Z0-9._-]")
+
     private fun draftsDir(context: Context): File =
         File(context.applicationContext.filesDir, DRAFTS_DIR_NAME).apply { mkdirs() }
 
     private fun safeReviewFileName(bookId: String): String {
-        val sanitized = bookId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
+        val sanitized = bookId.replace(SAFE_ID_REGEX, "_").take(80)
         return "review_${sanitized.ifBlank { "book" }}_v1.json"
     }
 

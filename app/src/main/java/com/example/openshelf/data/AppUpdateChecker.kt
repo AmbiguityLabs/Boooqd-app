@@ -10,6 +10,8 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -67,6 +69,31 @@ object AppUpdateChecker {
     private val apkShaRegex = Regex("""APK_SHA256:([A-Fa-f0-9]{64})""")
     private val htmlCommentRegex = Regex("""<!--.*?-->""", setOf(RegexOption.DOT_MATCHES_ALL))
     private val safeFileCharsRegex = Regex("""[^A-Za-z0-9._-]""")
+    private val HEX_LOWER = "0123456789abcdef".toCharArray()
+    private val HEX_UPPER = "0123456789ABCDEF".toCharArray()
+
+    private fun bytesToHexLower(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val v = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_LOWER[v ushr 4]
+            out[i * 2 + 1] = HEX_LOWER[v and 0x0F]
+        }
+        return String(out)
+    }
+
+    private fun bytesToColonHexUpper(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val out = CharArray(bytes.size * 3 - 1)
+        var pos = 0
+        for (i in bytes.indices) {
+            if (i > 0) out[pos++] = ':'
+            val v = bytes[i].toInt() and 0xFF
+            out[pos++] = HEX_UPPER[v ushr 4]
+            out[pos++] = HEX_UPPER[v and 0x0F]
+        }
+        return String(out)
+    }
 
     fun isConfigured(): Boolean =
         BuildConfig.UPDATE_REPO.isNotBlank() ||
@@ -178,7 +205,7 @@ object AppUpdateChecker {
             }
             val firstCert = signatures?.firstOrNull() ?: return null
             val digest = MessageDigest.getInstance("SHA-256").digest(firstCert.toByteArray())
-            digest.joinToString(":") { b -> "%02X".format(b) }
+            bytesToColonHexUpper(digest)
         }.getOrNull()
     }
 
@@ -464,98 +491,112 @@ object AppUpdateChecker {
             val installedSha = installedSigningSha256(context)
             val installedVc = BuildConfig.VERSION_CODE
             val installedVn = BuildConfig.VERSION_NAME
-            val discovered = mutableListOf<AppUpdateInfo>()
-
-            // 1. Dedicated update feed URL when configured
-            val configuredFeedUrl = BuildConfig.UPDATE_FEED_URL.trim()
-            if (configuredFeedUrl.isNotBlank()) {
-                val (_, feedBody) = runCatching {
-                    fetchNoCacheString(configuredFeedUrl, "application/json")
-                }.getOrDefault(0 to null)
-                if (!feedBody.isNullOrBlank()) {
-                    parseCustomFeedPayload(
-                        payload = feedBody,
-                        installedVersionCode = installedVc,
-                        installedVersionName = installedVn,
-                        installedCertSha256 = installedSha,
-                        sourceUrl = configuredFeedUrl,
-                    )?.let { discovered += it }
-                }
-            }
-
-            // 2. Worker update endpoint (seamless once GitHub repo switches to private)
-            if (OpenShelfConfig.WORKER_BASE_URL.isNotBlank()) {
-                val workerFeedUrl = "${OpenShelfConfig.WORKER_BASE_URL.trimEnd('/')}/app/latest"
-                val (_, workerBody) = runCatching {
-                    fetchNoCacheString(workerFeedUrl, "application/json")
-                }.getOrDefault(0 to null)
-                if (!workerBody.isNullOrBlank()) {
-                    parseCustomFeedPayload(
-                        payload = workerBody,
-                        installedVersionCode = installedVc,
-                        installedVersionName = installedVn,
-                        installedCertSha256 = installedSha,
-                        sourceUrl = workerFeedUrl,
-                    )?.let { discovered += it }
-                }
-            }
-
-            // 3. GitHub Releases API + direct version.json (bypasses API rate-limits on public repos)
-            val repo = BuildConfig.UPDATE_REPO.trim()
-            if (repo.isNotBlank()) {
-                val directVersionJsonUrl = "https://github.com/$repo/releases/latest/download/version.json"
-                val (_, directVjBody) = runCatching {
-                    fetchNoCacheString(directVersionJsonUrl, "application/json")
-                }.getOrDefault(0 to null)
-                if (!directVjBody.isNullOrBlank()) {
-                    parseCustomFeedPayload(
-                        payload = directVjBody,
-                        installedVersionCode = installedVc,
-                        installedVersionName = installedVn,
-                        installedCertSha256 = installedSha,
-                        sourceUrl = directVersionJsonUrl,
-                    )?.let { discovered += it }
-                }
-
-                val listUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
-                val (listCode, listBody) = runCatching {
-                    fetchNoCacheString(listUrl, "application/vnd.github+json")
-                }.getOrDefault(0 to null)
-                if (listCode in 200..299 && !listBody.isNullOrBlank()) {
-                    selectBestGitHubRelease(
-                        payload = listBody,
-                        installedVersionCode = installedVc,
-                        installedVersionName = installedVn,
-                        installedCertSha256 = installedSha,
-                    )?.let { candidate ->
-                        discovered += mergeCandidateWithVersionJson(
-                            candidate = candidate,
-                            installedVersionCode = installedVc,
-                            installedVersionName = installedVn,
-                            installedCertSha256 = installedSha,
-                        )
-                    }
-                } else {
-                    val latestUrl = "https://api.github.com/repos/$repo/releases/latest"
-                    val (latestCode, latestBody) = runCatching {
-                        fetchNoCacheString(latestUrl, "application/vnd.github+json")
-                    }.getOrDefault(0 to null)
-                    if (latestCode in 200..299 && !latestBody.isNullOrBlank()) {
-                        selectBestGitHubRelease(
-                            payload = latestBody,
-                            installedVersionCode = installedVc,
-                            installedVersionName = installedVn,
-                            installedCertSha256 = installedSha,
-                        )?.let { candidate ->
-                            discovered += mergeCandidateWithVersionJson(
-                                candidate = candidate,
+            val discovered = coroutineScope {
+                val configuredFeedUrl = BuildConfig.UPDATE_FEED_URL.trim()
+                val configuredDef = if (configuredFeedUrl.isNotBlank()) {
+                    async {
+                        val (_, feedBody) = runCatching {
+                            fetchNoCacheString(configuredFeedUrl, "application/json")
+                        }.getOrDefault(0 to null)
+                        if (!feedBody.isNullOrBlank()) {
+                            parseCustomFeedPayload(
+                                payload = feedBody,
                                 installedVersionCode = installedVc,
                                 installedVersionName = installedVn,
                                 installedCertSha256 = installedSha,
+                                sourceUrl = configuredFeedUrl,
                             )
+                        } else null
+                    }
+                } else null
+
+                val workerDef = if (OpenShelfConfig.WORKER_BASE_URL.isNotBlank()) {
+                    async {
+                        val workerFeedUrl = "${OpenShelfConfig.WORKER_BASE_URL.trimEnd('/')}/app/latest"
+                        val (_, workerBody) = runCatching {
+                            fetchNoCacheString(workerFeedUrl, "application/json")
+                        }.getOrDefault(0 to null)
+                        if (!workerBody.isNullOrBlank()) {
+                            parseCustomFeedPayload(
+                                payload = workerBody,
+                                installedVersionCode = installedVc,
+                                installedVersionName = installedVn,
+                                installedCertSha256 = installedSha,
+                                sourceUrl = workerFeedUrl,
+                            )
+                        } else null
+                    }
+                } else null
+
+                val repo = BuildConfig.UPDATE_REPO.trim()
+                val directVjDef = if (repo.isNotBlank()) {
+                    async {
+                        val directVersionJsonUrl = "https://github.com/$repo/releases/latest/download/version.json"
+                        val (_, directVjBody) = runCatching {
+                            fetchNoCacheString(directVersionJsonUrl, "application/json")
+                        }.getOrDefault(0 to null)
+                        if (!directVjBody.isNullOrBlank()) {
+                            parseCustomFeedPayload(
+                                payload = directVjBody,
+                                installedVersionCode = installedVc,
+                                installedVersionName = installedVn,
+                                installedCertSha256 = installedSha,
+                                sourceUrl = directVersionJsonUrl,
+                            )
+                        } else null
+                    }
+                } else null
+
+                val githubApiDef = if (repo.isNotBlank()) {
+                    async {
+                        val listUrl = "https://api.github.com/repos/$repo/releases?per_page=15"
+                        val (listCode, listBody) = runCatching {
+                            fetchNoCacheString(listUrl, "application/vnd.github+json")
+                        }.getOrDefault(0 to null)
+                        if (listCode in 200..299 && !listBody.isNullOrBlank()) {
+                            selectBestGitHubRelease(
+                                payload = listBody,
+                                installedVersionCode = installedVc,
+                                installedVersionName = installedVn,
+                                installedCertSha256 = installedSha,
+                            )?.let { candidate ->
+                                mergeCandidateWithVersionJson(
+                                    candidate = candidate,
+                                    installedVersionCode = installedVc,
+                                    installedVersionName = installedVn,
+                                    installedCertSha256 = installedSha,
+                                )
+                            }
+                        } else {
+                            val latestUrl = "https://api.github.com/repos/$repo/releases/latest"
+                            val (latestCode, latestBody) = runCatching {
+                                fetchNoCacheString(latestUrl, "application/vnd.github+json")
+                            }.getOrDefault(0 to null)
+                            if (latestCode in 200..299 && !latestBody.isNullOrBlank()) {
+                                selectBestGitHubRelease(
+                                    payload = latestBody,
+                                    installedVersionCode = installedVc,
+                                    installedVersionName = installedVn,
+                                    installedCertSha256 = installedSha,
+                                )?.let { candidate ->
+                                    mergeCandidateWithVersionJson(
+                                        candidate = candidate,
+                                        installedVersionCode = installedVc,
+                                        installedVersionName = installedVn,
+                                        installedCertSha256 = installedSha,
+                                    )
+                                }
+                            } else null
                         }
                     }
-                }
+                } else null
+
+                listOfNotNull(
+                    configuredDef?.await(),
+                    workerDef?.await(),
+                    directVjDef?.await(),
+                    githubApiDef?.await(),
+                )
             }
 
             discovered.maxWithOrNull { a, b -> compareReleaseInfos(a, b) }
@@ -594,7 +635,7 @@ object AppUpdateChecker {
 
     private fun sha256FileHex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(32 * 1024)
+        val buf = ByteArray(128 * 1024)
         file.inputStream().use { input ->
             while (true) {
                 val read = input.read(buf)
@@ -602,7 +643,7 @@ object AppUpdateChecker {
                 digest.update(buf, 0, read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return bytesToHexLower(digest.digest())
     }
 
     suspend fun downloadUpdateApk(
@@ -656,7 +697,7 @@ object AppUpdateChecker {
                     ?: info.apkSizeBytes.coerceAtLeast(0L)
 
                 val digest = MessageDigest.getInstance("SHA-256")
-                val buffer = ByteArray(32 * 1024)
+                val buffer = ByteArray(128 * 1024)
                 var downloaded = 0L
                 var lastUiTick = 0L
                 var checkedMagic = false
@@ -687,7 +728,7 @@ object AppUpdateChecker {
                 }
 
                 check(downloaded > 100_000L) { "Downloaded APK was incomplete." }
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val actualSha = bytesToHexLower(digest.digest())
                 if (info.apkSha256.isNotBlank()) {
                     check(actualSha.equals(info.apkSha256, ignoreCase = true)) {
                         "Downloaded APK verification failed. Please retry."

@@ -56,6 +56,9 @@ class GoogleSha1MismatchException(
 object NativeGoogleAuthManager {
 
     private val secureRandom = SecureRandom()
+    private val HEX_LOWER = "0123456789abcdef".toCharArray()
+    private val HEX_UPPER = "0123456789ABCDEF".toCharArray()
+    private val B64_URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".toCharArray()
 
     fun isWebClientIdConfigured(clientId: String? = resolveWebClientId()): Boolean {
         val clean = clientId?.trim().orEmpty()
@@ -149,7 +152,7 @@ object NativeGoogleAuthManager {
             }
             if (certBytes == null) return@runCatching "Unavailable"
             val sha1 = MessageDigest.getInstance("SHA-1").digest(certBytes)
-            sha1.joinToString(":") { "%02X".format(it) }
+            bytesToColonHexUpper(sha1)
         }.getOrDefault("Unavailable")
     }
 
@@ -241,17 +244,28 @@ object NativeGoogleAuthManager {
 
     private fun bytesToHex(bytes: ByteArray): String {
         val hexChars = CharArray(bytes.size * 2)
-        val digits = "0123456789abcdef"
         for (i in bytes.indices) {
             val v = bytes[i].toInt() and 0xFF
-            hexChars[i * 2] = digits[v ushr 4]
-            hexChars[i * 2 + 1] = digits[v and 0x0F]
+            hexChars[i * 2] = HEX_LOWER[v ushr 4]
+            hexChars[i * 2 + 1] = HEX_LOWER[v and 0x0F]
+        }
+        return String(hexChars)
+    }
+
+    private fun bytesToColonHexUpper(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val hexChars = CharArray(bytes.size * 3 - 1)
+        var pos = 0
+        for (i in bytes.indices) {
+            if (i > 0) hexChars[pos++] = ':'
+            val v = bytes[i].toInt() and 0xFF
+            hexChars[pos++] = HEX_UPPER[v ushr 4]
+            hexChars[pos++] = HEX_UPPER[v and 0x0F]
         }
         return String(hexChars)
     }
 
     private fun base64UrlNoPadding(bytes: ByteArray): String {
-        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
         val out = StringBuilder((bytes.size * 4 + 2) / 3)
         var i = 0
         while (i < bytes.size) {
@@ -261,13 +275,13 @@ object NativeGoogleAuthManager {
             val hasB2 = i < bytes.size
             val b2 = if (hasB2) bytes[i++].toInt() and 0xFF else 0
 
-            out.append(alphabet[b0 ushr 2])
-            out.append(alphabet[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+            out.append(B64_URL[b0 ushr 2])
+            out.append(B64_URL[((b0 and 0x03) shl 4) or (b1 ushr 4)])
             if (hasB1) {
-                out.append(alphabet[((b1 and 0x0F) shl 2) or (b2 ushr 6)])
+                out.append(B64_URL[((b1 and 0x0F) shl 2) or (b2 ushr 6)])
             }
             if (hasB2) {
-                out.append(alphabet[b2 and 0x3F])
+                out.append(B64_URL[b2 and 0x3F])
             }
         }
         return out.toString()

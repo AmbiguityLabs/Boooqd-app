@@ -159,6 +159,37 @@ fun TopScrollablePageBar(
                 }
 
                 // Scrubber Timeline with Bookmark & Annotation tick markers
+                val annotationFractions = remember(annotatedPages, totalPages) {
+                    if (totalPages <= 1 || annotatedPages.isEmpty()) {
+                        FloatArray(0)
+                    } else {
+                        val denom = (totalPages - 1).toFloat()
+                        val valid = ArrayList<Float>(annotatedPages.size.coerceAtMost(40))
+                        for (p in annotatedPages) {
+                            if (p in 0 until totalPages) {
+                                valid.add(p / denom)
+                                if (valid.size >= 40) break
+                            }
+                        }
+                        valid.toFloatArray()
+                    }
+                }
+                val bookmarkFractions = remember(bookmarkedPages, totalPages) {
+                    if (totalPages <= 1 || bookmarkedPages.isEmpty()) {
+                        FloatArray(0)
+                    } else {
+                        val denom = (totalPages - 1).toFloat()
+                        val valid = ArrayList<Float>(bookmarkedPages.size.coerceAtMost(40))
+                        for (p in bookmarkedPages) {
+                            if (p in 0 until totalPages) {
+                                valid.add(p / denom)
+                                if (valid.size >= 40) break
+                            }
+                        }
+                        valid.toFloatArray()
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -206,27 +237,26 @@ fun TopScrollablePageBar(
                             cornerRadius = CornerRadius(trackH / 2f, trackH / 2f),
                         )
 
-                        if (totalPages > 1) {
-                            val denom = (totalPages - 1).toFloat()
-                            annotatedPages.take(40).forEach { p ->
-                                if (p in 0 until totalPages) {
-                                    val tx = (p / denom) * size.width
-                                    drawCircle(
-                                        color = Color(0xFFF59E0B),
-                                        radius = 2.6.dp.toPx(),
-                                        center = Offset(tx, cy + 7.dp.toPx()),
-                                    )
-                                }
+                        if (annotationFractions.isNotEmpty()) {
+                            val r = 2.6.dp.toPx()
+                            val y = cy + 7.dp.toPx()
+                            for (i in 0 until annotationFractions.size) {
+                                drawCircle(
+                                    color = Color(0xFFF59E0B),
+                                    radius = r,
+                                    center = Offset(annotationFractions[i] * size.width, y),
+                                )
                             }
-                            bookmarkedPages.take(40).forEach { p ->
-                                if (p in 0 until totalPages) {
-                                    val tx = (p / denom) * size.width
-                                    drawCircle(
-                                        color = Color(0xFF10B981),
-                                        radius = 3.dp.toPx(),
-                                        center = Offset(tx, cy - 7.dp.toPx()),
-                                    )
-                                }
+                        }
+                        if (bookmarkFractions.isNotEmpty()) {
+                            val r = 3.dp.toPx()
+                            val y = cy - 7.dp.toPx()
+                            for (i in 0 until bookmarkFractions.size) {
+                                drawCircle(
+                                    color = Color(0xFF10B981),
+                                    radius = r,
+                                    center = Offset(bookmarkFractions[i] * size.width, y),
+                                )
                             }
                         }
 

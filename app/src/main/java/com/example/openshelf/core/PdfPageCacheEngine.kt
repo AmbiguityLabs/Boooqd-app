@@ -1,9 +1,8 @@
 package com.example.openshelf.core
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -18,6 +17,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import java.lang.reflect.Method
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
@@ -25,10 +27,9 @@ import kotlin.math.roundToInt
 /**
  * Production-grade PDF Page Bitmap Cache, High-DPI Tile Renderer & Predictive Prefetch Engine.
  *
- * - Renders base pages into memory-bounded `ARGB_8888` bitmaps (required by Android `PdfRenderer`,
- *   `1/8` heap, 12MB–64MB LRU).
- * - Supports multi-resolution zoom buckets AND exact `Matrix` region-tile rendering so zooming up to
- *   4.5x keeps text and vector glyphs razor-sharp without OOMs.
+ * - Renders base pages into memory-bounded `ARGB_8888` bitmaps (`1/8` heap, 12MB–64MB LRU).
+ * - Pre-uploads rendered bitmaps to the GPU (`prepareToDraw()`) on `Dispatchers.IO` so page swaps
+ *   stay smooth on the UI thread, and responds to OS `onTrimMemory` callbacks globally.
  * - Caches natural aspect ratios (`height / width`) per page index to avoid layout jumps.
  * - Coordinates `PdfRenderer` / `ParcelFileDescriptor` closure inside `renderMutex` so background IO
  *   renders can never race with native `PdfRenderer.close()`.
@@ -41,6 +42,27 @@ class PdfPageCacheEngine(
     companion object {
         // Android's PdfRenderer.Page.render throws IllegalArgumentException unless Bitmap.Config == ARGB_8888.
         val RENDER_BITMAP_CONFIG: Bitmap.Config = Bitmap.Config.ARGB_8888
+
+        private val registryLock = Any()
+        private val activeEngines: MutableSet<PdfPageCacheEngine> =
+            Collections.newSetFromMap(WeakHashMap())
+
+        private val searchTextMethod: Method? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            if (Build.VERSION.SDK_INT >= 35) {
+                runCatching {
+                    PdfRenderer.Page::class.java.getMethod("searchText", String::class.java)
+                }.getOrNull()
+            } else {
+                null
+            }
+        }
+
+        fun trimAllMemory(level: Int) {
+            val snapshot = synchronized(registryLock) { activeEngines.toList() }
+            for (engine in snapshot) {
+                engine.trimMemory(level)
+            }
+        }
     }
 
     private val renderMutex = Mutex()
@@ -62,6 +84,12 @@ class PdfPageCacheEngine(
     }
 
     private var prefetchJob: Job? = null
+
+    init {
+        synchronized(registryLock) {
+            activeEngines.add(this)
+        }
+    }
 
     private fun bucketWidth(requestedWidthPx: Int): Int = when {
         requestedWidthPx <= 640 -> 640
@@ -144,8 +172,9 @@ class PdfPageCacheEngine(
             val scale = clampedWidth.toFloat() / pw.toFloat()
             val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3200)
             val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, RENDER_BITMAP_CONFIG)
-            Canvas(bmp).drawColor(Color.WHITE)
+            bmp.eraseColor(Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            runCatching { bmp.prepareToDraw() }
             if (!isClosed) {
                 pageCache.put(key, bmp)
             }
@@ -154,11 +183,12 @@ class PdfPageCacheEngine(
     }
 
     /**
-     * Native API 35+ text search using `PdfRenderer.Page.searchText` via reflection-free safe check,
+     * Native API 35+ text search using `PdfRenderer.Page.searchText` via cached method lookup,
      * falling back automatically below API 35 to `PdfDocumentInspector`.
      */
     suspend fun searchPageTextNativeApi35(pageIndex: Int, query: String): Int {
         if (Build.VERSION.SDK_INT < 35) return -1
+        val method = searchTextMethod ?: return -1
         if (isClosed || pageIndex !in 0 until pageCount) return 0
         return withContext(Dispatchers.IO) {
             if (isClosed) return@withContext -1
@@ -166,7 +196,6 @@ class PdfPageCacheEngine(
                 if (isClosed) return@withLock -1
                 runCatching {
                     renderer.openPage(pageIndex).use { page ->
-                        val method = page.javaClass.getMethod("searchText", String::class.java)
                         val matches = method.invoke(page, query) as? List<*>
                         matches?.size ?: 0
                     }
@@ -178,14 +207,34 @@ class PdfPageCacheEngine(
     fun prefetchAround(scope: CoroutineScope, currentPage: Int, totalPages: Int, widthPx: Int = defaultWidthPx) {
         if (isClosed || totalPages <= 1) return
         prefetchJob?.cancel()
-        val targets = listOf(currentPage + 1, currentPage + 2, currentPage - 1)
-            .filter { it in 0 until totalPages && getCached(it, widthPx) == null }
-        if (targets.isEmpty()) return
+        val p1 = currentPage + 1
+        val p2 = currentPage + 2
+        val pPrev = currentPage - 1
+        val need1 = p1 in 0 until totalPages && getCached(p1, widthPx) == null
+        val need2 = p2 in 0 until totalPages && getCached(p2, widthPx) == null
+        val needPrev = pPrev in 0 until totalPages && getCached(pPrev, widthPx) == null
+        if (!need1 && !need2 && !needPrev) return
 
         prefetchJob = scope.launch(Dispatchers.IO) {
-            for (idx in targets) {
-                if (!coroutineContext.isActive || isClosed) break
-                renderOrGetPage(idx, widthPx)
+            if (need1 && coroutineContext.isActive && !isClosed) renderOrGetPage(p1, widthPx)
+            if (need2 && coroutineContext.isActive && !isClosed) renderOrGetPage(p2, widthPx)
+            if (needPrev && coroutineContext.isActive && !isClosed) renderOrGetPage(pPrev, widthPx)
+        }
+    }
+
+    fun trimMemory(level: Int) {
+        if (isClosed) return
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
+                pageCache.trimToSize(0)
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                pageCache.trimToSize(cacheBytesBudget / 4)
+            }
+            else -> {
+                pageCache.trimToSize(cacheBytesBudget / 2)
             }
         }
     }
@@ -203,6 +252,9 @@ class PdfPageCacheEngine(
      */
     fun closeAsync(pfd: ParcelFileDescriptor? = null, extraCloser: Closeable? = null) {
         isClosed = true
+        synchronized(registryLock) {
+            activeEngines.remove(this)
+        }
         clear()
         CoroutineScope(Dispatchers.IO + NonCancellable).launch {
             renderMutex.withLock {

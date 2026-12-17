@@ -149,14 +149,21 @@ fun LazyListScope.exploreDirectoryItems(
     val feedPrefs = state.prefs.feedPrefs
     val effectiveLangFilter = quickLangFilter ?: feedPrefs.feedLangFilter
 
+    val catLow: Set<String> = if (feedPrefs.preferredCategories.isEmpty()) {
+        emptySet()
+    } else {
+        feedPrefs.preferredCategories.mapTo(HashSet(feedPrefs.preferredCategories.size)) {
+            it.trim().lowercase(Locale.US)
+        }
+    }
+
     fun List<Book>.applyPersonalFeedFilters(): List<Book> {
         val langFiltered = when (effectiveLangFilter) {
             FeedLangFilter.ALL -> this
             FeedLangFilter.BN -> filter { it.language.trim().equals("bn", ignoreCase = true) }
             FeedLangFilter.EN -> filter { it.language.trim().equals("en", ignoreCase = true) }
         }.ifEmpty { this }
-        if (feedPrefs.preferredCategories.isEmpty()) return langFiltered
-        val catLow = feedPrefs.preferredCategories.map { it.trim().lowercase(Locale.US) }.toSet()
+        if (catLow.isEmpty()) return langFiltered
         return langFiltered.filter { it.category.trim().lowercase(Locale.US) in catLow }.ifEmpty { langFiltered }
     }
 
@@ -196,7 +203,8 @@ fun LazyListScope.exploreDirectoryItems(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    items(newestList, key = { "new_rail_${it.id}" }) { book ->
+                                    items(newestList.size, key = { idx -> "new_rail_${idx}_${newestList[idx].id}" }) { idx ->
+                                        val book = newestList[idx]
                                         BookCardItem(
                                             book = book,
                                             isBookmarked = state.bookmarkedIds.contains(book.id),
@@ -561,7 +569,7 @@ fun LazyListScope.exploreDirectoryItems(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    items(userList.size, key = { idx -> "top_user_${userList[idx].id}" }) { idx ->
+                                    items(userList.size, key = { idx -> "top_user_${idx}_${userList[idx].id}" }) { idx ->
                                         val topUser = userList[idx]
                                         TopContributorCard(
                                             rank = idx + 1,

@@ -292,98 +292,130 @@ data class OpenShelfUiState(
     val updateDownloadError: String? = null,
     val needsInstallPermission: Boolean = false,
 ) {
-    val bookmarkedIds: Set<String> get() = bookmarks.map { it.id }.toSet()
+    val bookmarkedIds: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (bookmarks.isEmpty()) emptySet() else bookmarks.mapTo(HashSet(bookmarks.size)) { it.id }
+    }
     val useBnDigits: Boolean get() = prefs.lang == AppLang.BN && prefs.bengaliDigits
-    val offlineReadyCount: Int
-        get() {
-            val completedIds = downloadRecords.values
-                .filter { it.status == DownloadStatus.COMPLETED }
-                .map { it.book.id }
-                .toSet()
-            return (cachedPdfIds + completedIds).size
-        }
-
-    val authorDirectory: List<AuthorSummary>
-        get() {
-            val byKey = LinkedHashMap<String, AuthorSummary>()
-            authors.forEach { a ->
-                val clean = a.name.trim()
-                if (clean.isNotBlank() && !clean.equals("Unknown", ignoreCase = true)) {
-                    byKey[clean.lowercase(Locale.US)] = a
+    val offlineReadyCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (downloadRecords.isEmpty()) {
+            cachedPdfIds.size
+        } else {
+            val combined = HashSet<String>(cachedPdfIds.size + downloadRecords.size)
+            combined.addAll(cachedPdfIds)
+            for (record in downloadRecords.values) {
+                if (record.status == DownloadStatus.COMPLETED) {
+                    combined.add(record.book.id)
                 }
             }
-            fun mergeEntry(nameRaw: String, avatarRaw: String?, extraBooks: Int) {
-                val clean = nameRaw.trim()
-                if (clean.isBlank() || clean.equals("Unknown", ignoreCase = true)) return
+            combined.size
+        }
+    }
+
+    val authorDirectory: List<AuthorSummary> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val byKey = LinkedHashMap<String, AuthorSummary>(authors.size + remoteAuthors.size + createdAuthors.size + 4)
+        for (a in authors) {
+            val clean = a.name.trim()
+            if (clean.isNotEmpty() && !clean.equals("Unknown", ignoreCase = true)) {
+                byKey[clean.lowercase(Locale.US)] = a
+            }
+        }
+        fun mergeEntry(nameRaw: String, avatarRaw: String?, extraBooks: Int) {
+            val clean = nameRaw.trim()
+            if (clean.isEmpty() || clean.equals("Unknown", ignoreCase = true)) return
+            val key = clean.lowercase(Locale.US)
+            val avatar = OpenShelfConfig.normalizeWorkerCoverUrl(avatarRaw)
+            val existing = byKey[key]
+            if (existing == null) {
+                byKey[key] = AuthorSummary(
+                    name = clean,
+                    avatarUrl = avatar,
+                    bookCount = extraBooks.coerceAtLeast(0),
+                    totalDownloads = 0,
+                    totalViews = 0,
+                    avgRating = 0.0,
+                    categories = emptyList(),
+                    previewCovers = if (avatar != null) listOf(avatar) else emptyList(),
+                )
+            } else if (existing.avatarUrl.isNullOrBlank() && !avatar.isNullOrBlank()) {
+                byKey[key] = existing.copy(avatarUrl = avatar)
+            }
+        }
+        for (a in remoteAuthors) mergeEntry(a.name, a.avatarUrl, a.bookCount)
+        for (a in createdAuthors) mergeEntry(a.name, a.avatarUrl, a.bookCount)
+        for (b in myUploads) mergeEntry(b.author, b.authorAvatarUrl, 1)
+        byKey.values.toList()
+    }
+
+    val userCreatedAuthorGroups: List<CreatedAuthorWithBooks> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (prefs.session == null) return@lazy emptyList()
+        val seenBookIds = HashSet<String>(myUploads.size + allCachedBooks.size + 32)
+        val booksByAuthorKey = LinkedHashMap<String, MutableList<Book>>()
+        fun addBookSource(list: List<Book>) {
+            for (book in list) {
+                if (seenBookIds.add(book.id)) {
+                    val cleanAuthor = book.author.trim()
+                    if (cleanAuthor.isNotEmpty() && !cleanAuthor.equals("Unknown", ignoreCase = true)) {
+                        val key = cleanAuthor.lowercase(Locale.US)
+                        booksByAuthorKey.getOrPut(key) { ArrayList(2) }.add(book)
+                    }
+                }
+            }
+        }
+        addBookSource(myUploads)
+        addBookSource(allCachedBooks)
+        addBookSource(newestBooks)
+        addBookSource(trendingBooks)
+        addBookSource(bookmarks)
+        addBookSource(browseResults)
+
+        val dirByKey = HashMap<String, AuthorSummary>(authorDirectory.size * 2)
+        for (a in authorDirectory) {
+            dirByKey[a.name.trim().lowercase(Locale.US)] = a
+        }
+
+        val groupOrder = LinkedHashMap<String, String>() // lower -> display name
+        val avatarByKey = LinkedHashMap<String, String?>()
+        val explicitlyCreatedKeys = HashSet<String>(createdAuthors.size * 2)
+
+        for (entry in createdAuthors) {
+            val clean = entry.name.trim()
+            if (clean.isNotEmpty() && !clean.equals("Unknown", ignoreCase = true)) {
                 val key = clean.lowercase(Locale.US)
-                val avatar = OpenShelfConfig.normalizeWorkerCoverUrl(avatarRaw)
-                val existing = byKey[key]
-                if (existing == null) {
-                    byKey[key] = AuthorSummary(
-                        name = clean,
-                        avatarUrl = avatar,
-                        bookCount = extraBooks.coerceAtLeast(0),
-                        totalDownloads = 0,
-                        totalViews = 0,
-                        avgRating = 0.0,
-                        categories = emptyList(),
-                        previewCovers = listOfNotNull(avatar),
-                    )
-                } else if (existing.avatarUrl.isNullOrBlank() && !avatar.isNullOrBlank()) {
-                    byKey[key] = existing.copy(avatarUrl = avatar)
-                }
-            }
-            remoteAuthors.forEach { mergeEntry(it.name, it.avatarUrl, it.bookCount) }
-            createdAuthors.forEach { mergeEntry(it.name, it.avatarUrl, it.bookCount) }
-            myUploads.forEach { b -> mergeEntry(b.author, b.authorAvatarUrl, 1) }
-            return byKey.values.toList()
-        }
-
-    val userCreatedAuthorGroups: List<CreatedAuthorWithBooks>
-        get() {
-            if (prefs.session == null) return emptyList()
-            val allPool = (myUploads + allCachedBooks + newestBooks + trendingBooks + bookmarks + browseResults)
-                .distinctBy { it.id }
-            val dirByKey = authorDirectory.associateBy { it.name.trim().lowercase(Locale.US) }
-            val groupOrder = LinkedHashMap<String, String>() // lower -> display name
-            val avatarByKey = LinkedHashMap<String, String?>()
-
-            createdAuthors.forEach { entry ->
-                val clean = entry.name.trim()
-                if (clean.isNotBlank() && !clean.equals("Unknown", ignoreCase = true)) {
-                    val key = clean.lowercase(Locale.US)
-                    groupOrder.putIfAbsent(key, clean)
-                    if (!entry.avatarUrl.isNullOrBlank()) {
-                        avatarByKey[key] = entry.avatarUrl
-                    }
-                }
-            }
-            myUploads.forEach { book ->
-                val clean = book.author.trim()
-                if (clean.isNotBlank() && !clean.equals("Unknown", ignoreCase = true)) {
-                    val key = clean.lowercase(Locale.US)
-                    groupOrder.putIfAbsent(key, clean)
-                    if (avatarByKey[key].isNullOrBlank() && !book.authorAvatarUrl.isNullOrBlank()) {
-                        avatarByKey[key] = book.authorAvatarUrl
-                    }
-                }
-            }
-
-            return groupOrder.entries.mapNotNull { (key, displayName) ->
-                val books = allPool.filter { it.author.trim().equals(displayName, ignoreCase = true) }
-                if (books.isEmpty() && createdAuthors.none { it.name.trim().equals(displayName, ignoreCase = true) }) {
-                    null
-                } else {
-                    val avatar = avatarByKey[key] ?: dirByKey[key]?.avatarUrl
-                        ?: books.firstNotNullOfOrNull { it.authorAvatarUrl ?: it.coverUrl }
-                    CreatedAuthorWithBooks(
-                        name = displayName,
-                        avatarUrl = avatar,
-                        books = books,
-                    )
+                explicitlyCreatedKeys.add(key)
+                groupOrder.putIfAbsent(key, clean)
+                if (!entry.avatarUrl.isNullOrBlank()) {
+                    avatarByKey[key] = entry.avatarUrl
                 }
             }
         }
+        for (book in myUploads) {
+            val clean = book.author.trim()
+            if (clean.isNotEmpty() && !clean.equals("Unknown", ignoreCase = true)) {
+                val key = clean.lowercase(Locale.US)
+                groupOrder.putIfAbsent(key, clean)
+                if (avatarByKey[key].isNullOrBlank() && !book.authorAvatarUrl.isNullOrBlank()) {
+                    avatarByKey[key] = book.authorAvatarUrl
+                }
+            }
+        }
+
+        val out = ArrayList<CreatedAuthorWithBooks>(groupOrder.size)
+        for ((key, displayName) in groupOrder) {
+            val books = booksByAuthorKey[key].orEmpty()
+            if (books.isEmpty() && key !in explicitlyCreatedKeys) continue
+            val avatar = avatarByKey[key]
+                ?: dirByKey[key]?.avatarUrl
+                ?: books.firstNotNullOfOrNull { it.authorAvatarUrl ?: it.coverUrl }
+            out.add(
+                CreatedAuthorWithBooks(
+                    name = displayName,
+                    avatarUrl = avatar,
+                    books = books,
+                ),
+            )
+        }
+        out
+    }
 }
 
 class OpenShelfViewModel(application: Application) : AndroidViewModel(application) {
@@ -449,8 +481,43 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    private fun mergeCatalogBooks(
+        existing: List<Book>,
+        incoming: List<Book>,
+        prioritizeIncoming: Boolean = false,
+        cap: Int = MAX_CACHED_CATALOG_BOOKS,
+    ): List<Book> {
+        if (incoming.isEmpty()) return if (existing.size <= cap) existing else existing.take(cap)
+        if (existing.isEmpty()) return incoming.distinctBy { it.id }.take(cap)
+        val map = LinkedHashMap<String, Book>(minOf(cap, existing.size + incoming.size))
+        if (prioritizeIncoming) {
+            for (b in incoming) {
+                map.putIfAbsent(b.id, b)
+                if (map.size >= cap) break
+            }
+            if (map.size < cap) {
+                for (b in existing) {
+                    map.putIfAbsent(b.id, b)
+                    if (map.size >= cap) break
+                }
+            }
+        } else {
+            for (b in existing) {
+                map.putIfAbsent(b.id, b)
+                if (map.size >= cap) break
+            }
+            if (map.size < cap) {
+                for (b in incoming) {
+                    map.putIfAbsent(b.id, b)
+                    if (map.size >= cap) break
+                }
+            }
+        }
+        return map.values.toList()
+    }
+
     private fun isBookNewlyUploadedStandby(book: Book, statusCode: Int): Boolean {
-        if (statusCode !in listOf(404, 409, 425, 503)) return false
+        if (statusCode != 404 && statusCode != 409 && statusCode != 425 && statusCode != 503) return false
         val trackedAt = newlyUploadedBookTimes[book.id]
         if (trackedAt != null && System.currentTimeMillis() - trackedAt <= 12L * 60_000L) {
             return true
@@ -459,10 +526,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         if (raw.length < 19) return false
         return runCatching {
             val clean = raw.substring(0, 19)
-            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-                timeZone = java.util.TimeZone.getTimeZone("UTC")
-            }
-            val parsed = sdf.parse(clean)?.time ?: return false
+            val parsed = UTC_ISO_SECONDS_FORMAT.get()?.parse(clean)?.time ?: return false
             val age = System.currentTimeMillis() - parsed
             age in 0L..(10L * 60_000L)
         }.getOrDefault(false)
@@ -633,7 +697,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 onProgress = onProgress,
             )
         } catch (e: OpenShelfApiException) {
-            if (e.statusCode in listOf(401, 403, 410)) {
+            if (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 410) {
                 val uid = _uiState.value.prefs.session?.userId.orEmpty()
                 cachedPdfTickets.remove("$uid:$bookId:${activeTicket.scope}")
                 var refreshedToken = currentToken
@@ -645,10 +709,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     cachedPdfTickets["$uid:$bookId:${activeTicket.scope}"] =
                         CachedPdfTicket(activeTicket, System.currentTimeMillis() / 1000L)
                 }
-                val latestResumeBytes = store.getDownloadPartFile(bookId)
-                    .takeIf { it.exists() }
-                    ?.length()
-                    ?: resumeFromBytes
+                val latestResumeBytes = withContext(Dispatchers.IO) {
+                    store.getDownloadPartFile(bookId)
+                        .takeIf { it.exists() }
+                        ?.length()
+                        ?: resumeFromBytes
+                }
                 api.downloadPdfWithTicket(
                     ticket = activeTicket,
                     targetFile = targetFile,
@@ -803,30 +869,40 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val notes = notesDef.await()
                     val localCols = localColsDef.await()
                     val createdAuthors = createdAuthorsDef.await()
-                    val dlMap = dlRecordsDef.await().mapNotNull { rec ->
-                        if (rec.status == DownloadStatus.COMPLETED) {
-                            val existing = rec.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100L }
-                                ?: store.getCachedPdfFile(rec.book.id).takeIf { it.exists() && it.length() > 100L }
-                            if (existing != null) {
-                                rec.book.id to rec.copy(
-                                    localFilePath = existing.absolutePath,
-                                    downloadedBytes = existing.length(),
-                                    totalBytes = maxOf(rec.totalBytes, existing.length()),
-                                )
+                    val rawDlRecords = dlRecordsDef.await()
+                    val dlMap = withContext(Dispatchers.IO) {
+                        rawDlRecords.mapNotNull { rec ->
+                            if (rec.status == DownloadStatus.COMPLETED) {
+                                val existing = rec.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100L }
+                                    ?: store.getCachedPdfFile(rec.book.id).takeIf { it.exists() && it.length() > 100L }
+                                if (existing != null) {
+                                    val len = existing.length()
+                                    rec.book.id to rec.copy(
+                                        localFilePath = existing.absolutePath,
+                                        downloadedBytes = len,
+                                        totalBytes = maxOf(rec.totalBytes, len),
+                                    )
+                                } else {
+                                    null
+                                }
                             } else {
-                                null
+                                rec.book.id to rec
                             }
-                        } else {
-                            rec.book.id to rec
-                        }
-                    }.toMap()
+                        }.toMap()
+                    }
 
                     if (snapshot != null) {
-                        val mergedMap = LinkedHashMap<String, Book>()
-                        (snapshot.trending + snapshot.newest + bookmarks).forEach { mergedMap[it.id] = it }
-                        val mergedList = mergedMap.values.toList()
-                        BoooqdNativeCore.rebuildSearchIndex(mergedList)
-                        val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
+                        val (mergedList, authors) = withContext(Dispatchers.Default) {
+                            val mergedMap = LinkedHashMap<String, Book>(
+                                snapshot.trending.size + snapshot.newest.size + bookmarks.size,
+                            )
+                            for (b in snapshot.trending) mergedMap[b.id] = b
+                            for (b in snapshot.newest) mergedMap[b.id] = b
+                            for (b in bookmarks) mergedMap[b.id] = b
+                            val list = mergedMap.values.toList()
+                            BoooqdNativeCore.rebuildSearchIndex(list)
+                            list to BoooqdNativeCore.aggregateAuthors(list)
+                        }
                         _uiState.update { state ->
                             state.copy(
                                 isLoadingHome = false,
@@ -945,31 +1021,37 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshCacheStats() {
         viewModelScope.launch {
             val (count, bytes) = store.getPdfCacheStats()
-            val dirs = listOf(store.persistentDownloadsDir, store.pdfCacheDir)
             val fileById = LinkedHashMap<String, File>()
             val sizeById = LinkedHashMap<String, Long>()
             val partById = LinkedHashMap<String, File>()
-            dirs.forEach { dir ->
-                dir.listFiles().orEmpty().forEach { file ->
-                    if (!file.isFile) return@forEach
-                    val name = file.name
-                    when {
-                        name.startsWith("book_") && name.endsWith(".pdf") && file.length() > 100L -> {
-                            val bookId = name.removePrefix("book_").removeSuffix(".pdf")
-                            if (bookId.isNotBlank()) {
-                                val existing = fileById[bookId]
-                                if (existing == null || file.length() >= existing.length()) {
-                                    fileById[bookId] = file
-                                    sizeById[bookId] = file.length()
+            withContext(Dispatchers.IO) {
+                val dirs = arrayOf(store.persistentDownloadsDir, store.pdfCacheDir)
+                for (dir in dirs) {
+                    val files = dir.listFiles() ?: continue
+                    for (file in files) {
+                        if (!file.isFile) continue
+                        val name = file.name
+                        if (name.startsWith("book_") && name.endsWith(".pdf")) {
+                            val len = file.length()
+                            if (len > 100L) {
+                                val bookId = name.removePrefix("book_").removeSuffix(".pdf")
+                                if (bookId.isNotBlank()) {
+                                    val existingSize = sizeById[bookId]
+                                    if (existingSize == null || len >= existingSize) {
+                                        fileById[bookId] = file
+                                        sizeById[bookId] = len
+                                    }
                                 }
                             }
-                        }
-                        name.startsWith("book_") && name.endsWith(".pdf.part") && file.length() > 0L -> {
-                            val bookId = name.removePrefix("book_").removeSuffix(".pdf.part")
-                            if (bookId.isNotBlank()) {
-                                val existing = partById[bookId]
-                                if (existing == null || file.length() >= existing.length()) {
-                                    partById[bookId] = file
+                        } else if (name.startsWith("book_") && name.endsWith(".pdf.part")) {
+                            val len = file.length()
+                            if (len > 0L) {
+                                val bookId = name.removePrefix("book_").removeSuffix(".pdf.part")
+                                if (bookId.isNotBlank()) {
+                                    val existing = partById[bookId]
+                                    if (existing == null || len >= existing.length()) {
+                                        partById[bookId] = file
+                                    }
                                 }
                             }
                         }
@@ -1013,7 +1095,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 // Ensure every valid cached PDF on disk has a COMPLETED record in downloadRecords
                 fileById.forEach { (bookId, file) ->
                     val existing = mutableRecords[bookId]
-                    val fileSize = file.length()
+                    val fileSize = sizeById[bookId] ?: 0L
                     if (existing == null) {
                         val book = lookupPool[bookId] ?: Book(
                             id = bookId,
@@ -1029,7 +1111,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             downloadedBytes = fileSize,
                             totalBytes = maxOf(fileSize, book.sizeBytes),
                             localFilePath = file.absolutePath,
-                            updatedAtMillis = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            updatedAtMillis = System.currentTimeMillis(),
                         )
                         manifestChanged = true
                     } else if (existing.status != DownloadStatus.COMPLETED || existing.localFilePath != file.absolutePath) {
@@ -1053,13 +1135,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             author = "",
                             category = "",
                         )
+                        val existingPartLen = existingPartSizeSafe(partFile)
                         mutableRecords[bookId] = BookDownloadRecord(
                             book = book,
                             status = DownloadStatus.PAUSED,
-                            downloadedBytes = partFile.length(),
-                            totalBytes = maxOf(book.sizeBytes, partFile.length()),
+                            downloadedBytes = existingPartLen,
+                            totalBytes = maxOf(book.sizeBytes, existingPartLen),
                             partFilePath = partFile.absolutePath,
-                            updatedAtMillis = partFile.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            updatedAtMillis = System.currentTimeMillis(),
                         )
                         manifestChanged = true
                     }
@@ -1128,17 +1211,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val topUsers = topUsersDef.await()
                     val remoteAuthors = remoteAuthorsDef.await()
 
-                    val mergedMap = LinkedHashMap<String, Book>()
-                    (trending + newest + _uiState.value.bookmarks + _uiState.value.myUploads).forEach { mergedMap[it.id] = it }
-                    val mergedList = mergedMap.values.toList()
-                    val mergedCategories = mergeDynamicCategories(cats, mergedList, _uiState.value.categories)
-                    val mergedTags = mergeDynamicTags(fetchedTags, mergedList, _uiState.value.availableTags)
-
-                    // Rebuild ultra-fast Rust/Native inverted trigram search index
-                    BoooqdNativeCore.rebuildSearchIndex(mergedList)
+                    val snapshotState = _uiState.value
+                    val (mergedMap, mergedList, mergedCategories, mergedTags, authors) = withContext(Dispatchers.Default) {
+                        val mMap = LinkedHashMap<String, Book>(
+                            trending.size + newest.size + snapshotState.bookmarks.size + snapshotState.myUploads.size,
+                        )
+                        for (b in trending) mMap[b.id] = b
+                        for (b in newest) mMap[b.id] = b
+                        for (b in snapshotState.bookmarks) mMap[b.id] = b
+                        for (b in snapshotState.myUploads) mMap[b.id] = b
+                        val mList = mMap.values.toList()
+                        val mCats = mergeDynamicCategories(cats, mList, snapshotState.categories)
+                        val mTags = mergeDynamicTags(fetchedTags, mList, snapshotState.availableTags)
+                        BoooqdNativeCore.rebuildSearchIndex(mList)
+                        val aggrAuthors = BoooqdNativeCore.aggregateAuthors(mList)
+                        Tuple5(mMap, mList, mCats, mTags, aggrAuthors)
+                    }
 
                     val cols = runCatching { api.fetchPublicCollections(mergedMap, forceRefresh = isUserPull) }.getOrDefault(emptyList())
-                    val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
 
                     runCatching {
                         store.saveHomeSnapshot(
@@ -1224,12 +1314,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val cats = catsDef?.await() ?: _uiState.value.categories
                     val topUsers = topUsersDef.await() ?: _uiState.value.topUsers
 
-                    val mergedMap = LinkedHashMap<String, Book>()
-                    (trending + newest + _uiState.value.allCachedBooks + _uiState.value.bookmarks).forEach { mergedMap[it.id] = it }
-                    val mergedList = mergedMap.values.toList()
-                    BoooqdNativeCore.rebuildSearchIndex(mergedList)
+                    val curSnap = _uiState.value
+                    val (mergedMap, mergedList, authors) = withContext(Dispatchers.Default) {
+                        val mMap = LinkedHashMap<String, Book>()
+                        for (b in trending) mMap[b.id] = b
+                        for (b in newest) mMap[b.id] = b
+                        for (b in curSnap.allCachedBooks) mMap[b.id] = b
+                        for (b in curSnap.bookmarks) mMap[b.id] = b
+                        val mList = mMap.values.take(MAX_CACHED_CATALOG_BOOKS)
+                        BoooqdNativeCore.rebuildSearchIndex(mList)
+                        Triple(mMap, mList, BoooqdNativeCore.aggregateAuthors(mList))
+                    }
                     val cols = runCatching { api.fetchPublicCollections(mergedMap) }.getOrNull() ?: _uiState.value.publicCollections
-                    val authors = BoooqdNativeCore.aggregateAuthors(mergedList)
 
                     _uiState.update { cur ->
                         cur.copy(
@@ -1266,7 +1362,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 _uiState.update { cur ->
                     val combinedFeed = (cur.homeFeedBooks + nextChunk).distinctBy { it.id }
-                    val combinedCache = (cur.allCachedBooks + nextChunk).distinctBy { it.id }
+                    val combinedCache = mergeCatalogBooks(cur.allCachedBooks, nextChunk)
                     cur.copy(
                         homeFeedBooks = combinedFeed,
                         allCachedBooks = combinedCache,
@@ -1455,14 +1551,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        // Instant sub-millisecond local hits via Rust/Native trigram index (0ms perceived lag)
-        val localMap = (_uiState.value.allCachedBooks + _uiState.value.browseResults + _uiState.value.bookmarks + _uiState.value.trendingBooks + _uiState.value.newestBooks)
-            .associateBy { it.id }
-        val instantHits = BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 12)
-        _uiState.update { it.copy(spotlightResults = instantHits, isSpotlightSearching = true) }
-
-        // Background live Supabase database sync to merge remote books not yet cached locally
+        val stateSnap = _uiState.value
+        _uiState.update { it.copy(isSpotlightSearching = true) }
         spotlightJob = viewModelScope.launch {
+            val instantHits = withContext(Dispatchers.Default) {
+                val localMap = buildLocalBookPoolMap(stateSnap)
+                BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 12)
+            }
+            _uiState.update { it.copy(spotlightResults = instantHits, isSpotlightSearching = true) }
+
+            // Background live Supabase database sync to merge remote books not yet cached locally
             delay(160)
             val remote = runCatching {
                 api.fetchBooks(query = trimmed, sort = _uiState.value.browseSort, limit = 16)
@@ -1478,23 +1576,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun submitDatabaseSearch(query: String) {
         val trimmed = query.trim()
         spotlightJob?.cancel()
-        val localMap = (_uiState.value.allCachedBooks + _uiState.value.browseResults + _uiState.value.bookmarks + _uiState.value.trendingBooks + _uiState.value.newestBooks)
-            .associateBy { it.id }
-        val instantHits = if (trimmed.isEmpty()) {
-            (_uiState.value.trendingBooks + _uiState.value.newestBooks + _uiState.value.allCachedBooks)
-                .distinctBy { it.id }
-                .take(16)
-        } else {
-            BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 12)
-        }
+        val stateSnap = _uiState.value
         _uiState.update {
             it.copy(
                 spotlightQuery = query,
-                spotlightResults = instantHits,
                 isSpotlightSearching = true,
             )
         }
         spotlightJob = viewModelScope.launch {
+            val instantHits = withContext(Dispatchers.Default) {
+                if (trimmed.isEmpty()) {
+                    (stateSnap.trendingBooks + stateSnap.newestBooks + stateSnap.allCachedBooks)
+                        .distinctBy { it.id }
+                        .take(16)
+                } else {
+                    val localMap = buildLocalBookPoolMap(stateSnap)
+                    BoooqdNativeCore.instantSearch(trimmed, localMap, limit = 12)
+                }
+            }
+            _uiState.update { it.copy(spotlightResults = instantHits, isSpotlightSearching = true) }
             val remote = runCatching {
                 api.fetchBooks(
                     query = trimmed,
@@ -1504,6 +1604,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }.getOrDefault(emptyList())
             val merged = (remote + instantHits).distinctBy { it.id }.take(20)
             _uiState.update { it.copy(spotlightResults = merged, isSpotlightSearching = false) }
+        }
+    }
+
+    private fun buildLocalBookPoolMap(state: OpenShelfUiState): Map<String, Book> {
+        val cap = state.allCachedBooks.size + state.browseResults.size + state.bookmarks.size +
+            state.trendingBooks.size + state.newestBooks.size
+        return LinkedHashMap<String, Book>(cap.coerceAtLeast(16)).apply {
+            for (b in state.allCachedBooks) put(b.id, b)
+            for (b in state.browseResults) put(b.id, b)
+            for (b in state.bookmarks) put(b.id, b)
+            for (b in state.trendingBooks) put(b.id, b)
+            for (b in state.newestBooks) put(b.id, b)
         }
     }
 
@@ -1598,9 +1710,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             .associateBy { it.id }
         val localMatches = collection.bookIds.mapNotNull { pool[it] }
         val missingIds = collection.bookIds.filterNot { pool.containsKey(it) }
-        val hydratedInitialCovers = BooklistAssignmentLogic.buildPreviewCovers(
+        val hydratedInitialCovers = BooklistAssignmentLogic.buildPreviewCoversFromBooks(
             bookIds = collection.bookIds,
-            coverLookup = pool.mapValues { it.value.coverUrl },
+            booksById = pool,
             fallbackExistingCovers = collection.previewCovers,
         )
         val initialCollection = if (hydratedInitialCovers.size > collection.previewCovers.filterNotNull().size) {
@@ -1623,15 +1735,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     .getOrDefault(emptyList())
                 _uiState.update { cur ->
                     if (cur.selectedCollection?.id == collection.id) {
-                        val combinedPool = LinkedHashMap<String, Book>().apply {
+                        val combinedPool = LinkedHashMap<String, Book>(localMatches.size + fetchedMissing.size).apply {
                             localMatches.forEach { put(it.id, it) }
                             fetchedMissing.forEach { put(it.id, it) }
                         }
                         val orderedBooks = collection.bookIds.mapNotNull { combinedPool[it] }
-                        val mergedCatalog = (cur.allCachedBooks + fetchedMissing).distinctBy { it.id }
-                        val updatedCovers = BooklistAssignmentLogic.buildPreviewCovers(
+                        val mergedCatalog = mergeCatalogBooks(cur.allCachedBooks, fetchedMissing)
+                        val updatedCovers = BooklistAssignmentLogic.buildPreviewCoversFromBooks(
                             bookIds = collection.bookIds,
-                            coverLookup = combinedPool.mapValues { it.value.coverUrl },
+                            booksById = combinedPool,
                             fallbackExistingCovers = collection.previewCovers,
                         )
                         val refreshedCol = cur.selectedCollection.copy(previewCovers = updatedCovers)
@@ -1802,28 +1914,38 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        val immediate = computeBooklistCandidates(trimmed, remoteCatalog = emptyList())
-        _uiState.update { it.copy(booklistSearchResults = immediate, isBooklistSearching = trimmed.length >= 2) }
-
-        if (trimmed.length < 2) return
+        val stateSnap = _uiState.value
+        _uiState.update { it.copy(isBooklistSearching = true) }
         booklistSearchJob = viewModelScope.launch {
+            val immediate = withContext(Dispatchers.Default) {
+                computeBooklistCandidatesFromState(stateSnap, trimmed, remoteCatalog = emptyList())
+            }
+            _uiState.update { it.copy(booklistSearchResults = immediate, isBooklistSearching = trimmed.length >= 2) }
+
+            if (trimmed.length < 2) return@launch
             delay(200)
             val remote = runCatching {
                 api.fetchBooks(query = trimmed, sort = BookSort.POPULAR, limit = 18)
             }.getOrDefault(emptyList())
-            val merged = computeBooklistCandidates(trimmed, remote)
+            val latestSnap = _uiState.value
+            val merged = withContext(Dispatchers.Default) {
+                computeBooklistCandidatesFromState(latestSnap, trimmed, remote)
+            }
             _uiState.update { cur ->
                 cur.copy(
                     booklistSearchResults = merged,
                     isBooklistSearching = false,
-                    allCachedBooks = (cur.allCachedBooks + remote).distinctBy { it.id },
+                    allCachedBooks = mergeCatalogBooks(cur.allCachedBooks, remote),
                 )
             }
         }
     }
 
-    private fun computeBooklistCandidates(query: String, remoteCatalog: List<Book>): List<BooklistSearchCandidate> {
-        val state = _uiState.value
+    private fun computeBooklistCandidatesFromState(
+        state: OpenShelfUiState,
+        query: String,
+        remoteCatalog: List<Book>,
+    ): List<BooklistSearchCandidate> {
         val q = query.lowercase(Locale.US)
         fun Book.matchesQuery(): Boolean =
             title.lowercase(Locale.US).contains(q) ||
@@ -2137,10 +2259,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             cachedMatches
         }
         val initialBookIds = initialAuthorBooks.map { it.id }.toSet()
-        val matchingCols = (state.publicCollections + state.localCollections).filter { col ->
-            col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
-                col.bookIds.any { it in initialBookIds }
-        }
+        val matchingCols = BooklistAssignmentLogic.filterAuthorCollections(
+            publicCollections = state.publicCollections,
+            localCollections = state.localCollections,
+            authorName = cleanName,
+            authorBookIds = initialBookIds,
+        )
         _uiState.update {
             it.copy(
                 activeAuthorMiniApp = cleanName,
@@ -2165,16 +2289,18 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val mergedBooks = (remoteBooks + queryFallback + cachedMatches).distinctBy { it.id }
             authorMiniAppCache[norm] = CachedAuthorMiniApp(mergedBooks, System.currentTimeMillis())
             val mergedBookIds = mergedBooks.map { it.id }.toSet()
-            val refreshedCols = (_uiState.value.publicCollections + _uiState.value.localCollections).filter { col ->
-                col.authorFocus?.trim()?.lowercase(Locale.US)?.let { it == norm || it.contains(norm) } == true ||
-                    col.bookIds.any { it in mergedBookIds }
-            }
+            val refreshedCols = BooklistAssignmentLogic.filterAuthorCollections(
+                publicCollections = _uiState.value.publicCollections,
+                localCollections = _uiState.value.localCollections,
+                authorName = cleanName,
+                authorBookIds = mergedBookIds,
+            )
             _uiState.update { cur ->
                 if (cur.activeAuthorMiniApp == cleanName) {
                     cur.copy(
                         activeAuthorMiniAppBooks = mergedBooks,
                         activeAuthorMiniAppCollections = refreshedCols,
-                        allCachedBooks = (cur.allCachedBooks + mergedBooks).distinctBy { it.id },
+                        allCachedBooks = mergeCatalogBooks(cur.allCachedBooks, mergedBooks),
                         isLoadingAuthorMiniApp = false,
                     )
                 } else cur
@@ -2494,41 +2620,36 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val savedPage = _uiState.value.readingProgress.firstOrNull { it.bookId == book.id }?.lastPage ?: 0
 
             // 1. If already imported locally or explicitly cached offline, open immediately offline
-            val localPath = book.localFilePath
-            if (!localPath.isNullOrBlank()) {
-                val f = File(localPath)
-                if (f.exists() && f.length() > 100) {
-                    loadAnnotationsForBook(book.id)
-                    _uiState.update {
-                        it.copy(
-                            activeReader = ActiveReaderSession(
-                                book = book,
-                                localPdfFile = f,
-                                initialPage = savedPage,
-                            ),
-                        )
-                    }
-                    return@launch
+            val resolvedOfflineFile = withContext(Dispatchers.IO) {
+                val localPath = book.localFilePath
+                if (!localPath.isNullOrBlank()) {
+                    val f = File(localPath)
+                    if (f.exists() && f.length() > 100L) return@withContext f
                 }
+                val cachedFile = store.getCachedPdfFile(book.id)
+                if (cachedFile.exists()) {
+                    if (cachedFile.length() > 100L && BoooqdNativeCore.probePdfFile(cachedFile).isReadable) {
+                        return@withContext cachedFile
+                    } else {
+                        cachedFile.delete()
+                    }
+                }
+                null
+            }
+            if (resolvedOfflineFile != null) {
+                loadAnnotationsForBook(book.id)
+                _uiState.update {
+                    it.copy(
+                        activeReader = ActiveReaderSession(
+                            book = book,
+                            localPdfFile = resolvedOfflineFile,
+                            initialPage = savedPage,
+                        ),
+                    )
+                }
+                return@launch
             }
             val cachedFile = store.getCachedPdfFile(book.id)
-            if (cachedFile.exists()) {
-                if (cachedFile.length() > 100L && BoooqdNativeCore.probePdfFile(cachedFile).isReadable) {
-                    loadAnnotationsForBook(book.id)
-                    _uiState.update {
-                        it.copy(
-                            activeReader = ActiveReaderSession(
-                                book = book,
-                                localPdfFile = cachedFile,
-                                initialPage = savedPage,
-                            ),
-                        )
-                    }
-                    return@launch
-                } else {
-                    cachedFile.delete()
-                }
-            }
 
             // 2. Instant On-Demand HTTP Range Streaming via PDFGate v5.1.1 (API 26+) — NO full download upfront!
             val isBn = _uiState.value.prefs.lang == AppLang.BN
@@ -2775,18 +2896,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
      */
     fun saveCurrentBookOfflineInReader(book: Book) {
         if (_uiState.value.isSavingReaderOffline) return
-        val cachedFile = store.getCachedPdfFile(book.id)
-        if (cachedFile.exists() && cachedFile.length() > 100L) {
-            val isBn = _uiState.value.prefs.lang == AppLang.BN
-            _uiState.update {
-                it.copy(
-                    snackbarMessage = if (isBn) "বইটি আগেই অফলাইনে সংরক্ষিত আছে।" else "Already saved for offline reading.",
-                )
-            }
-            refreshCacheStats()
-            return
-        }
         viewModelScope.launch {
+            val cachedFile = store.getCachedPdfFile(book.id)
+            val alreadyCached = withContext(Dispatchers.IO) {
+                cachedFile.exists() && cachedFile.length() > 100L
+            }
+            if (alreadyCached) {
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = if (isBn) "বইটি আগেই অফলাইনে সংরক্ষিত আছে।" else "Already saved for offline reading.",
+                    )
+                }
+                refreshCacheStats()
+                return@launch
+            }
             val lang = _uiState.value.prefs.lang
             val isBn = lang == AppLang.BN
             _readerOfflineSaveProgressFlow.value = 0.05f
@@ -2822,7 +2946,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         if (isBn) "অফলাইনে সংরক্ষণ করতে সাইন ইন করুন।" else "Please sign in to save this book offline.",
                     )
                 }
-                val completedSize = cachedFile.length()
+                val completedSize = withContext(Dispatchers.IO) { cachedFile.length() }
                 val completedRecord = BookDownloadRecord(
                     book = book,
                     status = DownloadStatus.COMPLETED,
@@ -2866,33 +2990,38 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun pauseBookDownload(bookId: String) {
         activeDownloadJobs.remove(bookId)?.cancel()
-        val partFile = store.getDownloadPartFile(bookId)
-        val partBytes = if (partFile.exists()) partFile.length() else 0L
-        var updatedMap: Map<String, BookDownloadRecord> = emptyMap()
-        val isBn = _uiState.value.prefs.lang == AppLang.BN
-        _uiState.update { cur ->
-            val existing = cur.downloadRecords[bookId]
-            updatedMap = if (existing != null) {
-                val paused = existing.copy(
-                    status = DownloadStatus.PAUSED,
-                    downloadedBytes = maxOf(existing.downloadedBytes, partBytes),
-                    partFilePath = partFile.takeIf { it.exists() }?.absolutePath,
-                    errorMessage = null,
-                    updatedAtMillis = System.currentTimeMillis(),
-                )
-                cur.downloadRecords + (bookId to paused)
-            } else {
-                cur.downloadRecords
+        viewModelScope.launch {
+            val partFile = store.getDownloadPartFile(bookId)
+            val (partExists, partBytes) = withContext(Dispatchers.IO) {
+                val exists = partFile.exists()
+                exists to if (exists) partFile.length() else 0L
             }
-            cur.copy(
-                downloadRecords = updatedMap,
-                isPreparingPdf = if (cur.preparingBook?.id == bookId && cur.isPreparingForDownload) false else cur.isPreparingPdf,
-                preparingBook = if (cur.preparingBook?.id == bookId && cur.isPreparingForDownload) null else cur.preparingBook,
-                isPreparingForDownload = if (cur.preparingBook?.id == bookId) false else cur.isPreparingForDownload,
-                snackbarMessage = if (isBn) "ডাউনলোড পজ করা হয়েছে" else "Download paused",
-            )
+            var updatedMap: Map<String, BookDownloadRecord> = emptyMap()
+            val isBn = _uiState.value.prefs.lang == AppLang.BN
+            _uiState.update { cur ->
+                val existing = cur.downloadRecords[bookId]
+                updatedMap = if (existing != null) {
+                    val paused = existing.copy(
+                        status = DownloadStatus.PAUSED,
+                        downloadedBytes = maxOf(existing.downloadedBytes, partBytes),
+                        partFilePath = if (partExists) partFile.absolutePath else null,
+                        errorMessage = null,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                    cur.downloadRecords + (bookId to paused)
+                } else {
+                    cur.downloadRecords
+                }
+                cur.copy(
+                    downloadRecords = updatedMap,
+                    isPreparingPdf = if (cur.preparingBook?.id == bookId && cur.isPreparingForDownload) false else cur.isPreparingPdf,
+                    preparingBook = if (cur.preparingBook?.id == bookId && cur.isPreparingForDownload) null else cur.preparingBook,
+                    isPreparingForDownload = if (cur.preparingBook?.id == bookId) false else cur.isPreparingForDownload,
+                    snackbarMessage = if (isBn) "ডাউনলোড পজ করা হয়েছে" else "Download paused",
+                )
+            }
+            persistDownloadRecordsAsync(updatedMap)
         }
-        persistDownloadRecordsAsync(updatedMap)
     }
 
     fun deleteBookDownload(bookId: String) {
@@ -2922,23 +3051,27 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         onReadyToExport: ((Book) -> Unit)? = null,
     ) {
         viewModelScope.launch {
-            val localFile = book.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100 }
-                ?: store.getCachedPdfFile(book.id).let { cached ->
-                    if (cached.exists() && cached.length() > 100 && BoooqdNativeCore.probePdfFile(cached).isReadable) {
-                        cached
+            val (localFile, existingSize) = withContext(Dispatchers.IO) {
+                val direct = book.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 100L }
+                if (direct != null) {
+                    direct to direct.length()
+                } else {
+                    val cached = store.getCachedPdfFile(book.id)
+                    if (cached.exists() && cached.length() > 100L && BoooqdNativeCore.probePdfFile(cached).isReadable) {
+                        cached to cached.length()
                     } else {
                         if (cached.exists()) cached.delete()
-                        null
+                        null to 0L
                     }
                 }
+            }
 
             if (localFile != null) {
-                val sz = localFile.length()
                 val doneRec = BookDownloadRecord(
                     book = book,
                     status = DownloadStatus.COMPLETED,
-                    downloadedBytes = sz,
-                    totalBytes = maxOf(sz, book.sizeBytes),
+                    downloadedBytes = existingSize,
+                    totalBytes = maxOf(existingSize, book.sizeBytes),
                     localFilePath = localFile.absolutePath,
                     updatedAtMillis = System.currentTimeMillis(),
                 )
@@ -2961,7 +3094,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             val partFile = store.getDownloadPartFile(book.id)
-            val resumeBytes = if (partFile.exists()) partFile.length() else 0L
+            val resumeBytes = withContext(Dispatchers.IO) {
+                if (partFile.exists()) partFile.length() else 0L
+            }
             val initialTotal = maxOf(_uiState.value.downloadRecords[book.id]?.totalBytes ?: 0L, book.sizeBytes)
             val startingRec = BookDownloadRecord(
                 book = book,
@@ -3051,7 +3186,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     }
 
-                    val finalBytes = targetFile.length()
+                    val finalBytes = withContext(Dispatchers.IO) { targetFile.length() }
                     val completedRec = BookDownloadRecord(
                         book = book,
                         status = DownloadStatus.COMPLETED,
@@ -3079,13 +3214,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     refreshCacheStats()
                     onReadyToExport?.invoke(book)
                 } catch (_: CancellationException) {
-                    val savedPartBytes = if (partFile.exists()) partFile.length() else 0L
+                    val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
+                        val exists = partFile.exists()
+                        exists to if (exists) partFile.length() else 0L
+                    }
                     val existing = _uiState.value.downloadRecords[book.id]
                     if (existing != null && existing.status != DownloadStatus.COMPLETED) {
                         val pausedRec = existing.copy(
                             status = DownloadStatus.PAUSED,
                             downloadedBytes = maxOf(existing.downloadedBytes, savedPartBytes),
-                            partFilePath = partFile.takeIf { it.exists() }?.absolutePath,
+                            partFilePath = if (partExists) partFile.absolutePath else null,
                             updatedAtMillis = System.currentTimeMillis(),
                         )
                         var pausedMap: Map<String, BookDownloadRecord> = emptyMap()
@@ -3097,12 +3235,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 } catch (e: SessionExpiredException) {
                     val errMsg = e.message
+                    val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
+                        val exists = partFile.exists()
+                        exists to if (exists) partFile.length() else 0L
+                    }
                     val failedRec = BookDownloadRecord(
                         book = book,
                         status = DownloadStatus.FAILED,
-                        downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
+                        downloadedBytes = savedPartBytes,
                         totalBytes = initialTotal,
-                        partFilePath = partFile.takeIf { it.exists() }?.absolutePath,
+                        partFilePath = if (partExists) partFile.absolutePath else null,
                         errorMessage = errMsg,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3124,12 +3266,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     } else {
                         HumanMessages.fromThrowable(e, lang)
                     }
+                    val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
+                        val exists = partFile.exists()
+                        exists to if (exists) partFile.length() else 0L
+                    }
                     val failedRec = BookDownloadRecord(
                         book = book,
                         status = DownloadStatus.FAILED,
-                        downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
+                        downloadedBytes = savedPartBytes,
                         totalBytes = initialTotal,
-                        partFilePath = partFile.takeIf { it.exists() }?.absolutePath,
+                        partFilePath = if (partExists) partFile.absolutePath else null,
                         errorMessage = errMsg,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3151,12 +3297,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         fallbackEn = "Couldn't download this book right now. Please try again.",
                         fallbackBn = "বইটি ডাউনলোড করা যায়নি। আবার চেষ্টা করুন।",
                     )
+                    val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
+                        val exists = partFile.exists()
+                        exists to if (exists) partFile.length() else 0L
+                    }
                     val failedRec = BookDownloadRecord(
                         book = book,
                         status = DownloadStatus.FAILED,
-                        downloadedBytes = if (partFile.exists()) partFile.length() else 0L,
+                        downloadedBytes = savedPartBytes,
                         totalBytes = initialTotal,
-                        partFilePath = partFile.takeIf { it.exists() }?.absolutePath,
+                        partFilePath = if (partExists) partFile.absolutePath else null,
                         errorMessage = errMsg,
                         updatedAtMillis = System.currentTimeMillis(),
                     )
@@ -3186,8 +3336,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(pendingExportBook = null) }
         if (book == null || targetUri == null) return
         viewModelScope.launch {
-            val source = book.localFilePath?.let { File(it) }?.takeIf { it.exists() }
-                ?: store.getCachedPdfFile(book.id).takeIf { it.exists() }
+            val source = withContext(Dispatchers.IO) {
+                book.localFilePath?.let { File(it) }?.takeIf { it.exists() }
+                    ?: store.getCachedPdfFile(book.id).takeIf { it.exists() }
+            }
             if (source == null) return@launch
             val lang = _uiState.value.prefs.lang
             val isBn = lang == AppLang.BN
@@ -3219,13 +3371,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(isPreparingPdf = true) }
             try {
                 val (file, name) = store.importLocalPdfUri(uri)
+                val fileSize = withContext(Dispatchers.IO) { file.length() }
                 val cleanTitle = name.removeSuffix(".pdf").removeSuffix(".PDF")
                 val localBook = Book(
                     id = "local_${file.name.hashCode()}",
                     title = cleanTitle,
                     author = if (_uiState.value.prefs.lang == AppLang.BN) "লোকাল পিডিএফ" else "Local PDF",
                     category = "Local",
-                    sizeBytes = file.length(),
+                    sizeBytes = fileSize,
                     localFilePath = file.absolutePath,
                 )
                 recordHistory(localBook)
@@ -3770,7 +3923,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val session = try {
                     api.signInWithEmailPassword(email = cleanEmail, password = password)
                 } catch (signInErr: OpenShelfApiException) {
-                    if (signInErr.statusCode !in listOf(400, 401, 404)) throw signInErr
+                    if (signInErr.statusCode != 400 && signInErr.statusCode != 401 && signInErr.statusCode != 404) throw signInErr
                     val defaultDisplayName = cleanEmail.substringBefore("@")
                         .ifBlank { "Reader" }
                     try {
@@ -4292,7 +4445,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             followedAuthors = authorFollowsPair?.first ?: state.followedAuthors,
                             notifiedAuthors = authorFollowsPair?.second ?: state.notifiedAuthors,
                             allCachedBooks = if (hydratedBooks.isNotEmpty()) {
-                                (state.allCachedBooks + hydratedBooks).distinctBy { it.id }
+                                mergeCatalogBooks(state.allCachedBooks, hydratedBooks)
                             } else state.allCachedBooks,
                         )
                     }
@@ -4403,7 +4556,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }.getOrNull()
             _uiState.update { state ->
                 val updatedCache = if (found != null && state.allCachedBooks.none { it.id == found.id }) {
-                    (listOf(found) + state.allCachedBooks).distinctBy { it.id }
+                    mergeCatalogBooks(state.allCachedBooks, listOf(found), prioritizeIncoming = true)
                 } else state.allCachedBooks
                 state.copy(
                     isCheckingDuplicatePdf = false,
@@ -4633,9 +4786,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 existingDuplicateBook = null,
                 activeUploadTitle = title.trim(),
                 activeUploadAuthor = cleanAuthor,
-                activeUploadBytes = pdfFile.length(),
                 activeUploadPages = pageCount,
             )
+        }
+        viewModelScope.launch {
+            val fileBytes = withContext(Dispatchers.IO) { pdfFile.length() }
+            if (activeUploadWorkId == request.id) {
+                _uiState.update { it.copy(activeUploadBytes = fileBytes) }
+            }
         }
 
         WorkManager.getInstance(getApplication()).enqueueUniqueWork(
@@ -4778,7 +4936,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         if (resolved != null) {
                             _uiState.update { state ->
                                 val mergedCache = if (state.allCachedBooks.none { it.id == resolved.id }) {
-                                    (listOf(resolved) + state.allCachedBooks).distinctBy { it.id }
+                                    mergeCatalogBooks(state.allCachedBooks, listOf(resolved), prioritizeIncoming = true)
                                 } else state.allCachedBooks
                                 state.copy(
                                     existingDuplicateBook = resolved,
@@ -4971,9 +5129,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 val booksDef = async { runCatching { api.fetchPublicUploaderBooks(profile.id) }.getOrDefault(emptyList()) }
                 val followDef = async { runCatching { api.fetchCreatorFollowState(profile.id, session?.userId, tok) }.getOrDefault(profile.followerCount to profile.iFollow) }
                 val colsDef = async { runCatching { api.fetchPublicCollectionsByOwner(profile.id, tok) }.getOrDefault(emptyList()) }
-                val books = booksDef.await()
+                val books = booksDef.await().distinctBy { it.id }
                 val (followers, iFollow) = followDef.await()
-                val cols = colsDef.await()
+                val cols = colsDef.await().distinctBy { it.id }
                 _uiState.update {
                     it.copy(
                         publicProfile = profile.copy(followerCount = followers, iFollow = iFollow),
@@ -5454,10 +5612,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             val result = AppUpdateChecker.checkLatestRelease(app)
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             result.onSuccess { info ->
-                val existingApk = if (info.isUpdateAvailable) {
-                    AppUpdateChecker.findExistingValidApk(app, info)
-                } else {
-                    null
+                val (existingApk, existingApkLen) = withContext(Dispatchers.IO) {
+                    val apk = if (info.isUpdateAvailable) AppUpdateChecker.findExistingValidApk(app, info) else null
+                    apk to (apk?.length() ?: 0L)
                 }
                 val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
                 _uiState.update { state ->
@@ -5478,8 +5635,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         showUpdateDialog = shouldOpenDialog || state.showUpdateDialog,
                         downloadedUpdateApkPath = existingApk?.absolutePath
                             ?: if (state.appUpdateInfo?.latestVersionCode == info.latestVersionCode) state.downloadedUpdateApkPath else null,
-                        updateTotalBytes = if (existingApk != null) existingApk.length() else info.apkSizeBytes,
-                        updateDownloadedBytes = existingApk?.length() ?: 0L,
+                        updateTotalBytes = if (existingApk != null) existingApkLen else info.apkSizeBytes,
+                        updateDownloadedBytes = existingApkLen,
                         updateDownloadProgress = if (existingApk != null) 1f else 0f,
                         updateDownloadError = null,
                         needsInstallPermission = existingApk != null && !hasPerm,
@@ -5508,15 +5665,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun openUpdateDialog() {
         val info = _uiState.value.appUpdateInfo
         if (info != null && info.isUpdateAvailable) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
             val app = getApplication<Application>()
-            val existingApk = AppUpdateChecker.findExistingValidApk(app, info)
-            val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
-            _uiState.update { state ->
-                state.copy(
-                    showUpdateDialog = true,
-                    downloadedUpdateApkPath = existingApk?.absolutePath ?: state.downloadedUpdateApkPath,
-                    needsInstallPermission = (existingApk != null || state.downloadedUpdateApkPath != null) && !hasPerm,
-                )
+            viewModelScope.launch {
+                val existingApk = withContext(Dispatchers.IO) {
+                    AppUpdateChecker.findExistingValidApk(app, info)
+                }
+                val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
+                _uiState.update { state ->
+                    state.copy(
+                        downloadedUpdateApkPath = existingApk?.absolutePath ?: state.downloadedUpdateApkPath,
+                        needsInstallPermission = (existingApk != null || state.downloadedUpdateApkPath != null) && !hasPerm,
+                    )
+                }
             }
         } else {
             checkForAppUpdate(manual = true)
@@ -5528,23 +5689,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         if (_uiState.value.isDownloadingUpdate) return
 
         val app = getApplication<Application>()
-        val existingApk = AppUpdateChecker.findExistingValidApk(app, info)
-        if (existingApk != null) {
-            _uiState.update {
-                it.copy(
-                    downloadedUpdateApkPath = existingApk.absolutePath,
-                    updateDownloadProgress = 1f,
-                    updateDownloadedBytes = existingApk.length(),
-                    updateTotalBytes = existingApk.length(),
-                    updateDownloadError = null,
-                )
-            }
-            installDownloadedUpdate(app)
-            return
-        }
-
         updateDownloadJob?.cancel()
         updateDownloadJob = viewModelScope.launch {
+            val (existingApk, existingApkLen) = withContext(Dispatchers.IO) {
+                val apk = AppUpdateChecker.findExistingValidApk(app, info)
+                apk to (apk?.length() ?: 0L)
+            }
+            if (existingApk != null) {
+                _uiState.update {
+                    it.copy(
+                        downloadedUpdateApkPath = existingApk.absolutePath,
+                        updateDownloadProgress = 1f,
+                        updateDownloadedBytes = existingApkLen,
+                        updateTotalBytes = existingApkLen,
+                        updateDownloadError = null,
+                    )
+                }
+                installDownloadedUpdate(app)
+                return@launch
+            }
             _uiState.update {
                 it.copy(
                     isDownloadingUpdate = true,
@@ -5571,13 +5734,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 },
             )
             result.onSuccess { apkFile ->
+                val apkLen = withContext(Dispatchers.IO) { apkFile.length() }
                 val hasPerm = AppUpdateChecker.canRequestPackageInstalls(app)
                 _uiState.update { st ->
                     st.copy(
                         isDownloadingUpdate = false,
                         updateDownloadProgress = 1f,
-                        updateDownloadedBytes = apkFile.length(),
-                        updateTotalBytes = maxOf(st.updateTotalBytes, apkFile.length()),
+                        updateDownloadedBytes = apkLen,
+                        updateTotalBytes = maxOf(st.updateTotalBytes, apkLen),
                         downloadedUpdateApkPath = apkFile.absolutePath,
                         updateDownloadError = null,
                         needsInstallPermission = !hasPerm,
@@ -5649,38 +5813,42 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun installDownloadedUpdate(context: Context) {
         val path = _uiState.value.downloadedUpdateApkPath
         val info = _uiState.value.appUpdateInfo
-        val apkFile = path?.let { java.io.File(it) }?.takeIf { it.exists() }
-            ?: info?.let { AppUpdateChecker.findExistingValidApk(context, it) }
-
-        if (apkFile == null) {
-            _uiState.update {
-                it.copy(
-                    downloadedUpdateApkPath = null,
-                    updateDownloadProgress = 0f,
-                )
+        viewModelScope.launch {
+            val apkFile = withContext(Dispatchers.IO) {
+                path?.let { java.io.File(it) }?.takeIf { it.exists() }
+                    ?: info?.let { AppUpdateChecker.findExistingValidApk(context, it) }
             }
-            startInAppUpdateDownload()
-            return
-        }
 
-        if (!AppUpdateChecker.canRequestPackageInstalls(context)) {
-            _uiState.update { it.copy(needsInstallPermission = true) }
-            return
-        }
+            if (apkFile == null) {
+                _uiState.update {
+                    it.copy(
+                        downloadedUpdateApkPath = null,
+                        updateDownloadProgress = 0f,
+                    )
+                }
+                startInAppUpdateDownload()
+                return@launch
+            }
 
-        AppUpdateChecker.launchApkInstaller(context, apkFile).onSuccess {
-            _uiState.update { it.copy(needsInstallPermission = false) }
-        }.onFailure { err ->
-            val lang = _uiState.value.prefs.lang
-            _uiState.update {
-                it.copy(
-                    updateDownloadError = HumanMessages.fromThrowable(
-                        throwable = err,
-                        lang = lang,
-                        fallbackEn = "Couldn't open the Android installer.",
-                        fallbackBn = "অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি।",
-                    ),
-                )
+            if (!AppUpdateChecker.canRequestPackageInstalls(context)) {
+                _uiState.update { it.copy(needsInstallPermission = true) }
+                return@launch
+            }
+
+            AppUpdateChecker.launchApkInstaller(context, apkFile).onSuccess {
+                _uiState.update { it.copy(needsInstallPermission = false) }
+            }.onFailure { err ->
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(
+                        updateDownloadError = HumanMessages.fromThrowable(
+                            throwable = err,
+                            lang = lang,
+                            fallbackEn = "Couldn't open the Android installer.",
+                            fallbackBn = "অ্যান্ড্রয়েড ইনস্টলার চালু করা যায়নি।",
+                        ),
+                    )
+                }
             }
         }
     }
@@ -5703,7 +5871,24 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private data class Tuple5<A, B, C, D, E>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+        val fifth: E,
+    )
+
+    private fun existingPartSizeSafe(partFile: File): Long =
+        _uiState.value.downloadRecords[partFile.name.removePrefix("book_").removeSuffix(".pdf.part")]?.downloadedBytes ?: 0L
+
     companion object {
         private const val HOME_FEED_PAGE_SIZE = 10
+        private const val MAX_CACHED_CATALOG_BOOKS = 600
+        private val UTC_ISO_SECONDS_FORMAT = ThreadLocal.withInitial {
+            java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }
+        }
     }
 }

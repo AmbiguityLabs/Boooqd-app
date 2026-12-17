@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -84,6 +85,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +99,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
@@ -216,7 +221,7 @@ fun BookCoverVisual(
         titleStr.length
     val edition = ARCHIVAL_BOOK_EDITIONS[editionHash % ARCHIVAL_BOOK_EDITIONS.size]
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .aspectRatio(2f / 3f)
             .shadow(elevation = 6.dp, shape = bookShape, clip = false)
@@ -229,8 +234,22 @@ fun BookCoverVisual(
             ArchivalTypographicCover(book, edition)
         }
         if (!coverUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            val density = LocalDensity.current
+            val reqWidthPx = remember(maxWidth, density) {
+                with(density) { maxWidth.roundToPx() }.coerceIn(96, 720)
+            }
+            val reqHeightPx = remember(reqWidthPx) { (reqWidthPx * 3) / 2 }
+            val coverReq = remember(coverUrl, reqWidthPx, reqHeightPx, context) {
+                ImageRequest.Builder(context)
+                    .data(coverUrl)
+                    .size(reqWidthPx, reqHeightPx)
+                    .precision(Precision.INEXACT)
+                    .crossfade(true)
+                    .build()
+            }
             AsyncImage(
-                model = coverUrl,
+                model = coverReq,
                 contentDescription = book.title,
                 contentScale = ContentScale.Crop,
                 onSuccess = { coverLoaded = true },
@@ -530,8 +549,17 @@ fun CollectionCardItem(
                     CollectionSpineShelfGraphic(collection)
                 }
                 if (!colCoverUrl.isNullOrBlank()) {
+                    val context = LocalContext.current
+                    val colCoverReq = remember(colCoverUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(colCoverUrl)
+                            .size(640, 320)
+                            .precision(Precision.INEXACT)
+                            .crossfade(true)
+                            .build()
+                    }
                     AsyncImage(
-                        model = colCoverUrl,
+                        model = colCoverReq,
                         contentDescription = collection.name,
                         contentScale = ContentScale.Crop,
                         onSuccess = { colCoverLoaded = true },
@@ -618,7 +646,9 @@ fun CollectionCardItem(
 
 @Composable
 fun CollectionSpineShelfGraphic(collection: BookCollection) {
-    val glow = collectionAccentGlow(collection.accentTone)
+    val glowBrush = remember(collection.accentTone) {
+        Brush.linearGradient(collectionAccentGlow(collection.accentTone))
+    }
     val covers = remember(collection.previewCovers) {
         collection.previewCovers
             .mapNotNull { OpenShelfConfig.normalizeWorkerCoverUrl(it) }
@@ -636,7 +666,7 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.linearGradient(glow)),
+            .background(glowBrush),
     ) {
         // Wooden / architectural shelf plank along bottom
         Box(
@@ -702,8 +732,17 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
                         )
                     }
                     if (!coverUrl.isNullOrBlank()) {
+                        val context = LocalContext.current
+                        val spineReq = remember(coverUrl, context) {
+                            ImageRequest.Builder(context)
+                                .data(coverUrl)
+                                .size(96, 220)
+                                .precision(Precision.INEXACT)
+                                .crossfade(false)
+                                .build()
+                        }
                         AsyncImage(
-                            model = coverUrl,
+                            model = spineReq,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             onSuccess = { spineCoverLoaded = true },

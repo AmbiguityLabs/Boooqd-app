@@ -217,6 +217,27 @@ object NativeRustPdfBridge {
 
     // --- Pure-Kotlin Fallback Implementation ---
 
+    private val PDF_VERSION_REGEX = Regex("""%PDF-(\d\.\d)""")
+    private val TYPE_PAGE_REGEX = Regex("""/Type\s*/Page(?![a-zA-Z])""")
+    private val OBJ_HEADER_REGEX = Regex("""\d+\s+\d+\s+obj\b""")
+    private val DCT_DECODE_REGEX = Regex("""/DCTDecode\b""")
+    private val CCITT_JBIG2_REGEX = Regex("""/(?:CCITTFaxDecode|JBIG2Decode)\b""")
+    private val IMAGE_SUBTYPE_REGEX = Regex("""/Subtype\s*/Image\b""")
+    private val XMP_META_REGEX = Regex("""<x:xmpmeta[\s\S]*?</x:xmpmeta>""")
+    private val THUMB_REF_REGEX = Regex("""/Thumb\s+\d+\s+\d+\s+R""")
+    private val XMP_PADDING_REGEX = Regex(""" {16,}""")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+    private fun digestToHex(digest: ByteArray): String {
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[v ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(out)
+    }
+
     private fun fallbackAnalyzePdf(file: File, displayName: String): RustPdfTriageReport {
         val startMs = System.currentTimeMillis()
         val size = file.length()
@@ -228,7 +249,7 @@ object NativeRustPdfBridge {
 
         val bytes = file.readBytes()
         val header = String(bytes, 0, minOf(bytes.size, 64), Charsets.ISO_8859_1)
-        val versionMatch = Regex("""%PDF-(\d\.\d)""").find(header)
+        val versionMatch = PDF_VERSION_REGEX.find(header)
         val pdfVersion = versionMatch?.groupValues?.get(1) ?: "1.4"
         if (versionMatch == null) {
             error("Missing %PDF- header")
@@ -237,18 +258,18 @@ object NativeRustPdfBridge {
         // Scan binary structural markers in Latin-1 so offsets stay 1:1
         val text = String(bytes, Charsets.ISO_8859_1)
         val isEncrypted = text.contains("/Encrypt")
-        val pageMatches = Regex("""/Type\s*/Page(?![a-zA-Z])""").findAll(text).count()
+        val pageMatches = TYPE_PAGE_REGEX.findAll(text).count()
         val pageCount = max(1, pageMatches)
-        val objectCount = Regex("""\d+\s+\d+\s+obj\b""").findAll(text).count()
+        val objectCount = OBJ_HEADER_REGEX.findAll(text).count()
 
-        val jpegImages = Regex("""/DCTDecode\b""").findAll(text).count()
-        val ccittOrJbig2 = Regex("""/(?:CCITTFaxDecode|JBIG2Decode)\b""").findAll(text).count()
-        val flateImages = Regex("""/Subtype\s*/Image\b""").findAll(text).count() - jpegImages - ccittOrJbig2
+        val jpegImages = DCT_DECODE_REGEX.findAll(text).count()
+        val ccittOrJbig2 = CCITT_JBIG2_REGEX.findAll(text).count()
+        val flateImages = IMAGE_SUBTYPE_REGEX.findAll(text).count() - jpegImages - ccittOrJbig2
         val flateOrRaw = max(0, flateImages)
         val totalImages = max(jpegImages + ccittOrJbig2 + flateOrRaw, 0)
         val hasFonts = text.contains("/Font") || text.contains("/BaseFont")
 
-        // Detect duplicate binary stream payloads via SHA-256 over `stream ... endstream`
+        // Detect duplicate binary stream payloads via zero-copy SHA-256 over `stream ... endstream`
         val md = MessageDigest.getInstance("SHA-256")
         val streamHashes = HashSet<String>()
         var dupStreams = 0
@@ -260,8 +281,9 @@ object NativeRustPdfBridge {
             if (sEnd < 0) break
             val payloadStart = sStart + 6
             if (sEnd > payloadStart) {
-                val slice = bytes.copyOfRange(payloadStart, sEnd)
-                val digest = md.digest(slice).joinToString("") { "%02x".format(it) }
+                md.reset()
+                md.update(bytes, payloadStart, sEnd - payloadStart)
+                val digest = digestToHex(md.digest())
                 if (!streamHashes.add(digest)) {
                     dupStreams++
                 }
@@ -269,9 +291,17 @@ object NativeRustPdfBridge {
             idx = sEnd + 9
         }
 
-        val metadataBloat = Regex("""<x:xmpmeta[\s\S]*?</x:xmpmeta>""").findAll(text)
-            .sumOf { it.value.length.toLong() } +
-            Regex("""/Thumb\s+\d+\s+\d+\s+R""").findAll(text).count() * 2048L
+        val xmpBloat = if (text.contains("<x:xmpmeta")) {
+            XMP_META_REGEX.findAll(text).sumOf { it.value.length.toLong() }
+        } else {
+            0L
+        }
+        val thumbBloat = if (text.contains("/Thumb")) {
+            THUMB_REF_REGEX.findAll(text).count() * 2048L
+        } else {
+            0L
+        }
+        val metadataBloat = xmpBloat + thumbBloat
 
         val bwScanPages = if (ccittOrJbig2 > 0) minOf(pageCount, ccittOrJbig2) else 0
         val colorScanPages = if (jpegImages > 0) minOf(pageCount - bwScanPages, jpegImages) else 0
@@ -364,8 +394,8 @@ object NativeRustPdfBridge {
         val totalObjs = max(1, report.objectCount)
         val originalLen = inputFile.length()
 
-        if (originalLen > 36L * 1024L * 1024L) {
-            emit(RustPipelineStage.FINALIZE_OBJSTM, 0.72f, "Streaming large PDF safely without heap spikes...", totalObjs / 2, totalObjs)
+        if (originalLen > 36L * 1024L * 1024L || !config.stripMetadata || report.metadataBloatBytes <= 0L) {
+            emit(RustPipelineStage.FINALIZE_OBJSTM, 0.72f, "Streaming PDF safely without heap spikes...", totalObjs / 2, totalObjs)
             outputFile.parentFile?.mkdirs()
             inputFile.inputStream().use { input ->
                 outputFile.outputStream().use { output ->
@@ -377,7 +407,7 @@ object NativeRustPdfBridge {
                     }
                 }
             }
-            emit(RustPipelineStage.COMPLETE, 1.0f, "Large PDF verified and ready for upload", totalObjs, totalObjs)
+            emit(RustPipelineStage.COMPLETE, 1.0f, "PDF verified and ready for upload", totalObjs, totalObjs)
             return RustCompressionResult(
                 sourceFileName = displayName,
                 originalBytes = originalLen,
@@ -400,9 +430,8 @@ object NativeRustPdfBridge {
 
         if (config.stripMetadata && report.metadataBloatBytes > 0L) {
             // Safely scrub whitespace inside ASCII `<x:xmpmeta>...</x:xmpmeta>` padding packets without touching xref offsets unless lengths stay preserved
-            val xmpPadding = Regex(""" {16,}""")
             val latin = String(workingBytes, Charsets.ISO_8859_1)
-            val replaced = latin.replace(xmpPadding) { match ->
+            val replaced = latin.replace(XMP_PADDING_REGEX) { match ->
                 strippedMetaBytes += (match.value.length - 1).coerceAtLeast(0)
                 " ".repeat(match.value.length) // Preserve byte offsets cleanly in fallback
             }

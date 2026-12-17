@@ -148,9 +148,24 @@ class LocalShelfStore(private val context: Context) {
     private val marksDir: File
         get() = File(stateDir, "reader_marks").apply { mkdirs() }
 
+    private val writeLock = Any()
+
+    private fun writeUtf8Atomically(dest: File, payload: String) {
+        synchronized(writeLock) {
+            dest.parentFile?.mkdirs()
+            val tmp = File(dest.parentFile, "${dest.name}.tmp")
+            tmp.writeText(payload, Charsets.UTF_8)
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                dest.writeText(payload, Charsets.UTF_8)
+                runCatching { tmp.delete() }
+            }
+        }
+    }
+
     private fun userScopeDir(userId: String?): File {
         val raw = userId?.trim().takeIf { !it.isNullOrBlank() } ?: "guest"
-        val safe = raw.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        val safe = raw.replace(SAFE_ID_REGEX, "_")
         return File(File(stateDir, "users"), safe).apply { mkdirs() }
     }
 
@@ -469,7 +484,7 @@ class LocalShelfStore(private val context: Context) {
     suspend fun saveLikedIds(ids: Set<String>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         ids.forEach { arr.put(it) }
-        scopedFile(userId, "likes.json").writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, "likes.json"), arr.toString())
     }
 
     suspend fun loadVotedRequestIds(userId: String? = null): Set<String> = withContext(Dispatchers.IO) {
@@ -484,7 +499,7 @@ class LocalShelfStore(private val context: Context) {
     suspend fun saveVotedRequestIds(ids: Set<String>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
         ids.forEach { arr.put(it) }
-        scopedFile(userId, "voted_requests.json").writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, "voted_requests.json"), arr.toString())
     }
 
     suspend fun loadReadingProgress(userId: String? = null): List<ReadingProgress> = withContext(Dispatchers.IO) {
@@ -524,7 +539,7 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        scopedFile(userId, "reading_progress.json").writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, "reading_progress.json"), arr.toString())
     }
 
     suspend fun loadPageNotes(userId: String? = null): List<PageNote> = withContext(Dispatchers.IO) {
@@ -558,11 +573,11 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        scopedFile(userId, "page_notes.json").writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, "page_notes.json"), arr.toString())
     }
 
     suspend fun loadBookAnnotations(bookId: String): BookReaderAnnotations = withContext(Dispatchers.IO) {
-        val safeId = bookId.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        val safeId = bookId.replace(SAFE_ID_REGEX, "_")
         val file = File(marksDir, "marks_$safeId.json")
         if (!file.exists()) return@withContext BookReaderAnnotations(bookId = bookId)
         runCatching {
@@ -571,15 +586,22 @@ class LocalShelfStore(private val context: Context) {
     }
 
     suspend fun saveBookAnnotations(annotations: BookReaderAnnotations) = withContext(Dispatchers.IO) {
-        val safeId = annotations.bookId.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        val safeId = annotations.bookId.replace(SAFE_ID_REGEX, "_")
         val dest = File(marksDir, "marks_$safeId.json")
-        val tmp = File(marksDir, "marks_$safeId.json.tmp")
-        tmp.writeText(encodeBookAnnotations(annotations))
-        if (dest.exists()) dest.delete()
-        tmp.renameTo(dest)
+        writeUtf8Atomically(dest, encodeBookAnnotations(annotations))
     }
 
     companion object {
+        private val SAFE_ID_REGEX = Regex("""[^A-Za-z0-9._\-]""")
+        private const val IO_COPY_BUFFER_BYTES = 131_072
+
+        private fun sumDirFileBytes(dir: File): Long {
+            var total = 0L
+            dir.listFiles()?.forEach { child ->
+                total += if (child.isDirectory) sumDirFileBytes(child) else if (child.isFile) child.length() else 0L
+            }
+            return total
+        }
         fun encodeBookAnnotations(annotations: BookReaderAnnotations): String {
             val marksArr = JSONArray()
             for (m in annotations.marks) {
@@ -742,7 +764,7 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        scopedFile(userId, "local_collections.json").writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, "local_collections.json"), arr.toString())
     }
 
     suspend fun loadCreatedAuthors(userId: String? = null): List<CreatedAuthorEntry> = withContext(Dispatchers.IO) {
@@ -777,7 +799,7 @@ class LocalShelfStore(private val context: Context) {
                 },
             )
         }
-        scopedFile(userId, "created_authors.json").writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, "created_authors.json"), arr.toString())
     }
 
     suspend fun loadAllShowcasePrefs(): Map<String, AuthorShowcasePrefs> = withContext(Dispatchers.IO) {
@@ -823,7 +845,7 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        File(stateDir, "author_showcases.json").writeText(root.toString())
+        writeUtf8Atomically(File(stateDir, "author_showcases.json"), root.toString())
     }
 
     fun getCachedPdfFile(bookId: String): File {
@@ -916,28 +938,51 @@ class LocalShelfStore(private val context: Context) {
                     }
                 )
             }
-            val tmp = File(stateDir, "downloads_manifest.json.tmp")
-            val dest = File(stateDir, "downloads_manifest.json")
-            tmp.writeText(arr.toString())
-            if (dest.exists()) dest.delete()
-            tmp.renameTo(dest)
+            writeUtf8Atomically(File(stateDir, "downloads_manifest.json"), arr.toString())
         }
     }
 
     suspend fun getPdfCacheStats(): Pair<Int, Long> = withContext(Dispatchers.IO) {
-        val persistentFiles = persistentDownloadsDir.listFiles()
-            ?.filter { it.isFile && ((it.name.endsWith(".pdf") && it.length() > 100L) || (it.name.endsWith(".part") && it.length() > 0L)) }
-            .orEmpty()
-        val persistentNames = persistentFiles.map { it.name }.toSet()
-        val cacheFiles = pdfCacheDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".pdf") && it.length() > 100L && it.name !in persistentNames }
-            .orEmpty()
-        val streamBlockBytes = pdfStreamBlocksDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        val streamBookDirs = pdfStreamBlocksDir.listFiles()?.count { it.isDirectory } ?: 0
-        val completedCount = persistentFiles.count { it.name.endsWith(".pdf") } + cacheFiles.size + streamBookDirs
-        val totalBytes = persistentFiles.sumOf { it.length() } +
-            cacheFiles.sumOf { it.length() } +
-            streamBlockBytes
+        val persistentNames = HashSet<String>()
+        var persistentCompleted = 0
+        var persistentBytes = 0L
+        persistentDownloadsDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            val len = f.length()
+            val name = f.name
+            val validPdf = name.endsWith(".pdf") && len > 100L
+            val validPart = name.endsWith(".part") && len > 0L
+            if (validPdf || validPart) {
+                persistentNames.add(name)
+                if (validPdf) persistentCompleted++
+                persistentBytes += len
+            }
+        }
+        var cacheCompleted = 0
+        var cacheBytes = 0L
+        pdfCacheDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            val name = f.name
+            if (name.endsWith(".pdf") && name !in persistentNames) {
+                val len = f.length()
+                if (len > 100L) {
+                    cacheCompleted++
+                    cacheBytes += len
+                }
+            }
+        }
+        var streamBookDirs = 0
+        var streamBlockBytes = 0L
+        pdfStreamBlocksDir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                streamBookDirs++
+                streamBlockBytes += sumDirFileBytes(child)
+            } else if (child.isFile) {
+                streamBlockBytes += child.length()
+            }
+        }
+        val completedCount = persistentCompleted + cacheCompleted + streamBookDirs
+        val totalBytes = persistentBytes + cacheBytes + streamBlockBytes
         completedCount to totalBytes
     }
 
@@ -954,7 +999,7 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun exportFileToUri(sourceFile: File, targetUri: Uri) = withContext(Dispatchers.IO) {
         context.contentResolver.openOutputStream(targetUri)?.use { output ->
-            sourceFile.inputStream().use { input -> input.copyTo(output) }
+            sourceFile.inputStream().use { input -> input.copyTo(output, IO_COPY_BUFFER_BYTES) }
         } ?: throw IllegalStateException("Could not write PDF to selected location")
     }
 
@@ -966,10 +1011,10 @@ class LocalShelfStore(private val context: Context) {
                 if (idx >= 0) displayName = c.getString(idx) ?: displayName
             }
         }
-        val safeName = displayName.replace(Regex("""[^A-Za-z0-9._\-]"""), "_")
+        val safeName = displayName.replace(SAFE_ID_REGEX, "_")
         val outFile = File(pdfCacheDir, "local_${System.currentTimeMillis()}_$safeName")
         context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            FileOutputStream(outFile).use { output -> input.copyTo(output, IO_COPY_BUFFER_BYTES) }
         } ?: throw IllegalStateException("Could not read selected PDF")
         outFile to displayName
     }
@@ -1023,7 +1068,7 @@ class LocalShelfStore(private val context: Context) {
                 }
             )
         }
-        scopedFile(userId, name).writeText(arr.toString())
+        writeUtf8Atomically(scopedFile(userId, name), arr.toString())
     }
 
     // --- Fast Stale-While-Revalidate Home Catalog Snapshot (< 15ms cold startup) ---
@@ -1098,11 +1143,7 @@ class LocalShelfStore(private val context: Context) {
                     }
                 )
             }
-            val tmp = File(stateDir, "home_snapshot.json.tmp")
-            val dest = File(stateDir, "home_snapshot.json")
-            tmp.writeText(root.toString())
-            if (dest.exists()) dest.delete()
-            tmp.renameTo(dest)
+            writeUtf8Atomically(File(stateDir, "home_snapshot.json"), root.toString())
         }
     }
 

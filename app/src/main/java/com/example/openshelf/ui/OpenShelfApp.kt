@@ -195,8 +195,12 @@ import com.example.openshelf.ui.theme.rememberBoooqdMotionPolicy
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
+
+private val SAFE_EXPORT_FILENAME_REGEX = Regex("""[^\p{L}\p{N}._\- ]""")
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -295,7 +299,7 @@ fun OpenShelfApp(
     val motionPolicy = rememberBoooqdMotionPolicy()
 
     LaunchedEffect(Unit) {
-        val savedLogs = CrashLogStore.loadLogs(context)
+        val savedLogs = withContext(Dispatchers.IO) { CrashLogStore.loadLogs(context) }
         crashLogCount = savedLogs.size
         unreadCrashPromptEntry = savedLogs.firstOrNull { it.isUnread }
     }
@@ -544,10 +548,14 @@ fun OpenShelfApp(
                         }
                 }
 
-                val livePagerSlotFraction = if (isOnMainCapsuleTab) {
-                    pagerState.currentPage + pagerState.currentPageOffsetFraction
-                } else {
-                    null
+                val pagerSlotFractionProvider: () -> Float? = remember(pagerState, isOnMainCapsuleTab) {
+                    {
+                        if (isOnMainCapsuleTab) {
+                            pagerState.currentPage + pagerState.currentPageOffsetFraction
+                        } else {
+                            null
+                        }
+                    }
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -745,7 +753,7 @@ fun OpenShelfApp(
                                             onExportBook = { book ->
                                                 viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
                                                     val safeName = readyBook.title
-                                                        .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
+                                                        .replace(SAFE_EXPORT_FILENAME_REGEX, "")
                                                         .trim()
                                                         .ifBlank { "boooqd_book" }
                                                         .take(60)
@@ -875,13 +883,15 @@ fun OpenShelfApp(
                                                 }
                                             },
                                     ) {
-                                        val launchPdfExport: (Book) -> Unit = { readyBook ->
-                                            val safeName = readyBook.title
-                                                .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
-                                                .trim()
-                                                .ifBlank { "boooqd_book" }
-                                                .take(60)
-                                            exportPdfLauncher.launch("$safeName.pdf")
+                                        val launchPdfExport: (Book) -> Unit = remember(exportPdfLauncher) {
+                                            { readyBook ->
+                                                val safeName = readyBook.title
+                                                    .replace(SAFE_EXPORT_FILENAME_REGEX, "")
+                                                    .trim()
+                                                    .ifBlank { "boooqd_book" }
+                                                    .take(60)
+                                                exportPdfLauncher.launch("$safeName.pdf")
+                                            }
                                         }
                                         TabHostContainer(
                                             state = state,
@@ -942,7 +952,7 @@ fun OpenShelfApp(
                                     hubItems = hubItems,
                                     activeTab = state.activeTab,
                                     activeHubSection = state.activeHubSection,
-                                    pagerSlotFraction = livePagerSlotFraction,
+                                    pagerSlotFractionProvider = pagerSlotFractionProvider,
                                     collapseFraction = scrollCollapseState.collapseFraction,
                                     isScrollingHidden = scrollCollapseState.isActivelyScrolling &&
                                         !scrollCollapseState.isBottomNavHoldRevealed &&
@@ -1193,7 +1203,7 @@ fun OpenShelfApp(
                                     onDownloadPdf = { book ->
                                         viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
                                             val safeName = readyBook.title
-                                                .replace(Regex("""[^\p{L}\p{N}._\- ]"""), "")
+                                                .replace(SAFE_EXPORT_FILENAME_REGEX, "")
                                                 .trim()
                                                 .ifBlank { "boooqd_book" }
                                                 .take(60)
@@ -2168,7 +2178,7 @@ private fun CollectionDetailOverlay(
                         }
                     }
                     else -> {
-                        itemsIndexed(pagedDetailBooks.items, key = { _, book -> book.id }) { idxInPage, book ->
+                        itemsIndexed(pagedDetailBooks.items, key = { idxInPage, book -> "col_bk_${idxInPage}_${book.id}" }) { idxInPage, book ->
                             val rankNum = pagedDetailBooks.page * detailPageSize + idxInPage + 1
                             BoooqdGlassSurface(
                                 onClick = { onSelectBook(book) },

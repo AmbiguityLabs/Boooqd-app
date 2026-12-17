@@ -326,16 +326,7 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
     if (!drewAgsl) {
         // Clean optical glass sheen & top/bottom inner meniscus for API 24–32 and Robolectric
         val strength = prismStrength.coerceIn(0f, 1.35f)
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = (if (glass.isDark) 0.13f else 0.36f) * strength),
-                    Color.Transparent,
-                    Color.Transparent,
-                    Color.White.copy(alpha = (if (glass.isDark) 0.07f else 0.20f) * strength),
-                ),
-            ),
-        )
+        drawRect(brush = FallbackPrismSheenCache.get(isDark = glass.isDark, strength = strength))
         if (energy > 0.02f) {
             val focus = Offset(pointer.x * w, pointer.y * h)
             val rad = maxOf(w, h) * 0.55f
@@ -350,6 +341,29 @@ internal fun DrawScope.drawPrismWarpGlassInterior(
                 ),
                 center = focus,
                 radius = rad,
+            )
+        }
+    }
+}
+
+private object FallbackPrismSheenCache {
+    private val cache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<Int, Brush>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Brush>?): Boolean = size > 12
+        },
+    )
+
+    fun get(isDark: Boolean, strength: Float): Brush {
+        val bucket = ((strength * 20f).toInt().coerceIn(0, 27) shl 1) or (if (isDark) 1 else 0)
+        return cache.getOrPut(bucket) {
+            val s = (bucket shr 1) / 20f
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = (if (isDark) 0.13f else 0.36f) * s),
+                    Color.Transparent,
+                    Color.Transparent,
+                    Color.White.copy(alpha = (if (isDark) 0.07f else 0.20f) * s),
+                ),
             )
         }
     }

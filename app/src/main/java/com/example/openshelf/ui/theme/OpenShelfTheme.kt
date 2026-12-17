@@ -151,12 +151,14 @@ fun boooqdGlassStroke(
     borderColor: Color = LocalBoooqdGlass.current.border,
     topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
     width: Dp = 1.dp,
-): BorderStroke = BorderStroke(
-    width = width,
-    brush = Brush.verticalGradient(
-        colors = listOf(topHighlightColor, borderColor),
-    ),
-)
+): BorderStroke = remember(borderColor, topHighlightColor, width) {
+    BorderStroke(
+        width = width,
+        brush = Brush.verticalGradient(
+            colors = listOf(topHighlightColor, borderColor),
+        ),
+    )
+}
 
 @Composable
 fun boooqdChipBorder(
@@ -164,15 +166,17 @@ fun boooqdChipBorder(
     enabled: Boolean = true,
 ): BorderStroke {
     val glass = LocalBoooqdGlass.current
-    return FilterChipDefaults.filterChipBorder(
-        enabled = enabled,
-        selected = selected,
-        borderColor = glass.border,
-        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-        disabledBorderColor = glass.borderSubtle,
-        borderWidth = 0.75.dp,
-        selectedBorderWidth = 1.dp,
-    )
+    val selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    return remember(selected, enabled, glass.border, glass.borderSubtle, selectedBorderColor) {
+        BorderStroke(
+            width = if (selected && enabled) 1.dp else 0.75.dp,
+            color = when {
+                !enabled -> glass.borderSubtle
+                selected -> selectedBorderColor
+                else -> glass.border
+            },
+        )
+    }
 }
 
 object BoooqdChipDefaults {
@@ -372,16 +376,18 @@ fun BoooqdGlassSurface(
 
     val stroke = if (safeBorderWidth > 0.dp) {
         if (usePrism) {
-            BorderStroke(
-                width = safeBorderWidth,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        topHighlightColor,
-                        borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceAtLeast(0.06f)),
-                        topHighlightColor.copy(alpha = if (glass.isDark) 0.24f else 0.58f),
+            remember(safeBorderWidth, topHighlightColor, borderColor, glass.isDark) {
+                BorderStroke(
+                    width = safeBorderWidth,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            topHighlightColor,
+                            borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceAtLeast(0.06f)),
+                            topHighlightColor.copy(alpha = if (glass.isDark) 0.24f else 0.58f),
+                        ),
                     ),
-                ),
-            )
+                )
+            }
         } else {
             boooqdGlassStroke(
                 borderColor = borderColor,

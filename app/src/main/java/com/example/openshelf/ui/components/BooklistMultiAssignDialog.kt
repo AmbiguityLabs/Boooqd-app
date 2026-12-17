@@ -659,7 +659,7 @@ private fun NormalBooklistAssignContent(
                 }
             }
         } else {
-            itemsIndexed(orderedCollections, key = { _, col -> "norm_col_${col.id}" }) { _, col ->
+            itemsIndexed(orderedCollections, key = { idx, col -> "norm_col_${idx}_${col.id}" }) { _, col ->
                 val isSelected = activeCollection?.id == col.id
                 val topPreviews = remember(col, booksById) {
                     BooklistAssignmentLogic.resolveTopBookPreviews(
@@ -1684,7 +1684,7 @@ private fun PaginatedPlaylistInspectorContent(
                 )
             }
         } else {
-            itemsIndexed(paged.items, key = { _, b -> "insp_${b.id}" }) { idxInPage, book ->
+            itemsIndexed(paged.items, key = { idxInPage, b -> "insp_${idxInPage}_${b.id}" }) { idxInPage, book ->
                 val globalIndex = paged.page * BOOKLIST_INSPECT_PAGE_SIZE + idxInPage + 1
                 BoooqdGlassSurface(
                     shape = RoundedCornerShape(14.dp),

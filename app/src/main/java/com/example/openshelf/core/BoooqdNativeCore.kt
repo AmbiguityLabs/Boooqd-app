@@ -77,7 +77,7 @@ object BoooqdNativeCore {
 
     private val indexLock = ReentrantReadWriteLock()
     private var entries: Array<IndexedEntry> = emptyArray()
-    private var trigramPostings: Map<Long, IntArray> = emptyMap()
+    private var trigramPostings: LongIntArrayMap = LongIntArrayMap.EMPTY
 
     fun rebuildSearchIndex(books: List<Book>): Int {
         if (books.isEmpty()) return 0
@@ -100,8 +100,8 @@ object BoooqdNativeCore {
             IndexedEntry(b.id, tNorm, aNorm, cNorm, boost)
         }
 
-        val rawMap = HashMap<Long, IntArrayBuilder>(count * 8)
-        val scratchSet = HashSet<Long>(64)
+        val rawMap = LongIntArrayBuilderMap((count * 8).coerceAtLeast(32))
+        val scratchSet = LongOpenHashSet(64)
 
         for (i in 0 until count) {
             val e = built[i]
@@ -109,15 +109,12 @@ object BoooqdNativeCore {
             collectTrigrams(e.titleNorm, scratchSet)
             collectTrigrams(e.authorNorm, scratchSet)
             collectTrigrams(e.categoryNorm, scratchSet)
-            for (tri in scratchSet) {
-                rawMap.getOrPut(tri) { IntArrayBuilder() }.add(i)
+            scratchSet.forEach { tri ->
+                rawMap.getOrPut(tri).add(i)
             }
         }
 
-        val compact = HashMap<Long, IntArray>(rawMap.size)
-        for ((k, v) in rawMap) {
-            compact[k] = v.toTrimmedArray()
-        }
+        val compact = rawMap.toImmutableMap()
 
         indexLock.write {
             entries = built
@@ -161,7 +158,11 @@ object BoooqdNativeCore {
         return indexLock.read {
             val total = entries.size
             if (total == 0) return@read emptyList()
-            val tokens = q.split(' ').filter { it.isNotEmpty() }
+            val tokens = if (q.indexOf(' ') >= 0) {
+                q.split(' ').filter { it.isNotEmpty() }
+            } else {
+                emptyList()
+            }
 
             // Fixed-size primitive Top-K buffer (zero Pair boxing, zero full-catalog sort)
             val topScores = FloatArray(clamped)
@@ -590,6 +591,177 @@ object BoooqdNativeCore {
         fun toTrimmedArray(): IntArray = if (size == arr.size) arr else arr.copyOf(size)
     }
 
+    /** Zero-boxing primitive open-addressed Long hash set (`-1L` = empty sentinel; valid trigrams >= 0L). */
+    private class LongOpenHashSet(expectedSize: Int = 64) {
+        private var keys: LongArray
+        private var mask: Int
+        private var size = 0
+        private var threshold: Int
+
+        init {
+            val cap = nextPowerOfTwo((expectedSize * 2).coerceAtLeast(16))
+            keys = LongArray(cap) { -1L }
+            mask = cap - 1
+            threshold = (cap * 7) / 10
+        }
+
+        fun clear() {
+            if (size > 0) {
+                keys.fill(-1L)
+                size = 0
+            }
+        }
+
+        fun add(key: Long): Boolean {
+            if (size >= threshold) rehash()
+            var slot = mixLong(key) and mask
+            while (true) {
+                val cur = keys[slot]
+                if (cur == -1L) {
+                    keys[slot] = key
+                    size++
+                    return true
+                }
+                if (cur == key) return false
+                slot = (slot + 1) and mask
+            }
+        }
+
+        inline fun forEach(action: (Long) -> Unit) {
+            for (k in keys) {
+                if (k != -1L) action(k)
+            }
+        }
+
+        private fun rehash() {
+            val oldKeys = keys
+            val newCap = oldKeys.size * 2
+            val newKeys = LongArray(newCap) { -1L }
+            val newMask = newCap - 1
+            for (k in oldKeys) {
+                if (k == -1L) continue
+                var slot = mixLong(k) and newMask
+                while (newKeys[slot] != -1L) {
+                    slot = (slot + 1) and newMask
+                }
+                newKeys[slot] = k
+            }
+            keys = newKeys
+            mask = newMask
+            threshold = (newCap * 7) / 10
+        }
+    }
+
+    private class LongIntArrayBuilderMap(expectedSize: Int) {
+        private var keys: LongArray
+        private var values: Array<IntArrayBuilder?>
+        private var mask: Int
+        private var size = 0
+        private var threshold: Int
+
+        init {
+            val cap = nextPowerOfTwo((expectedSize * 10 / 7 + 1).coerceAtLeast(16))
+            keys = LongArray(cap) { -1L }
+            values = arrayOfNulls(cap)
+            mask = cap - 1
+            threshold = (cap * 7) / 10
+        }
+
+        fun getOrPut(key: Long): IntArrayBuilder {
+            if (size >= threshold) rehash()
+            var slot = mixLong(key) and mask
+            while (true) {
+                val cur = keys[slot]
+                if (cur == -1L) {
+                    keys[slot] = key
+                    val b = IntArrayBuilder()
+                    values[slot] = b
+                    size++
+                    return b
+                }
+                if (cur == key) return values[slot]!!
+                slot = (slot + 1) and mask
+            }
+        }
+
+        fun toImmutableMap(): LongIntArrayMap {
+            val cap = nextPowerOfTwo((size * 10 / 7 + 1).coerceAtLeast(16))
+            val outKeys = LongArray(cap) { -1L }
+            val outValues = arrayOfNulls<IntArray>(cap)
+            val outMask = cap - 1
+            for (i in keys.indices) {
+                val k = keys[i]
+                if (k == -1L) continue
+                var slot = mixLong(k) and outMask
+                while (outKeys[slot] != -1L) {
+                    slot = (slot + 1) and outMask
+                }
+                outKeys[slot] = k
+                outValues[slot] = values[i]!!.toTrimmedArray()
+            }
+            return LongIntArrayMap(outKeys, outValues, outMask)
+        }
+
+        private fun rehash() {
+            val oldKeys = keys
+            val oldValues = values
+            val newCap = oldKeys.size * 2
+            val newKeys = LongArray(newCap) { -1L }
+            val newValues = arrayOfNulls<IntArrayBuilder>(newCap)
+            val newMask = newCap - 1
+            for (i in oldKeys.indices) {
+                val k = oldKeys[i]
+                if (k == -1L) continue
+                var slot = mixLong(k) and newMask
+                while (newKeys[slot] != -1L) {
+                    slot = (slot + 1) and newMask
+                }
+                newKeys[slot] = k
+                newValues[slot] = oldValues[i]
+            }
+            keys = newKeys
+            values = newValues
+            mask = newMask
+            threshold = (newCap * 7) / 10
+        }
+    }
+
+    private class LongIntArrayMap(
+        private val keys: LongArray,
+        private val values: Array<IntArray?>,
+        private val mask: Int,
+    ) {
+        operator fun get(key: Long): IntArray? {
+            if (keys.isEmpty()) return null
+            var slot = mixLong(key) and mask
+            while (true) {
+                val cur = keys[slot]
+                if (cur == -1L) return null
+                if (cur == key) return values[slot]
+                slot = (slot + 1) and mask
+            }
+        }
+
+        companion object {
+            val EMPTY = LongIntArrayMap(LongArray(0), emptyArray(), 0)
+        }
+    }
+
+    private fun mixLong(key: Long): Int {
+        val h = key * -7046029254386353131L
+        return ((h ushr 32) xor h).toInt()
+    }
+
+    private fun nextPowerOfTwo(n: Int): Int {
+        var v = (n - 1).coerceAtLeast(1)
+        v = v or (v ushr 1)
+        v = v or (v ushr 2)
+        v = v or (v ushr 4)
+        v = v or (v ushr 8)
+        v = v or (v ushr 16)
+        return v + 1
+    }
+
     private val PDF_MAGIC = "%PDF-".encodeToByteArray()
     private val EOF_MARKER = "%%EOF".encodeToByteArray()
     private val ENCRYPT_MARKER = "/Encrypt".encodeToByteArray()
@@ -610,18 +782,26 @@ object BoooqdNativeCore {
 
     private fun buildSearchTsv(books: List<Book>): String = buildString(books.size * 64) {
         for (b in books) {
-            append(sanitizeTsvField(b.id)).append('\t')
-                .append(sanitizeTsvField(b.title)).append('\t')
-                .append(sanitizeTsvField(b.author)).append('\t')
-                .append(sanitizeTsvField(b.category)).append('\t')
+            appendSanitizedTsv(this, b.id).append('\t')
+            appendSanitizedTsv(this, b.title).append('\t')
+            appendSanitizedTsv(this, b.author).append('\t')
+            appendSanitizedTsv(this, b.category).append('\t')
                 .append(b.downloadCount).append('\t')
                 .append(b.viewCount).append('\t')
                 .append((b.ratingAvg * 10).toInt()).append('\n')
         }
     }
 
+    private fun appendSanitizedTsv(sb: StringBuilder, s: String): StringBuilder {
+        for (i in 0 until s.length) {
+            val ch = s[i]
+            sb.append(if (ch == '\t' || ch == '\n' || ch == '\r') ' ' else ch)
+        }
+        return sb
+    }
+
     private fun sanitizeTsvField(s: String): String =
-        s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ')
+        buildString(s.length) { appendSanitizedTsv(this, s) }
 
     internal fun normalizeText(input: String): String {
         val sb = StringBuilder(input.length)
@@ -648,7 +828,7 @@ object BoooqdNativeCore {
         return (a.code.toLong() shl 32) or (b.code.toLong() shl 16) or c.code.toLong()
     }
 
-    private fun collectTrigrams(text: String, out: MutableSet<Long>) {
+    private fun collectTrigrams(text: String, out: LongOpenHashSet) {
         if (text.length < 3) return
         for (i in 0..text.length - 3) {
             out.add(packTrigram(text[i], text[i + 1], text[i + 2]))

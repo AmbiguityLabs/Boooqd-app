@@ -585,7 +585,7 @@ fun UploadScreen(
                 val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
                 val out = File(stagingDir, "custom_cover_${System.currentTimeMillis()}.jpg")
                 context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(out).use { fos -> input.copyTo(fos) }
+                    FileOutputStream(out).use { fos -> input.copyTo(fos, 131_072) }
                 }
                 customCoverFile = out
             }
@@ -984,8 +984,11 @@ fun UploadScreen(
                                             )
                                         }
                                         info.autoCoverBitmap != null -> {
+                                            val autoCoverImageBitmap = remember(info.autoCoverBitmap) {
+                                                info.autoCoverBitmap.asImageBitmap()
+                                            }
                                             Image(
-                                                bitmap = info.autoCoverBitmap.asImageBitmap(),
+                                                bitmap = autoCoverImageBitmap,
                                                 contentDescription = if (isBn) "স্বয়ংক্রিয় কভার" else "Auto cover",
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize(),

@@ -212,70 +212,78 @@ fun SettingsScreen(
         "v${BuildConfig.VERSION_NAME}"
     }
 
-    val personalizationBranches = listOf(
-        SettingsBranchSpec(
-            branch = SettingsBranch.FEEDS,
-            titleEn = "Feeds & Navigation",
-            titleBn = "ফিড ও মেনু শর্টকাট",
-            subtitle = if (isBn) "হোম, এক্সপ্লোর, লাইব্রেরি ও শর্টকাট" else "Home, Explore, Library & Shortcuts",
-            icon = Icons.Rounded.DashboardCustomize,
-            iconBg = Color(0xFF0284C7),
-            keywords = listOf("feed", "home", "explore", "library", "shortcut", "menu", "hero", "announcement", "category", "sort", "ফিড", "হোম", "শর্টকাট", "মেনু"),
-        ),
-        SettingsBranchSpec(
-            branch = SettingsBranch.LANGUAGE,
-            titleEn = "Language & Region",
-            titleBn = "ভাষা ও সংখ্যা",
-            subtitle = langSummary,
-            icon = Icons.Rounded.Translate,
-            iconBg = Color(0xFF0D9488),
-            keywords = listOf("language", "english", "bengali", "bangla", "numerals", "digits", "ভাষা", "বাংলা", "সংখ্যা"),
-        ),
-    )
+    val personalizationBranches = remember(isBn, langSummary) {
+        listOf(
+            SettingsBranchSpec(
+                branch = SettingsBranch.FEEDS,
+                titleEn = "Feeds & Navigation",
+                titleBn = "ফিড ও মেনু শর্টকাট",
+                subtitle = if (isBn) "হোম, এক্সপ্লোর, লাইব্রেরি ও শর্টকাট" else "Home, Explore, Library & Shortcuts",
+                icon = Icons.Rounded.DashboardCustomize,
+                iconBg = Color(0xFF0284C7),
+                keywords = listOf("feed", "home", "explore", "library", "shortcut", "menu", "hero", "announcement", "category", "sort", "ফিড", "হোম", "শর্টকাট", "মেনু"),
+            ),
+            SettingsBranchSpec(
+                branch = SettingsBranch.LANGUAGE,
+                titleEn = "Language & Region",
+                titleBn = "ভাষা ও সংখ্যা",
+                subtitle = langSummary,
+                icon = Icons.Rounded.Translate,
+                iconBg = Color(0xFF0D9488),
+                keywords = listOf("language", "english", "bengali", "bangla", "numerals", "digits", "ভাষা", "বাংলা", "সংখ্যা"),
+            ),
+        )
+    }
 
-    val readingAndStorageBranches = listOf(
-        SettingsBranchSpec(
-            branch = SettingsBranch.READER,
-            titleEn = "PDF Reader & Controls",
-            titleBn = "পিডিএফ রিডার ও কন্ট্রোল",
-            subtitle = "$invertSummary · $viewModeSummary",
-            icon = Icons.Rounded.AutoStories,
-            iconBg = Color(0xFFD97706),
-            keywords = listOf("pdf", "reader", "invert", "smart dark", "warm", "tint", "zoom", "tap", "screen", "awake", "sepia", "রিডার", "ইনভার্ট", "জুম"),
-        ),
-        SettingsBranchSpec(
-            branch = SettingsBranch.STORAGE,
-            titleEn = "Storage & Offline Cache",
-            titleBn = "স্টোরেজ ও অফলাইন ক্যাশ",
-            subtitle = cacheSummary,
-            icon = Icons.Rounded.Storage,
-            iconBg = Color(0xFF059669),
-            keywords = listOf("storage", "cache", "offline", "clear", "space", "download", "স্টোরেজ", "ক্যাশ", "অফলাইন"),
-        ),
-    )
+    val readingAndStorageBranches = remember(invertSummary, viewModeSummary, cacheSummary) {
+        listOf(
+            SettingsBranchSpec(
+                branch = SettingsBranch.READER,
+                titleEn = "PDF Reader & Controls",
+                titleBn = "পিডিএফ রিডার ও কন্ট্রোল",
+                subtitle = "$invertSummary · $viewModeSummary",
+                icon = Icons.Rounded.AutoStories,
+                iconBg = Color(0xFFD97706),
+                keywords = listOf("pdf", "reader", "invert", "smart dark", "warm", "tint", "zoom", "tap", "screen", "awake", "sepia", "রিডার", "ইনভার্ট", "জুম"),
+            ),
+            SettingsBranchSpec(
+                branch = SettingsBranch.STORAGE,
+                titleEn = "Storage & Offline Cache",
+                titleBn = "স্টোরেজ ও অফলাইন ক্যাশ",
+                subtitle = cacheSummary,
+                icon = Icons.Rounded.Storage,
+                iconBg = Color(0xFF059669),
+                keywords = listOf("storage", "cache", "offline", "clear", "space", "download", "স্টোরেজ", "ক্যাশ", "অফলাইন"),
+            ),
+        )
+    }
 
-    val accountAndAppBranches = listOf(
-        SettingsBranchSpec(
-            branch = SettingsBranch.ACCOUNT,
-            titleEn = "Account & Profile",
-            titleBn = "অ্যাকাউন্ট ও প্রোফাইল",
-            subtitle = accountSummary,
-            icon = Icons.Rounded.Person,
-            iconBg = Color(0xFF2563EB),
-            keywords = listOf("account", "profile", "sign in", "sign out", "username", "handle", "bio", "অ্যাকাউন্ট", "প্রোফাইল", "ইউজারনেম"),
-        ),
-        SettingsBranchSpec(
-            branch = SettingsBranch.ABOUT,
-            titleEn = "Updates & About",
-            titleBn = "আপডেট ও অ্যাপ তথ্য",
-            subtitle = aboutSummary,
-            icon = Icons.Rounded.Info,
-            iconBg = Color(0xFF475569),
-            keywords = listOf("update", "version", "about", "privacy", "terms", "dmca", "legal", "website", "আপডেট", "সংস্করণ", "তথ্য"),
-        ),
-    )
+    val accountAndAppBranches = remember(accountSummary, aboutSummary) {
+        listOf(
+            SettingsBranchSpec(
+                branch = SettingsBranch.ACCOUNT,
+                titleEn = "Account & Profile",
+                titleBn = "অ্যাকাউন্ট ও প্রোফাইল",
+                subtitle = accountSummary,
+                icon = Icons.Rounded.Person,
+                iconBg = Color(0xFF2563EB),
+                keywords = listOf("account", "profile", "sign in", "sign out", "username", "handle", "bio", "অ্যাকাউন্ট", "প্রোফাইল", "ইউজারনেম"),
+            ),
+            SettingsBranchSpec(
+                branch = SettingsBranch.ABOUT,
+                titleEn = "Updates & About",
+                titleBn = "আপডেট ও অ্যাপ তথ্য",
+                subtitle = aboutSummary,
+                icon = Icons.Rounded.Info,
+                iconBg = Color(0xFF475569),
+                keywords = listOf("update", "version", "about", "privacy", "terms", "dmca", "legal", "website", "আপডেট", "সংস্করণ", "তথ্য"),
+            ),
+        )
+    }
 
-    val allBranches = personalizationBranches + readingAndStorageBranches + accountAndAppBranches
+    val allBranches = remember(personalizationBranches, readingAndStorageBranches, accountAndAppBranches) {
+        personalizationBranches + readingAndStorageBranches + accountAndAppBranches
+    }
     val qNorm = settingsQuery.trim().lowercase()
     val themeKeywords = remember {
         listOf(

@@ -52,3 +52,8 @@
     public <methods>;
 }
 -dontwarn kotlin.reflect.**
+
+# Keep API 35 PdfRenderer.Page.searchText reflection call safe under R8
+-keepclassmembers class android.graphics.pdf.PdfRenderer$Page {
+    public java.util.List searchText(java.lang.String);
+}

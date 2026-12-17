@@ -592,7 +592,7 @@ fun ProfileScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(state.myUploads, key = { _, b -> "prof_up_${b.id}" }) { idx, book ->
+                    itemsIndexed(state.myUploads, key = { idx, b -> "prof_up_${idx}_${b.id}" }) { idx, book ->
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(16.dp),
                             tone = BoooqdGlassTone.CARD,
@@ -686,7 +686,7 @@ fun ProfileScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(state.localCollections, key = { _, c -> "prof_col_${c.id}" }) { idx, col ->
+                    itemsIndexed(state.localCollections, key = { idx, c -> "prof_col_${idx}_${c.id}" }) { idx, col ->
                         CollectionCardItem(
                             collection = col,
                             lang = lang,

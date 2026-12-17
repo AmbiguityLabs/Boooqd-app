@@ -50,6 +50,15 @@ object PdfUploadStaging {
     private val ENCRYPT_MARKER = "/Encrypt".encodeToByteArray()
     private val PAGE_MARKER = "/Type /Page".encodeToByteArray()
     private val HEX_CHARS = "0123456789abcdef".toCharArray()
+    private val CTRL_CHARS_REGEX = Regex("""[\u0000-\u001F]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val PDF_EXT_REGEX = Regex("""(?i)\.pdf$""")
+    private val DUP_PAREN_NUM_REGEX = Regex("""(?i)\s*\(\d+\)$""")
+    private val TAG_BRACKET_REGEX = Regex("""(?i)\[[^\]]*(?:telegram|boooqd|pdf|drive|ebook|z-lib|zlib|anna)[^\]]*]""")
+    private val BY_AUTHOR_REGEX = Regex("""^(.{2,}?)\s+(?:by|লিখেছেন|লেখক[:：]?)\s+(.{2,})$""", RegexOption.IGNORE_CASE)
+    private val DASH_SPLIT_REGEX = Regex("""\s+[-–—|]\s+""")
+    private val PAREN_AUTHOR_REGEX = Regex("""^(.{2,}?)\s*\(([^()]{3,50})\)$""")
+    private val EDITION_HINT_REGEX = Regex("""(?i)\b(19\d\d|20\d\d|ed|edition|vol|part|pdf|scan|hq|copy|version|v\d)\b""")
     private const val STORAGE_BUFFER_BYTES = 32L * 1024L * 1024L
 
     fun queryUriMetadata(context: Context, uri: Uri, fallbackName: String? = null): UriFileMeta {
@@ -174,10 +183,10 @@ object PdfUploadStaging {
                     out.write(probeBuf, magicIdx, writeLen)
                     md.update(probeBuf, magicIdx, writeLen)
                     stagedBytes += writeLen
-                    if (!isEncrypted && indexOfBytes(probeBuf.copyOfRange(magicIdx, probeLen), writeLen, ENCRYPT_MARKER) >= 0) {
+                    if (!isEncrypted && indexOfBytes(probeBuf, writeLen, ENCRYPT_MARKER, magicIdx) >= 0) {
                         isEncrypted = true
                     }
-                    estPages += countPageMarkers(probeBuf, probeLen)
+                    estPages += countPageMarkers(probeBuf, writeLen, magicIdx)
                     updateTailRing(probeBuf, magicIdx, writeLen)
                 }
                 return magicIdx
@@ -226,10 +235,10 @@ object PdfUploadStaging {
                                     out.write(buf, toCopy, remainder)
                                     md.update(buf, toCopy, remainder)
                                     stagedBytes += remainder
-                                    if (!isEncrypted && indexOfBytes(buf.copyOfRange(toCopy, n), remainder, ENCRYPT_MARKER) >= 0) {
+                                    if (!isEncrypted && indexOfBytes(buf, remainder, ENCRYPT_MARKER, toCopy) >= 0) {
                                         isEncrypted = true
                                     }
-                                    estPages += countPageMarkers(buf.copyOfRange(toCopy, n), remainder)
+                                    estPages += countPageMarkers(buf, remainder, toCopy)
                                     updateTailRing(buf, toCopy, remainder)
                                 }
                             }
@@ -607,20 +616,20 @@ object PdfUploadStaging {
         } else {
             String(bytes, 0, len, Charsets.UTF_8)
         }
-        val cleaned = str.replace(Regex("""[\u0000-\u001F]+"""), " ").replace(Regex("""\s+"""), " ").trim()
+        val cleaned = str.replace(CTRL_CHARS_REGEX, " ").replace(WHITESPACE_REGEX, " ").trim()
         return cleaned.takeIf { it.isNotBlank() && !it.contains('\uFFFD') }
     }
 
     private fun parseFilenameTitleAuthor(displayName: String): Pair<String?, String?> {
         var base = displayName.trim()
-        base = base.replace(Regex("""(?i)\.pdf$"""), "")
-        base = base.replace(Regex("""(?i)\s*\(\d+\)$"""), "")
-        base = base.replace(Regex("""(?i)\[[^\]]*(?:telegram|boooqd|pdf|drive|ebook|z-lib|zlib|anna)[^\]]*]"""), "")
-        base = base.replace('_', ' ').replace(Regex("""\s+"""), " ").trim()
+        base = base.replace(PDF_EXT_REGEX, "")
+        base = base.replace(DUP_PAREN_NUM_REGEX, "")
+        base = base.replace(TAG_BRACKET_REGEX, "")
+        base = base.replace('_', ' ').replace(WHITESPACE_REGEX, " ").trim()
         if (base.isBlank()) return null to null
 
         // Pattern 1: "Title by Author"
-        val byMatch = Regex("""^(.{2,}?)\s+(?:by|লিখেছেন|লেখক[:：]?)\s+(.{2,})$""", RegexOption.IGNORE_CASE).find(base)
+        val byMatch = BY_AUTHOR_REGEX.find(base)
         if (byMatch != null) {
             val t = byMatch.groupValues[1].trim(' ', '-', '–', '—')
             val a = byMatch.groupValues[2].trim(' ', '-', '–', '—')
@@ -628,7 +637,7 @@ object PdfUploadStaging {
         }
 
         // Pattern 2: "Title - Author" or "Title — Author"
-        val dashParts = base.split(Regex("""\s+[-–—|]\s+""")).map { it.trim() }.filter { it.isNotBlank() }
+        val dashParts = base.split(DASH_SPLIT_REGEX).map { it.trim() }.filter { it.isNotBlank() }
         if (dashParts.size == 2) {
             val left = dashParts[0]
             val right = dashParts[1]
@@ -638,11 +647,11 @@ object PdfUploadStaging {
         }
 
         // Pattern 3: "Title (Author)" when parenthesis looks like a person's name (not a year/edition)
-        val parenMatch = Regex("""^(.{2,}?)\s*\(([^()]{3,50})\)$""").find(base)
+        val parenMatch = PAREN_AUTHOR_REGEX.find(base)
         if (parenMatch != null) {
             val t = parenMatch.groupValues[1].trim()
             val inside = parenMatch.groupValues[2].trim()
-            val looksLikeEdition = Regex("""(?i)\b(19\d\d|20\d\d|ed|edition|vol|part|pdf|scan|hq|copy|version|v\d)\b""").containsMatchIn(inside)
+            val looksLikeEdition = EDITION_HINT_REGEX.containsMatchIn(inside)
             if (!looksLikeEdition && isUsefulAuthorText(inside) && inside.any { it.isLetter() }) {
                 return t to inside
             }
@@ -711,28 +720,31 @@ object PdfUploadStaging {
         return String(out)
     }
 
-    private fun indexOfBytes(haystack: ByteArray, length: Int, needle: ByteArray): Int {
-        if (needle.isEmpty() || needle.size > length) return -1
+    private fun indexOfBytes(haystack: ByteArray, length: Int, needle: ByteArray, offset: Int = 0): Int {
+        if (needle.isEmpty() || offset < 0 || length <= 0 || needle.size > length) return -1
+        val end = minOf(haystack.size, offset + length)
+        if (end - offset < needle.size) return -1
         val first = needle[0]
-        val last = needle[needle.size - 1]
         val nLen = needle.size
-        val limit = length - nLen
-        outer@ for (i in 0..limit) {
+        val last = needle[nLen - 1]
+        val limit = end - nLen
+        outer@ for (i in offset..limit) {
             if (haystack[i] != first || haystack[i + nLen - 1] != last) continue
             for (j in 1 until nLen - 1) {
                 if (haystack[i + j] != needle[j]) continue@outer
             }
-            return i
+            return i - offset
         }
         return -1
     }
 
-    private fun countPageMarkers(chunk: ByteArray, length: Int): Int {
+    private fun countPageMarkers(chunk: ByteArray, length: Int, offset: Int = 0): Int {
         val nLen = PAGE_MARKER.size
-        if (length <= nLen) return 0
+        if (offset < 0 || length <= nLen) return 0
+        val end = minOf(chunk.size, offset + length)
         var count = 0
-        var i = 0
-        val limit = length - nLen
+        var i = offset
+        val limit = end - nLen
         while (i < limit) {
             if (chunk[i] == '/'.code.toByte()) {
                 var match = true
@@ -766,19 +778,22 @@ object HashtagUtils {
 
     private val HASHTAG_TOKEN_REGEX = Regex("""#([\p{L}\p{M}\p{N}_\-]{1,48})""")
     private val NON_ASCII_SLUG_REGEX = Regex("""[^a-z0-9]+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val INVALID_TAG_CHARS_REGEX = Regex("""[^\p{L}\p{M}\p{N}_\-]""")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
     fun normalizeTagName(raw: String): String {
         return raw.trim()
             .removePrefix("#")
-            .replace(Regex("""\s+"""), "_")
-            .replace(Regex("""[^\p{L}\p{M}\p{N}_\-]"""), "")
+            .replace(WHITESPACE_REGEX, "_")
+            .replace(INVALID_TAG_CHARS_REGEX, "")
             .trim('_', '-')
             .take(48)
     }
 
     fun normalizeNicheName(raw: String): String {
         return raw.trim()
-            .replace(Regex("""\s+"""), " ")
+            .replace(WHITESPACE_REGEX, " ")
             .take(80)
     }
 
@@ -834,7 +849,7 @@ object HashtagUtils {
                 lines.removeAt(lines.lastIndex)
                 continue
             }
-            val tokens = last.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            val tokens = last.split(WHITESPACE_REGEX).filter { it.isNotBlank() }
             if (tokens.isNotEmpty() && tokens.all { HASHTAG_TOKEN_REGEX.matches(it) }) {
                 lines.removeAt(lines.lastIndex)
             } else {
@@ -846,11 +861,15 @@ object HashtagUtils {
 
     private fun sha256Short(input: String, hexChars: Int): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        val out = StringBuilder(hexChars)
+        val clamped = hexChars.coerceAtMost(bytes.size * 2).coerceAtLeast(0)
+        val out = CharArray(clamped)
+        var pos = 0
         for (b in bytes) {
-            out.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
-            if (out.length >= hexChars) break
+            val v = b.toInt() and 0xFF
+            if (pos < clamped) out[pos++] = HEX_CHARS[v ushr 4]
+            if (pos < clamped) out[pos++] = HEX_CHARS[v and 0x0F]
+            if (pos >= clamped) break
         }
-        return out.substring(0, hexChars.coerceAtMost(out.length))
+        return String(out)
     }
 }

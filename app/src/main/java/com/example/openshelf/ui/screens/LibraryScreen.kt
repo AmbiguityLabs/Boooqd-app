@@ -315,14 +315,24 @@ fun LibraryScreen(
         )
     }
 
-    val iconTabs = visibleFeeds.map { feedId ->
-        when (feedId) {
-            LibraryFeedId.BOOKLISTS -> LibraryIconTabSpec(feedId, "booklists", "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, allCols.size)
-            LibraryFeedId.READING -> LibraryIconTabSpec(feedId, "reading", "Continue Reading", "চলমান পড়া", Icons.Filled.AutoStories, Icons.Outlined.AutoStories, state.readingProgress.size)
-            LibraryFeedId.BOOKMARKS -> LibraryIconTabSpec(feedId, "bookmarks", "Bookmarks", "বুকমার্ক", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, state.bookmarks.size)
-            LibraryFeedId.HISTORY -> LibraryIconTabSpec(feedId, "history", "History", "ইতিহাস", Icons.Filled.History, Icons.Outlined.History, state.history.size)
-            LibraryFeedId.UPLOADS -> LibraryIconTabSpec(feedId, "uploads", "Uploads", "আমার আপলোড", Icons.Filled.CloudUpload, Icons.Outlined.CloudUpload, state.myUploads.size)
-            LibraryFeedId.DOWNLOADS -> LibraryIconTabSpec(feedId, "downloads", "Downloads", "ডাউনলোড", Icons.Filled.DownloadDone, Icons.Outlined.DownloadForOffline, mergedDownloads.size)
+    val iconTabs = remember(
+        visibleFeeds,
+        allCols.size,
+        state.readingProgress.size,
+        state.bookmarks.size,
+        state.history.size,
+        state.myUploads.size,
+        mergedDownloads.size,
+    ) {
+        visibleFeeds.map { feedId ->
+            when (feedId) {
+                LibraryFeedId.BOOKLISTS -> LibraryIconTabSpec(feedId, "booklists", "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark, allCols.size)
+                LibraryFeedId.READING -> LibraryIconTabSpec(feedId, "reading", "Continue Reading", "চলমান পড়া", Icons.Filled.AutoStories, Icons.Outlined.AutoStories, state.readingProgress.size)
+                LibraryFeedId.BOOKMARKS -> LibraryIconTabSpec(feedId, "bookmarks", "Bookmarks", "বুকমার্ক", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks, state.bookmarks.size)
+                LibraryFeedId.HISTORY -> LibraryIconTabSpec(feedId, "history", "History", "ইতিহাস", Icons.Filled.History, Icons.Outlined.History, state.history.size)
+                LibraryFeedId.UPLOADS -> LibraryIconTabSpec(feedId, "uploads", "Uploads", "আমার আপলোড", Icons.Filled.CloudUpload, Icons.Outlined.CloudUpload, state.myUploads.size)
+                LibraryFeedId.DOWNLOADS -> LibraryIconTabSpec(feedId, "downloads", "Downloads", "ডাউনলোড", Icons.Filled.DownloadDone, Icons.Outlined.DownloadForOffline, mergedDownloads.size)
+            }
         }
     }
 
@@ -602,7 +612,7 @@ fun LibraryScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                itemsIndexed(state.readingProgress, key = { _, it -> "rp_${it.bookId}" }) { idx, prog ->
+                                itemsIndexed(state.readingProgress, key = { idx, it -> "rp_${idx}_${it.bookId}" }) { idx, prog ->
                                     val rpInteraction = remember { MutableInteractionSource() }
                                     BoooqdGlassSurface(
                                         onClick = { onResumeReading(prog) },
@@ -679,7 +689,7 @@ fun LibraryScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                itemsIndexed(state.bookmarks, key = { _, it -> "bm_${it.id}" }) { idx, book ->
+                                itemsIndexed(state.bookmarks, key = { idx, it -> "bm_${idx}_${it.id}" }) { idx, book ->
                                     ShelfBookRow(
                                         book = book,
                                         lang = lang,
@@ -720,7 +730,7 @@ fun LibraryScreen(
                                         }
                                     }
                                 }
-                                itemsIndexed(state.history, key = { _, it -> "hist_${it.id}" }) { idx, book ->
+                                itemsIndexed(state.history, key = { idx, it -> "hist_${idx}_${it.id}" }) { idx, book ->
                                     ShelfBookRow(
                                         book = book,
                                         lang = lang,
@@ -751,7 +761,7 @@ fun LibraryScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                itemsIndexed(state.myUploads, key = { _, it -> "myup_${it.id}" }) { idx, book ->
+                                itemsIndexed(state.myUploads, key = { idx, it -> "myup_${idx}_${it.id}" }) { idx, book ->
                                     UploadLibraryRow(
                                         book = book,
                                         isBn = isBn,
@@ -810,7 +820,7 @@ fun LibraryScreen(
                                         useBnDigits = bnDigits,
                                     )
                                 }
-                                itemsIndexed(mergedDownloads, key = { _, it -> "dl_${it.book.id}" }) { idx, rec ->
+                                itemsIndexed(mergedDownloads, key = { idx, it -> "dl_${idx}_${it.book.id}" }) { idx, rec ->
                                     DownloadLibraryRow(
                                         record = rec,
                                         isBn = isBn,
@@ -1399,7 +1409,7 @@ private fun BooklistStudioDialog(
                                 )
                             }
                         } else {
-                            itemsIndexed(topHistory, key = { _, b -> "hist_pick_${b.id}" }) { _, book ->
+                            itemsIndexed(topHistory, key = { idx, b -> "hist_pick_${idx}_${b.id}" }) { _, book ->
                                 BooklistPickerRow(
                                     book = book,
                                     sources = setOf(BooklistCandidateSource.HISTORY),
@@ -1420,7 +1430,7 @@ private fun BooklistStudioDialog(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            itemsIndexed(extraActivity, key = { _, b -> "bm_pick_${b.id}" }) { _, book ->
+                            itemsIndexed(extraActivity, key = { idx, b -> "bm_pick_${idx}_${b.id}" }) { _, book ->
                                 BooklistPickerRow(
                                     book = book,
                                     sources = setOf(BooklistCandidateSource.ACTIVITY),
@@ -1454,7 +1464,7 @@ private fun BooklistStudioDialog(
                                 )
                             }
                         } else {
-                            itemsIndexed(state.booklistSearchResults, key = { _, c -> "cand_${c.book.id}" }) { _, candidate ->
+                            itemsIndexed(state.booklistSearchResults, key = { idx, c -> "cand_${idx}_${c.book.id}" }) { _, candidate ->
                                 BooklistPickerRow(
                                     book = candidate.book,
                                     sources = candidate.sources,

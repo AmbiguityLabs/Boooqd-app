@@ -131,6 +131,9 @@ object CrashLogStore {
     private val lock = Any()
     private val installed = AtomicBoolean(false)
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
+    private val crashDateFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    }
 
     @Volatile
     private var lastScreen: String = "Tab: HOME"
@@ -173,7 +176,7 @@ object CrashLogStore {
         return runCatching {
             val nowMs = System.currentTimeMillis()
             val formatted = runCatching {
-                SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMs))
+                (crashDateFormat.get() ?: SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)).format(Date(nowMs))
             }.getOrDefault(nowMs.toString())
 
             val trace = runCatching {
@@ -256,7 +259,12 @@ object CrashLogStore {
             val file = logFile(context)
             file.parentFile?.mkdirs()
             val encoded = CrashLogCodec.encode(entries)
-            file.writeText(encoded, Charsets.UTF_8)
+            val tmp = File(file.parentFile, "$LOG_FILE_NAME.tmp")
+            tmp.writeText(encoded, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(encoded, Charsets.UTF_8)
+                runCatching { tmp.delete() }
+            }
         }
     }
 }

@@ -19,11 +19,30 @@ import com.example.openshelf.model.ReaderTheme
  */
 object PdfColorFilters {
 
+    private val invertCount = PdfInvertMode.entries.size
+    private val cachedMatrices: Array<FloatArray?> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Array(ReaderTheme.entries.size * invertCount) { idx ->
+            val theme = ReaderTheme.entries[idx / invertCount]
+            val mode = PdfInvertMode.entries[idx % invertCount]
+            computeColorMatrixValues(theme, mode)
+        }
+    }
+    private val cachedFilters: Array<ColorFilter?> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Array(ReaderTheme.entries.size * invertCount) { idx ->
+            cachedMatrices[idx]?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+        }
+    }
+
     /**
-     * Builds the raw 4x5 [ColorMatrix] values for the requested [theme] and [invertMode],
-     * or returns `null` when no filter is needed (native original Paper page).
+     * Returns cached raw 4x5 [ColorMatrix] values for the requested [theme] and [invertMode],
+     * or `null` when no filter is needed (native original Paper page).
      */
     fun buildColorMatrixValues(
+        theme: ReaderTheme,
+        invertMode: PdfInvertMode,
+    ): FloatArray? = cachedMatrices[theme.ordinal * invertCount + invertMode.ordinal]
+
+    private fun computeColorMatrixValues(
         theme: ReaderTheme,
         invertMode: PdfInvertMode,
     ): FloatArray? {
@@ -104,10 +123,8 @@ object PdfColorFilters {
         }
     }
 
-    fun buildColorFilter(theme: ReaderTheme, invertMode: PdfInvertMode): ColorFilter? {
-        val values = buildColorMatrixValues(theme, invertMode) ?: return null
-        return ColorFilter.colorMatrix(ColorMatrix(values))
-    }
+    fun buildColorFilter(theme: ReaderTheme, invertMode: PdfInvertMode): ColorFilter? =
+        cachedFilters[theme.ordinal * invertCount + invertMode.ordinal]
 
     /**
      * Background color for the PDF page card surface & loading placeholder so inverted/dark pages

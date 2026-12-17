@@ -421,14 +421,6 @@ fun PdfReaderScreen(
 
     var autoScrollActive by remember { mutableStateOf(false) }
     var autoScrollSpeed by remember { mutableFloatStateOf(1.0f) }
-    var readingSeconds by remember(sessionKey) { mutableIntStateOf(0) }
-
-    LaunchedEffect(sessionKey) {
-        while (true) {
-            delay(1000L)
-            readingSeconds++
-        }
-    }
 
     var showDirectory by remember { mutableStateOf(false) }
     var showViewSettings by remember { mutableStateOf(false) }
@@ -647,7 +639,18 @@ fun PdfReaderScreen(
                 ) {
                     val isWideScreen = maxWidth >= 600.dp
                     val pageWidthMax = if (fitMode == PdfFitMode.FIT_PAGE) 520.dp else 740.dp
-                    val viewportScrollEnabled = activeTool == PdfMarkupTool.SCROLL && zoomScale <= 1.04f
+                    val viewportScrollEnabled by remember {
+                        derivedStateOf { activeTool == PdfMarkupTool.SCROLL && zoomScale <= 1.04f }
+                    }
+                    val requestedRenderWidth by remember {
+                        derivedStateOf {
+                            when {
+                                zoomScale >= 2.3f -> 1920
+                                zoomScale >= 1.45f -> 1440
+                                else -> 1024
+                            }
+                        }
+                    }
 
                     val zoomLayerModifier = Modifier
                         .fillMaxSize()
@@ -663,7 +666,7 @@ fun PdfReaderScreen(
                             PdfPageSlot(
                                 pageIndex = idx,
                                 cacheEngine = engine,
-                                zoomScale = zoomScale,
+                                requestedRenderWidth = requestedRenderWidth,
                                 rotationDeg = rotationDeg,
                                 colorFilter = pageColorFilter,
                                 pageSurfaceColor = pageSurfaceColor,
@@ -819,35 +822,14 @@ fun PdfReaderScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val mins = readingSeconds / 60
-                            val timeLabel = when {
-                                mins >= 60 -> if (isBn) "${mins / 60}ঘ ${mins % 60}মি" else "${mins / 60}h ${mins % 60}m"
-                                mins >= 1 -> if (isBn) "${mins}মি" else "${mins}m"
-                                else -> null
-                            }
-                            val subtitle = buildString {
-                                if (session.book.author.isNotBlank()) {
-                                    append(session.book.author)
-                                    append(" · ")
-                                }
-                                append(
-                                    if (session.isStreaming && !isCachedOffline) {
-                                        if (isBn) "অনলাইন" else "Streaming"
-                                    } else {
-                                        if (isBn) "অফলাইন" else "Offline"
-                                    }
-                                )
-                                if (timeLabel != null) {
-                                    append(" · ")
-                                    append(Formatters.digits(timeLabel, useBnDigits))
-                                }
-                            }
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
+                            ReaderTopSubtitle(
+                                sessionKey = sessionKey,
+                                author = session.book.author,
+                                isStreaming = session.isStreaming,
+                                isCachedOffline = isCachedOffline,
+                                isBn = isBn,
+                                useBnDigits = useBnDigits,
                                 color = barContent.copy(alpha = 0.72f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         val localUploadFile = session.localPdfFile
@@ -1445,4 +1427,56 @@ private fun MarkupPill(
             }
         }
     }
+}
+
+@Composable
+private fun ReaderTopSubtitle(
+    sessionKey: String,
+    author: String,
+    isStreaming: Boolean,
+    isCachedOffline: Boolean,
+    isBn: Boolean,
+    useBnDigits: Boolean,
+    color: Color,
+) {
+    var readingMinutes by remember(sessionKey) { mutableIntStateOf(0) }
+    LaunchedEffect(sessionKey) {
+        while (true) {
+            delay(60_000L)
+            readingMinutes++
+        }
+    }
+
+    val subtitle = remember(author, isStreaming, isCachedOffline, readingMinutes, isBn, useBnDigits) {
+        val timeLabel = when {
+            readingMinutes >= 60 -> if (isBn) "${readingMinutes / 60}ঘ ${readingMinutes % 60}মি" else "${readingMinutes / 60}h ${readingMinutes % 60}m"
+            readingMinutes >= 1 -> if (isBn) "${readingMinutes}মি" else "${readingMinutes}m"
+            else -> null
+        }
+        buildString {
+            if (author.isNotBlank()) {
+                append(author)
+                append(" · ")
+            }
+            append(
+                if (isStreaming && !isCachedOffline) {
+                    if (isBn) "অনলাইন" else "Streaming"
+                } else {
+                    if (isBn) "অফলাইন" else "Offline"
+                }
+            )
+            if (timeLabel != null) {
+                append(" · ")
+                append(Formatters.digits(timeLabel, useBnDigits))
+            }
+        }
+    }
+
+    Text(
+        text = subtitle,
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

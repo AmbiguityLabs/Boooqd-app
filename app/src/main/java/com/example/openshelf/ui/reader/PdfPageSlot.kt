@@ -62,8 +62,10 @@ import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PdfMarkupTool
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -82,7 +84,7 @@ import kotlin.math.min
 fun PdfPageSlot(
     pageIndex: Int,
     cacheEngine: PdfPageCacheEngine,
-    zoomScale: Float,
+    requestedRenderWidth: Int,
     rotationDeg: Int,
     colorFilter: ColorFilter?,
     pageSurfaceColor: Color = Color.White,
@@ -110,14 +112,6 @@ fun PdfPageSlot(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
-
-    val requestedRenderWidth = remember(zoomScale) {
-        when {
-            zoomScale >= 2.3f -> 1920
-            zoomScale >= 1.45f -> 1440
-            else -> 1024
-        }
-    }
 
     val aspectRatio by produceState(
         initialValue = cacheEngine.getCachedAspectRatio(pageIndex) ?: 1.414f,
@@ -237,8 +231,9 @@ fun PdfPageSlot(
 
             val bmp = bitmap
             if (bmp != null && !bmp.isRecycled) {
+                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                 Image(
-                    bitmap = bmp.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = if (isBn) "পাতা ${pageIndex + 1}" else "PDF Page ${pageIndex + 1}",
                     contentScale = ContentScale.Fit,
                     colorFilter = colorFilter,
@@ -466,7 +461,10 @@ fun PdfPageSlot(
                                     var holdJob = scope.launch {
                                         delay(620L)
                                         if (smartShapes && activeTool != PdfMarkupTool.MARKER) {
-                                            snappedShape = NotebookGeometry.detectSmartShape(activePoints.toList())
+                                            val snapshot = activePoints.toList()
+                                            snappedShape = withContext(Dispatchers.Default) {
+                                                NotebookGeometry.detectSmartShape(snapshot)
+                                            }
                                         }
                                     }
                                     while (true) {
@@ -489,7 +487,10 @@ fun PdfPageSlot(
                                                 holdJob = scope.launch {
                                                     delay(620L)
                                                     if (smartShapes && activeTool != PdfMarkupTool.MARKER) {
-                                                        snappedShape = NotebookGeometry.detectSmartShape(activePoints.toList())
+                                                        val snapshot = activePoints.toList()
+                                                        snappedShape = withContext(Dispatchers.Default) {
+                                                            NotebookGeometry.detectSmartShape(snapshot)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -553,7 +554,7 @@ fun PdfPageSlot(
                     drawScope = this,
                     marks = pageMarks,
                     selectedMarkId = selectedLassoId,
-                    activePoints = activePoints.toList(),
+                    activePoints = activePoints,
                     activeColorArgb = activeColorArgb,
                     activeOpacity = activeOpacity,
                     activeStrokeWidthNorm = strokeWidthNorm,
@@ -563,7 +564,7 @@ fun PdfPageSlot(
                     activeHighlightRect = activeHighlightRect,
                     eraserCursor = eraserCursor,
                     eraserRadiusNorm = eraserRadiusNorm,
-                    laserTrail = laserTrail.toList(),
+                    laserTrail = laserTrail,
                     nowMs = laserTickMs,
                 )
 
@@ -581,9 +582,10 @@ fun PdfPageSlot(
             }
 
             // Text & Sticky Notes anchored on the PDF page
-            pageMarks
-                .filter { it.kind == PageMarkKind.TEXT || it.kind == PageMarkKind.STICKY }
-                .forEach { noteMark ->
+            val noteMarks = remember(pageMarks) {
+                pageMarks.filter { it.kind == PageMarkKind.TEXT || it.kind == PageMarkKind.STICKY }
+            }
+            noteMarks.forEach { noteMark ->
                     NotebookNoteCard(
                         mark = noteMark,
                         containerWidthPx = widthPx,
