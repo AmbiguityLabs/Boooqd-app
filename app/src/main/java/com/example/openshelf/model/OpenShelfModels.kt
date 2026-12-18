@@ -475,6 +475,59 @@ object BooklistAssignmentLogic {
         }
     }
 
+    fun addBooksToCollection(
+        collection: BookCollection,
+        books: List<Book>,
+        coverLookup: Map<String, String?> = emptyMap(),
+    ): BookCollection {
+        val distinctBooks = books.distinctBy { it.id }
+        if (distinctBooks.isEmpty()) return collection
+        val targetIds = distinctBooks.map { it.id }
+        val mergedLookup = LinkedHashMap<String, String?>(coverLookup.size + distinctBooks.size)
+        mergedLookup.putAll(coverLookup)
+        for (b in distinctBooks) {
+            if (!b.coverUrl.isNullOrBlank()) {
+                mergedLookup[b.id] = b.coverUrl
+            }
+        }
+        val newIds = (collection.bookIds + targetIds).distinct()
+        val updatedCovers = buildPreviewCovers(
+            bookIds = newIds,
+            coverLookup = mergedLookup,
+            fallbackExistingCovers = collection.previewCovers,
+        )
+        return collection.copy(
+            bookIds = newIds,
+            bookCount = newIds.size,
+            previewCovers = updatedCovers,
+        )
+    }
+
+    fun removeBooksFromCollection(
+        collection: BookCollection,
+        bookIdsToRemove: Set<String>,
+        coverLookup: Map<String, String?> = emptyMap(),
+    ): BookCollection {
+        if (bookIdsToRemove.isEmpty()) return collection
+        val newIds = collection.bookIds.filterNot { it in bookIdsToRemove }
+        if (newIds.size == collection.bookIds.size) return collection
+        val removedUrls = bookIdsToRemove
+            .mapNotNull { coverLookup[it]?.trim()?.takeIf(String::isNotEmpty) }
+            .filter { url -> newIds.none { remainingId -> coverLookup[remainingId]?.trim() == url } }
+            .toSet()
+        val updatedCovers = buildPreviewCovers(
+            bookIds = newIds,
+            coverLookup = coverLookup,
+            fallbackExistingCovers = collection.previewCovers,
+            removedUrls = removedUrls,
+        )
+        return collection.copy(
+            bookIds = newIds,
+            bookCount = newIds.size,
+            previewCovers = updatedCovers,
+        )
+    }
+
     data class PagedItems<T>(
         val items: List<T>,
         val page: Int,

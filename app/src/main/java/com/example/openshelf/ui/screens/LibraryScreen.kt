@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -157,6 +158,10 @@ fun LibraryScreen(
     onOpenUpload: () -> Unit,
     onClearHistory: () -> Unit,
     onToggleCollectionBooks: (collectionId: String, books: List<Book>) -> Unit = { _, _ -> },
+    onAddBooksToCollections: (collectionIds: Set<String>, books: List<Book>) -> Unit = { colIds, books ->
+        colIds.forEach { id -> onToggleCollectionBooks(id, books) }
+    },
+    onRemoveBooksFromCollection: (collectionId: String, bookIds: Set<String>) -> Unit = { _, _ -> },
     onCreateCollectionWithBooks: (name: String, books: List<Book>) -> Unit = { _, _ -> },
     onReorderCollectionBooks: (collectionId: String, orderedBookIds: List<String>) -> Unit = { _, _ -> },
     onRenameCollection: (collectionId: String, newName: String) -> Unit = { _, _ -> },
@@ -199,6 +204,8 @@ fun LibraryScreen(
     var builderCollection by remember { mutableStateOf<BookCollection?>(null) }
     var showBuilderDialog by remember { mutableStateOf(false) }
     var quickAssignBook by remember { mutableStateOf<Book?>(null) }
+    var workspaceTargetCollectionId by remember { mutableStateOf<String?>(null) }
+    var workspaceInitialTab by remember { mutableIntStateOf(0) }
     var showMultiAssignDialog by remember { mutableStateOf(false) }
     var gooeyExpanded by remember { mutableStateOf(false) }
     var colScope by remember { mutableStateOf("all") } // all, mine, public
@@ -495,28 +502,104 @@ fun LibraryScreen(
                             }
                         }
                         Column(modifier = Modifier.fillMaxSize()) {
+                            // Direct Database Search & Multi-Select Launcher right on the Main Booklists tab
+                            BoooqdGlassSurface(
+                                onClick = {
+                                    quickAssignBook = null
+                                    workspaceTargetCollectionId = null
+                                    workspaceInitialTab = 0
+                                    onBooklistSearchQueryChange("")
+                                    showMultiAssignDialog = true
+                                },
+                                shape = CircleShape,
+                                tone = BoooqdGlassTone.CARD,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("booklist_main_db_search_bar"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = if (isBn) {
+                                            "ডেটাবেস থেকে বই খুঁজে বুকলিস্টে যোগ করুন..."
+                                        } else {
+                                            "Search book database to add to lists..."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PlaylistAdd,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Text(
+                                                text = if (isBn) "মাল্টি-সিলেক্ট" else "Add Books",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        quickAssignBook = null
-                                        showMultiAssignDialog = true
-                                    },
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("library_batch_add_booklist"),
-                                ) {
-                                    Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(if (isBn) "বই যোগ করুন" else "Add Books", style = MaterialTheme.typography.labelMedium)
+                                if (state.localCollections.isNotEmpty()) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            quickAssignBook = null
+                                            workspaceTargetCollectionId = state.localCollections.firstOrNull()?.id
+                                            workspaceInitialTab = 1
+                                            onBooklistSearchQueryChange("")
+                                            showMultiAssignDialog = true
+                                        },
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("library_batch_remove_booklist"),
+                                    ) {
+                                        Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isBn) "একাধিক সরান" else "Batch Remove",
+                                            style = MaterialTheme.typography.labelMedium,
+                                        )
+                                    }
                                 }
                                 listOf(
                                     "all" to (if (isBn) "সব" else "All"),
@@ -547,7 +630,7 @@ fun LibraryScreen(
                                     message = if (isBn) {
                                         "আপনার পড়ার ইতিহাস বা লাইব্রেরি থেকে নিজস্ব বুকলিস্ট তৈরি করুন।"
                                     } else {
-                                        "Create a personal booklist from your reading history and catalog."
+                                        "Create a personal booklist from the book database or your reading history."
                                     },
                                     actionLabel = if (isBn) "নতুন বুকলিস্ট তৈরি করুন" else "Build a Booklist",
                                     onAction = {
@@ -562,8 +645,14 @@ fun LibraryScreen(
                                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = boooqdBottomNavClearance(108.dp)),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    itemsIndexed(filteredCols, key = { idx, it -> "libcol_${idx}_${it.id}" }) { idx, col ->
-                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                    itemsIndexed(filteredCols, key = { idx, it -> "libcol_${idx}_${it.id}" }) { _, col ->
+                                        val canEditCol = col.isLocal ||
+                                            col.id.startsWith("local_") ||
+                                            (!currentUserId.isNullOrBlank() && col.ownerId == currentUserId)
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
                                             CollectionCardItem(
                                                 collection = col,
                                                 lang = lang,
@@ -571,30 +660,74 @@ fun LibraryScreen(
                                                 onClick = { onSelectCollection(col) },
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
-                                            val canEditCol = col.isLocal ||
-                                                col.id.startsWith("local_") ||
-                                                (!currentUserId.isNullOrBlank() && col.ownerId == currentUserId)
                                             if (canEditCol) {
-                                                Surface(
-                                                    onClick = {
-                                                        builderCollection = col
-                                                        onBooklistSearchQueryChange("")
-                                                        showBuilderDialog = true
-                                                    },
-                                                    shape = CircleShape,
-                                                    color = glass.orbBg.copy(alpha = 0.92f),
+                                                Row(
                                                     modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(10.dp)
-                                                        .size(36.dp)
-                                                        .testTag("edit_booklist_${col.id}"),
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 2.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    Box(contentAlignment = Alignment.Center) {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            quickAssignBook = null
+                                                            workspaceTargetCollectionId = col.id
+                                                            workspaceInitialTab = 0
+                                                            onBooklistSearchQueryChange("")
+                                                            showMultiAssignDialog = true
+                                                        },
+                                                        shape = CircleShape,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("booklist_card_add_${col.id}"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text(
+                                                            text = if (isBn) "ডেটাবেস থেকে যোগ" else "Add from DB",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            quickAssignBook = null
+                                                            workspaceTargetCollectionId = col.id
+                                                            workspaceInitialTab = 1
+                                                            onBooklistSearchQueryChange("")
+                                                            showMultiAssignDialog = true
+                                                        },
+                                                        shape = CircleShape,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("booklist_card_remove_${col.id}"),
+                                                    ) {
+                                                        Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text(
+                                                            text = if (isBn) "সরান / ম্যানেজ" else "Multi-Remove",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = {
+                                                            builderCollection = col
+                                                            onBooklistSearchQueryChange("")
+                                                            showBuilderDialog = true
+                                                        },
+                                                        modifier = Modifier.testTag("edit_booklist_${col.id}"),
+                                                    ) {
                                                         Icon(
                                                             imageVector = Icons.Rounded.Edit,
-                                                            contentDescription = if (isBn) "সম্পাদনা" else "Edit booklist",
+                                                            contentDescription = if (isBn) "বুকলিস্ট সম্পাদনা" else "Edit booklist details",
                                                             tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(17.dp),
                                                         )
                                                     }
                                                 }
@@ -887,27 +1020,57 @@ fun LibraryScreen(
     }
 
     if (showMultiAssignDialog) {
-        val candidates = remember(state.history, state.bookmarks, state.myUploads, state.allCachedBooks, state.browseResults) {
-            (state.history + state.bookmarks + state.myUploads + state.allCachedBooks + state.browseResults)
-                .distinctBy { it.id }
+        val candidates = remember(
+            state.history,
+            state.bookmarks,
+            state.myUploads,
+            state.allCachedBooks,
+            state.browseResults,
+            state.trendingBooks,
+            state.newestBooks,
+            state.homeFeedBooks,
+        ) {
+            (
+                state.history +
+                    state.bookmarks +
+                    state.myUploads +
+                    state.allCachedBooks +
+                    state.browseResults +
+                    state.trendingBooks +
+                    state.newestBooks +
+                    state.homeFeedBooks
+                ).distinctBy { it.id }
         }
         BooklistMultiAssignDialog(
             initialBook = quickAssignBook,
             localCollections = state.localCollections,
             candidateBooks = candidates,
+            historyBooks = state.history,
+            bookmarkBooks = state.bookmarks,
             myUploads = state.myUploads,
             userCreatedAuthorGroups = state.userCreatedAuthorGroups,
             lang = lang,
             useBnDigits = bnDigits,
+            preselectedCollectionId = workspaceTargetCollectionId,
+            startInEditMode = quickAssignBook == null,
+            initialWorkspaceTab = workspaceInitialTab,
+            booklistSearchQuery = state.booklistSearchQuery,
+            booklistSearchResults = state.booklistSearchResults,
+            isBooklistSearching = state.isBooklistSearching,
+            onBooklistSearchQueryChange = onBooklistSearchQueryChange,
             onLoadBooksByIds = onLoadBooksByIds,
             onToggleBooksInCollection = onToggleCollectionBooks,
+            onAddBooksToCollections = onAddBooksToCollections,
+            onRemoveBooksFromCollection = onRemoveBooksFromCollection,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
             onReorderCollectionBooks = onReorderCollectionBooks,
             onRenameCollection = onRenameCollection,
             onDeleteCollection = onDeleteCollection,
             onDismiss = {
+                onBooklistSearchQueryChange("")
                 showMultiAssignDialog = false
                 quickAssignBook = null
+                workspaceTargetCollectionId = null
             },
         )
     }

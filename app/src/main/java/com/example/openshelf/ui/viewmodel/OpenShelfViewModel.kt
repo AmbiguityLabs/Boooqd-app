@@ -105,6 +105,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -2346,9 +2348,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(booklistSearchResults = immediate, isBooklistSearching = trimmed.length >= 2) }
 
             if (trimmed.length < 2) return@launch
-            delay(200)
+            delay(180)
             val remote = runCatching {
-                api.fetchBooks(query = trimmed, sort = BookSort.POPULAR, limit = 18)
+                api.fetchBooks(query = trimmed, sort = BookSort.POPULAR, limit = 30)
             }.getOrDefault(emptyList())
             val latestSnap = _uiState.value
             val merged = withContext(Dispatchers.Default) {
@@ -2388,8 +2390,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         state.history.forEach { addBook(it, BooklistCandidateSource.HISTORY) }
 
         // 2. User Activities (bookmarks, likes, active progress, own uploads)
-        val poolById = (state.allCachedBooks + state.bookmarks + state.history + state.myUploads + state.browseResults)
-            .associateBy { it.id }
+        val poolById = (
+            state.allCachedBooks +
+                state.trendingBooks +
+                state.newestBooks +
+                state.homeFeedBooks +
+                state.bookmarks +
+                state.history +
+                state.myUploads +
+                state.browseResults
+            ).associateBy { it.id }
         state.bookmarks.forEach { addBook(it, BooklistCandidateSource.ACTIVITY) }
         state.myUploads.forEach { addBook(it, BooklistCandidateSource.ACTIVITY) }
         state.readingProgress.forEach { prog ->
@@ -2408,7 +2418,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         // 3. Full Catalog Database (cached + live query)
-        (state.allCachedBooks + state.browseResults + remoteCatalog).forEach {
+        (remoteCatalog + state.allCachedBooks + state.browseResults + state.trendingBooks + state.newestBooks + state.homeFeedBooks).forEach {
             addBook(it, BooklistCandidateSource.CATALOG)
         }
 
@@ -2417,13 +2427,21 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 book = book,
                 sources = candidateSources[book.id] ?: setOf(BooklistCandidateSource.CATALOG),
             )
-        }.take(24)
+        }.take(40)
     }
 
     private fun coverLookupFromState(state: OpenShelfUiState): Map<String, String?> {
         val map = LinkedHashMap<String, String?>()
-        (state.allCachedBooks + state.bookmarks + state.history + state.myUploads + state.browseResults + state.trendingBooks + state.newestBooks)
-            .forEach { b ->
+        (
+            state.allCachedBooks +
+                state.homeFeedBooks +
+                state.bookmarks +
+                state.history +
+                state.myUploads +
+                state.browseResults +
+                state.trendingBooks +
+                state.newestBooks
+            ).forEach { b ->
                 if (!b.coverUrl.isNullOrBlank()) {
                     map[b.id] = b.coverUrl
                 }
@@ -2843,46 +2861,216 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun removeBookFromManagedCollection(collectionId: String, bookId: String) {
+    fun addBooksToManagedCollections(collectionIds: Set<String>, books: List<Book>) {
+        val distinctBooks = books.distinctBy { it.id }
+        if (collectionIds.isEmpty() || distinctBooks.isEmpty()) return
+        viewModelScope.launch {
+            val stateSnap = _uiState.value
+            val lookup = coverLookupFromState(stateSnap) + distinctBooks.associate { it.id to it.coverUrl }
+            val isBn = stateSnap.prefs.lang == AppLang.BN
+            val uid = currentUserId()
+
+            val localTargetIds = mutableSetOf<String>()
+            val cloudUpdates = mutableListOf<Triple<BookCollection, BookCollection, List<String>>>()
+
+            for (colId in collectionIds) {
+                if (isLocalOnlyCollection(stateSnap, colId)) {
+                    localTargetIds.add(colId)
+                } else {
+                    val existing = findEditableCloudCollection(stateSnap, colId) ?: continue
+                    val nextCol = BooklistAssignmentLogic.addBooksToCollection(existing, distinctBooks, lookup)
+                    val newIds = distinctBooks.map { it.id }.filterNot { it in existing.bookIds }
+                    cloudUpdates.add(Triple(existing, nextCol, newIds))
+                }
+            }
+
+            if (localTargetIds.isNotEmpty()) {
+                val updatedLocals = _uiState.value.localCollections.map { col ->
+                    if (col.id in localTargetIds) {
+                        BooklistAssignmentLogic.addBooksToCollection(col, distinctBooks, lookup)
+                    } else col
+                }
+                persistCollectionsToDisk(updatedLocals, uid)
+                _uiState.update { cur ->
+                    val activeCol = cur.selectedCollection
+                    val updatedActive = activeCol?.takeIf { it.id in localTargetIds }?.let { ac ->
+                        updatedLocals.firstOrNull { it.id == ac.id }
+                    } ?: activeCol
+                    val updatedActiveBooks = if (activeCol != null && activeCol.id in localTargetIds) {
+                        (cur.selectedCollectionBooks + distinctBooks).distinctBy { it.id }
+                    } else cur.selectedCollectionBooks
+                    cur.copy(
+                        localCollections = updatedLocals,
+                        selectedCollection = updatedActive,
+                        selectedCollectionBooks = updatedActiveBooks,
+                        allCachedBooks = mergeCatalogBooks(cur.allCachedBooks, distinctBooks),
+                    )
+                }
+            }
+
+            if (cloudUpdates.isNotEmpty()) {
+                cloudUpdates.forEach { (_, nextCol, _) ->
+                    val curSnap = _uiState.value
+                    val optimisticBooks = if (curSnap.selectedCollection?.id == nextCol.id) {
+                        (curSnap.selectedCollectionBooks + distinctBooks).distinctBy { it.id }
+                    } else null
+                    applyCloudCollectionUpdateToState(nextCol, optimisticBooks)
+                }
+                try {
+                    withFreshAuth { fresh ->
+                        coroutineScope {
+                            cloudUpdates.flatMap { (existing, _, newIds) ->
+                                newIds.map { bookId ->
+                                    async {
+                                        api.addBookToCloudCollection(existing.id, bookId, fresh.accessToken)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                    }
+                } catch (e: SessionExpiredException) {
+                    logCloudSyncFailure("BooklistCloudBatchAdd", e)
+                    cloudUpdates.forEach { (existing, _, _) ->
+                        applyCloudCollectionUpdateToState(existing)
+                    }
+                    _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+                    return@launch
+                } catch (e: Exception) {
+                    logCloudSyncFailure("BooklistCloudBatchAdd", e)
+                    cloudUpdates.forEach { (existing, _, _) ->
+                        applyCloudCollectionUpdateToState(existing)
+                    }
+                    val lang = _uiState.value.prefs.lang
+                    _uiState.update {
+                        it.copy(
+                            snackbarMessage = HumanMessages.fromThrowable(
+                                e,
+                                lang,
+                                "Could not add books to booklist.",
+                                "বুকলিস্টে বই যোগ করা যায়নি।",
+                            ),
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val totalLists = localTargetIds.size + cloudUpdates.size
+            if (totalLists > 0) {
+                val count = distinctBooks.size
+                val singleName = if (totalLists == 1) {
+                    val onlyId = localTargetIds.firstOrNull() ?: cloudUpdates.first().first.name
+                    val resolvedName = _uiState.value.localCollections.firstOrNull { it.id == onlyId }?.name
+                        ?: cloudUpdates.firstOrNull()?.first?.name
+                        ?: ""
+                    resolvedName
+                } else ""
+                val msg = if (totalLists == 1 && singleName.isNotEmpty()) {
+                    if (count == 1) {
+                        if (isBn) "\"$singleName\" বুকলিস্টে যোগ হয়েছে" else "Added to \"$singleName\""
+                    } else {
+                        if (isBn) "${Formatters.number(count, _uiState.value.useBnDigits)}টি বই \"$singleName\"-এ যোগ হয়েছে" else "Added $count books to \"$singleName\""
+                    }
+                } else {
+                    if (isBn) {
+                        "${Formatters.number(count, _uiState.value.useBnDigits)}টি বই ${Formatters.number(totalLists, _uiState.value.useBnDigits)}টি বুকলিস্টে যোগ হয়েছে"
+                    } else {
+                        "Added $count book${if (count == 1) "" else "s"} to $totalLists booklists"
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        allCachedBooks = mergeCatalogBooks(it.allCachedBooks, distinctBooks),
+                        snackbarMessage = msg,
+                    )
+                }
+            }
+        }
+    }
+
+    fun removeBooksFromManagedCollection(collectionId: String, bookIds: Set<String>) {
+        if (bookIds.isEmpty()) return
         val stateSnap = _uiState.value
+        val lookup = coverLookupFromState(stateSnap)
+        val isBn = stateSnap.prefs.lang == AppLang.BN
+        val count = bookIds.size
+
         if (isLocalOnlyCollection(stateSnap, collectionId)) {
-            removeBookFromLocalCollection(collectionId, bookId)
+            viewModelScope.launch {
+                var targetName = ""
+                val updated = _uiState.value.localCollections.map { col ->
+                    if (col.id == collectionId) {
+                        targetName = col.name
+                        BooklistAssignmentLogic.removeBooksFromCollection(col, bookIds, lookup)
+                    } else col
+                }
+                persistCollectionsToDisk(updated, currentUserId())
+                _uiState.update { state ->
+                    val activeCol = state.selectedCollection
+                    val msg = if (count == 1) {
+                        if (isBn) "\"$targetName\" থেকে সরানো হয়েছে" else "Removed from \"$targetName\""
+                    } else {
+                        if (isBn) "${Formatters.number(count, state.useBnDigits)}টি বই \"$targetName\" থেকে সরানো হয়েছে" else "Removed $count books from \"$targetName\""
+                    }
+                    state.copy(
+                        localCollections = updated,
+                        selectedCollection = if (activeCol?.id == collectionId) {
+                            updated.firstOrNull { it.id == collectionId }
+                        } else activeCol,
+                        selectedCollectionBooks = if (activeCol?.id == collectionId) {
+                            state.selectedCollectionBooks.filterNot { it.id in bookIds }
+                        } else state.selectedCollectionBooks,
+                        snackbarMessage = msg,
+                    )
+                }
+            }
             return
         }
+
         val targetCol = findEditableCloudCollection(stateSnap, collectionId) ?: return
         viewModelScope.launch {
-            val lookup = coverLookupFromState(stateSnap)
-            val newIds = targetCol.bookIds.filterNot { it == bookId }
-            val nextCol = targetCol.copy(
-                bookIds = newIds,
-                bookCount = newIds.size,
-                previewCovers = BooklistAssignmentLogic.buildPreviewCovers(newIds, lookup, targetCol.previewCovers),
-            )
+            val nextCol = BooklistAssignmentLogic.removeBooksFromCollection(targetCol, bookIds, lookup)
             val optimisticBooks = if (stateSnap.selectedCollection?.id == collectionId) {
-                stateSnap.selectedCollectionBooks.filterNot { it.id == bookId }
+                stateSnap.selectedCollectionBooks.filterNot { it.id in bookIds }
             } else null
             applyCloudCollectionUpdateToState(nextCol, optimisticBooks)
             try {
                 withFreshAuth { fresh ->
-                    api.removeBookFromCloudCollection(collectionId, bookId, fresh.accessToken)
+                    if (bookIds.size > 3 && nextCol.bookIds.none { it.startsWith("local_") }) {
+                        api.replaceCloudCollectionBooks(collectionId, nextCol.bookIds, fresh.accessToken).getOrThrow()
+                    } else {
+                        coroutineScope {
+                            bookIds.map { bid ->
+                                async {
+                                    api.removeBookFromCloudCollection(collectionId, bid, fresh.accessToken)
+                                }
+                            }.awaitAll()
+                        }
+                    }
                 }
-                val isBn = _uiState.value.prefs.lang == AppLang.BN
-                _uiState.update {
-                    it.copy(snackbarMessage = if (isBn) "বইটি লিস্ট থেকে সরানো হয়েছে" else "Removed from booklist")
+                val msg = if (count == 1) {
+                    if (isBn) "বইটি লিস্ট থেকে সরানো হয়েছে" else "Removed from booklist"
+                } else {
+                    if (isBn) "${Formatters.number(count, _uiState.value.useBnDigits)}টি বই লিস্ট থেকে সরানো হয়েছে" else "Removed $count books from \"${targetCol.name}\""
                 }
+                _uiState.update { it.copy(snackbarMessage = msg) }
             } catch (e: SessionExpiredException) {
-                logCloudSyncFailure("BooklistCloudRemoveBook", e)
+                logCloudSyncFailure("BooklistCloudBatchRemove", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
-                logCloudSyncFailure("BooklistCloudRemoveBook", e)
+                logCloudSyncFailure("BooklistCloudBatchRemove", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
-                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not remove book.", "বইটি সরানো যায়নি।"))
+                    it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not remove books.", "বইগুলো সরানো যায়নি।"))
                 }
             }
         }
+    }
+
+    fun removeBookFromManagedCollection(collectionId: String, bookId: String) {
+        removeBooksFromManagedCollection(collectionId, setOf(bookId))
     }
 
     fun reorderBooksInManagedCollection(collectionId: String, orderedBookIds: List<String>) {

@@ -89,6 +89,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -520,9 +521,10 @@ private fun CenteredPosterDeckHero(
     onChangeIndex: (Int) -> Unit,
     onSelectBook: (Book) -> Unit,
 ) {
+    val motionPolicy = LocalBoooqdMotionPolicy.current
     val dotProgress = remember { Animatable(0f) }
-    LaunchedEffect(activeIndex, posters.size) {
-        if (posters.size > 1) {
+    LaunchedEffect(activeIndex, posters.size, motionPolicy.reducedMotion) {
+        if (posters.size > 1 && !motionPolicy.reducedMotion) {
             dotProgress.snapTo(0f)
             dotProgress.animateTo(
                 targetValue = 1f,

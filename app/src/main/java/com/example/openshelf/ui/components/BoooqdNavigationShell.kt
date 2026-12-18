@@ -2,7 +2,6 @@
 
 package com.example.openshelf.ui.components
 
-import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -217,7 +216,7 @@ class BoooqdScrollCollapseState {
         if (mag < 0.5f) return
         accumulatedScrollPx += mag
         if (accumulatedScrollPx >= 6f) {
-            lastScrollDeltaAtMs = SystemClock.uptimeMillis()
+            lastScrollDeltaAtMs = System.nanoTime() / 1_000_000L
             if (isBottomNavHoldRevealed) isBottomNavHoldRevealed = false
             if (isBottomNavForceRevealed) isBottomNavForceRevealed = false
             if (!isActivelyScrolling) {

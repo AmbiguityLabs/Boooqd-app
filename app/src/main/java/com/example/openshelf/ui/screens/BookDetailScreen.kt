@@ -185,6 +185,12 @@ fun BookDetailScreen(
     onReorderCollectionBooks: (String, List<String>) -> Unit = { _, _ -> },
     onRenameCollection: (String, String) -> Unit = { _, _ -> },
     onDeleteCollection: (String) -> Unit = {},
+    booklistSearchQuery: String = "",
+    booklistSearchResults: List<com.example.openshelf.model.BooklistSearchCandidate> = emptyList(),
+    isBooklistSearching: Boolean = false,
+    onBooklistSearchQueryChange: (String) -> Unit = {},
+    onAddBooksToCollections: ((Set<String>, List<Book>) -> Unit)? = null,
+    onRemoveBooksFromCollection: ((String, Set<String>) -> Unit)? = null,
     downloadRecord: BookDownloadRecord? = null,
     onPauseDownload: (Book) -> Unit = {},
     onResumeDownload: (Book) -> Unit = {},
@@ -1130,13 +1136,22 @@ fun BookDetailScreen(
             userCreatedAuthorGroups = userCreatedAuthorGroups,
             lang = lang,
             useBnDigits = useBnDigits,
+            booklistSearchQuery = booklistSearchQuery,
+            booklistSearchResults = booklistSearchResults,
+            isBooklistSearching = isBooklistSearching,
+            onBooklistSearchQueryChange = onBooklistSearchQueryChange,
             onLoadBooksByIds = onLoadBooksByIdsForBooklist,
             onToggleBooksInCollection = onToggleCollectionBooks,
+            onAddBooksToCollections = onAddBooksToCollections,
+            onRemoveBooksFromCollection = onRemoveBooksFromCollection,
             onCreateCollectionWithBooks = onCreateCollectionWithBooks,
             onReorderCollectionBooks = onReorderCollectionBooks,
             onRenameCollection = onRenameCollection,
             onDeleteCollection = onDeleteCollection,
-            onDismiss = { showAddToColDialog = false },
+            onDismiss = {
+                onBooklistSearchQueryChange("")
+                showAddToColDialog = false
+            },
         )
     }
 

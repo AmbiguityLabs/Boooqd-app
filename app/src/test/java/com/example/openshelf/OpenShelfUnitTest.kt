@@ -1910,6 +1910,51 @@ class OpenShelfUnitTest {
         )
         assertEquals(listOf("bk_3", "bk_1"), assigned.first().bookIds)
     }
+
+    @Test
+    fun booklistAssignment_batchAddAndBatchRemovePreserveRemainingCovers() {
+        val b1 = Book(id = "bk_1", title = "One", author = "A", category = "C", coverUrl = "https://cdn.example.com/1.jpg")
+        val b2 = Book(id = "bk_2", title = "Two", author = "A", category = "C", coverUrl = "https://cdn.example.com/2.jpg")
+        val b3 = Book(id = "bk_3", title = "Three", author = "A", category = "C", coverUrl = "https://cdn.example.com/3.jpg")
+        val covers = mapOf(
+            b1.id to b1.coverUrl,
+            b2.id to b2.coverUrl,
+            b3.id to b3.coverUrl,
+        )
+        val initial = com.example.openshelf.model.BookCollection(
+            id = "col_batch",
+            name = "Reading Queue",
+            isLocal = true,
+            bookIds = listOf("bk_1"),
+            bookCount = 1,
+            previewCovers = listOf("https://cdn.example.com/1.jpg"),
+        )
+
+        val afterBatchAdd = com.example.openshelf.model.BooklistAssignmentLogic.addBooksToCollection(
+            collection = initial,
+            books = listOf(b1, b2, b3),
+            coverLookup = covers,
+        )
+        assertEquals(listOf("bk_1", "bk_2", "bk_3"), afterBatchAdd.bookIds)
+        assertEquals(3, afterBatchAdd.bookCount)
+        assertEquals(listOf("https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg", "https://cdn.example.com/3.jpg"), afterBatchAdd.previewCovers)
+
+        val afterBatchRemove = com.example.openshelf.model.BooklistAssignmentLogic.removeBooksFromCollection(
+            collection = afterBatchAdd,
+            bookIdsToRemove = setOf("bk_1", "bk_3"),
+            coverLookup = covers,
+        )
+        assertEquals(listOf("bk_2"), afterBatchRemove.bookIds)
+        assertEquals(1, afterBatchRemove.bookCount)
+        assertEquals(listOf("https://cdn.example.com/2.jpg"), afterBatchRemove.previewCovers)
+
+        val unchanged = com.example.openshelf.model.BooklistAssignmentLogic.removeBooksFromCollection(
+            collection = afterBatchRemove,
+            bookIdsToRemove = emptySet(),
+            coverLookup = covers,
+        )
+        assertEquals(afterBatchRemove, unchanged)
+    }
 }
 
 
