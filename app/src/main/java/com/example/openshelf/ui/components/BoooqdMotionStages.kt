@@ -98,7 +98,7 @@ import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
-import com.example.openshelf.ui.theme.MonoFontFamily
+import com.example.ui.theme.MonoFontFamily
 
 /**
  * 2. Lightweight Material 3 Book Opening Progress Dialog (replaces custom book opening animation).

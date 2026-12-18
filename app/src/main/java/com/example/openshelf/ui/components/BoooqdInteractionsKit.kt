@@ -140,7 +140,7 @@ import com.example.openshelf.ui.theme.BoooqdMotionPolicy
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.boooqdPressScale
-import com.example.openshelf.ui.theme.MonoFontFamily
+import com.example.ui.theme.MonoFontFamily
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay

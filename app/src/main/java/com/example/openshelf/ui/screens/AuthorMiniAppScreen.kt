@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorShowcasePrefs
 import com.example.openshelf.model.Book
@@ -248,7 +249,14 @@ fun AuthorMiniAppScreen(
                     )
                 }
                 IconButton(
-                    onClick = {},
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "$authorName — boooqd")
+                            putExtra(Intent.EXTRA_TEXT, "$authorName on boooqd\n${OpenShelfConfig.WEB_BASE_URL}")
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, null))
+                    },
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,

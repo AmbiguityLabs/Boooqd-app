@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -92,7 +93,18 @@ fun PublicProfileScreen(
     val context = LocalContext.current
     val isBn = lang == AppLang.BN
 
-    val shareProfileAction: (() -> Unit)? = profile?.let { {} }
+    val shareProfileAction: (() -> Unit)? = profile?.let { p ->
+        {
+            val slug = p.username?.takeIf { it.isNotBlank() } ?: p.id
+            val shareUrl = "${OpenShelfConfig.WEB_BASE_URL}/u/$slug"
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "${p.displayName} — boooqd")
+                putExtra(Intent.EXTRA_TEXT, "${p.displayName} on boooqd\n$shareUrl")
+            }
+            context.startActivity(Intent.createChooser(sendIntent, null))
+        }
+    }
 
     BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
         val glass = LocalBoooqdGlass.current

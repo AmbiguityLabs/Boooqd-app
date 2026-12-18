@@ -1,7 +1,7 @@
 package com.example.openshelf.core
 
+import android.content.ComponentCallbacks2
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -10,503 +10,662 @@ import android.os.ProxyFileDescriptorCallback
 import android.os.storage.StorageManager
 import android.system.ErrnoException
 import android.system.OsConstants
-import android.util.LruCache
-import com.example.openshelf.data.AppApiException
-import com.example.openshelf.data.BoooqdHttpClient
-import com.example.openshelf.data.OpenShelfWorkerClient
+import androidx.annotation.RequiresApi
+import com.example.openshelf.data.OpenShelfApiClient
+import com.example.openshelf.data.OpenShelfApiException
 import com.example.openshelf.model.PdfTicket
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
+import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.util.Collections
+import java.util.LinkedHashMap
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.min
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * PDFGate v4.9.1 / v5.1.1 Strict Closed-Range Stream Engine for Android PdfRenderer:
- * - Strips `?t=` from URL and attaches `X-Read-Ticket` header cleanly
- * - Single-flight ticket acquisition + silent expiry refresh (60s lead buffer)
- * - Strictly enforces `Range: bytes=start-end` <= min(maxChunkBytes, 1 MB)
- * - Bounded concurrency gate (max 3 simultaneous chunk requests)
- * - Two-tier chunk cache: L1 RAM LRU (8 MB) + L2 disk sparse chunk store (`cacheDir/pdf_stream_cache/<bookId>/`)
- * - API 26+: True zero-copy seekable `ProxyFileDescriptorCallback` (opens 300 MB PDFs instantaneously)
- * - API 24-25: Streams bounded chunks into local temp file cleanly
+ * On-demand HTTP `Range` chunk streamer built specifically for Cloudflare Worker `PDFGate v5.1.1`.
+ *
+ * Instead of downloading the entire 10–100 MB PDF upfront before opening the reader:
+ * 1. Requests aligned 512 KB blocks (`<= ticket.maxChunkBytes`, fitting inside PDFGate's 1 MB L1 RAM cache)
+ *    and prefetches the next 2 blocks asynchronously so page turns stay instant.
+ * 2. Caches fetched blocks in an in-memory LRU (16 MB) AND a per-book sparse disk block directory so each
+ *    byte range is fetched over the network at most once.
+ * 3. Exposes a virtual seekable [ParcelFileDescriptor] via [StorageManager.openProxyFileDescriptor] (API 26+)
+ *    directly to Android's native `PdfRenderer` / PDFium, so Page 1 opens rapidly by fetching header and
+ *    trailer in parallel.
+ * 4. Automatically refreshes expired `read` tickets on HTTP 401/403/410 mid-session.
  */
 class PdfGateRangeStreamSource(
-    context: Context,
     private val bookId: String,
-    initialTicket: PdfTicket,
-    private val workerClient: OpenShelfWorkerClient,
-    private val http: BoooqdHttpClient,
-    private val accessTokenProvider: suspend () -> String?,
+    private val httpClient: OkHttpClient,
+    private val blocksRootDir: File,
+    initialTicket: PdfTicket? = null,
+    private val directUrl: String? = null,
+    private val accessTokenProvider: () -> String? = { null },
+    private val ticketRefresher: (suspend () -> PdfTicket)? = null,
 ) : Closeable {
 
-    data class CleanReadRequest(
-        val url: String,
-        val ticketHeaderToken: String?,
-    )
+    companion object {
+        const val DEFAULT_BLOCK_SIZE: Int = 512 * 1024 // 512 KB — halves round trips while staying well under PDFGate 1 MB L1 cap
+        const val MIN_BLOCK_SIZE: Int = 64 * 1024
+        const val MAX_BLOCK_SIZE: Int = 1024 * 1024
+        private val SAFE_BOOK_ID_REGEX = Regex("""[^A-Za-z0-9_\-]""")
+        private val SAFE_SHA_TAG_REGEX = Regex("""[^A-Za-z0-9]""")
+        private val registryLock = Any()
+        private val activeSources: MutableSet<PdfGateRangeStreamSource> =
+            Collections.newSetFromMap(WeakHashMap())
 
-    private val appContext = context.applicationContext
-    private val cacheRoot = File(appContext.cacheDir, "$STREAM_CACHE_DIR_NAME/${safeId(bookId)}")
-    private val ticketMutex = Mutex()
+        private val SHARED_PREFETCH_EXECUTOR: ExecutorService by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            val threads = HardwareProfile.snapshot().streamPrefetchThreads
+            Executors.newFixedThreadPool(threads) { runnable ->
+                Thread(runnable, "boooqd-pdf-prefetch").apply { isDaemon = true }
+            }
+        }
+
+        fun trimAllMemory(level: Int) {
+            val snapshot = synchronized(registryLock) { activeSources.toList() }
+            for (src in snapshot) {
+                src.trimMemory(level)
+            }
+        }
+
+        /**
+         * Chooses a block size that never exceeds PDFGate's `max_chunk_bytes` limit.
+         */
+        fun chooseBlockSize(maxChunkBytes: Long?): Int {
+            val serverCap = (maxChunkBytes ?: MAX_BLOCK_SIZE.toLong())
+                .coerceIn(MIN_BLOCK_SIZE.toLong(), MAX_BLOCK_SIZE.toLong())
+                .toInt()
+            return minOf(DEFAULT_BLOCK_SIZE, serverCap)
+        }
+
+        /**
+         * Computes the inclusive HTTP `Range` byte bounds `[start, end]` for [blockIndex].
+         */
+        fun computeBlockRange(
+            blockIndex: Int,
+            blockSize: Int,
+            knownTotalSize: Long?,
+        ): Pair<Long, Long> {
+            val safeIndex = blockIndex.coerceAtLeast(0).toLong()
+            val start = safeIndex * blockSize.toLong()
+            val rawEnd = start + blockSize.toLong() - 1L
+            val end = if (knownTotalSize != null && knownTotalSize > 0L) {
+                minOf(rawEnd, knownTotalSize - 1L).coerceAtLeast(start)
+            } else {
+                rawEnd
+            }
+            return start to end
+        }
+
+        /**
+         * Pure multi-block reader used by `ProxyFileDescriptorCallback.onRead` and unit-tested directly.
+         */
+        fun readRangeIntoBuffer(
+            offset: Long,
+            size: Int,
+            dest: ByteArray,
+            totalSize: Long,
+            blockSize: Int,
+            loadBlock: (blockIndex: Int) -> ByteArray,
+        ): Int {
+            if (size <= 0 || offset < 0L || offset >= totalSize || dest.isEmpty()) return 0
+            val toRead = minOf(size.toLong(), dest.size.toLong(), totalSize - offset).toInt()
+            if (toRead <= 0) return 0
+
+            var copied = 0
+            var cursor = offset
+            while (copied < toRead) {
+                val blockIdx = (cursor / blockSize.toLong()).toInt()
+                val offsetInBlock = (cursor % blockSize.toLong()).toInt()
+                val blockBytes = loadBlock(blockIdx)
+                if (offsetInBlock >= blockBytes.size) break
+                val available = blockBytes.size - offsetInBlock
+                val chunk = minOf(toRead - copied, available)
+                if (chunk <= 0) break
+                System.arraycopy(blockBytes, offsetInBlock, dest, copied, chunk)
+                copied += chunk
+                cursor += chunk.toLong()
+            }
+            return copied
+        }
+
+        fun hasValidPdfHeader(bytes: ByteArray): Boolean {
+            if (bytes.size < 5) return false
+            val limit = minOf(bytes.size - 5, 1024)
+            for (i in 0..limit) {
+                if (bytes[i] == '%'.code.toByte() &&
+                    bytes[i + 1] == 'P'.code.toByte() &&
+                    bytes[i + 2] == 'D'.code.toByte() &&
+                    bytes[i + 3] == 'F'.code.toByte() &&
+                    bytes[i + 4] == '-'.code.toByte()
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun isTransientRetryStatus(code: Int): Boolean =
+            code == 408 || code == 429 || code in 500..599
+
+        fun parseUnsatisfiableTotal(contentRange: String?): Long? {
+            if (contentRange.isNullOrBlank()) return null
+            return OpenShelfApiClient.parseContentRangeTotal(contentRange)?.takeIf { it > 0L }
+        }
+    }
+
+    @Volatile
+    private var activeTicket: PdfTicket? = initialTicket
+
+    @Volatile
+    private var totalSizeBytes: Long = initialTicket?.sizeBytes?.takeIf { it > 0L } ?: -1L
+
+    val blockSize: Int = chooseBlockSize(initialTicket?.maxChunkBytes)
+
     private val closed = AtomicBoolean(false)
-    private val rangeGate = Semaphore(3)
+    private val networkBytesCounter = AtomicLong(0L)
 
     @Volatile
-    private var currentTicket: PdfTicket = initialTicket
+    private var handlerThread: HandlerThread? = null
 
-    @Volatile
-    private var knownTotalLength: Long = initialTicket.sizeBytes?.takeIf { it > 0L } ?: -1L
+    private val streamHttpClient: OkHttpClient = httpClient.newBuilder()
+        .cache(null)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
 
-    private val maxHttpRangeBytes: Long = minOf(
-        initialTicket.maxChunkBytes.takeIf { it > 0L } ?: DEFAULT_MAX_CHUNK_BYTES,
-        DEFAULT_MAX_CHUNK_BYTES,
-    ).coerceAtLeast(CHUNK_BLOCK_SIZE.toLong())
+    private val blockStripes = Array(64) { Any() }
+    private val prefetchInFlight = ConcurrentHashMap.newKeySet<Int>()
+    private val ticketRefreshLock = Any()
 
-    private val ramBlocks = object : LruCache<Int, ByteArray>(16) {}
-    private val inFlightChunks = ConcurrentHashMap<Int, CompletableDeferred<ByteArray>>()
-    private val handlerThread: HandlerThread? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            HandlerThread("boooqd-pdf-proxy-${safeId(bookId)}").apply { start() }
+    private val hardwareCaps: HardwareCapabilities = HardwareProfile.snapshot()
+    private val maxMemoryBytes: Long = hardwareCaps.streamBlockMemoryBytes
+
+    // Hardware-scaled byte-budgeted in-memory LRU of fetched blocks
+    private val memoryCacheLock = Any()
+    private var memoryCacheBytes: Long = 0L
+    private val memoryCache = LinkedHashMap<Int, ByteArray>(32, 0.75f, true)
+
+    init {
+        synchronized(registryLock) {
+            activeSources.add(this)
+        }
+    }
+
+    private fun getCachedBlock(blockIndex: Int): ByteArray? = synchronized(memoryCacheLock) {
+        memoryCache[blockIndex]
+    }
+
+    private fun hasCachedBlock(blockIndex: Int): Boolean = synchronized(memoryCacheLock) {
+        memoryCache.containsKey(blockIndex)
+    }
+
+    private fun putCachedBlock(blockIndex: Int, bytes: ByteArray) {
+        synchronized(memoryCacheLock) {
+            val prev = memoryCache.put(blockIndex, bytes)
+            if (prev != null) {
+                memoryCacheBytes -= prev.size.toLong()
+            }
+            memoryCacheBytes += bytes.size.toLong()
+            evictToBudgetLocked(maxMemoryBytes)
+        }
+    }
+
+    private fun evictToBudgetLocked(budgetBytes: Long) {
+        if (memoryCacheBytes <= budgetBytes || memoryCache.size <= 1) return
+        val it = memoryCache.entries.iterator()
+        while (it.hasNext() && memoryCacheBytes > budgetBytes && memoryCache.size > 1) {
+            val evicted = it.next()
+            memoryCacheBytes -= evicted.value.size.toLong()
+            it.remove()
+        }
+    }
+
+    fun trimMemory(level: Int) {
+        if (closed.get()) return
+        synchronized(memoryCacheLock) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+                    level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
+                    memoryCache.clear()
+                    memoryCacheBytes = 0L
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                    level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    evictToBudgetLocked(maxMemoryBytes / 4L)
+                }
+                else -> {
+                    evictToBudgetLocked(maxMemoryBytes / 2L)
+                }
+            }
+        }
+    }
+
+    private fun clearCachedBlocks() {
+        synchronized(memoryCacheLock) {
+            memoryCache.clear()
+            memoryCacheBytes = 0L
+        }
+    }
+
+    private val bookBlockDir: File by lazy {
+        val safeBookId = bookId.replace(SAFE_BOOK_ID_REGEX, "_").take(48)
+        val shaTag = activeTicket?.sha256?.take(10)?.replace(SAFE_SHA_TAG_REGEX, "").orEmpty()
+        val dirName = if (shaTag.isNotEmpty()) "${safeBookId}_${shaTag}_${blockSize}" else "${safeBookId}_${blockSize}"
+        File(blocksRootDir, dirName).apply {
+            mkdirs()
+            runCatching { setLastModified(System.currentTimeMillis()) }
+        }
+    }
+
+    val totalSize: Long
+        get() = totalSizeBytes
+
+    val streamedNetworkBytes: Long
+        get() = networkBytesCounter.get()
+
+    /**
+     * Fetches Block 0 to verify `%PDF-` header & resolve exact [totalSize], while concurrently warming
+     * the trailer (last block) when total size is already known so PDFium's `xref` parse completes fast.
+     */
+    fun initializeAndWarmTrailer() {
+        val knownSize = totalSizeBytes
+        val precomputedLastIdx = if (knownSize > blockSize.toLong()) {
+            ((knownSize - 1L) / blockSize.toLong()).toInt()
+        } else {
+            0
+        }
+
+        val lastBlockFuture = if (precomputedLastIdx > 0 && !closed.get()) {
+            runCatching {
+                SHARED_PREFETCH_EXECUTOR.submit<Unit> {
+                    if (!closed.get()) {
+                        runCatching { getOrFetchBlock(precomputedLastIdx, triggerPrefetch = false) }
+                    }
+                }
+            }.getOrNull()
         } else {
             null
         }
 
-    suspend fun openParcelFileDescriptor(): ParcelFileDescriptor {
-        prepareDiskMeta()
-        val totalSize = resolveTotalLength()
-        if (totalSize <= 0L) {
-            throw AppApiException(statusCode = 404, message = "PDF ফাইলের সঠিক আকার নির্ণয় করা যায়নি।")
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val sm = appContext.getSystemService(StorageManager::class.java)
-            val thread = handlerThread
-            if (sm != null && thread != null) {
-                val callback = object : ProxyFileDescriptorCallback() {
-                    override fun onGetSize(): Long = totalSize
-
-                    override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
-                        if (closed.get()) throw ErrnoException("onRead", OsConstants.EBADF)
-                        if (offset >= totalSize || size <= 0) return 0
-                        val toRead = minOf(size.toLong(), totalSize - offset).toInt()
-                        return try {
-                            val bytes = runBlocking(Dispatchers.IO) {
-                                readRangeInternal(offset, offset + toRead)
-                            }
-                            val copyLen = minOf(toRead, bytes.size)
-                            System.arraycopy(bytes, 0, data, 0, copyLen)
-                            copyLen
-                        } catch (_: Throwable) {
-                            throw ErrnoException("onRead", OsConstants.EIO)
-                        }
-                    }
-
-                    override fun onRelease() {
-                        close()
-                    }
+        var block0 = getOrFetchBlock(0, triggerPrefetch = true)
+        if (!hasValidPdfHeader(block0)) {
+            // Evict potentially corrupt cached block 0 from an aborted write/cache and re-fetch cleanly
+            synchronized(blockStripes[0]) {
+                synchronized(memoryCacheLock) {
+                    memoryCache.remove(0)?.let { memoryCacheBytes -= it.size.toLong() }
                 }
-                return sm.openProxyFileDescriptor(
-                    ParcelFileDescriptor.MODE_READ_ONLY,
-                    callback,
-                    Handler(thread.looper),
-                )
+                runCatching { File(bookBlockDir, "b_0.bin").delete() }
+            }
+            block0 = getOrFetchBlock(0, triggerPrefetch = true)
+            if (!hasValidPdfHeader(block0)) {
+                throw IOException("This file seems damaged or isn't a valid PDF.")
             }
         }
+        if (totalSizeBytes <= 0L) {
+            totalSizeBytes = block0.size.toLong()
+        }
 
-        // API 24-25 fallback: materialize locally using strict capped range requests
-        val localFile = File(cacheRoot.apply { mkdirs() }, "assembled.pdf")
-        if (!localFile.exists() || localFile.length() != totalSize) {
-            val part = File(cacheRoot, "assembled.part")
-            withContext(Dispatchers.IO) {
-                FileOutputStream(part).use { out ->
-                    var offset = 0L
-                    while (offset < totalSize && !closed.get()) {
-                        val end = minOf(totalSize, offset + maxHttpRangeBytes)
-                        val chunk = readRangeInternal(offset, end)
-                        out.write(chunk)
-                        offset += chunk.size
-                    }
-                    out.flush()
-                }
-                if (localFile.exists()) localFile.delete()
-                part.renameTo(localFile)
+        val finalLastIdx = if (totalSizeBytes > blockSize.toLong()) {
+            ((totalSizeBytes - 1L) / blockSize.toLong()).toInt()
+        } else {
+            0
+        }
+
+        if (finalLastIdx > 0) {
+            if (lastBlockFuture != null && finalLastIdx == precomputedLastIdx) {
+                runCatching { lastBlockFuture.get(4, TimeUnit.SECONDS) }
+            } else {
+                runCatching { getOrFetchBlock(finalLastIdx, triggerPrefetch = false) }
             }
         }
-        return ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
-    private suspend fun prepareDiskMeta() = withContext(Dispatchers.IO) {
-        cacheRoot.mkdirs()
-        val metaFile = File(cacheRoot, "meta.json")
-        if (metaFile.exists()) {
-            val existingSha = runCatching { JSONObject(metaFile.readText()).optString("sha256", "") }.getOrNull()
-            val nextSha = currentTicket.sha256.orEmpty()
-            if (existingSha != null && nextSha.isNotEmpty() && existingSha.isNotEmpty() && existingSha != nextSha) {
-                cacheRoot.listFiles()?.forEach { runCatching { it.delete() } }
-            }
+    @RequiresApi(Build.VERSION_CODES.O)
+    fun openProxyParcelFileDescriptor(context: Context): ParcelFileDescriptor {
+        check(!closed.get()) { "PdfGateRangeStreamSource is already closed" }
+        if (totalSizeBytes <= 0L) {
+            initializeAndWarmTrailer()
         }
-        val obj = JSONObject()
-            .put("bookId", bookId)
-            .put("sha256", currentTicket.sha256.orEmpty())
-            .put("totalLength", knownTotalLength)
-            .put("updatedAt", System.currentTimeMillis())
-        runCatching { metaFile.writeText(obj.toString()) }
-    }
+        val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
+        val thread = HandlerThread("boooqd-pdf-stream-${bookId.take(8)}").apply { start() }
+        handlerThread = thread
+        val handler = Handler(thread.looper)
 
-    suspend fun resolveTotalLength(): Long {
-        val cached = knownTotalLength
-        if (cached > 0L) return cached
+        val callback = object : ProxyFileDescriptorCallback() {
+            override fun onGetSize(): Long {
+                val sz = totalSizeBytes
+                if (sz <= 0L) {
+                    throw ErrnoException("onGetSize", OsConstants.EIO)
+                }
+                return sz
+            }
 
-        val ticket = ensureValidTicket()
-        val reqMeta = getCleanReadRequest(ticket)
-        val probeReq = Request.Builder()
-            .url(reqMeta.url)
-            .header("Range", "bytes=0-0")
-            .apply {
-                if (!reqMeta.ticketHeaderToken.isNullOrBlank()) {
-                    header("X-Read-Ticket", reqMeta.ticketHeaderToken)
+            override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
+                if (closed.get()) {
+                    throw ErrnoException("onRead", OsConstants.EBADF)
+                }
+                val sz = totalSizeBytes
+                if (sz <= 0L) {
+                    throw ErrnoException("onRead", OsConstants.EIO)
+                }
+                return try {
+                    readRangeIntoBuffer(
+                        offset = offset,
+                        size = size,
+                        dest = data,
+                        totalSize = sz,
+                        blockSize = blockSize,
+                        loadBlock = { idx -> getOrFetchBlock(idx, triggerPrefetch = true) },
+                    )
+                } catch (e: Throwable) {
+                    throw ErrnoException("onRead", OsConstants.EIO, e)
                 }
             }
-            .get()
-            .build()
 
-        val totalFromNet = withContext(Dispatchers.IO) {
-            http.executeRaw(probeReq, http.transferClient).use { res ->
-                if (res.code == 401 || res.code == 403 || res.code == 410) {
-                    refreshTicketSilently()
-                }
-                val contentRange = res.header("Content-Range")
-                val parsedRangeTotal = contentRange
-                    ?.substringAfterLast('/', "")
-                    ?.trim()
-                    ?.toLongOrNull()
-                val contentLength = res.header("Content-Length")?.trim()?.toLongOrNull()
-                parsedRangeTotal ?: if (res.code == 200) contentLength else null
+            override fun onRelease() {
+                close()
             }
         }
-        if (totalFromNet != null && totalFromNet > 0L) {
-            knownTotalLength = totalFromNet
-            return totalFromNet
-        }
-        return -1L
-    }
-
-    private suspend fun readRangeInternal(beginInclusive: Long, endExclusive: Long): ByteArray {
-        val total = resolveTotalLength()
-        val safeBegin = beginInclusive.coerceAtLeast(0L)
-        val safeEnd = endExclusive.coerceAtMost(total)
-        if (safeEnd <= safeBegin) return ByteArray(0)
-
-        val firstChunk = (safeBegin / CHUNK_BLOCK_SIZE).toInt()
-        val lastChunk = ((safeEnd - 1L) / CHUNK_BLOCK_SIZE).toInt()
-        val chunkMap = LinkedHashMap<Int, ByteArray>()
-        val missing = ArrayList<Int>()
-
-        for (idx in firstChunk..lastChunk) {
-            val ramHit = synchronized(ramBlocks) { ramBlocks.get(idx) }
-            if (ramHit != null) {
-                chunkMap[idx] = ramHit
-                continue
-            }
-            val diskHit = readDiskChunk(idx)
-            if (diskHit != null) {
-                synchronized(ramBlocks) { ramBlocks.put(idx, diskHit) }
-                chunkMap[idx] = diskHit
-                continue
-            }
-            missing.add(idx)
-        }
-
-        if (missing.isNotEmpty()) {
-            val maxBlocksPerReq = maxOf(1, (maxHttpRangeBytes / CHUNK_BLOCK_SIZE).toInt())
-            var cursor = 0
-            while (cursor < missing.size) {
-                val startIdx = missing[cursor]
-                var endIdx = startIdx
-                while (
-                    cursor + 1 < missing.size &&
-                    missing[cursor + 1] == endIdx + 1 &&
-                    endIdx - startIdx + 1 < maxBlocksPerReq
-                ) {
-                    cursor++
-                    endIdx = missing[cursor]
-                }
-                cursor++
-
-                if (startIdx == endIdx) {
-                    chunkMap[startIdx] = loadAlignedChunk(startIdx, total)
-                } else {
-                    val byteStart = startIdx.toLong() * CHUNK_BLOCK_SIZE
-                    val byteEndInclusive = minOf(total - 1L, (endIdx.toLong() + 1L) * CHUNK_BLOCK_SIZE - 1L)
-                    val combined = fetchStrictRange(byteStart, byteEndInclusive)
-                    for (idx in startIdx..endIdx) {
-                        val relStart = ((idx - startIdx).toLong() * CHUNK_BLOCK_SIZE).toInt()
-                        val expectedLen = minOf(
-                            CHUNK_BLOCK_SIZE.toLong(),
-                            total - idx.toLong() * CHUNK_BLOCK_SIZE,
-                        ).toInt()
-                        if (relStart >= combined.size || expectedLen <= 0) {
-                            chunkMap[idx] = loadAlignedChunk(idx, total)
-                            continue
-                        }
-                        val relEnd = minOf(combined.size, relStart + expectedLen)
-                        if (relEnd - relStart < expectedLen) {
-                            chunkMap[idx] = loadAlignedChunk(idx, total)
-                            continue
-                        }
-                        val slice = combined.copyOfRange(relStart, relEnd)
-                        persistBlock(idx, slice)
-                        chunkMap[idx] = slice
-                    }
-                }
-            }
-        }
-
-        val out = ByteArray((safeEnd - safeBegin).toInt())
-        var writeOffset = 0
-        for (idx in firstChunk..lastChunk) {
-            val block = chunkMap[idx] ?: continue
-            val blockStart = idx.toLong() * CHUNK_BLOCK_SIZE
-            val sliceStart = maxOf(0L, safeBegin - blockStart).toInt()
-            val sliceEnd = minOf(block.size.toLong(), safeEnd - blockStart).toInt()
-            if (sliceEnd > sliceStart) {
-                val len = sliceEnd - sliceStart
-                System.arraycopy(block, sliceStart, out, writeOffset, len)
-                writeOffset += len
-            }
-        }
-        return if (writeOffset == out.size) out else out.copyOf(writeOffset)
-    }
-
-    private suspend fun loadAlignedChunk(chunkIndex: Int, totalLength: Long): ByteArray {
-        synchronized(ramBlocks) { ramBlocks.get(chunkIndex) }?.let { return it }
-
-        val existing = inFlightChunks[chunkIndex]
-        if (existing != null) return existing.await()
-
-        val deferred = CompletableDeferred<ByteArray>()
-        val prev = inFlightChunks.putIfAbsent(chunkIndex, deferred)
-        if (prev != null) return prev.await()
 
         return try {
-            val disk = readDiskChunk(chunkIndex)
-            if (disk != null) {
-                synchronized(ramBlocks) { ramBlocks.put(chunkIndex, disk) }
-                deferred.complete(disk)
-                return disk
-            }
-            val start = chunkIndex.toLong() * CHUNK_BLOCK_SIZE
-            val endInclusive = minOf(totalLength - 1L, start + CHUNK_BLOCK_SIZE - 1L)
-            val bytes = fetchStrictRange(start, endInclusive)
-            persistBlock(chunkIndex, bytes)
-            deferred.complete(bytes)
-            bytes
+            storageManager.openProxyFileDescriptor(
+                ParcelFileDescriptor.MODE_READ_ONLY,
+                callback,
+                handler,
+            )
         } catch (t: Throwable) {
-            deferred.completeExceptionally(t)
+            close()
             throw t
-        } finally {
-            inFlightChunks.remove(chunkIndex, deferred)
         }
     }
 
-    private suspend fun fetchStrictRange(start: Long, endInclusive: Long): ByteArray {
-        val clampedEnd = min(endInclusive, start + maxHttpRangeBytes - 1L)
-        return rangeGate.withPermit {
-            var lastErr: Throwable? = null
-            var refreshedTicket = false
-            for (attempt in 0..2) {
-                if (closed.get()) throw AppApiException(499, message = "Reader closed")
-                val ticket = ensureValidTicket()
-                val reqMeta = getCleanReadRequest(ticket)
-                val req = Request.Builder()
-                    .url(reqMeta.url)
-                    .header("Range", "bytes=$start-$clampedEnd")
-                    .apply {
-                        if (!reqMeta.ticketHeaderToken.isNullOrBlank()) {
-                            header("X-Read-Ticket", reqMeta.ticketHeaderToken)
-                        }
-                    }
-                    .get()
-                    .build()
+    internal fun getOrFetchBlock(blockIndex: Int, triggerPrefetch: Boolean = true): ByteArray {
+        getCachedBlock(blockIndex)?.let { cached ->
+            if (triggerPrefetch) prefetchNextBlocks(blockIndex)
+            return cached
+        }
 
-                try {
-                    val result = withContext(Dispatchers.IO) {
-                        http.executeRaw(req, http.transferClient).use { res ->
-                            when (res.code) {
-                                206, 200 -> {
-                                    val bodyBytes = res.body?.bytes() ?: ByteArray(0)
-                                    val expected = (clampedEnd - start + 1L).toInt()
-                                    if (res.code == 200 && bodyBytes.size > expected && start + expected <= bodyBytes.size) {
-                                        bodyBytes.copyOfRange(start.toInt(), start.toInt() + expected)
-                                    } else {
-                                        bodyBytes
-                                    }
+        val lock = blockStripes[blockIndex and 63]
+        val resolved = synchronized(lock) {
+            getCachedBlock(blockIndex)?.let { return@synchronized it }
+
+            val diskFile = File(bookBlockDir, "b_$blockIndex.bin")
+            if (diskFile.exists() && diskFile.length() > 0L) {
+                val cachedBytes = runCatching { diskFile.readBytes() }.getOrNull()
+                if (cachedBytes != null && cachedBytes.isNotEmpty()) {
+                    putCachedBlock(blockIndex, cachedBytes)
+                    return@synchronized cachedBytes
+                }
+            }
+
+            val fetched = fetchBlockWithRetry(blockIndex)
+            putCachedBlock(blockIndex, fetched)
+            writeBlockAtomically(diskFile, fetched)
+            fetched
+        }
+        if (triggerPrefetch) {
+            prefetchNextBlocks(blockIndex)
+        }
+        return resolved
+    }
+
+    private fun prefetchNextBlocks(currentBlockIndex: Int) {
+        if (closed.get()) return
+        val sz = totalSizeBytes
+        val maxIdx = if (sz > 0L) ((sz - 1L) / blockSize.toLong()).toInt() else Int.MAX_VALUE
+        val aheadCount = hardwareCaps.streamPrefetchAheadBlocks.coerceIn(1, 3)
+        for (delta in 1..aheadCount) {
+            val nextIdx = currentBlockIndex + delta
+            if (nextIdx > maxIdx) break
+            if (hasCachedBlock(nextIdx)) continue
+            val diskFile = File(bookBlockDir, "b_$nextIdx.bin")
+            if (diskFile.exists() && diskFile.length() > 0L) continue
+            if (!prefetchInFlight.add(nextIdx)) continue
+            val submitted = runCatching {
+                SHARED_PREFETCH_EXECUTOR.execute {
+                    try {
+                        if (!closed.get() && !hasCachedBlock(nextIdx)) {
+                            getOrFetchBlock(nextIdx, triggerPrefetch = false)
+                        }
+                    } catch (_: Throwable) {
+                        // Speculative background prefetch failures are ignored safely
+                    } finally {
+                        prefetchInFlight.remove(nextIdx)
+                    }
+                }
+            }.isSuccess
+            if (!submitted) {
+                prefetchInFlight.remove(nextIdx)
+            }
+        }
+    }
+
+    private fun writeBlockAtomically(target: File, bytes: ByteArray) {
+        runCatching {
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            FileOutputStream(tmp).use { it.write(bytes) }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun fetchBlockWithRetry(blockIndex: Int): ByteArray {
+        var didRefreshTicket = false
+        var transientRetries = 0
+        var lastError: Throwable? = null
+        while (!closed.get()) {
+            val ticketBeforeCall = activeTicket
+            try {
+                return fetchBlockOnce(blockIndex)
+            } catch (e: OpenShelfApiException) {
+                lastError = e
+                val isAuthOrExpired = e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 410
+                val isRetryableHttp = isTransientRetryStatus(e.statusCode)
+                if (isRetryableHttp && transientRetries < 2) {
+                    val delayMs = if (transientRetries == 0) 250L else 650L
+                    transientRetries++
+                    runCatching { Thread.sleep(delayMs) }
+                    continue
+                }
+                val refresher = ticketRefresher
+                if ((isAuthOrExpired || isRetryableHttp || e.statusCode == 404) &&
+                    !didRefreshTicket && refresher != null
+                ) {
+                    didRefreshTicket = true
+                    val refreshedOk = runCatching {
+                        synchronized(ticketRefreshLock) {
+                            if (activeTicket === ticketBeforeCall) {
+                                val refreshed = runBlocking { refresher.invoke() }
+                                activeTicket = refreshed
+                                if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
+                                    totalSizeBytes = refreshed.sizeBytes!!
                                 }
-                                401, 403, 410 -> {
-                                    throw RangeAuthException(res.code)
-                                }
-                                404 -> {
-                                    clearStreamCacheForBook(appContext, bookId)
-                                    throw AppApiException(404, message = "বইয়ের ফাইল স্টোরেজে পাওয়া যায়নি।")
-                                }
-                                429, 502, 503, 504 -> {
-                                    val retryAfter = res.header("Retry-After")?.trim()?.toLongOrNull() ?: 1L
-                                    throw RetryableRangeException(res.code, retryAfter * 1000L)
-                                }
-                                else -> throw AppApiException(res.code, message = "পৃষ্ঠার ডেটা লোড ব্যর্থ হয়েছে (${res.code})।")
                             }
                         }
-                    }
-                    return result
-                } catch (authEx: RangeAuthException) {
-                    if (!refreshedTicket) {
-                        refreshedTicket = true
-                        refreshTicketSilently()
-                        continue
-                    }
-                    if (authEx.code == 403) {
-                        clearStreamCacheForBook(appContext, bookId)
-                    }
-                    throw AppApiException(authEx.code, message = "টিকেট নবায়নের পরও অ্যাক্সেস অনুমোদিত হয়নি।")
-                } catch (retryEx: RetryableRangeException) {
-                    lastErr = AppApiException(retryEx.code, message = "সার্ভার ব্যস্ত, একটু পর আবার চেষ্টা করুন।")
-                    if (attempt < 2) {
-                        delay(retryEx.backoffMs.coerceIn(300L, 4_000L) * (attempt + 1))
-                        continue
-                    }
-                } catch (t: Throwable) {
-                    lastErr = t
-                    if (attempt < 2) {
-                        delay(450L * (attempt + 1))
+                    }.isSuccess
+                    if (refreshedOk) {
+                        transientRetries = 0
                         continue
                     }
                 }
+                break
+            } catch (io: IOException) {
+                lastError = io
+                if (transientRetries < 2 && !closed.get()) {
+                    val delayMs = if (transientRetries == 0) 250L else 650L
+                    transientRetries++
+                    runCatching { Thread.sleep(delayMs) }
+                    continue
+                }
+                break
             }
-            throw lastErr ?: AppApiException(502, message = "পৃষ্ঠার ডেটা আনতে সমস্যা হয়েছে।")
+        }
+
+        // Last-resort public directUrl fallback if the gated worker URL experienced 5xx/404 hiccups
+        val publicFallback = directUrl?.trim()?.takeIf {
+            it.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it)
+        }
+        if (publicFallback != null && activeTicket != null && !closed.get()) {
+            val (start, end) = computeBlockRange(blockIndex, blockSize, totalSizeBytes.takeIf { it > 0L })
+            return executeRangeRequestWith416Recovery(publicFallback, emptyMap(), start, end, blockIndex)
+        }
+
+        throw (lastError ?: IOException("Couldn't load pages right now. Please try again."))
+    }
+
+    private fun fetchBlockOnce(blockIndex: Int): ByteArray {
+        val knownTotal = totalSizeBytes.takeIf { it > 0L }
+        val (start, end) = computeBlockRange(blockIndex, blockSize, knownTotal)
+
+        val ticket = activeTicket
+        if (ticket != null) {
+            val resolvedRawUrl = OpenShelfApiClient.resolveWorkerUrl(ticket.url)
+            val cleanReq = OpenShelfApiClient.extractCleanTicketRequest(resolvedRawUrl, ticket.token)
+            val primaryHeaders = if (!cleanReq.ticketToken.isNullOrBlank()) {
+                mapOf("X-Read-Ticket" to cleanReq.ticketToken)
+            } else {
+                emptyMap()
+            }
+            try {
+                return executeRangeRequestWith416Recovery(cleanReq.cleanUrl, primaryHeaders, start, end, blockIndex)
+            } catch (e: OpenShelfApiException) {
+                val shouldTryRawFallback = e.statusCode in setOf(400, 401, 403, 404, 410) || e.statusCode in 500..599
+                if (!shouldTryRawFallback) throw e
+                val cleanAuth = accessTokenProvider()?.trim()?.takeIf { it.isNotBlank() }
+                val canAttachBearer = cleanAuth != null && OpenShelfApiClient.isWorkerDomainUrl(resolvedRawUrl)
+                val hasDiff = (cleanReq.cleanUrl != resolvedRawUrl) || canAttachBearer
+                if (!hasDiff) throw e
+
+                val fallbackHeaders = LinkedHashMap<String, String>(primaryHeaders)
+                if (canAttachBearer && cleanAuth != null) {
+                    fallbackHeaders["Authorization"] = "Bearer $cleanAuth"
+                }
+                return executeRangeRequestWith416Recovery(resolvedRawUrl, fallbackHeaders, start, end, blockIndex)
+            }
+        }
+
+        val url = directUrl?.takeIf { it.isNotBlank() }
+            ?: throw IOException("No PDF stream URL or ticket available")
+        return executeRangeRequestWith416Recovery(url, emptyMap(), start, end, blockIndex)
+    }
+
+    private fun executeRangeRequestWith416Recovery(
+        url: String,
+        headers: Map<String, String>,
+        start: Long,
+        end: Long,
+        blockIndex: Int,
+    ): ByteArray {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Range", "bytes=$start-$end")
+            .header("Accept", "application/pdf, application/octet-stream, */*")
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        streamHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            if (resp.code == 416) {
+                val serverTotal = parseUnsatisfiableTotal(resp.header("Content-Range"))
+                if (serverTotal != null && serverTotal > 0L) {
+                    totalSizeBytes = serverTotal
+                    val (adjStart, adjEnd) = computeBlockRange(blockIndex, blockSize, serverTotal)
+                    if (adjStart < serverTotal && (adjStart != start || adjEnd != end)) {
+                        return executeSingleRangeCall(url, headers, adjStart, adjEnd, blockIndex)
+                    }
+                }
+                val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                throw OpenShelfApiException(416, errBody.ifBlank { "Couldn't load pages right now." })
+            }
+            return handleRangeResponse(resp, blockIndex)
         }
     }
 
-    private suspend fun ensureValidTicket(): PdfTicket = ticketMutex.withLock {
-        val nowSec = System.currentTimeMillis() / 1000L
-        val exp = currentTicket.exp
-        if (exp > 0L && exp - nowSec <= 60L) {
-            return@withLock refreshTicketLocked()
+    private fun executeSingleRangeCall(
+        url: String,
+        headers: Map<String, String>,
+        start: Long,
+        end: Long,
+        blockIndex: Int,
+    ): ByteArray {
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Range", "bytes=$start-$end")
+            .header("Accept", "application/pdf, application/octet-stream, */*")
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+        streamHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            return handleRangeResponse(resp, blockIndex)
         }
-        currentTicket
     }
 
-    private suspend fun refreshTicketSilently(): PdfTicket = ticketMutex.withLock {
-        refreshTicketLocked()
-    }
-
-    private suspend fun refreshTicketLocked(): PdfTicket {
-        val accessToken = accessTokenProvider()
-        if (accessToken.isNullOrBlank()) {
-            throw AppApiException(401, message = "সেশন মেয়াদোত্তীর্ণ হয়েছে। আবার লগইন করুন।")
+    private fun handleRangeResponse(resp: okhttp3.Response, blockIndex: Int): ByteArray {
+        if (!resp.isSuccessful) {
+            val errBody = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+            throw OpenShelfApiException(
+                resp.code,
+                errBody.ifBlank { "Couldn't load pages right now." },
+            )
         }
-        val fresh = workerClient.requestPdfTicket(
-            bookId = bookId,
-            scope = "read",
-            accessToken = accessToken,
-        )
-        currentTicket = fresh
-        if ((fresh.sizeBytes ?: 0L) > 0L) {
-            knownTotalLength = fresh.sizeBytes ?: knownTotalLength
-        }
-        return fresh
-    }
+        val bodyBytes = resp.body?.bytes()
+            ?: throw IOException("Couldn't load the next section of this book.")
+        networkBytesCounter.addAndGet(bodyBytes.size.toLong())
 
-    private fun readDiskChunk(chunkIndex: Int): ByteArray? {
-        val f = File(cacheRoot, "$chunkIndex.bin")
-        if (!f.exists() || !f.isFile) return null
-        return runCatching { f.readBytes() }.getOrNull()
-    }
-
-    private fun persistBlock(chunkIndex: Int, bytes: ByteArray) {
-        synchronized(ramBlocks) { ramBlocks.put(chunkIndex, bytes) }
-        val f = File(cacheRoot, "$chunkIndex.bin")
-        val tmp = File(cacheRoot, "$chunkIndex.bin.tmp")
-        runCatching {
-            cacheRoot.mkdirs()
-            tmp.writeBytes(bytes)
-            if (f.exists()) f.delete()
-            tmp.renameTo(f)
-        }.onFailure {
-            runCatching { tmp.delete() }
+        if (resp.code == 206) {
+            val rangeTotal = OpenShelfApiClient.parseContentRangeTotal(resp.header("Content-Range"))
+            if (rangeTotal != null && rangeTotal > 0L) {
+                totalSizeBytes = rangeTotal
+            }
+            return bodyBytes
         }
+
+        // 200 OK fallback (e.g., direct public host that ignores Range headers)
+        if (resp.code == 200) {
+            totalSizeBytes = bodyBytes.size.toLong()
+            var idx = 0
+            var pos = 0
+            var requestedSlice: ByteArray? = null
+            while (pos < bodyBytes.size) {
+                val sliceEnd = minOf(pos + blockSize, bodyBytes.size)
+                val slice = bodyBytes.copyOfRange(pos, sliceEnd)
+                putCachedBlock(idx, slice)
+                writeBlockAtomically(File(bookBlockDir, "b_$idx.bin"), slice)
+                if (idx == blockIndex) requestedSlice = slice
+                pos = sliceEnd
+                idx++
+            }
+            return requestedSlice ?: getCachedBlock(blockIndex)
+                ?: throw IOException("Couldn't read that page from the book.")
+        }
+
+        throw IOException("Couldn't load pages right now. Please try again.")
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        inFlightChunks.clear()
-        synchronized(ramBlocks) { ramBlocks.evictAll() }
-        handlerThread?.quitSafely()
-    }
-
-    private class RangeAuthException(val code: Int) : Exception()
-    private class RetryableRangeException(val code: Int, val backoffMs: Long) : Exception()
-
-    companion object {
-        private const val CHUNK_BLOCK_SIZE = 512 * 1024
-        private const val DEFAULT_MAX_CHUNK_BYTES = 1024L * 1024L
-        private const val STREAM_CACHE_DIR_NAME = "pdf_stream_cache"
-
-        fun getCleanReadRequest(ticket: PdfTicket): CleanReadRequest {
-            val rawUrl = ticket.url
-            val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull()
-            val queryToken = parsed?.getQueryParameter("t")?.takeIf { it.isNotBlank() }
-            val cleanUrl = if (parsed != null && queryToken != null) {
-                val builder = parsed.buildUpon().clearQuery()
-                for (name in parsed.queryParameterNames) {
-                    if (name == "t") continue
-                    parsed.getQueryParameters(name).forEach { v ->
-                        builder.appendQueryParameter(name, v)
-                    }
-                }
-                builder.build().toString()
-            } else {
-                rawUrl
-            }
-            val headerToken = ticket.token?.takeIf { it.isNotBlank() } ?: queryToken
-            return CleanReadRequest(url = cleanUrl, ticketHeaderToken = headerToken)
+        synchronized(registryLock) {
+            activeSources.remove(this)
         }
-
-        private fun safeId(bookId: String): String =
-            bookId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-
-        fun getStreamCacheMetrics(context: Context): Pair<Int, Long> {
-            val root = File(context.applicationContext.cacheDir, STREAM_CACHE_DIR_NAME)
-            val dirs = root.listFiles()?.filter { it.isDirectory } ?: return 0 to 0L
-            var totalBytes = 0L
-            for (d in dirs) {
-                d.listFiles()?.forEach { f ->
-                    if (f.isFile) totalBytes += f.length()
-                }
-            }
-            return dirs.size to totalBytes
-        }
-
-        fun clearStreamCacheForBook(context: Context, bookId: String) {
-            val dir = File(context.applicationContext.cacheDir, "$STREAM_CACHE_DIR_NAME/${safeId(bookId)}")
-            dir.deleteRecursively()
-        }
-
-        fun clearAllStreamCache(context: Context) {
-            val root = File(context.applicationContext.cacheDir, STREAM_CACHE_DIR_NAME)
-            root.deleteRecursively()
-        }
+        runCatching { bookBlockDir.setLastModified(System.currentTimeMillis()) }
+        prefetchInFlight.clear()
+        clearCachedBlocks()
+        val t = handlerThread
+        handlerThread = null
+        runCatching { t?.quitSafely() }
     }
 }

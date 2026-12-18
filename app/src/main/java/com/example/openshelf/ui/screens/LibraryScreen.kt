@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -1276,7 +1277,7 @@ private fun BooklistStudioDialog(
                                                     .background(MaterialTheme.colorScheme.primaryContainer),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                val avatarUrl = group.avatarUrl?.trim()?.ifBlank { null }
+                                                val avatarUrl = OpenShelfConfig.normalizeWorkerCoverUrl(group.avatarUrl)
                                                 if (!avatarUrl.isNullOrBlank()) {
                                                     AsyncImage(
                                                         model = avatarUrl,

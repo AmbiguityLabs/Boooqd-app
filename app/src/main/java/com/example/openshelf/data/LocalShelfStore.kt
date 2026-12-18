@@ -1,21 +1,31 @@
 package com.example.openshelf.data
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.Immutable
+import androidx.core.util.AtomicFile
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.openshelf.core.BookFormatSupport
+import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.AuthorShowcasePrefs
+import com.example.openshelf.model.resolveAppLang
+import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReaderAnnotations
+import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BrandPalette
+import com.example.openshelf.model.DownloadStatus
+import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.CreatedAuthorEntry
 import com.example.openshelf.model.ExploreFeedSectionId
@@ -35,6 +45,7 @@ import com.example.openshelf.model.PageMark
 import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
+import com.example.openshelf.model.PageNote
 import com.example.openshelf.model.PdfFitMode
 import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfViewMode
@@ -42,665 +53,1386 @@ import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.model.ShowcaseSection
 import com.example.openshelf.model.UserSession
-import com.example.openshelf.model.resolveAppLang
-import com.example.openshelf.ui.viewmodel.ExternalFileActionPref
-import com.example.openshelf.ui.viewmodel.ShelfPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 
-private val Context.shelfDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "boooqd_shelf_prefs",
+private val Context.openShelfDataStore by preferencesDataStore(name = "openshelf_prefs_v1")
+
+enum class ExternalFileActionPref {
+    ASK,
+    VIEW,
+    UPLOAD,
+}
+
+@Immutable
+data class ShelfPrefs(
+    val langSetting: AppLangSetting = AppLangSetting.SYSTEM,
+    val lang: AppLang = resolveAppLang(langSetting),
+    val themeSetting: AppThemeSetting = AppThemeSetting.LIGHT,
+    val palette: BrandPalette = BrandPalette.EVERGREEN,
+    val colorTone: ColorTone = ColorTone.NEUTRAL,
+    val bengaliDigits: Boolean = true,
+    val uploadCloudAnimationEnabled: Boolean = true,
+    val openWithFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
+    val shareToFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
+    val readerTheme: ReaderTheme = ReaderTheme.PAPER,
+    val readerViewMode: PdfViewMode = PdfViewMode.CONTINUOUS,
+    val readerFitMode: PdfFitMode = PdfFitMode.FIT_WIDTH,
+    val readerInvertMode: PdfInvertMode = PdfInvertMode.OFF,
+    val readerInvertDark: Boolean = readerInvertMode != PdfInvertMode.OFF,
+    val readerKeepScreenOn: Boolean = true,
+    val readerWarmth: Float = 0f,
+    val readerDoubleTapZoom: Float = 2.0f,
+    val readerTapZones: Boolean = true,
+    val notebookPrefs: NotebookWorkspacePrefs = NotebookWorkspacePrefs(),
+    val feedPrefs: FeedPreferences = FeedPreferences(),
+    val session: UserSession? = null,
+    val dismissedUpdateVersionCode: Int = 0,
 )
 
-/**
- * Durable Jetpack DataStore + local file persistence for:
- * - Auth session (JWT, refresh token, expiry)
- * - Theme, palette, language, feed customization, reader & notebook settings
- * - Local collections, created/followed authors, author showcase prefs, reading progress fallback
- * - Per-book PDF & Teacher Notebook annotations
- */
-class LocalShelfStore(context: Context) {
-    private val appContext = context.applicationContext
-    private val dataStore = appContext.shelfDataStore
-    private val annotationsDir = File(appContext.filesDir, "boooqd_annotations").apply { mkdirs() }
+class LocalShelfStore(private val context: Context) {
 
-    val prefsFlow: Flow<ShelfPrefs> = dataStore.data.map { p -> decodeShelfPrefs(p) }
+    private object Keys {
+        val LANG = stringPreferencesKey("lang")
+        val THEME = stringPreferencesKey("theme")
+        val PALETTE = stringPreferencesKey("palette")
+        val COLOR_TONE = stringPreferencesKey("color_tone")
+        val BN_DIGITS = booleanPreferencesKey("bn_digits")
+        val UPLOAD_CLOUD_ANIMATION = booleanPreferencesKey("upload_cloud_animation")
+        val OPEN_WITH_FILE_PREF = stringPreferencesKey("open_with_file_pref")
+        val SHARE_TO_FILE_PREF = stringPreferencesKey("share_to_file_pref")
+        val READER_THEME = stringPreferencesKey("reader_theme")
+        val READER_VIEW_MODE = stringPreferencesKey("reader_view_mode")
+        val READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
+        val READER_INVERT_DARK = booleanPreferencesKey("reader_invert_dark")
+        val READER_INVERT_MODE = stringPreferencesKey("reader_invert_mode")
+        val READER_KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
+        val READER_WARMTH = floatPreferencesKey("reader_warmth")
+        val READER_DOUBLE_TAP_ZOOM = floatPreferencesKey("reader_double_tap_zoom")
+        val READER_TAP_ZONES = booleanPreferencesKey("reader_tap_zones")
+        val NB_PAPER_STYLE = stringPreferencesKey("nb_paper_style")
+        val NB_PAPER_TINT = stringPreferencesKey("nb_paper_tint")
+        val NB_FONT_SCALE = stringPreferencesKey("nb_font_scale")
+        val NB_HIGH_CONTRAST = booleanPreferencesKey("nb_high_contrast")
+        val NB_STYLUS_ONLY = booleanPreferencesKey("nb_stylus_only")
+        val NB_SMART_SHAPES = booleanPreferencesKey("nb_smart_shapes")
+        val NB_SHEET_HEIGHT = floatPreferencesKey("nb_sheet_height")
+        val NB_CUSTOM_COLORS = stringPreferencesKey("nb_custom_colors")
+        val AUTH_TOKEN = stringPreferencesKey("auth_token")
+        val AUTH_REFRESH_TOKEN = stringPreferencesKey("auth_refresh_token")
+        val AUTH_UID = stringPreferencesKey("auth_uid")
+        val AUTH_EMAIL = stringPreferencesKey("auth_email")
+        val AUTH_NAME = stringPreferencesKey("auth_name")
+        val FEED_HERO_MODE = stringPreferencesKey("feed_hero_mode")
+        val FEED_SHOW_ANNOUNCEMENTS = booleanPreferencesKey("feed_show_announcements")
+        val FEED_HOME_ORDER = stringPreferencesKey("feed_home_order")
+        val FEED_HOME_HIDDEN = stringPreferencesKey("feed_home_hidden")
+        val FEED_EXPLORE_ORDER = stringPreferencesKey("feed_explore_order")
+        val FEED_EXPLORE_HIDDEN = stringPreferencesKey("feed_explore_hidden")
+        val FEED_LIBRARY_ORDER = stringPreferencesKey("feed_library_order")
+        val FEED_LIBRARY_HIDDEN = stringPreferencesKey("feed_library_hidden")
+        val FEED_MENU_ORDER = stringPreferencesKey("feed_menu_order")
+        val FEED_MENU_HIDDEN = stringPreferencesKey("feed_menu_hidden")
+        val FEED_LANG_FILTER = stringPreferencesKey("feed_lang_filter")
+        val FEED_DEFAULT_SORT = stringPreferencesKey("feed_default_sort")
+        val FEED_PREFERRED_CATEGORIES = stringPreferencesKey("feed_preferred_categories")
+        val DISMISSED_UPDATE_VC = intPreferencesKey("dismissed_update_vc")
+    }
 
-    suspend fun getPrefs(): ShelfPrefs = prefsFlow.first()
+    val persistentDownloadsDir: File
+        get() = File(context.filesDir, "openshelf_downloads").apply { mkdirs() }
+
+    val pdfCacheDir: File
+        get() = File(context.cacheDir, "openshelf_pdfs").apply { mkdirs() }
+
+    val pdfStreamBlocksDir: File
+        get() = File(context.cacheDir, "openshelf_pdf_blocks").apply { mkdirs() }
+
+    private val stateDir: File
+        get() = File(context.filesDir, "openshelf_state").apply { mkdirs() }
+
+    private val marksDir: File
+        get() = File(stateDir, "reader_marks").apply { mkdirs() }
+
+    private val writeLock = Any()
+
+    private fun writeUtf8Atomically(dest: File, payload: String) {
+        synchronized(writeLock) {
+            dest.parentFile?.mkdirs()
+            val atomic = AtomicFile(dest)
+            var fos: FileOutputStream? = null
+            try {
+                fos = atomic.startWrite()
+                fos.write(payload.toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(fos)
+            } catch (t: Throwable) {
+                atomic.failWrite(fos)
+                throw t
+            }
+        }
+    }
+
+    private fun userScopeDir(userId: String?): File {
+        val raw = userId?.trim().takeIf { !it.isNullOrBlank() } ?: "guest"
+        val safe = raw.replace(SAFE_ID_REGEX, "_")
+        return File(File(stateDir, "users"), safe).apply { mkdirs() }
+    }
+
+    private fun scopedFile(userId: String?, name: String): File {
+        val scoped = File(userScopeDir(userId), name)
+        if (!scoped.exists()) {
+            val legacy = File(stateDir, name)
+            if (legacy.exists()) {
+                runCatching { legacy.copyTo(scoped, overwrite = false) }
+            }
+        }
+        return scoped
+    }
+
+    val prefsFlow: Flow<ShelfPrefs> = context.openShelfDataStore.data.map { p ->
+        val token = p[Keys.AUTH_TOKEN]
+        val session = if (!token.isNullOrBlank()) {
+            UserSession(
+                accessToken = token,
+                userId = p[Keys.AUTH_UID].orEmpty(),
+                email = p[Keys.AUTH_EMAIL].orEmpty(),
+                displayName = p[Keys.AUTH_NAME].orEmpty(),
+                refreshToken = p[Keys.AUTH_REFRESH_TOKEN].orEmpty(),
+            )
+        } else null
+        val customPalette = p[Keys.NB_CUSTOM_COLORS]
+            ?.split(',')
+            ?.mapNotNull { it.trim().toLongOrNull() }
+            .orEmpty()
+        val langSetting = runCatching {
+            AppLangSetting.valueOf(p[Keys.LANG] ?: AppLangSetting.SYSTEM.name)
+        }.getOrDefault(AppLangSetting.SYSTEM)
+        ShelfPrefs(
+            langSetting = langSetting,
+            lang = resolveAppLang(langSetting),
+            themeSetting = runCatching {
+                AppThemeSetting.valueOf(p[Keys.THEME] ?: AppThemeSetting.LIGHT.name)
+            }.getOrDefault(AppThemeSetting.LIGHT),
+            palette = runCatching {
+                BrandPalette.valueOf(p[Keys.PALETTE] ?: BrandPalette.EVERGREEN.name)
+            }.getOrDefault(BrandPalette.EVERGREEN),
+            colorTone = runCatching {
+                ColorTone.valueOf(p[Keys.COLOR_TONE] ?: ColorTone.NEUTRAL.name)
+            }.getOrDefault(ColorTone.NEUTRAL),
+            bengaliDigits = p[Keys.BN_DIGITS] ?: true,
+            uploadCloudAnimationEnabled = p[Keys.UPLOAD_CLOUD_ANIMATION] ?: true,
+            openWithFilePref = runCatching {
+                ExternalFileActionPref.valueOf(p[Keys.OPEN_WITH_FILE_PREF] ?: ExternalFileActionPref.ASK.name)
+            }.getOrDefault(ExternalFileActionPref.ASK),
+            shareToFilePref = runCatching {
+                ExternalFileActionPref.valueOf(p[Keys.SHARE_TO_FILE_PREF] ?: ExternalFileActionPref.ASK.name)
+            }.getOrDefault(ExternalFileActionPref.ASK),
+            readerTheme = runCatching {
+                ReaderTheme.valueOf(p[Keys.READER_THEME] ?: ReaderTheme.PAPER.name)
+            }.getOrDefault(ReaderTheme.PAPER),
+            readerViewMode = runCatching {
+                PdfViewMode.valueOf(p[Keys.READER_VIEW_MODE] ?: PdfViewMode.CONTINUOUS.name)
+            }.getOrDefault(PdfViewMode.CONTINUOUS),
+            readerFitMode = runCatching {
+                PdfFitMode.valueOf(p[Keys.READER_FIT_MODE] ?: PdfFitMode.FIT_WIDTH.name)
+            }.getOrDefault(PdfFitMode.FIT_WIDTH),
+            readerInvertMode = run {
+                val rawMode = p[Keys.READER_INVERT_MODE]
+                if (rawMode != null) {
+                    runCatching { PdfInvertMode.valueOf(rawMode) }.getOrDefault(PdfInvertMode.OFF)
+                } else if (p[Keys.READER_INVERT_DARK] == true) {
+                    PdfInvertMode.SMART
+                } else {
+                    PdfInvertMode.OFF
+                }
+            },
+            readerInvertDark = run {
+                val rawMode = p[Keys.READER_INVERT_MODE]
+                if (rawMode != null) {
+                    runCatching { PdfInvertMode.valueOf(rawMode) }.getOrDefault(PdfInvertMode.OFF) != PdfInvertMode.OFF
+                } else {
+                    p[Keys.READER_INVERT_DARK] ?: false
+                }
+            },
+            readerKeepScreenOn = p[Keys.READER_KEEP_SCREEN_ON] ?: true,
+            readerWarmth = (p[Keys.READER_WARMTH] ?: 0f).coerceIn(0f, 0.45f),
+            readerDoubleTapZoom = (p[Keys.READER_DOUBLE_TAP_ZOOM] ?: 2.0f).coerceIn(1.5f, 3.0f),
+            readerTapZones = p[Keys.READER_TAP_ZONES] ?: true,
+            notebookPrefs = NotebookWorkspacePrefs(
+                paperStyle = runCatching {
+                    NotebookPaperStyle.valueOf(p[Keys.NB_PAPER_STYLE] ?: NotebookPaperStyle.RULED.name)
+                }.getOrDefault(NotebookPaperStyle.RULED),
+                paperTint = runCatching {
+                    NotebookPaperTint.valueOf(p[Keys.NB_PAPER_TINT] ?: NotebookPaperTint.AUTO.name)
+                }.getOrDefault(NotebookPaperTint.AUTO),
+                fontScale = runCatching {
+                    NotebookFontScale.valueOf(p[Keys.NB_FONT_SCALE] ?: NotebookFontScale.M.name)
+                }.getOrDefault(NotebookFontScale.M),
+                highContrast = p[Keys.NB_HIGH_CONTRAST] ?: false,
+                stylusOnly = p[Keys.NB_STYLUS_ONLY] ?: false,
+                smartShapes = p[Keys.NB_SMART_SHAPES] ?: true,
+                sheetHeightFraction = (p[Keys.NB_SHEET_HEIGHT] ?: 0.56f).coerceIn(0.32f, 0.9f),
+                customPaletteArgb = customPalette,
+            ),
+            feedPrefs = run {
+                val homeOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_HOME_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { HomeFeedSectionId.valueOf(token.trim()) }.getOrNull() },
+                    all = HomeFeedSectionId.entries,
+                )
+                val homeHidden = FeedPreferences.normalizeHidden(
+                    raw = p[Keys.FEED_HOME_HIDDEN].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { HomeFeedSectionId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet(),
+                    order = homeOrder,
+                )
+                val exploreOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_EXPLORE_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { ExploreFeedSectionId.valueOf(token.trim()) }.getOrNull() },
+                    all = ExploreFeedSectionId.entries,
+                )
+                val exploreHidden = FeedPreferences.normalizeHidden(
+                    raw = p[Keys.FEED_EXPLORE_HIDDEN].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { ExploreFeedSectionId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet(),
+                    order = exploreOrder,
+                )
+                val libraryOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_LIBRARY_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { LibraryFeedId.valueOf(token.trim()) }.getOrNull() },
+                    all = LibraryFeedId.entries,
+                )
+                val libraryHidden = FeedPreferences.normalizeHidden(
+                    raw = p[Keys.FEED_LIBRARY_HIDDEN].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { LibraryFeedId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet(),
+                    order = libraryOrder,
+                )
+                val menuOrder = FeedPreferences.normalizeOrder(
+                    raw = p[Keys.FEED_MENU_ORDER].orEmpty().split(',')
+                        .mapNotNull { token -> runCatching { MenuShortcutId.valueOf(token.trim()) }.getOrNull() },
+                    all = MenuShortcutId.entries,
+                )
+                val rawMenuHiddenStr = p[Keys.FEED_MENU_HIDDEN]
+                val rawMenuHidden = if (rawMenuHiddenStr == null) {
+                    setOf(MenuShortcutId.CONTINUE_READING, MenuShortcutId.TOGGLE_THEME)
+                } else {
+                    rawMenuHiddenStr.split(',')
+                        .mapNotNull { token -> runCatching { MenuShortcutId.valueOf(token.trim()) }.getOrNull() }
+                        .toSet()
+                }
+                val menuHidden = FeedPreferences.normalizeHidden(
+                    raw = rawMenuHidden,
+                    order = menuOrder,
+                )
+                val preferredCats = p[Keys.FEED_PREFERRED_CATEGORIES].orEmpty().split('|')
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toSet()
+                FeedPreferences(
+                    heroMode = runCatching {
+                        HeroFeedMode.valueOf(p[Keys.FEED_HERO_MODE] ?: HeroFeedMode.MIXED.name)
+                    }.getOrDefault(HeroFeedMode.MIXED),
+                    showHomeAnnouncements = p[Keys.FEED_SHOW_ANNOUNCEMENTS] ?: true,
+                    homeOrder = homeOrder,
+                    homeHidden = homeHidden,
+                    exploreOrder = exploreOrder,
+                    exploreHidden = exploreHidden,
+                    libraryOrder = libraryOrder,
+                    libraryHidden = libraryHidden,
+                    menuOrder = menuOrder,
+                    menuHidden = menuHidden,
+                    feedLangFilter = runCatching {
+                        FeedLangFilter.valueOf(p[Keys.FEED_LANG_FILTER] ?: FeedLangFilter.ALL.name)
+                    }.getOrDefault(FeedLangFilter.ALL),
+                    defaultBrowseSort = runCatching {
+                        BookSort.valueOf(p[Keys.FEED_DEFAULT_SORT] ?: BookSort.POPULAR.name)
+                    }.getOrDefault(BookSort.POPULAR),
+                    preferredCategories = preferredCats,
+                )
+            },
+            session = session,
+            dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VC] ?: 0,
+        )
+    }
+
+    suspend fun setDismissedUpdateVersionCode(versionCode: Int) {
+        context.openShelfDataStore.edit { it[Keys.DISMISSED_UPDATE_VC] = versionCode }
+    }
+
+    suspend fun setLangSetting(setting: AppLangSetting) {
+        context.openShelfDataStore.edit { it[Keys.LANG] = setting.name }
+    }
+
+    suspend fun setLang(lang: AppLang) {
+        setLangSetting(if (lang == AppLang.BN) AppLangSetting.BN else AppLangSetting.EN)
+    }
+
+    suspend fun setTheme(theme: AppThemeSetting) {
+        context.openShelfDataStore.edit { it[Keys.THEME] = theme.name }
+    }
+
+    suspend fun setPalette(palette: BrandPalette) {
+        context.openShelfDataStore.edit { it[Keys.PALETTE] = palette.name }
+    }
+
+    suspend fun setColorTone(tone: ColorTone) {
+        context.openShelfDataStore.edit { it[Keys.COLOR_TONE] = tone.name }
+    }
+
+    suspend fun setBengaliDigits(enabled: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.BN_DIGITS] = enabled }
+    }
+
+    suspend fun setUploadCloudAnimationEnabled(enabled: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.UPLOAD_CLOUD_ANIMATION] = enabled }
+    }
+
+    suspend fun setOpenWithFilePref(pref: ExternalFileActionPref) {
+        context.openShelfDataStore.edit { it[Keys.OPEN_WITH_FILE_PREF] = pref.name }
+    }
+
+    suspend fun setShareToFilePref(pref: ExternalFileActionPref) {
+        context.openShelfDataStore.edit { it[Keys.SHARE_TO_FILE_PREF] = pref.name }
+    }
+
+    suspend fun setReaderTheme(theme: ReaderTheme) {
+        context.openShelfDataStore.edit { it[Keys.READER_THEME] = theme.name }
+    }
+
+    suspend fun setReaderViewMode(mode: PdfViewMode) {
+        context.openShelfDataStore.edit { it[Keys.READER_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setReaderFitMode(fit: PdfFitMode) {
+        context.openShelfDataStore.edit { it[Keys.READER_FIT_MODE] = fit.name }
+    }
+
+    suspend fun setReaderInvertDark(invert: Boolean) {
+        context.openShelfDataStore.edit {
+            it[Keys.READER_INVERT_DARK] = invert
+            it[Keys.READER_INVERT_MODE] = if (invert) PdfInvertMode.SMART.name else PdfInvertMode.OFF.name
+        }
+    }
+
+    suspend fun setReaderInvertMode(mode: PdfInvertMode) {
+        context.openShelfDataStore.edit {
+            it[Keys.READER_INVERT_MODE] = mode.name
+            it[Keys.READER_INVERT_DARK] = mode != PdfInvertMode.OFF
+        }
+    }
+
+    suspend fun setReaderKeepScreenOn(keepOn: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.READER_KEEP_SCREEN_ON] = keepOn }
+    }
+
+    suspend fun setReaderWarmth(warmth: Float) {
+        context.openShelfDataStore.edit { it[Keys.READER_WARMTH] = warmth.coerceIn(0f, 0.45f) }
+    }
+
+    suspend fun setReaderDoubleTapZoom(zoom: Float) {
+        context.openShelfDataStore.edit { it[Keys.READER_DOUBLE_TAP_ZOOM] = zoom.coerceIn(1.5f, 3.0f) }
+    }
+
+    suspend fun setReaderTapZones(enabled: Boolean) {
+        context.openShelfDataStore.edit { it[Keys.READER_TAP_ZONES] = enabled }
+    }
+
+    suspend fun setNotebookPrefs(prefs: NotebookWorkspacePrefs) {
+        context.openShelfDataStore.edit { p ->
+            p[Keys.NB_PAPER_STYLE] = prefs.paperStyle.name
+            p[Keys.NB_PAPER_TINT] = prefs.paperTint.name
+            p[Keys.NB_FONT_SCALE] = prefs.fontScale.name
+            p[Keys.NB_HIGH_CONTRAST] = prefs.highContrast
+            p[Keys.NB_STYLUS_ONLY] = prefs.stylusOnly
+            p[Keys.NB_SMART_SHAPES] = prefs.smartShapes
+            p[Keys.NB_SHEET_HEIGHT] = prefs.sheetHeightFraction.coerceIn(0.32f, 0.9f)
+            p[Keys.NB_CUSTOM_COLORS] = prefs.customPaletteArgb.take(12).joinToString(",")
+        }
+    }
+
+    suspend fun setFeedPreferences(prefs: FeedPreferences) {
+        context.openShelfDataStore.edit { p ->
+            p[Keys.FEED_HERO_MODE] = prefs.heroMode.name
+            p[Keys.FEED_SHOW_ANNOUNCEMENTS] = prefs.showHomeAnnouncements
+            p[Keys.FEED_HOME_ORDER] = prefs.homeOrder.joinToString(",") { it.name }
+            p[Keys.FEED_HOME_HIDDEN] = prefs.homeHidden.joinToString(",") { it.name }
+            p[Keys.FEED_EXPLORE_ORDER] = prefs.exploreOrder.joinToString(",") { it.name }
+            p[Keys.FEED_EXPLORE_HIDDEN] = prefs.exploreHidden.joinToString(",") { it.name }
+            p[Keys.FEED_LIBRARY_ORDER] = prefs.libraryOrder.joinToString(",") { it.name }
+            p[Keys.FEED_LIBRARY_HIDDEN] = prefs.libraryHidden.joinToString(",") { it.name }
+            p[Keys.FEED_MENU_ORDER] = prefs.menuOrder.joinToString(",") { it.name }
+            p[Keys.FEED_MENU_HIDDEN] = prefs.menuHidden.joinToString(",") { it.name }
+            p[Keys.FEED_LANG_FILTER] = prefs.feedLangFilter.name
+            p[Keys.FEED_DEFAULT_SORT] = prefs.defaultBrowseSort.name
+            p[Keys.FEED_PREFERRED_CATEGORIES] = prefs.preferredCategories.joinToString("|")
+        }
+    }
 
     suspend fun saveSession(session: UserSession?) {
-        dataStore.edit { p ->
+        context.openShelfDataStore.edit { p ->
             if (session == null) {
-                p.remove(KEY_SESSION_JSON)
+                p.remove(Keys.AUTH_TOKEN)
+                p.remove(Keys.AUTH_REFRESH_TOKEN)
+                p.remove(Keys.AUTH_UID)
+                p.remove(Keys.AUTH_EMAIL)
+                p.remove(Keys.AUTH_NAME)
             } else {
-                val obj = JSONObject()
-                    .put("accessToken", session.accessToken)
-                    .put("userId", session.userId)
-                    .put("email", session.email)
-                    .put("displayName", session.displayName)
-                    .put("refreshToken", session.refreshToken)
-                    .put("expiresAtEpochSec", session.expiresAtEpochSec)
-                p[KEY_SESSION_JSON] = obj.toString()
+                p[Keys.AUTH_TOKEN] = session.accessToken
+                p[Keys.AUTH_REFRESH_TOKEN] = session.refreshToken
+                p[Keys.AUTH_UID] = session.userId
+                p[Keys.AUTH_EMAIL] = session.email
+                p[Keys.AUTH_NAME] = session.displayName
             }
         }
     }
 
-    suspend fun updateAppearance(
-        themeSetting: AppThemeSetting? = null,
-        palette: BrandPalette? = null,
-        colorTone: ColorTone? = null,
-        langSetting: AppLangSetting? = null,
-        bengaliDigits: Boolean? = null,
-        uploadCloudAnimationEnabled: Boolean? = null,
-    ) {
-        dataStore.edit { p ->
-            themeSetting?.let { p[KEY_THEME] = it.name }
-            palette?.let { p[KEY_PALETTE] = it.name }
-            colorTone?.let { p[KEY_COLOR_TONE] = it.name }
-            langSetting?.let { p[KEY_LANG_SETTING] = it.name }
-            bengaliDigits?.let { p[KEY_BN_DIGITS] = it }
-            uploadCloudAnimationEnabled?.let { p[KEY_UPLOAD_ANIM] = it }
-        }
+    // --- Per-User Bookmarks, History, Progress, Likes, Notes, Custom Booklists ---
+
+    suspend fun loadBookmarks(userId: String? = null): List<Book> = readBookListFile("bookmarks.json", userId)
+    suspend fun saveBookmarks(books: List<Book>, userId: String? = null) = writeBookListFile("bookmarks.json", books, userId)
+
+    suspend fun loadHistory(userId: String? = null): List<Book> = readBookListFile("history.json", userId)
+    suspend fun saveHistory(books: List<Book>, userId: String? = null) = writeBookListFile("history.json", books.take(50), userId)
+
+    suspend fun loadLikedIds(userId: String? = null): Set<String> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "likes.json")
+        if (!file.exists()) return@withContext emptySet()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            buildSet { for (i in 0 until arr.length()) add(arr.getString(i)) }
+        }.getOrDefault(emptySet())
     }
 
-    suspend fun saveFeedPrefs(feedPrefs: FeedPreferences) {
-        dataStore.edit { p ->
-            p[KEY_FEED_PREFS_JSON] = encodeFeedPrefs(feedPrefs)
-        }
-    }
-
-    suspend fun saveReaderPrefs(
-        readerTheme: ReaderTheme? = null,
-        viewMode: PdfViewMode? = null,
-        fitMode: PdfFitMode? = null,
-        invertMode: PdfInvertMode? = null,
-        warmth: Float? = null,
-        doubleTapZoom: Float? = null,
-        tapZones: Boolean? = null,
-        keepScreenOn: Boolean? = null,
-    ) {
-        dataStore.edit { p ->
-            readerTheme?.let { p[KEY_READER_THEME] = it.name }
-            viewMode?.let { p[KEY_READER_VIEW_MODE] = it.name }
-            fitMode?.let { p[KEY_READER_FIT_MODE] = it.name }
-            invertMode?.let { p[KEY_READER_INVERT_MODE] = it.name }
-            warmth?.let { p[KEY_READER_WARMTH] = it.coerceIn(0f, 1f) }
-            doubleTapZoom?.let { p[KEY_READER_ZOOM] = it.coerceIn(1.25f, 4.0f) }
-            tapZones?.let { p[KEY_READER_TAP_ZONES] = it }
-            keepScreenOn?.let { p[KEY_READER_KEEP_SCREEN_ON] = it }
-        }
-    }
-
-    suspend fun saveNotebookPrefs(notebookPrefs: NotebookWorkspacePrefs) {
-        dataStore.edit { p ->
-            p[KEY_NOTEBOOK_PREFS_JSON] = encodeNotebookPrefs(notebookPrefs)
-        }
-    }
-
-    suspend fun saveExternalFilePrefs(
-        openWithPref: ExternalFileActionPref? = null,
-        shareToPref: ExternalFileActionPref? = null,
-    ) {
-        dataStore.edit { p ->
-            openWithPref?.let { p[KEY_OPEN_WITH_PREF] = it.name }
-            shareToPref?.let { p[KEY_SHARE_TO_PREF] = it.name }
-        }
-    }
-
-    // ── Local Collections, Created/Followed Authors & Showcase ──
-
-    suspend fun getLocalCollections(): List<BookCollection> {
-        val raw = dataStore.data.first()[KEY_LOCAL_COLLECTIONS_JSON].orEmpty()
-        if (raw.isEmpty()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                BookCollection(
-                    id = obj.optCleanString("id"),
-                    name = obj.optCleanString("name"),
-                    description = obj.optNullableString("description"),
-                    kind = obj.optCleanString("kind", "reading_list"),
-                    authorFocus = obj.optNullableString("authorFocus"),
-                    accentTone = obj.optCleanString("accentTone", "evergreen"),
-                    coverUrl = obj.optNullableString("coverUrl"),
-                    isPublic = false,
-                    isLocal = true,
-                    ownerId = obj.optCleanString("ownerId"),
-                    bookIds = obj.optJSONArray("bookIds")?.toStringList().orEmpty(),
-                    previewCovers = obj.optJSONArray("previewCovers")?.toStringList().orEmpty(),
-                    bookCount = obj.optIntNullable("bookCount")
-                        ?: obj.optJSONArray("bookIds")?.length() ?: 0,
-                )
-            }.filter { it.id.isNotEmpty() && it.name.isNotEmpty() }
-        }.getOrDefault(emptyList())
-    }
-
-    suspend fun saveLocalCollections(collections: List<BookCollection>) {
+    suspend fun saveLikedIds(ids: Set<String>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
-        for (c in collections) {
-            val obj = JSONObject()
-                .put("id", c.id)
-                .put("name", c.name)
-                .put("description", c.description)
-                .put("kind", c.kind)
-                .put("authorFocus", c.authorFocus)
-                .put("accentTone", c.accentTone)
-                .put("coverUrl", c.coverUrl)
-                .put("ownerId", c.ownerId)
-                .put("bookCount", c.bookIds.size)
-                .put("bookIds", JSONArray(c.bookIds))
-                .put("previewCovers", JSONArray(c.previewCovers.filterNotNull()))
-            arr.put(obj)
-        }
-        dataStore.edit { it[KEY_LOCAL_COLLECTIONS_JSON] = arr.toString() }
+        ids.forEach { arr.put(it) }
+        writeUtf8Atomically(scopedFile(userId, "likes.json"), arr.toString())
     }
 
-    suspend fun getFollowedAuthors(): Set<String> {
-        val raw = dataStore.data.first()[KEY_FOLLOWED_AUTHORS_JSON].orEmpty()
-        return if (raw.isEmpty()) emptySet()
-        else runCatching { JSONArray(raw).toStringList().toSet() }.getOrDefault(emptySet())
+    suspend fun loadVotedRequestIds(userId: String? = null): Set<String> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "voted_requests.json")
+        if (!file.exists()) return@withContext emptySet()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            buildSet { for (i in 0 until arr.length()) add(arr.getString(i)) }
+        }.getOrDefault(emptySet())
     }
 
-    suspend fun saveFollowedAuthors(authors: Set<String>) {
-        dataStore.edit { it[KEY_FOLLOWED_AUTHORS_JSON] = JSONArray(authors.toList()).toString() }
+    suspend fun saveVotedRequestIds(ids: Set<String>, userId: String? = null) = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        writeUtf8Atomically(scopedFile(userId, "voted_requests.json"), arr.toString())
     }
 
-    suspend fun getNotifiedAuthors(): Set<String> {
-        val raw = dataStore.data.first()[KEY_NOTIFIED_AUTHORS_JSON].orEmpty()
-        return if (raw.isEmpty()) emptySet()
-        else runCatching { JSONArray(raw).toStringList().toSet() }.getOrDefault(emptySet())
-    }
-
-    suspend fun saveNotifiedAuthors(authors: Set<String>) {
-        dataStore.edit { it[KEY_NOTIFIED_AUTHORS_JSON] = JSONArray(authors.toList()).toString() }
-    }
-
-    suspend fun getCreatedAuthors(): List<CreatedAuthorEntry> {
-        val raw = dataStore.data.first()[KEY_CREATED_AUTHORS_JSON].orEmpty()
-        if (raw.isEmpty()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val name = obj.optCleanString("name")
-                if (name.isEmpty()) return@mapNotNull null
-                CreatedAuthorEntry(
-                    name = name,
-                    avatarUrl = obj.optNullableString("avatarUrl"),
-                    bio = obj.optNullableString("bio"),
-                    bookCount = obj.optIntNullable("bookCount") ?: 0,
-                    createdAtMillis = obj.optLongOrZero("createdAtMillis"),
+    suspend fun loadReadingProgress(userId: String? = null): List<ReadingProgress> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "reading_progress.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                ReadingProgress(
+                    bookId = o.getString("bookId"),
+                    bookTitle = o.optString("bookTitle"),
+                    bookAuthor = o.optString("bookAuthor"),
+                    coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+                    lastPage = o.optInt("lastPage", 0),
+                    totalPages = o.optInt("totalPages", 1),
+                    updatedAtMillis = o.optLong("updatedAtMillis", 0L),
+                    localFilePath = o.optString("localFilePath").takeIf { it.isNotBlank() },
                 )
             }
         }.getOrDefault(emptyList())
     }
 
-    suspend fun saveCreatedAuthors(entries: List<CreatedAuthorEntry>) {
+    suspend fun saveReadingProgress(items: List<ReadingProgress>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
-        for (entry in entries) {
+        for (p in items.take(30)) {
             arr.put(
-                JSONObject()
-                    .put("name", entry.name)
-                    .put("avatarUrl", entry.avatarUrl)
-                    .put("bio", entry.bio)
-                    .put("bookCount", entry.bookCount)
-                    .put("createdAtMillis", entry.createdAtMillis),
+                JSONObject().apply {
+                    put("bookId", p.bookId)
+                    put("bookTitle", p.bookTitle)
+                    put("bookAuthor", p.bookAuthor)
+                    put("coverUrl", p.coverUrl ?: "")
+                    put("lastPage", p.lastPage)
+                    put("totalPages", p.totalPages)
+                    put("updatedAtMillis", p.updatedAtMillis)
+                    put("localFilePath", p.localFilePath ?: "")
+                }
             )
         }
-        dataStore.edit { it[KEY_CREATED_AUTHORS_JSON] = arr.toString() }
+        writeUtf8Atomically(scopedFile(userId, "reading_progress.json"), arr.toString())
     }
 
-    suspend fun getShowcasePrefsMap(): Map<String, AuthorShowcasePrefs> {
-        val raw = dataStore.data.first()[KEY_SHOWCASE_PREFS_JSON].orEmpty()
-        if (raw.isEmpty()) return emptyMap()
-        return runCatching {
-            val root = JSONObject(raw)
-            val map = LinkedHashMap<String, AuthorShowcasePrefs>()
+    suspend fun loadPageNotes(userId: String? = null): List<PageNote> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "page_notes.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                PageNote(
+                    id = o.getString("id"),
+                    bookId = o.getString("bookId"),
+                    pageIndex = o.optInt("pageIndex", 0),
+                    note = o.optString("note"),
+                    createdAtMillis = o.optLong("createdAtMillis", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun savePageNotes(notes: List<PageNote>, userId: String? = null) = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        for (n in notes) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", n.id)
+                    put("bookId", n.bookId)
+                    put("pageIndex", n.pageIndex)
+                    put("note", n.note)
+                    put("createdAtMillis", n.createdAtMillis)
+                }
+            )
+        }
+        writeUtf8Atomically(scopedFile(userId, "page_notes.json"), arr.toString())
+    }
+
+    suspend fun loadBookAnnotations(bookId: String): BookReaderAnnotations = withContext(Dispatchers.IO) {
+        val safeId = bookId.replace(SAFE_ID_REGEX, "_")
+        val file = File(marksDir, "marks_$safeId.json")
+        if (!file.exists()) return@withContext BookReaderAnnotations(bookId = bookId)
+        runCatching {
+            decodeBookAnnotations(bookId, file.readText())
+        }.getOrDefault(BookReaderAnnotations(bookId = bookId))
+    }
+
+    suspend fun saveBookAnnotations(annotations: BookReaderAnnotations) = withContext(Dispatchers.IO) {
+        val safeId = annotations.bookId.replace(SAFE_ID_REGEX, "_")
+        val dest = File(marksDir, "marks_$safeId.json")
+        writeUtf8Atomically(dest, encodeBookAnnotations(annotations))
+    }
+
+    companion object {
+        private val SAFE_ID_REGEX = Regex("""[^A-Za-z0-9._\-]""")
+        private const val IO_COPY_BUFFER_BYTES = 131_072
+
+        private fun sumDirFileBytes(dir: File): Long {
+            var total = 0L
+            dir.listFiles()?.forEach { child ->
+                total += if (child.isDirectory) sumDirFileBytes(child) else if (child.isFile) child.length() else 0L
+            }
+            return total
+        }
+        fun encodeBookAnnotations(annotations: BookReaderAnnotations): String {
+            val marksArr = JSONArray()
+            for (m in annotations.marks) {
+                marksArr.put(
+                    JSONObject().apply {
+                        put("id", m.id)
+                        put("pageIndex", m.pageIndex)
+                        put("scope", m.scope)
+                        put("kind", m.kind.name)
+                        put("colorArgb", m.colorArgb)
+                        put("opacity", m.opacity.toDouble())
+                        put("strokeWidth", m.strokeWidth.toDouble())
+                        put("penStyle", m.penStyle.name)
+                        put(
+                            "points",
+                            JSONArray().apply {
+                                for (pt in m.points) {
+                                    put(JSONArray().apply { put(pt.x.toDouble()); put(pt.y.toDouble()) })
+                                }
+                            }
+                        )
+                        m.rect?.let { r ->
+                            put(
+                                "rect",
+                                JSONObject().apply {
+                                    put("x", r.x.toDouble())
+                                    put("y", r.y.toDouble())
+                                    put("width", r.width.toDouble())
+                                    put("height", r.height.toDouble())
+                                }
+                            )
+                        }
+                        m.shapeKind?.let { put("shapeKind", it.name) }
+                        put("filled", m.filled)
+                        m.text?.let { put("text", it) }
+                        put("bold", m.bold)
+                        put("italic", m.italic)
+                        put("keyCard", m.keyCard)
+                        put("isChecklist", m.isChecklist)
+                        put("fontSizeSp", m.fontSizeSp.toDouble())
+                        put("createdAtMillis", m.createdAtMillis)
+                    }
+                )
+            }
+            val bookmarksArr = JSONArray().apply {
+                annotations.bookmarkedPages.sorted().forEach { put(it) }
+            }
+            return JSONObject().apply {
+                put("bookId", annotations.bookId)
+                put("extraPages", annotations.extraPages)
+                put("bookmarkedPages", bookmarksArr)
+                put("marks", marksArr)
+                put("updatedAtMillis", annotations.updatedAtMillis)
+            }.toString()
+        }
+
+        fun decodeBookAnnotations(bookId: String, json: String): BookReaderAnnotations {
+            val root = JSONObject(json)
+            val marksArr = root.optJSONArray("marks") ?: JSONArray()
+            val marks = (0 until marksArr.length()).mapNotNull { i ->
+                val o = marksArr.optJSONObject(i) ?: return@mapNotNull null
+                val ptsArr = o.optJSONArray("points")
+                val points = if (ptsArr != null) {
+                    (0 until ptsArr.length()).mapNotNull { j ->
+                        val pair = ptsArr.optJSONArray(j) ?: return@mapNotNull null
+                        if (pair.length() < 2) null else PageMarkPoint(
+                            pair.optDouble(0, 0.0).toFloat(),
+                            pair.optDouble(1, 0.0).toFloat(),
+                        )
+                    }
+                } else emptyList()
+                val rObj = o.optJSONObject("rect")
+                val rect = if (rObj != null) {
+                    PageMarkRect(
+                        x = rObj.optDouble("x", 0.0).toFloat(),
+                        y = rObj.optDouble("y", 0.0).toFloat(),
+                        width = rObj.optDouble("width", 0.1).toFloat(),
+                        height = rObj.optDouble("height", 0.06).toFloat(),
+                    )
+                } else null
+                PageMark(
+                    id = o.optString("id"),
+                    pageIndex = o.optInt("pageIndex", 0),
+                    scope = o.optString("scope", "reader"),
+                    kind = runCatching { PageMarkKind.valueOf(o.optString("kind", PageMarkKind.INK.name)) }
+                        .getOrDefault(PageMarkKind.INK),
+                    colorArgb = o.optLong("colorArgb", 0xFF0F172A),
+                    opacity = o.optDouble("opacity", 1.0).toFloat(),
+                    strokeWidth = o.optDouble("strokeWidth", 0.004).toFloat(),
+                    penStyle = runCatching { InkPenStyle.valueOf(o.optString("penStyle", InkPenStyle.PEN.name)) }
+                        .getOrDefault(InkPenStyle.PEN),
+                    points = points,
+                    rect = rect,
+                    shapeKind = o.optString("shapeKind").takeIf { it.isNotBlank() }?.let {
+                        runCatching { MarkShapeKind.valueOf(it) }.getOrNull()
+                    },
+                    filled = o.optBoolean("filled", false),
+                    text = if (o.has("text") && !o.isNull("text")) o.optString("text") else null,
+                    bold = o.optBoolean("bold", false),
+                    italic = o.optBoolean("italic", false),
+                    keyCard = o.optBoolean("keyCard", false),
+                    isChecklist = o.optBoolean("isChecklist", false),
+                    fontSizeSp = o.optDouble("fontSizeSp", 14.0).toFloat(),
+                    createdAtMillis = o.optLong("createdAtMillis", 0L),
+                )
+            }
+            val bmArr = root.optJSONArray("bookmarkedPages") ?: JSONArray()
+            val bookmarks = buildSet {
+                for (i in 0 until bmArr.length()) add(bmArr.optInt(i, -1)).also { }
+            }.filter { it >= 0 }.toSet()
+
+            return BookReaderAnnotations(
+                bookId = root.optString("bookId", bookId),
+                marks = marks,
+                extraPages = root.optInt("extraPages", 0).coerceAtLeast(0),
+                bookmarkedPages = bookmarks,
+                updatedAtMillis = root.optLong("updatedAtMillis", 0L),
+            )
+        }
+    }
+
+    suspend fun loadLocalCollections(userId: String? = null): List<BookCollection> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "local_collections.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val idsArr = o.optJSONArray("bookIds") ?: JSONArray()
+                val ids = (0 until idsArr.length()).map { idsArr.getString(it) }
+                val covArr = o.optJSONArray("previewCovers") ?: JSONArray()
+                val covers = (0 until covArr.length()).mapNotNull { j -> covArr.optString(j).takeIf { it.isNotBlank() } }
+                BookCollection(
+                    id = o.getString("id"),
+                    name = o.getString("name"),
+                    description = o.optString("description").takeIf { it.isNotBlank() },
+                    kind = "personal",
+                    accentTone = o.optString("accentTone", "evergreen"),
+                    isPublic = false,
+                    isLocal = true,
+                    bookIds = ids,
+                    previewCovers = covers,
+                    bookCount = ids.size,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveLocalCollections(cols: List<BookCollection>, userId: String? = null) = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        for (c in cols) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                    put("description", c.description ?: "")
+                    put("accentTone", c.accentTone)
+                    put("bookIds", JSONArray(c.bookIds))
+                    put("previewCovers", JSONArray(c.previewCovers.filterNotNull()))
+                }
+            )
+        }
+        writeUtf8Atomically(scopedFile(userId, "local_collections.json"), arr.toString())
+    }
+
+    suspend fun loadCreatedAuthors(userId: String? = null): List<CreatedAuthorEntry> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, "created_authors.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.getJSONObject(i)
+                val name = o.optString("name").trim()
+                if (name.isBlank()) return@mapNotNull null
+                CreatedAuthorEntry(
+                    name = name,
+                    avatarUrl = o.optString("avatarUrl").takeIf { it.isNotBlank() },
+                    bookCount = o.optInt("bookCount", 0),
+                    createdAtMillis = o.optLong("createdAtMillis", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveCreatedAuthors(authors: List<CreatedAuthorEntry>, userId: String? = null) = withContext(Dispatchers.IO) {
+        val arr = JSONArray()
+        for (a in authors.distinctBy { it.name.trim().lowercase() }) {
+            if (a.name.isBlank()) continue
+            arr.put(
+                JSONObject().apply {
+                    put("name", a.name.trim())
+                    put("avatarUrl", a.avatarUrl ?: "")
+                    put("bookCount", a.bookCount)
+                    put("createdAtMillis", a.createdAtMillis)
+                },
+            )
+        }
+        writeUtf8Atomically(scopedFile(userId, "created_authors.json"), arr.toString())
+    }
+
+    suspend fun loadAllShowcasePrefs(): Map<String, AuthorShowcasePrefs> = withContext(Dispatchers.IO) {
+        val file = File(stateDir, "author_showcases.json")
+        if (!file.exists()) return@withContext emptyMap()
+        runCatching {
+            val root = JSONObject(file.readText())
+            val out = mutableMapOf<String, AuthorShowcasePrefs>()
             val keys = root.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
                 val obj = root.optJSONObject(key) ?: continue
-                val order = obj.optJSONArray("sectionOrder")?.toStringList()
-                    ?.mapNotNull { name -> ShowcaseSection.entries.firstOrNull { it.name == name } }
-                    ?.takeIf { it.isNotEmpty() }
-                    ?: listOf(ShowcaseSection.TOP_TEN, ShowcaseSection.BOOKS, ShowcaseSection.BOOKLISTS)
-                val top10 = obj.optJSONArray("top10BookIds")?.toStringList().orEmpty()
-                val tagline = obj.optCleanString("customTagline")
-                map[key] = AuthorShowcasePrefs(
-                    sectionOrder = order,
-                    top10BookIds = top10,
-                    customTagline = tagline,
+                val orderArr = obj.optJSONArray("sectionOrder") ?: JSONArray()
+                val parsedOrder = (0 until orderArr.length()).mapNotNull { idx ->
+                    runCatching { ShowcaseSection.valueOf(orderArr.getString(idx)) }.getOrNull()
+                }.ifEmpty {
+                    listOf(ShowcaseSection.TOP_TEN, ShowcaseSection.BOOKS, ShowcaseSection.BOOKLISTS)
+                }.distinct().let { existing ->
+                    val missing = ShowcaseSection.entries.filterNot { it in existing }
+                    existing + missing
+                }
+                val topArr = obj.optJSONArray("top10BookIds") ?: JSONArray()
+                val topIds = (0 until topArr.length()).map { topArr.getString(it) }.take(10)
+                out[key] = AuthorShowcasePrefs(
+                    sectionOrder = parsedOrder,
+                    top10BookIds = topIds,
+                    customTagline = obj.optString("customTagline", ""),
                 )
             }
-            map
+            out
         }.getOrDefault(emptyMap())
     }
 
-    suspend fun saveShowcasePrefsMap(map: Map<String, AuthorShowcasePrefs>) {
+    suspend fun saveShowcasePrefsMap(map: Map<String, AuthorShowcasePrefs>) = withContext(Dispatchers.IO) {
         val root = JSONObject()
         for ((k, v) in map) {
             root.put(
                 k,
-                JSONObject()
-                    .put("sectionOrder", JSONArray(v.sectionOrder.map { it.name }))
-                    .put("top10BookIds", JSONArray(v.top10BookIds))
-                    .put("customTagline", v.customTagline),
+                JSONObject().apply {
+                    put("sectionOrder", JSONArray(v.sectionOrder.map { it.name }))
+                    put("top10BookIds", JSONArray(v.top10BookIds.take(10)))
+                    put("customTagline", v.customTagline)
+                }
             )
         }
-        dataStore.edit { it[KEY_SHOWCASE_PREFS_JSON] = root.toString() }
+        writeUtf8Atomically(File(stateDir, "author_showcases.json"), root.toString())
     }
 
-    // ── Local Reading Progress Fallback ──
+    fun getCachedPdfFile(bookId: String): File = getCachedBookFile(bookId, formatHint = null)
 
-    suspend fun getLocalReadingProgress(): List<ReadingProgress> {
-        val raw = dataStore.data.first()[KEY_LOCAL_PROGRESS_JSON].orEmpty()
-        if (raw.isEmpty()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
+    fun getCachedBookFile(bookId: String, formatHint: String? = null): File {
+        val normalizedExt = BookFormatSupport.normalizeFormatToken(formatHint)
+            .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
+        if (normalizedExt != null) {
+            val persistentFile = File(persistentDownloadsDir, "book_$bookId.$normalizedExt")
+            if (!persistentFile.exists()) {
+                val legacyCacheFile = File(pdfCacheDir, "book_$bookId.$normalizedExt")
+                if (legacyCacheFile.exists() && legacyCacheFile.length() > 100L) {
+                    runCatching {
+                        if (!legacyCacheFile.renameTo(persistentFile)) {
+                            legacyCacheFile.copyTo(persistentFile, overwrite = true)
+                            legacyCacheFile.delete()
+                        }
+                    }
+                }
+            }
+            return persistentFile
+        }
+
+        // No format hint: find any existing cached extension (prefer non-pdf or existing file)
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            val candidate = File(persistentDownloadsDir, "book_$bookId.$ext")
+            if (candidate.exists() && candidate.length() > 100L) return candidate
+        }
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            val legacy = File(pdfCacheDir, "book_$bookId.$ext")
+            if (legacy.exists() && legacy.length() > 100L) {
+                val persistentFile = File(persistentDownloadsDir, "book_$bookId.$ext")
+                runCatching {
+                    if (!legacy.renameTo(persistentFile)) {
+                        legacy.copyTo(persistentFile, overwrite = true)
+                        legacy.delete()
+                    }
+                }
+                return if (persistentFile.exists()) persistentFile else legacy
+            }
+        }
+        return File(persistentDownloadsDir, "book_$bookId.pdf")
+    }
+
+    fun getDownloadPartFile(bookId: String, formatHint: String? = null): File {
+        val normalizedExt = BookFormatSupport.normalizeFormatToken(formatHint)
+            .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
+        if (normalizedExt != null) {
+            return File(persistentDownloadsDir, "book_$bookId.$normalizedExt.part")
+        }
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            val part = File(persistentDownloadsDir, "book_$bookId.$ext.part")
+            if (part.exists() && part.length() > 0L) return part
+        }
+        return File(persistentDownloadsDir, "book_$bookId.pdf.part")
+    }
+
+    suspend fun deleteBookDownloadFiles(bookId: String) = withContext(Dispatchers.IO) {
+        for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
+            File(persistentDownloadsDir, "book_$bookId.$ext").delete()
+            File(persistentDownloadsDir, "book_$bookId.$ext.part").delete()
+            File(pdfCacheDir, "book_$bookId.$ext").delete()
+            File(pdfCacheDir, "book_$bookId.$ext.part").delete()
+        }
+    }
+
+    suspend fun loadDownloadRecords(): List<BookDownloadRecord> = withContext(Dispatchers.IO) {
+        val file = File(stateDir, "downloads_manifest.json")
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
             (0 until arr.length()).mapNotNull { i ->
-                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                val bookId = obj.optCleanString("bookId")
-                if (bookId.isEmpty()) return@mapNotNull null
-                ReadingProgress(
-                    bookId = bookId,
-                    bookTitle = obj.optCleanString("bookTitle"),
-                    bookAuthor = obj.optCleanString("bookAuthor"),
-                    coverUrl = obj.optNullableString("coverUrl"),
-                    lastPage = obj.optIntNullable("lastPage") ?: 0,
-                    totalPages = obj.optIntNullable("totalPages") ?: 0,
-                    updatedAtMillis = obj.optLongOrZero("updatedAtMillis"),
-                    localFilePath = obj.optNullableString("localFilePath"),
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val bookObj = o.optJSONObject("book") ?: return@mapNotNull null
+                val book = decodeSingleBook(bookObj)
+                if (book.id.isBlank()) return@mapNotNull null
+                val rawStatus = runCatching {
+                    DownloadStatus.valueOf(o.optString("status", "PAUSED"))
+                }.getOrDefault(DownloadStatus.PAUSED)
+                val localPath = o.optString("localFilePath").takeIf { it.isNotBlank() }
+                val partPath = o.optString("partFilePath").takeIf { it.isNotBlank() }
+                val finalFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 100L }
+                    ?: getCachedBookFile(book.id, book.format).takeIf { it.exists() && it.length() > 100L }
+                    ?: getCachedPdfFile(book.id).takeIf { it.exists() && it.length() > 100L }
+                val partFile = partPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                    ?: getDownloadPartFile(book.id, book.format).takeIf { it.exists() && it.length() > 0L }
+                val normalizedStatus = when {
+                    finalFile != null -> DownloadStatus.COMPLETED
+                    rawStatus == DownloadStatus.DOWNLOADING || rawStatus == DownloadStatus.QUEUED -> DownloadStatus.PAUSED
+                    rawStatus == DownloadStatus.COMPLETED -> return@mapNotNull null
+                    else -> rawStatus
+                }
+                BookDownloadRecord(
+                    book = book,
+                    status = normalizedStatus,
+                    downloadedBytes = when {
+                        normalizedStatus == DownloadStatus.COMPLETED && finalFile != null -> finalFile.length()
+                        partFile != null && partFile.exists() -> partFile.length()
+                        else -> o.optLong("downloadedBytes", 0L)
+                    },
+                    totalBytes = maxOf(
+                        o.optLong("totalBytes", book.sizeBytes),
+                        finalFile?.length() ?: 0L,
+                        book.sizeBytes,
+                    ),
+                    localFilePath = finalFile?.takeIf { it.exists() }?.absolutePath,
+                    partFilePath = partFile?.takeIf { it.exists() }?.absolutePath,
+                    errorMessage = o.optString("errorMessage").takeIf { it.isNotBlank() },
+                    updatedAtMillis = o.optLong("updatedAtMillis", System.currentTimeMillis()),
                 )
             }
         }.getOrDefault(emptyList())
     }
 
-    suspend fun upsertLocalReadingProgress(item: ReadingProgress) {
-        val current = getLocalReadingProgress().toMutableList()
-        current.removeAll { it.bookId == item.bookId }
-        current.add(0, item)
-        val trimmed = current.take(40)
+    suspend fun saveDownloadRecords(records: List<BookDownloadRecord>) = withContext(Dispatchers.IO) {
+        runCatching {
+            val arr = JSONArray()
+            for (rec in records) {
+                arr.put(
+                    JSONObject().apply {
+                        put("book", encodeSingleBook(rec.book))
+                        put("status", rec.status.name)
+                        put("downloadedBytes", rec.downloadedBytes)
+                        put("totalBytes", rec.totalBytes)
+                        put("localFilePath", rec.localFilePath ?: "")
+                        put("partFilePath", rec.partFilePath ?: "")
+                        put("errorMessage", rec.errorMessage ?: "")
+                        put("updatedAtMillis", rec.updatedAtMillis)
+                    }
+                )
+            }
+            writeUtf8Atomically(File(stateDir, "downloads_manifest.json"), arr.toString())
+        }
+    }
+
+    data class StorageBreakdown(
+        val savedBookCount: Int,
+        val savedDownloadsBytes: Long,
+        val streamBookCount: Int,
+        val streamCacheBytes: Long,
+    )
+
+    suspend fun getStorageBreakdown(): StorageBreakdown = withContext(Dispatchers.IO) {
+        val persistentNames = HashSet<String>()
+        var persistentCompleted = 0
+        var persistentBytes = 0L
+        persistentDownloadsDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            val len = f.length()
+            val name = f.name
+            val ext = BookFormatSupport.extractExtensionFromPathOrUrl(name)
+            val validBook = ext.isNotEmpty() && len > 100L
+            val validPart = name.endsWith(".part") && len > 0L
+            if (validBook || validPart) {
+                persistentNames.add(name)
+                if (validBook) persistentCompleted++
+                persistentBytes += len
+            }
+        }
+        var tempPdfCount = 0
+        var tempPdfBytes = 0L
+        pdfCacheDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            val name = f.name
+            val ext = BookFormatSupport.extractExtensionFromPathOrUrl(name)
+            if (ext.isNotEmpty() && name !in persistentNames) {
+                val len = f.length()
+                if (len > 100L) {
+                    tempPdfCount++
+                    tempPdfBytes += len
+                }
+            }
+        }
+        var streamBookDirs = 0
+        var streamBlockBytes = 0L
+        pdfStreamBlocksDir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                streamBookDirs++
+                streamBlockBytes += sumDirFileBytes(child)
+            } else if (child.isFile) {
+                streamBlockBytes += child.length()
+            }
+        }
+        StorageBreakdown(
+            savedBookCount = persistentCompleted,
+            savedDownloadsBytes = persistentBytes,
+            streamBookCount = streamBookDirs + tempPdfCount,
+            streamCacheBytes = streamBlockBytes + tempPdfBytes,
+        )
+    }
+
+    suspend fun getPdfCacheStats(): Pair<Int, Long> {
+        val stats = getStorageBreakdown()
+        return (stats.savedBookCount + stats.streamBookCount) to
+            (stats.savedDownloadsBytes + stats.streamCacheBytes)
+    }
+
+    /**
+     * Evicts oldest stream block directories and temporary imported PDFs on disk using an LRU
+     * size + age policy while keeping files touched within the last 5 minutes safe.
+     */
+    suspend fun trimStreamAndTempCache(
+        maxStreamBytes: Long,
+        maxTempBytes: Long,
+        maxAgeMs: Long = 21L * 24L * 60L * 60L * 1000L,
+    ): Int = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val activeGraceMs = 5L * 60L * 1000L
+        var removed = 0
+
+        data class CacheEntry(val file: File, val bytes: Long, val lastActivityMs: Long)
+
+        // 1. Trim per-book stream block directories (LRU by most recent block activity)
+        val streamEntries = pdfStreamBlocksDir.listFiles().orEmpty().mapNotNull { child ->
+            if (child.isFile) {
+                CacheEntry(child, child.length(), child.lastModified())
+            } else if (child.isDirectory) {
+                var size = 0L
+                var newest = child.lastModified()
+                child.listFiles().orEmpty().forEach { f ->
+                    if (f.isFile) {
+                        size += f.length()
+                        val lm = f.lastModified()
+                        if (lm > newest) newest = lm
+                    }
+                }
+                CacheEntry(child, size, newest)
+            } else {
+                null
+            }
+        }.sortedBy { it.lastActivityMs }
+
+        var streamTotal = streamEntries.sumOf { it.bytes }
+        for (entry in streamEntries) {
+            val age = now - entry.lastActivityMs
+            if (age < activeGraceMs) continue
+            val expired = maxAgeMs > 0L && age > maxAgeMs
+            val overBudget = streamTotal > maxStreamBytes
+            if (!expired && !overBudget) break
+            val deleted = if (entry.file.isDirectory) entry.file.deleteRecursively() else entry.file.delete()
+            if (deleted) {
+                streamTotal = (streamTotal - entry.bytes).coerceAtLeast(0L)
+                removed++
+            }
+        }
+
+        // 2. Trim temporary / imported PDFs in cacheDir
+        val tempEntries = pdfCacheDir.listFiles().orEmpty()
+            .filter { it.isFile }
+            .map { CacheEntry(it, it.length(), it.lastModified()) }
+            .sortedBy { it.lastActivityMs }
+
+        var tempTotal = tempEntries.sumOf { it.bytes }
+        for (entry in tempEntries) {
+            val age = now - entry.lastActivityMs
+            if (age < activeGraceMs) continue
+            val expired = maxAgeMs > 0L && age > maxAgeMs
+            val overBudget = tempTotal > maxTempBytes
+            if (!expired && !overBudget) break
+            if (entry.file.delete()) {
+                tempTotal = (tempTotal - entry.bytes).coerceAtLeast(0L)
+                removed++
+            }
+        }
+
+        removed
+    }
+
+    suspend fun clearStreamCacheOnly(): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        pdfCacheDir.listFiles()?.filter { it.isFile }?.forEach { if (it.delete()) deleted++ }
+        pdfStreamBlocksDir.listFiles().orEmpty().forEach { dir ->
+            val ok = if (dir.isDirectory) dir.deleteRecursively() else dir.delete()
+            if (ok) deleted++
+        }
+        deleted
+    }
+
+    suspend fun clearOfflineDownloadsOnly(): Int = withContext(Dispatchers.IO) {
+        var deleted = 0
+        persistentDownloadsDir.listFiles()?.forEach { if (it.isFile && it.delete()) deleted++ }
+        File(stateDir, "downloads_manifest.json").delete()
+        deleted
+    }
+
+    suspend fun clearPdfCache(): Int = withContext(Dispatchers.IO) {
+        clearOfflineDownloadsOnly() + clearStreamCacheOnly()
+    }
+
+    suspend fun exportFileToUri(sourceFile: File, targetUri: Uri) = withContext(Dispatchers.IO) {
+        context.contentResolver.openOutputStream(targetUri)?.use { output ->
+            sourceFile.inputStream().use { input -> input.copyTo(output, IO_COPY_BUFFER_BYTES) }
+        } ?: throw IllegalStateException("Could not write PDF to selected location")
+    }
+
+    suspend fun importLocalPdfUri(uri: Uri): Pair<File, String> = withContext(Dispatchers.IO) {
+        var displayName = "Document.pdf"
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) displayName = c.getString(idx) ?: displayName
+            }
+        }
+        val safeName = displayName.replace(SAFE_ID_REGEX, "_")
+        val outFile = File(pdfCacheDir, "local_${System.currentTimeMillis()}_$safeName")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(outFile).use { output -> input.copyTo(output, IO_COPY_BUFFER_BYTES) }
+        } ?: throw IllegalStateException("Could not read selected PDF")
+        outFile to displayName
+    }
+
+    private suspend fun readBookListFile(name: String, userId: String? = null): List<Book> = withContext(Dispatchers.IO) {
+        val file = scopedFile(userId, name)
+        if (!file.exists()) return@withContext emptyList()
+        runCatching {
+            val arr = JSONArray(file.readText())
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Book(
+                    id = o.getString("id"),
+                    title = o.optString("title"),
+                    author = o.optString("author"),
+                    category = o.optString("category"),
+                    description = o.optString("description").takeIf { it.isNotBlank() },
+                    language = o.optString("language", "bn"),
+                    pages = o.optInt("pages", 0).takeIf { it > 0 },
+                    sizeBytes = o.optLong("sizeBytes", 0L),
+                    fileUrl = o.optString("fileUrl"),
+                    coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+                    viewCount = o.optInt("viewCount", 0),
+                    downloadCount = o.optInt("downloadCount", 0),
+                    ratingAvg = o.optDouble("ratingAvg", 0.0),
+                    localFilePath = o.optString("localFilePath").takeIf { it.isNotBlank() },
+                    format = o.optString("format").takeIf { it.isNotBlank() },
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun writeBookListFile(name: String, books: List<Book>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
-        for (p in trimmed) {
+        for (b in books) {
             arr.put(
-                JSONObject()
-                    .put("bookId", p.bookId)
-                    .put("bookTitle", p.bookTitle)
-                    .put("bookAuthor", p.bookAuthor)
-                    .put("coverUrl", p.coverUrl)
-                    .put("lastPage", p.lastPage)
-                    .put("totalPages", p.totalPages)
-                    .put("updatedAtMillis", p.updatedAtMillis)
-                    .put("localFilePath", p.localFilePath),
+                JSONObject().apply {
+                    put("id", b.id)
+                    put("title", b.title)
+                    put("author", b.author)
+                    put("category", b.category)
+                    put("description", b.description ?: "")
+                    put("language", b.language)
+                    put("pages", b.pages ?: 0)
+                    put("sizeBytes", b.sizeBytes)
+                    put("fileUrl", b.fileUrl)
+                    put("coverUrl", b.coverUrl ?: "")
+                    put("viewCount", b.viewCount)
+                    put("downloadCount", b.downloadCount)
+                    put("ratingAvg", b.ratingAvg)
+                    put("localFilePath", b.localFilePath ?: "")
+                    put("format", b.format ?: "")
+                }
             )
         }
-        dataStore.edit { it[KEY_LOCAL_PROGRESS_JSON] = arr.toString() }
+        writeUtf8Atomically(scopedFile(userId, name), arr.toString())
     }
 
-    suspend fun getDismissedAnnouncementId(): String? =
-        dataStore.data.first()[KEY_DISMISSED_ANNOUNCEMENT_ID]
+    // --- Fast Stale-While-Revalidate Home Catalog Snapshot (< 15ms cold startup) ---
 
-    suspend fun setDismissedAnnouncementId(id: String) {
-        dataStore.edit { it[KEY_DISMISSED_ANNOUNCEMENT_ID] = id }
-    }
+    data class HomeCatalogSnapshot(
+        val trending: List<Book>,
+        val newest: List<Book>,
+        val categories: List<Category>,
+        val collections: List<BookCollection>,
+        val requests: List<BookRequest>,
+    )
 
-    // ── Per-Book PDF & Notebook Annotations (File-backed JSON) ──
-
-    suspend fun loadBookAnnotations(bookId: String): BookReaderAnnotations =
-        withContext(Dispatchers.IO) {
-            val file = annotationFile(bookId)
-            if (!file.exists()) return@withContext BookReaderAnnotations(bookId = bookId)
-            runCatching {
-                val root = JSONObject(file.readText())
-                val marksArr = root.optJSONArray("marks") ?: JSONArray()
-                val marks = ArrayList<PageMark>(marksArr.length())
-                for (i in 0 until marksArr.length()) {
-                    val m = marksArr.optJSONObject(i) ?: continue
-                    val kind = runCatching { PageMarkKind.valueOf(m.optCleanString("kind", "INK")) }
-                        .getOrDefault(PageMarkKind.INK)
-                    val penStyle = runCatching { InkPenStyle.valueOf(m.optCleanString("penStyle", "PEN")) }
-                        .getOrDefault(InkPenStyle.PEN)
-                    val shapeKind = m.optNullableString("shapeKind")?.let { s ->
-                        runCatching { MarkShapeKind.valueOf(s) }.getOrNull()
-                    }
-                    val ptsArr = m.optJSONArray("points")
-                    val points = if (ptsArr != null) {
-                        (0 until ptsArr.length()).mapNotNull { j ->
-                            val pt = ptsArr.optJSONObject(j) ?: return@mapNotNull null
-                            PageMarkPoint(
-                                x = pt.optDoubleOrZero("x").toFloat(),
-                                y = pt.optDoubleOrZero("y").toFloat(),
+    suspend fun saveHomeSnapshot(snapshot: HomeCatalogSnapshot) = withContext(Dispatchers.IO) {
+        runCatching {
+            val root = JSONObject().apply {
+                put("trending", encodeBooksArray(snapshot.trending))
+                put("newest", encodeBooksArray(snapshot.newest))
+                put(
+                    "categories",
+                    JSONArray().apply {
+                        snapshot.categories.forEach { c ->
+                            put(
+                                JSONObject().apply {
+                                    put("id", c.id)
+                                    put("name", c.name)
+                                    put("slug", c.slug)
+                                    put("description", c.description ?: "")
+                                    put("sortOrder", c.sortOrder)
+                                }
                             )
                         }
-                    } else {
-                        emptyList()
                     }
-                    val rectObj = m.optJSONObject("rect")
-                    val rect = rectObj?.let {
-                        PageMarkRect(
-                            x = it.optDoubleOrZero("x").toFloat(),
-                            y = it.optDoubleOrZero("y").toFloat(),
-                            width = it.optDoubleOrZero("width").toFloat(),
-                            height = it.optDoubleOrZero("height").toFloat(),
-                        )
-                    }
-                    marks += PageMark(
-                        id = m.optCleanString("id"),
-                        pageIndex = m.optIntNullable("pageIndex") ?: 0,
-                        scope = m.optCleanString("scope", "reader"),
-                        kind = kind,
-                        colorArgb = m.optLongOrZero("colorArgb").takeIf { it != 0L } ?: 0xFF0F172A,
-                        opacity = m.optDoubleOrZero("opacity").toFloat().takeIf { it > 0f } ?: 1f,
-                        strokeWidth = m.optDoubleOrZero("strokeWidth").toFloat().takeIf { it > 0f } ?: 0.004f,
-                        penStyle = penStyle,
-                        points = points,
-                        rect = rect,
-                        shapeKind = shapeKind,
-                        filled = m.optBooleanOrFalse("filled"),
-                        text = m.optNullableString("text"),
-                        bold = m.optBooleanOrFalse("bold"),
-                        italic = m.optBooleanOrFalse("italic"),
-                        keyCard = m.optBooleanOrFalse("keyCard"),
-                        isChecklist = m.optBooleanOrFalse("isChecklist"),
-                        fontSizeSp = m.optDoubleOrZero("fontSizeSp").toFloat().takeIf { it > 0f } ?: 14f,
-                        createdAtMillis = m.optLongOrZero("createdAtMillis"),
-                    )
-                }
-                val bmArr = root.optJSONArray("bookmarkedPages") ?: JSONArray()
-                val bmPages = LinkedHashSet<Int>()
-                for (i in 0 until bmArr.length()) {
-                    bmPages.add(bmArr.optInt(i))
-                }
-                BookReaderAnnotations(
-                    bookId = bookId,
-                    marks = marks,
-                    extraPages = root.optIntNullable("extraPages") ?: 0,
-                    bookmarkedPages = bmPages,
-                    updatedAtMillis = root.optLongOrZero("updatedAtMillis"),
                 )
-            }.getOrDefault(BookReaderAnnotations(bookId = bookId))
-        }
-
-    suspend fun saveBookAnnotations(annotations: BookReaderAnnotations) =
-        withContext(Dispatchers.IO) {
-            val file = annotationFile(annotations.bookId)
-            val tmp = File(annotationsDir, "${file.name}.tmp")
-            val marksArr = JSONArray()
-            for (m in annotations.marks) {
-                val obj = JSONObject()
-                    .put("id", m.id)
-                    .put("pageIndex", m.pageIndex)
-                    .put("scope", m.scope)
-                    .put("kind", m.kind.name)
-                    .put("colorArgb", m.colorArgb)
-                    .put("opacity", m.opacity.toDouble())
-                    .put("strokeWidth", m.strokeWidth.toDouble())
-                    .put("penStyle", m.penStyle.name)
-                    .put("filled", m.filled)
-                    .put("text", m.text)
-                    .put("bold", m.bold)
-                    .put("italic", m.italic)
-                    .put("keyCard", m.keyCard)
-                    .put("isChecklist", m.isChecklist)
-                    .put("fontSizeSp", m.fontSizeSp.toDouble())
-                    .put("createdAtMillis", m.createdAtMillis)
-                if (m.shapeKind != null) obj.put("shapeKind", m.shapeKind.name)
-                if (m.points.isNotEmpty()) {
-                    val pts = JSONArray()
-                    for (pt in m.points) {
-                        pts.put(JSONObject().put("x", pt.x.toDouble()).put("y", pt.y.toDouble()))
+                put(
+                    "collections",
+                    JSONArray().apply {
+                        snapshot.collections.forEach { col ->
+                            put(
+                                JSONObject().apply {
+                                    put("id", col.id)
+                                    put("name", col.name)
+                                    put("description", col.description ?: "")
+                                    put("kind", col.kind)
+                                    put("authorFocus", col.authorFocus ?: "")
+                                    put("accentTone", col.accentTone)
+                                    put("coverUrl", col.coverUrl ?: "")
+                                    put("bookIds", JSONArray(col.bookIds))
+                                    put("previewCovers", JSONArray(col.previewCovers.filterNotNull()))
+                                    put("bookCount", col.bookCount)
+                                }
+                            )
+                        }
                     }
-                    obj.put("points", pts)
-                }
-                if (m.rect != null) {
-                    obj.put(
-                        "rect",
-                        JSONObject()
-                            .put("x", m.rect.x.toDouble())
-                            .put("y", m.rect.y.toDouble())
-                            .put("width", m.rect.width.toDouble())
-                            .put("height", m.rect.height.toDouble()),
-                    )
-                }
-                marksArr.put(obj)
+                )
+                put(
+                    "requests",
+                    JSONArray().apply {
+                        snapshot.requests.forEach { r ->
+                            put(
+                                JSONObject().apply {
+                                    put("id", r.id)
+                                    put("title", r.title)
+                                    put("author", r.author)
+                                    put("note", r.note ?: "")
+                                    put("status", r.status)
+                                    put("fulfilledBookId", r.fulfilledBookId ?: "")
+                                    put("voteCount", r.voteCount)
+                                    put("createdAt", r.createdAt)
+                                }
+                            )
+                        }
+                    }
+                )
             }
-            val root = JSONObject()
-                .put("bookId", annotations.bookId)
-                .put("extraPages", annotations.extraPages)
-                .put("updatedAtMillis", annotations.updatedAtMillis)
-                .put("bookmarkedPages", JSONArray(annotations.bookmarkedPages.toList()))
-                .put("marks", marksArr)
-            runCatching {
-                tmp.writeText(root.toString())
-                if (file.exists()) file.delete()
-                tmp.renameTo(file)
-            }.onFailure {
-                runCatching { tmp.delete() }
-            }
+            writeUtf8Atomically(File(stateDir, "home_snapshot.json"), root.toString())
         }
-
-    private fun annotationFile(bookId: String): File {
-        val safe = bookId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        return File(annotationsDir, "$safe.json")
     }
 
-    private fun decodeShelfPrefs(p: Preferences): ShelfPrefs {
-        val themeSetting = p[KEY_THEME]?.let { name ->
-            AppThemeSetting.entries.firstOrNull { it.name == name }
-        } ?: AppThemeSetting.LIGHT
-        val palette = p[KEY_PALETTE]?.let { name ->
-            BrandPalette.entries.firstOrNull { it.name == name }
-        } ?: BrandPalette.EVERGREEN
-        val colorTone = p[KEY_COLOR_TONE]?.let { name ->
-            ColorTone.entries.firstOrNull { it.name == name }
-        } ?: ColorTone.NEUTRAL
-        val langSetting = p[KEY_LANG_SETTING]?.let { name ->
-            AppLangSetting.entries.firstOrNull { it.name == name }
-        } ?: AppLangSetting.EN
-        val resolvedLang = resolveAppLang(langSetting)
+    suspend fun loadHomeSnapshot(): HomeCatalogSnapshot? = withContext(Dispatchers.IO) {
+        val file = File(stateDir, "home_snapshot.json")
+        if (!file.exists()) return@withContext null
+        runCatching {
+            val root = JSONObject(file.readText())
+            val trending = decodeBooksArray(root.optJSONArray("trending"))
+            val newest = decodeBooksArray(root.optJSONArray("newest"))
+            if (trending.isEmpty() && newest.isEmpty()) return@runCatching null
 
-        val readerTheme = p[KEY_READER_THEME]?.let { name ->
-            ReaderTheme.entries.firstOrNull { it.name == name }
-        } ?: ReaderTheme.PAPER
-        val viewMode = p[KEY_READER_VIEW_MODE]?.let { name ->
-            PdfViewMode.entries.firstOrNull { it.name == name }
-        } ?: PdfViewMode.CONTINUOUS
-        val fitMode = p[KEY_READER_FIT_MODE]?.let { name ->
-            PdfFitMode.entries.firstOrNull { it.name == name }
-        } ?: PdfFitMode.FIT_WIDTH
-        val invertMode = p[KEY_READER_INVERT_MODE]?.let { name ->
-            PdfInvertMode.entries.firstOrNull { it.name == name }
-        } ?: PdfInvertMode.OFF
-
-        val session = p[KEY_SESSION_JSON]?.let { raw ->
-            runCatching {
-                val obj = JSONObject(raw)
-                val access = obj.optCleanString("accessToken")
-                val uid = obj.optCleanString("userId")
-                if (access.isEmpty() || uid.isEmpty()) null
-                else UserSession(
-                    accessToken = access,
-                    userId = uid,
-                    email = obj.optCleanString("email"),
-                    displayName = obj.optCleanString("displayName"),
-                    refreshToken = obj.optCleanString("refreshToken"),
-                    expiresAtEpochSec = obj.optLongOrZero("expiresAtEpochSec"),
+            val catsArr = root.optJSONArray("categories") ?: JSONArray()
+            val cats = (0 until catsArr.length()).map { i ->
+                val o = catsArr.getJSONObject(i)
+                Category(
+                    id = o.optInt("id"),
+                    name = o.optString("name"),
+                    slug = o.optString("slug"),
+                    description = o.optString("description").takeIf { it.isNotBlank() },
+                    sortOrder = o.optInt("sortOrder", 0),
                 )
-            }.getOrNull()
-        }
+            }
 
-        val feedPrefs = p[KEY_FEED_PREFS_JSON]?.let(::decodeFeedPrefs) ?: FeedPreferences()
-        val notebookPrefs = p[KEY_NOTEBOOK_PREFS_JSON]?.let(::decodeNotebookPrefs) ?: NotebookWorkspacePrefs()
+            val colsArr = root.optJSONArray("collections") ?: JSONArray()
+            val cols = (0 until colsArr.length()).map { i ->
+                val o = colsArr.getJSONObject(i)
+                val idsArr = o.optJSONArray("bookIds") ?: JSONArray()
+                val covArr = o.optJSONArray("previewCovers") ?: JSONArray()
+                BookCollection(
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    description = o.optString("description").takeIf { it.isNotBlank() },
+                    kind = o.optString("kind", "somogro"),
+                    authorFocus = o.optString("authorFocus").takeIf { it.isNotBlank() },
+                    accentTone = o.optString("accentTone", "evergreen"),
+                    coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+                    isPublic = true,
+                    bookIds = (0 until idsArr.length()).map { idsArr.getString(it) },
+                    previewCovers = (0 until covArr.length()).map { covArr.getString(it) },
+                    bookCount = o.optInt("bookCount", idsArr.length()),
+                )
+            }
 
-        return ShelfPrefs(
-            themeSetting = themeSetting,
-            palette = palette,
-            colorTone = colorTone,
-            langSetting = langSetting,
-            lang = resolvedLang,
-            bengaliDigits = p[KEY_BN_DIGITS] ?: true,
-            uploadCloudAnimationEnabled = p[KEY_UPLOAD_ANIM] ?: true,
-            feedPrefs = feedPrefs,
-            readerTheme = readerTheme,
-            readerViewMode = viewMode,
-            readerFitMode = fitMode,
-            readerInvertMode = invertMode,
-            readerWarmth = p[KEY_READER_WARMTH] ?: 0f,
-            readerDoubleTapZoom = p[KEY_READER_ZOOM] ?: 2.0f,
-            readerTapZones = p[KEY_READER_TAP_ZONES] ?: true,
-            readerKeepScreenOn = p[KEY_READER_KEEP_SCREEN_ON] ?: false,
-            notebookPrefs = notebookPrefs,
-            openWithFilePref = p[KEY_OPEN_WITH_PREF]?.let { n ->
-                ExternalFileActionPref.entries.firstOrNull { it.name == n }
-            } ?: ExternalFileActionPref.ASK,
-            shareToFilePref = p[KEY_SHARE_TO_PREF]?.let { n ->
-                ExternalFileActionPref.entries.firstOrNull { it.name == n }
-            } ?: ExternalFileActionPref.ASK,
-            session = session,
-        )
+            val reqArr = root.optJSONArray("requests") ?: JSONArray()
+            val reqs = (0 until reqArr.length()).map { i ->
+                val o = reqArr.getJSONObject(i)
+                BookRequest(
+                    id = o.optString("id"),
+                    title = o.optString("title"),
+                    author = o.optString("author"),
+                    note = o.optString("note").takeIf { it.isNotBlank() },
+                    status = o.optString("status", "open"),
+                    fulfilledBookId = o.optString("fulfilledBookId").takeIf { it.isNotBlank() },
+                    voteCount = o.optInt("voteCount", 0),
+                    createdAt = o.optString("createdAt"),
+                )
+            }
+            HomeCatalogSnapshot(trending, newest, cats, cols, reqs)
+        }.getOrNull()
     }
 
-    private fun encodeFeedPrefs(f: FeedPreferences): String = JSONObject()
-        .put("heroMode", f.heroMode.name)
-        .put("showHomeAnnouncements", f.showHomeAnnouncements)
-        .put("homeOrder", JSONArray(f.homeOrder.map { it.name }))
-        .put("homeHidden", JSONArray(f.homeHidden.map { it.name }))
-        .put("exploreOrder", JSONArray(f.exploreOrder.map { it.name }))
-        .put("exploreHidden", JSONArray(f.exploreHidden.map { it.name }))
-        .put("libraryOrder", JSONArray(f.libraryOrder.map { it.name }))
-        .put("libraryHidden", JSONArray(f.libraryHidden.map { it.name }))
-        .put("menuOrder", JSONArray(f.menuOrder.map { it.name }))
-        .put("menuHidden", JSONArray(f.menuHidden.map { it.name }))
-        .put("feedLangFilter", f.feedLangFilter.name)
-        .put("defaultBrowseSort", f.defaultBrowseSort.name)
-        .put("preferredCategories", JSONArray(f.preferredCategories.toList()))
-        .toString()
+    private fun encodeSingleBook(b: Book): JSONObject = JSONObject().apply {
+        put("id", b.id)
+        put("title", b.title)
+        put("author", b.author)
+        put("category", b.category)
+        put("description", b.description ?: "")
+        put("language", b.language)
+        put("pages", b.pages ?: 0)
+        put("sizeBytes", b.sizeBytes)
+        put("fileUrl", b.fileUrl)
+        put("coverUrl", b.coverUrl ?: "")
+        put("isFeatured", b.isFeatured)
+        put("viewCount", b.viewCount)
+        put("downloadCount", b.downloadCount)
+        put("likeCount", b.likeCount)
+        put("ratingCount", b.ratingCount)
+        put("ratingAvg", b.ratingAvg)
+        put("publishedYear", b.publishedYear ?: 0)
+        put("editionLabel", b.editionLabel ?: "")
+        put("authorAvatarUrl", b.authorAvatarUrl ?: "")
+        put("createdAt", b.createdAt)
+        put("format", b.format ?: "")
+    }
 
-    private fun decodeFeedPrefs(raw: String): FeedPreferences = runCatching {
-        val o = JSONObject(raw)
-        val homeOrder = FeedPreferences.normalizeOrder(
-            o.optJSONArray("homeOrder")?.toStringList().orEmpty()
-                .mapNotNull { n -> HomeFeedSectionId.entries.firstOrNull { it.name == n } },
-            HomeFeedSectionId.entries,
-        )
-        val exploreOrder = FeedPreferences.normalizeOrder(
-            o.optJSONArray("exploreOrder")?.toStringList().orEmpty()
-                .mapNotNull { n -> ExploreFeedSectionId.entries.firstOrNull { it.name == n } },
-            ExploreFeedSectionId.entries,
-        )
-        val libraryOrder = FeedPreferences.normalizeOrder(
-            o.optJSONArray("libraryOrder")?.toStringList().orEmpty()
-                .mapNotNull { n -> LibraryFeedId.entries.firstOrNull { it.name == n } },
-            LibraryFeedId.entries,
-        )
-        val menuOrder = FeedPreferences.normalizeOrder(
-            o.optJSONArray("menuOrder")?.toStringList().orEmpty()
-                .mapNotNull { n -> MenuShortcutId.entries.firstOrNull { it.name == n } },
-            MenuShortcutId.entries,
-        )
-        FeedPreferences(
-            heroMode = HeroFeedMode.entries.firstOrNull { it.name == o.optCleanString("heroMode") }
-                ?: HeroFeedMode.MIXED,
-            showHomeAnnouncements = o.optBooleanOrFalse("showHomeAnnouncements", default = true),
-            homeOrder = homeOrder,
-            homeHidden = FeedPreferences.normalizeHidden(
-                o.optJSONArray("homeHidden")?.toStringList().orEmpty()
-                    .mapNotNull { n -> HomeFeedSectionId.entries.firstOrNull { it.name == n } }.toSet(),
-                homeOrder,
-            ),
-            exploreOrder = exploreOrder,
-            exploreHidden = FeedPreferences.normalizeHidden(
-                o.optJSONArray("exploreHidden")?.toStringList().orEmpty()
-                    .mapNotNull { n -> ExploreFeedSectionId.entries.firstOrNull { it.name == n } }.toSet(),
-                exploreOrder,
-            ),
-            libraryOrder = libraryOrder,
-            libraryHidden = FeedPreferences.normalizeHidden(
-                o.optJSONArray("libraryHidden")?.toStringList().orEmpty()
-                    .mapNotNull { n -> LibraryFeedId.entries.firstOrNull { it.name == n } }.toSet(),
-                libraryOrder,
-            ),
-            menuOrder = menuOrder,
-            menuHidden = FeedPreferences.normalizeHidden(
-                o.optJSONArray("menuHidden")?.toStringList().orEmpty()
-                    .mapNotNull { n -> MenuShortcutId.entries.firstOrNull { it.name == n } }.toSet(),
-                menuOrder,
-            ),
-            feedLangFilter = FeedLangFilter.entries.firstOrNull { it.name == o.optCleanString("feedLangFilter") }
-                ?: FeedLangFilter.ALL,
-            defaultBrowseSort = BookSort.entries.firstOrNull { it.name == o.optCleanString("defaultBrowseSort") }
-                ?: BookSort.POPULAR,
-            preferredCategories = o.optJSONArray("preferredCategories")?.toStringList().orEmpty().toSet(),
-        )
-    }.getOrDefault(FeedPreferences())
+    private fun decodeSingleBook(o: JSONObject): Book = Book(
+        id = o.optString("id"),
+        title = o.optString("title"),
+        author = o.optString("author"),
+        category = o.optString("category"),
+        description = o.optString("description").takeIf { it.isNotBlank() },
+        language = o.optString("language", "bn"),
+        pages = o.optInt("pages", 0).takeIf { it > 0 },
+        sizeBytes = o.optLong("sizeBytes", 0L),
+        fileUrl = o.optString("fileUrl"),
+        coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+        isFeatured = o.optBoolean("isFeatured", false),
+        viewCount = o.optInt("viewCount", 0),
+        downloadCount = o.optInt("downloadCount", 0),
+        likeCount = o.optInt("likeCount", 0),
+        ratingCount = o.optInt("ratingCount", 0),
+        ratingAvg = o.optDouble("ratingAvg", 0.0),
+        publishedYear = o.optInt("publishedYear", 0).takeIf { it > 0 },
+        editionLabel = o.optString("editionLabel").takeIf { it.isNotBlank() },
+        authorAvatarUrl = o.optString("authorAvatarUrl").takeIf { it.isNotBlank() },
+        createdAt = o.optString("createdAt"),
+        format = o.optString("format").takeIf { it.isNotBlank() },
+    )
 
-    private fun encodeNotebookPrefs(n: NotebookWorkspacePrefs): String = JSONObject()
-        .put("paperStyle", n.paperStyle.name)
-        .put("paperTint", n.paperTint.name)
-        .put("fontScale", n.fontScale.name)
-        .put("highContrast", n.highContrast)
-        .put("stylusOnly", n.stylusOnly)
-        .put("smartShapes", n.smartShapes)
-        .put("sheetHeightFraction", n.sheetHeightFraction.toDouble())
-        .put("customPaletteArgb", JSONArray(n.customPaletteArgb))
-        .toString()
-
-    private fun decodeNotebookPrefs(raw: String): NotebookWorkspacePrefs = runCatching {
-        val o = JSONObject(raw)
-        val colorsArr = o.optJSONArray("customPaletteArgb")
-        val palette = if (colorsArr != null) {
-            (0 until colorsArr.length()).map { colorsArr.optLong(it) }.filter { it != 0L }
-        } else {
-            emptyList()
+    private fun encodeBooksArray(books: List<Book>): JSONArray = JSONArray().apply {
+        for (b in books) {
+            put(encodeSingleBook(b))
         }
-        NotebookWorkspacePrefs(
-            paperStyle = NotebookPaperStyle.entries.firstOrNull { it.name == o.optCleanString("paperStyle") }
-                ?: NotebookPaperStyle.RULED,
-            paperTint = NotebookPaperTint.entries.firstOrNull { it.name == o.optCleanString("paperTint") }
-                ?: NotebookPaperTint.AUTO,
-            fontScale = NotebookFontScale.entries.firstOrNull { it.name == o.optCleanString("fontScale") }
-                ?: NotebookFontScale.M,
-            highContrast = o.optBooleanOrFalse("highContrast"),
-            stylusOnly = o.optBooleanOrFalse("stylusOnly"),
-            smartShapes = o.optBooleanOrFalse("smartShapes", default = true),
-            sheetHeightFraction = o.optDoubleOrZero("sheetHeightFraction").toFloat().takeIf { it in 0.25f..0.9f } ?: 0.56f,
-            customPaletteArgb = palette,
-        )
-    }.getOrDefault(NotebookWorkspacePrefs())
+    }
 
-    companion object {
-        private val KEY_SESSION_JSON = stringPreferencesKey("session_json")
-        private val KEY_THEME = stringPreferencesKey("theme_setting")
-        private val KEY_PALETTE = stringPreferencesKey("brand_palette")
-        private val KEY_COLOR_TONE = stringPreferencesKey("color_tone")
-        private val KEY_LANG_SETTING = stringPreferencesKey("lang_setting")
-        private val KEY_BN_DIGITS = booleanPreferencesKey("bengali_digits")
-        private val KEY_UPLOAD_ANIM = booleanPreferencesKey("upload_cloud_anim")
-        private val KEY_FEED_PREFS_JSON = stringPreferencesKey("feed_prefs_json")
-        private val KEY_READER_THEME = stringPreferencesKey("reader_theme")
-        private val KEY_READER_VIEW_MODE = stringPreferencesKey("reader_view_mode")
-        private val KEY_READER_FIT_MODE = stringPreferencesKey("reader_fit_mode")
-        private val KEY_READER_INVERT_MODE = stringPreferencesKey("reader_invert_mode")
-        private val KEY_READER_WARMTH = floatPreferencesKey("reader_warmth")
-        private val KEY_READER_ZOOM = floatPreferencesKey("reader_double_tap_zoom")
-        private val KEY_READER_TAP_ZONES = booleanPreferencesKey("reader_tap_zones")
-        private val KEY_READER_KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
-        private val KEY_NOTEBOOK_PREFS_JSON = stringPreferencesKey("notebook_prefs_json")
-        private val KEY_OPEN_WITH_PREF = stringPreferencesKey("open_with_file_pref")
-        private val KEY_SHARE_TO_PREF = stringPreferencesKey("share_to_file_pref")
-        private val KEY_LOCAL_COLLECTIONS_JSON = stringPreferencesKey("local_collections_json")
-        private val KEY_FOLLOWED_AUTHORS_JSON = stringPreferencesKey("followed_authors_json")
-        private val KEY_NOTIFIED_AUTHORS_JSON = stringPreferencesKey("notified_authors_json")
-        private val KEY_CREATED_AUTHORS_JSON = stringPreferencesKey("created_authors_json")
-        private val KEY_SHOWCASE_PREFS_JSON = stringPreferencesKey("showcase_prefs_json")
-        private val KEY_LOCAL_PROGRESS_JSON = stringPreferencesKey("local_progress_json")
-        private val KEY_DISMISSED_ANNOUNCEMENT_ID = stringPreferencesKey("dismissed_announcement_id")
+    private fun decodeBooksArray(arr: JSONArray?): List<Book> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).map { i ->
+            decodeSingleBook(arr.getJSONObject(i))
+        }
     }
 }

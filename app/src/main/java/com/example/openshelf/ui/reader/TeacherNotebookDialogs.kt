@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.NotebookFontScale
 import com.example.openshelf.model.NotebookPaperStyle
@@ -300,7 +301,7 @@ fun NotebookNoteComposerDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    ReaderPaletteTheme.STUDY_TEMPLATES.forEach { tpl ->
+                    NotebookGeometry.STUDY_TEMPLATES.forEach { tpl ->
                         Surface(
                             onClick = {
                                 text = tpl.prefix
@@ -349,7 +350,7 @@ fun NotebookNoteComposerDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    ReaderPaletteTheme.MATH_SYMBOLS.forEach { sym ->
+                    NotebookGeometry.MATH_SYMBOLS.forEach { sym ->
                         Surface(
                             onClick = { text += sym },
                             shape = RoundedCornerShape(8.dp),

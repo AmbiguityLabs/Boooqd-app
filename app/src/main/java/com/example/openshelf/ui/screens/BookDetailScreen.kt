@@ -1,5 +1,7 @@
 package com.example.openshelf.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -80,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +90,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.openshelf.core.HashtagUtils
+import com.example.openshelf.data.BookReviewDraftSnapshot
+import com.example.openshelf.data.DraftAutosaveStore
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -102,6 +109,7 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookDownloadSignatureCard
 import com.example.openshelf.ui.components.BooklistMultiAssignDialog
 import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
 import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
 import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
@@ -123,7 +131,9 @@ import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Book Detail view:
@@ -192,6 +202,8 @@ fun BookDetailScreen(
     onTogglePrivacy: (Book, Boolean) -> Unit = { _, _ -> },
     onDeleteOwnBook: (Book) -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isBn = lang == AppLang.BN
 
     val glass = LocalBoooqdGlass.current
@@ -203,10 +215,11 @@ fun BookDetailScreen(
     var descriptionExpanded by remember { mutableStateOf(false) }
     var detailsExpanded by remember { mutableStateOf(false) }
     val cleanDescription = remember(book.description) {
-        book.description?.replace(Regex("""(?:\s*#[\p{L}\p{N}_]+)+$"""), "")?.trim().orEmpty()
+        HashtagUtils.stripTrailingHashtagBlock(book.description)
     }
     var reviewRating by remember(book.id) { mutableIntStateOf(5) }
     var reviewBody by remember(book.id) { mutableStateOf("") }
+    var restorableReviewDraft by remember(book.id) { mutableStateOf<BookReviewDraftSnapshot?>(null) }
     var reviewErrorShake by remember { mutableIntStateOf(0) }
     var reviewSubmittedCheck by remember { mutableStateOf(false) }
     var lastHandledBackAttempt by remember { mutableIntStateOf(backAttemptToken) }
@@ -223,6 +236,29 @@ fun BookDetailScreen(
         warningContext = UnsavedWarningContext.BOOK_REVIEW,
         isDirty = hasUnsavedReview,
     )
+
+    // Load any crash-safe saved review draft for this book
+    LaunchedEffect(book.id) {
+        val saved = DraftAutosaveStore.loadReviewDraft(context, book.id)
+        if (saved != null && reviewBody.isBlank()) {
+            restorableReviewDraft = saved
+        }
+    }
+
+    // Debounced atomic autosave while composing a review
+    LaunchedEffect(book.id, reviewRating, reviewBody, restorableReviewDraft) {
+        if (restorableReviewDraft != null) return@LaunchedEffect
+        if (reviewBody.isBlank()) return@LaunchedEffect
+        delay(500L)
+        DraftAutosaveStore.saveReviewDraft(
+            context,
+            BookReviewDraftSnapshot(
+                bookId = book.id,
+                rating = reviewRating,
+                body = reviewBody,
+            ),
+        )
+    }
 
     LaunchedEffect(hasUnsavedReview) {
         onHasUnsavedReviewChanged(hasUnsavedReview)
@@ -437,11 +473,7 @@ fun BookDetailScreen(
             // #Tags Strip (user-defined #hashtags + niche/language badges)
             item(key = "tags_strip") {
                 val parsedUserHashtags = remember(book.description) {
-                    Regex("""#([\p{L}\p{N}_]+)""")
-                        .findAll(book.description.orEmpty())
-                        .map { it.groupValues[1] }
-                        .distinct()
-                        .toList()
+                    HashtagUtils.extractHashtags(book.description)
                 }
                 val tagItems = remember(book, parsedUserHashtags, isCachedOffline, lang) {
                     val out = mutableListOf<Triple<String, String?, Boolean>>()
@@ -712,14 +744,27 @@ fun BookDetailScreen(
                             icon = Icons.Outlined.Share,
                             label = if (isBn) "শেয়ার" else "Share",
                             active = false,
-                            onClick = {},
+                            onClick = {
+                                val shareUrl = "${OpenShelfConfig.WEB_BASE_URL}/book/${book.id}"
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, book.title)
+                                    putExtra(Intent.EXTRA_TEXT, "${book.title} — ${book.author}\n$shareUrl")
+                                }
+                                context.startActivity(Intent.createChooser(intent, null))
+                            },
                             modifier = Modifier.testTag("detail_share_button"),
                         )
                         DetailActionPill(
                             icon = Icons.Rounded.Public,
                             label = if (isBn) "ওয়েব" else "Web",
                             active = false,
-                            onClick = {},
+                            onClick = {
+                                val url = "${OpenShelfConfig.WEB_BASE_URL}/book/${book.id}"
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            },
                             modifier = Modifier.testTag("detail_open_web_button"),
                         )
                         DetailActionPill(
@@ -959,6 +1004,27 @@ fun BookDetailScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(8.dp))
+                    val savedReview = restorableReviewDraft
+                    if (savedReview != null) {
+                        DraftRestoredBanner(
+                            titleEn = "Unfinished review draft",
+                            titleBn = "অসমাপ্ত রিভিউ খসড়া আছে",
+                            subtitleEn = "Restore what you started writing for this book?",
+                            subtitleBn = "এই বই নিয়ে আপনার আগের লেখাটি ফিরিয়ে আনবেন?",
+                            lang = lang,
+                            testTagPrefix = "review_draft_restore",
+                            onRestore = {
+                                reviewRating = savedReview.rating
+                                reviewBody = savedReview.body
+                                restorableReviewDraft = null
+                            },
+                            onDismiss = {
+                                restorableReviewDraft = null
+                                scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
+                            },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         for (s in 1..5) {
                             IconButton(onClick = { reviewRating = s }) {
@@ -994,6 +1060,8 @@ fun BookDetailScreen(
                                 if (reviewBody.isNotBlank()) {
                                     onSubmitReview(reviewRating, reviewBody)
                                     reviewBody = ""
+                                    restorableReviewDraft = null
+                                    scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                                     reviewSubmittedCheck = true
                                     celebration?.fireConfetti()
                                 } else {
@@ -1154,6 +1222,8 @@ fun BookDetailScreen(
             onDiscard = {
                 showUnsavedReviewWarning = false
                 reviewBody = ""
+                restorableReviewDraft = null
+                scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                 onBack()
             },
             onSaveAndLeave = if (reviewBody.isNotBlank()) {
@@ -1161,6 +1231,8 @@ fun BookDetailScreen(
                     showUnsavedReviewWarning = false
                     onSubmitReview(reviewRating, reviewBody.trim())
                     reviewBody = ""
+                    restorableReviewDraft = null
+                    scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                     onBack()
                 }
             } else {

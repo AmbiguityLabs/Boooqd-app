@@ -1,6 +1,5 @@
 package com.example.openshelf.ui.reader
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,7 +8,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -17,35 +16,44 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.example.openshelf.core.LocalActivePdfDocument
+import com.example.openshelf.core.NotebookGeometry
+import com.example.openshelf.core.PdfPageCacheEngine
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.InkPenStyle
 import com.example.openshelf.model.MarkShapeKind
@@ -54,14 +62,29 @@ import com.example.openshelf.model.PageMarkKind
 import com.example.openshelf.model.PageMarkPoint
 import com.example.openshelf.model.PageMarkRect
 import com.example.openshelf.model.PdfMarkupTool
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 
+/**
+ * Individual crisp PDF page surface powered by `PdfPageCacheEngine`:
+ * - Sizes precisely via cached natural PDF aspect ratio (preventing layout jumps)
+ * - Dynamically upgrades rasterization DPI when `zoomScale` increases
+ * - Applies reader Paper / Sepia / Slate / Night + Invert Dark color matrix
+ * - Hosts interactive vector markup (`Pen`, `Fountain`, `Pencil`, `Marker`, `Crayon`,
+ *   `Highlight Box`, `Shapes` + Hold-to-Shape snapping, `Partial Eraser`, `Lasso`, `Laser`, `Spotlight`),
+ *   plus draggable `Text` / `Sticky` cards.
+ */
 @Composable
 fun PdfPageSlot(
     pageIndex: Int,
+    cacheEngine: PdfPageCacheEngine,
+    requestedRenderWidth: Int,
     rotationDeg: Int,
     colorFilter: ColorFilter?,
     pageSurfaceColor: Color = Color.White,
@@ -86,43 +109,109 @@ fun PdfPageSlot(
     modifier: Modifier = Modifier,
 ) {
     val isBn = lang == AppLang.BN
-    val density = LocalDensity.current
-    val activePdfDoc = LocalActivePdfDocument.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
 
-    var pageAspectRatio by remember(activePdfDoc?.sessionKey, pageIndex) { mutableFloatStateOf(1f / 1.414f) }
-    var renderedBitmap by remember(activePdfDoc?.sessionKey, pageIndex, rotationDeg) {
-        mutableStateOf<ImageBitmap?>(null)
+    val aspectRatio by produceState(
+        initialValue = cacheEngine.getCachedAspectRatio(pageIndex) ?: 1.414f,
+        pageIndex,
+        cacheEngine,
+    ) {
+        value = cacheEngine.getPageAspectRatio(pageIndex)
     }
 
-    val effectiveAspectRatio = if (rotationDeg % 180 == 0) pageAspectRatio else (1f / pageAspectRatio.coerceAtLeast(0.25f))
-    val isDarkPageSurface = pageSurfaceColor.luminance() < 0.35f
-    val pageBorderColor = if (isDarkPageSurface) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
-    val placeholderTextColor = if (isDarkPageSurface) Color(0xFFCBD5E1) else Color(0xFF475569)
+    var retryNonce by remember(pageIndex, cacheEngine) { mutableIntStateOf(0) }
+    var bitmap by remember(pageIndex, cacheEngine) {
+        mutableStateOf(cacheEngine.getCached(pageIndex, requestedRenderWidth))
+    }
+    var isRenderLoading by remember(pageIndex, cacheEngine) {
+        mutableStateOf(bitmap == null)
+    }
+    var renderFailed by remember(pageIndex, cacheEngine) {
+        mutableStateOf(false)
+    }
 
-    // Interactive drawing transient state
-    val activeStrokePoints = remember { mutableStateListOf<PageMarkPoint>() }
-    var activeShapeRect by remember { mutableStateOf<PageMarkRect?>(null) }
-    var activeHighlightRect by remember { mutableStateOf<PageMarkRect?>(null) }
-    var eraserCursor by remember { mutableStateOf<PageMarkPoint?>(null) }
-    val laserTrail = remember { mutableStateListOf<TimedLaserPoint>() }
-    var laserClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(pageIndex, requestedRenderWidth, cacheEngine, retryNonce) {
+        val cached = cacheEngine.getCached(pageIndex, requestedRenderWidth)
+        if (cached != null && !cached.isRecycled) {
+            bitmap = cached
+            isRenderLoading = false
+            renderFailed = false
+            return@LaunchedEffect
+        }
+        if (bitmap == null || bitmap?.isRecycled == true) {
+            isRenderLoading = true
+        }
+        renderFailed = false
+        val loaded = cacheEngine.renderOrGetPage(pageIndex, requestedRenderWidth)
+        if (loaded != null && !loaded.isRecycled) {
+            bitmap = loaded
+            isRenderLoading = false
+            renderFailed = false
+        } else if (bitmap == null || bitmap?.isRecycled == true) {
+            isRenderLoading = false
+            renderFailed = true
+        }
+    }
+
+    val activePoints = remember(pageIndex) { mutableStateListOf<PageMarkPoint>() }
+    var activeShapeRect by remember(pageIndex) { mutableStateOf<PageMarkRect?>(null) }
+    var activeHighlightRect by remember(pageIndex) { mutableStateOf<PageMarkRect?>(null) }
+    var eraserCursor by remember(pageIndex) { mutableStateOf<PageMarkPoint?>(null) }
+    var selectedLassoId by remember(pageIndex) { mutableStateOf<String?>(null) }
+    var spotlightCenterY by remember(pageIndex) { mutableFloatStateOf(0.45f) }
+
+    val laserTrail = remember(pageIndex) { mutableStateListOf<TimedLaserPoint>() }
+    var laserTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(laserTrail.size) {
         while (laserTrail.isNotEmpty()) {
             val now = System.currentTimeMillis()
-            laserClockMs = now
+            laserTickMs = now
             laserTrail.removeAll { now - it.timestampMs > 1350L }
-            if (laserTrail.isEmpty()) break
-            delay(32L)
+            delay(45L)
         }
     }
 
-    val baseStrokeNorm = when (strokeLevel.coerceIn(0, 3)) {
-        0 -> 0.0024f
-        1 -> 0.0044f
-        2 -> 0.0076f
-        else -> 0.012f
+    val strokeWidthNorm = when (strokeLevel) {
+        0 -> 0.0022f
+        1 -> 0.0040f
+        2 -> 0.0072f
+        else -> 0.0115f
     }
+    val eraserRadiusNorm = when (strokeLevel) {
+        0 -> 0.015f
+        1 -> 0.025f
+        2 -> 0.040f
+        else -> 0.058f
+    }
+    val activePenStyle = when (activeTool) {
+        PdfMarkupTool.FOUNTAIN -> InkPenStyle.FOUNTAIN
+        PdfMarkupTool.MARKER -> InkPenStyle.MARKER
+        PdfMarkupTool.PENCIL -> InkPenStyle.PENCIL
+        PdfMarkupTool.CRAYON -> InkPenStyle.CRAYON
+        else -> InkPenStyle.PEN
+    }
+    val activeShapeKind = when (activeTool) {
+        PdfMarkupTool.LINE -> MarkShapeKind.LINE
+        PdfMarkupTool.ARROW -> MarkShapeKind.ARROW
+        PdfMarkupTool.RECT -> MarkShapeKind.RECT
+        PdfMarkupTool.CIRCLE -> MarkShapeKind.CIRCLE
+        PdfMarkupTool.TRIANGLE -> MarkShapeKind.TRIANGLE
+        else -> null
+    }
+
+    // Swapped ratio for 90 / 270 deg rotations keeps the page framed neatly
+    val safeRatio = if (aspectRatio.isFinite()) aspectRatio.coerceIn(0.4f, 2.4f) else 1.414f
+    val effectiveAspectRatio = if (rotationDeg % 180 == 0) {
+        (1f / safeRatio)
+    } else {
+        safeRatio
+    }
+
+    val isDarkPageSurface = pageSurfaceColor.luminance() < 0.35f
+    val pageBorderColor = if (isDarkPageSurface) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val placeholderTextColor = if (isDarkPageSurface) Color(0xFFCBD5E1) else Color(0xFF475569)
 
     Surface(
         shape = RoundedCornerShape(6.dp),
@@ -130,75 +219,72 @@ fun PdfPageSlot(
         color = pageSurfaceColor,
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(effectiveAspectRatio.coerceIn(0.45f, 2.2f))
+            .aspectRatio(effectiveAspectRatio)
             .clip(RoundedCornerShape(6.dp))
             .border(0.5.dp, pageBorderColor, RoundedCornerShape(6.dp))
             .testTag("pdf_page_slot_$pageIndex"),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
-            val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-            val renderWidthPx = widthPx.toInt().coerceIn(480, 1440)
+        var containerSize by remember { mutableStateOf(IntSize.Zero) }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { containerSize = it },
+        ) {
+            val widthPx = containerSize.width.toFloat().coerceAtLeast(1f)
+            val heightPx = containerSize.height.toFloat().coerceAtLeast(1f)
 
-            LaunchedEffect(activePdfDoc?.sessionKey, pageIndex, renderWidthPx, rotationDeg) {
-                if (activePdfDoc == null) return@LaunchedEffect
-                activePdfDoc.getPageAspectRatio(pageIndex)?.let { ratio ->
-                    if (ratio in 0.35f..2.6f) pageAspectRatio = ratio
-                }
-                renderedBitmap = activePdfDoc.renderPage(
-                    pageIndex = pageIndex,
-                    targetWidthPx = renderWidthPx,
-                    rotationDeg = rotationDeg,
-                )
-            }
-
-            if (renderedBitmap != null) {
+            val bmp = bitmap
+            if (bmp != null && !bmp.isRecycled) {
+                val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                 Image(
-                    bitmap = renderedBitmap!!,
-                    contentDescription = if (isBn) "পাতা ${pageIndex + 1}" else "Page ${pageIndex + 1}",
-                    contentScale = ContentScale.FillBounds,
+                    bitmap = imageBitmap,
+                    contentDescription = if (isBn) "পাতা ${pageIndex + 1}" else "PDF Page ${pageIndex + 1}",
+                    contentScale = ContentScale.Fit,
                     colorFilter = colorFilter,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { rotationZ = rotationDeg.toFloat() },
                 )
-            } else {
+            } else if (renderFailed && !isRenderLoading) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(pageSurfaceColor)
-                        .padding(24.dp),
+                        .padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    if (activePdfDoc != null) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
                     Text(
-                        text = if (isBn) "পাতা ${pageIndex + 1}" else "Page ${pageIndex + 1}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        text = if (isBn) "পাতা ${pageIndex + 1} দেখানো যায়নি" else "Couldn't load page ${pageIndex + 1}",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = placeholderTextColor,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { retryNonce++ }) {
+                        Text(if (isBn) "আবার চেষ্টা করুন" else "Tap to retry")
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(pageSurfaceColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator(
+                        size = 38.dp,
+                        contained = true,
                     )
                 }
             }
 
-            val gestureModifier = if (activeTool == PdfMarkupTool.SCROLL || activeTool == PdfMarkupTool.SIGNATURE) {
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(pageIndex, activeTool) {
-                        detectTapGestures(
-                            onDoubleTap = { onDoubleTapZoom() },
-                            onTap = { pos ->
-                                val nx = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                val ny = (pos.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                onTapPageSurface(nx, ny)
-                            },
-                        )
-                    }
-            } else {
+            // Interactive Vector Markup & Reading Spotlight Canvas
+            val drawingActive = activeTool != PdfMarkupTool.SCROLL &&
+                activeTool != PdfMarkupTool.TEXT_BOX &&
+                activeTool != PdfMarkupTool.STICKY &&
+                activeTool != PdfMarkupTool.SIGNATURE
+
+            val canvasModifier = if (drawingActive) {
                 Modifier
                     .fillMaxSize()
                     .pointerInput(
@@ -206,145 +292,116 @@ fun PdfPageSlot(
                         activeTool,
                         activeColorArgb,
                         activeOpacity,
-                        strokeLevel,
+                        strokeWidthNorm,
                         smartShapes,
                     ) {
+                        val ptrWidthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val ptrHeightPx = size.height.toFloat().coerceAtLeast(1f)
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            down.consume()
-                            val startNorm = PageMarkPoint(
-                                x = (down.position.x / size.width.toFloat()).coerceIn(0f, 1f),
-                                y = (down.position.y / size.height.toFloat()).coerceIn(0f, 1f),
+                            if (editingMarkId != null) onStopEditMark()
+
+                            val startPt = PageMarkPoint(
+                                (down.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                (down.position.y / ptrHeightPx).coerceIn(0f, 1f),
                             )
 
-                            if (activeTool == PdfMarkupTool.TEXT_BOX || activeTool == PdfMarkupTool.STICKY) {
-                                onTapPageSurface(startNorm.x, startNorm.y)
-                                return@awaitEachGesture
-                            }
-
-                            var prevNorm = startNorm
                             when (activeTool) {
-                                PdfMarkupTool.PEN,
-                                PdfMarkupTool.FOUNTAIN,
-                                PdfMarkupTool.PENCIL,
-                                PdfMarkupTool.MARKER,
-                                PdfMarkupTool.CRAYON,
-                                PdfMarkupTool.LASSO -> {
-                                    activeStrokePoints.clear()
-                                    activeStrokePoints.add(startNorm)
-                                }
-                                PdfMarkupTool.HIGHLIGHT_BOX -> {
-                                    activeHighlightRect = PageMarkRect(startNorm.x, startNorm.y, 0f, 0f)
-                                }
-                                PdfMarkupTool.LINE,
-                                PdfMarkupTool.ARROW,
-                                PdfMarkupTool.RECT,
-                                PdfMarkupTool.CIRCLE,
-                                PdfMarkupTool.TRIANGLE -> {
-                                    activeShapeRect = PageMarkRect(startNorm.x, startNorm.y, 0f, 0f)
+                                PdfMarkupTool.SPOTLIGHT -> {
+                                    down.consume()
+                                    spotlightCenterY = startPt.y
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        spotlightCenterY = (ch.position.y / ptrHeightPx).coerceIn(0.05f, 0.95f)
+                                    }
                                 }
                                 PdfMarkupTool.ERASER -> {
-                                    eraserCursor = startNorm
-                                    onEraseStep(startNorm, startNorm, 0.03f)
+                                    down.consume()
+                                    var prevPt = startPt
+                                    eraserCursor = startPt
+                                    onEraseStep(prevPt, startPt, eraserRadiusNorm)
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val cur = PageMarkPoint(
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
+                                        )
+                                        eraserCursor = cur
+                                        onEraseStep(prevPt, cur, eraserRadiusNorm)
+                                        prevPt = cur
+                                    }
+                                    eraserCursor = null
                                 }
                                 PdfMarkupTool.LASER -> {
-                                    laserTrail.add(TimedLaserPoint(startNorm.x, startNorm.y, System.currentTimeMillis()))
-                                }
-                                else -> Unit
-                            }
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                                if (change == null || !change.pressed) break
-                                change.consume()
-                                val currNorm = PageMarkPoint(
-                                    x = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f),
-                                    y = (change.position.y / size.height.toFloat()).coerceIn(0f, 1f),
-                                )
-                                when (activeTool) {
-                                    PdfMarkupTool.PEN,
-                                    PdfMarkupTool.FOUNTAIN,
-                                    PdfMarkupTool.PENCIL,
-                                    PdfMarkupTool.MARKER,
-                                    PdfMarkupTool.CRAYON,
-                                    PdfMarkupTool.LASSO -> {
-                                        if (abs(currNorm.x - prevNorm.x) > 0.002f || abs(currNorm.y - prevNorm.y) > 0.002f) {
-                                            activeStrokePoints.add(currNorm)
-                                            prevNorm = currNorm
-                                        }
-                                    }
-                                    PdfMarkupTool.HIGHLIGHT_BOX -> {
-                                        activeHighlightRect = PageMarkRect(
-                                            x = startNorm.x,
-                                            y = startNorm.y,
-                                            width = currNorm.x - startNorm.x,
-                                            height = currNorm.y - startNorm.y,
+                                    down.consume()
+                                    laserTrail.add(TimedLaserPoint(startPt.x, startPt.y, System.currentTimeMillis()))
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val cur = PageMarkPoint(
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
                                         )
-                                    }
-                                    PdfMarkupTool.LINE,
-                                    PdfMarkupTool.ARROW,
-                                    PdfMarkupTool.RECT,
-                                    PdfMarkupTool.CIRCLE,
-                                    PdfMarkupTool.TRIANGLE -> {
-                                        activeShapeRect = PageMarkRect(
-                                            x = startNorm.x,
-                                            y = startNorm.y,
-                                            width = currNorm.x - startNorm.x,
-                                            height = currNorm.y - startNorm.y,
-                                        )
-                                    }
-                                    PdfMarkupTool.ERASER -> {
-                                        eraserCursor = currNorm
-                                        onEraseStep(prevNorm, currNorm, 0.03f)
-                                        prevNorm = currNorm
-                                    }
-                                    PdfMarkupTool.LASER -> {
-                                        laserTrail.add(TimedLaserPoint(currNorm.x, currNorm.y, System.currentTimeMillis()))
-                                    }
-                                    else -> Unit
-                                }
-                            }
-
-                            // Commit finished mark
-                            when (activeTool) {
-                                PdfMarkupTool.PEN,
-                                PdfMarkupTool.FOUNTAIN,
-                                PdfMarkupTool.PENCIL,
-                                PdfMarkupTool.MARKER,
-                                PdfMarkupTool.CRAYON -> {
-                                    val pts = activeStrokePoints.toList()
-                                    activeStrokePoints.clear()
-                                    if (pts.isNotEmpty()) {
-                                        val style = when (activeTool) {
-                                            PdfMarkupTool.FOUNTAIN -> InkPenStyle.FOUNTAIN
-                                            PdfMarkupTool.PENCIL -> InkPenStyle.PENCIL
-                                            PdfMarkupTool.MARKER -> InkPenStyle.MARKER
-                                            PdfMarkupTool.CRAYON -> InkPenStyle.CRAYON
-                                            else -> InkPenStyle.PEN
-                                        }
-                                        onAddMark(
-                                            PageMark(
-                                                id = UUID.randomUUID().toString(),
-                                                pageIndex = pageIndex,
-                                                scope = "reader",
-                                                kind = PageMarkKind.INK,
-                                                colorArgb = activeColorArgb,
-                                                opacity = activeOpacity,
-                                                strokeWidth = baseStrokeNorm,
-                                                penStyle = style,
-                                                points = pts,
-                                            ),
-                                        )
+                                        laserTrail.add(TimedLaserPoint(cur.x, cur.y, System.currentTimeMillis()))
                                     }
                                 }
                                 PdfMarkupTool.LASSO -> {
-                                    activeStrokePoints.clear()
+                                    down.consume()
+                                    val hit = pageMarks.lastOrNull { m ->
+                                        val box = NotebookGeometry.boundingBoxOfMark(m) ?: return@lastOrNull false
+                                        startPt.x in (box.x - 0.03f)..(box.x + box.width + 0.03f) &&
+                                            startPt.y in (box.y - 0.03f)..(box.y + box.height + 0.03f)
+                                    }
+                                    selectedLassoId = hit?.id
+                                    var prevPt = startPt
+                                    var curMark = hit
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val cur = PageMarkPoint(
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
+                                        )
+                                        if (curMark != null) {
+                                            val moved = NotebookGeometry.translateMark(curMark, cur.x - prevPt.x, cur.y - prevPt.y)
+                                            curMark = moved
+                                            onUpdateMark(moved)
+                                        }
+                                        prevPt = cur
+                                    }
                                 }
                                 PdfMarkupTool.HIGHLIGHT_BOX -> {
-                                    val r = activeHighlightRect
+                                    down.consume()
+                                    activeHighlightRect = PageMarkRect(startPt.x, startPt.y, 0f, 0f)
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val cur = PageMarkPoint(
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
+                                        )
+                                        activeHighlightRect = PageMarkRect(
+                                            x = min(startPt.x, cur.x),
+                                            y = min(startPt.y, cur.y),
+                                            width = abs(cur.x - startPt.x),
+                                            height = abs(cur.y - startPt.y),
+                                        )
+                                    }
+                                    val finalR = activeHighlightRect
                                     activeHighlightRect = null
-                                    if (r != null && abs(r.width) > 0.015f && abs(r.height) > 0.01f) {
+                                    if (finalR != null && finalR.width > 0.012f && finalR.height > 0.008f) {
                                         onAddMark(
                                             PageMark(
                                                 id = UUID.randomUUID().toString(),
@@ -352,32 +409,38 @@ fun PdfPageSlot(
                                                 scope = "reader",
                                                 kind = PageMarkKind.HIGHLIGHT_RECT,
                                                 colorArgb = activeColorArgb,
-                                                opacity = activeOpacity.coerceAtMost(0.45f),
-                                                rect = PageMarkRect(
-                                                    x = min(r.x, r.x + r.width),
-                                                    y = min(r.y, r.y + r.height),
-                                                    width = abs(r.width),
-                                                    height = abs(r.height),
-                                                ),
-                                            ),
+                                                opacity = 0.36f,
+                                                rect = finalR,
+                                            )
                                         )
                                     }
                                 }
-                                PdfMarkupTool.LINE,
-                                PdfMarkupTool.ARROW,
-                                PdfMarkupTool.RECT,
-                                PdfMarkupTool.CIRCLE,
-                                PdfMarkupTool.TRIANGLE -> {
-                                    val r = activeShapeRect
-                                    activeShapeRect = null
-                                    val sk = when (activeTool) {
-                                        PdfMarkupTool.ARROW -> MarkShapeKind.ARROW
-                                        PdfMarkupTool.RECT -> MarkShapeKind.RECT
-                                        PdfMarkupTool.CIRCLE -> MarkShapeKind.CIRCLE
-                                        PdfMarkupTool.TRIANGLE -> MarkShapeKind.TRIANGLE
-                                        else -> MarkShapeKind.LINE
+                                PdfMarkupTool.LINE, PdfMarkupTool.ARROW, PdfMarkupTool.RECT, PdfMarkupTool.CIRCLE, PdfMarkupTool.TRIANGLE -> {
+                                    down.consume()
+                                    activeShapeRect = PageMarkRect(startPt.x, startPt.y, 0f, 0f)
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val cur = PageMarkPoint(
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
+                                        )
+                                        activeShapeRect = if (activeTool == PdfMarkupTool.LINE || activeTool == PdfMarkupTool.ARROW) {
+                                            PageMarkRect(startPt.x, startPt.y, cur.x - startPt.x, cur.y - startPt.y)
+                                        } else {
+                                            PageMarkRect(
+                                                x = min(startPt.x, cur.x),
+                                                y = min(startPt.y, cur.y),
+                                                width = abs(cur.x - startPt.x),
+                                                height = abs(cur.y - startPt.y),
+                                            )
+                                        }
                                     }
-                                    if (r != null && (abs(r.width) > 0.015f || abs(r.height) > 0.015f)) {
+                                    val finalR = activeShapeRect
+                                    activeShapeRect = null
+                                    if (finalR != null && activeShapeKind != null && hypot(finalR.width, finalR.height) > 0.015f) {
                                         onAddMark(
                                             PageMark(
                                                 id = UUID.randomUUID().toString(),
@@ -386,84 +449,172 @@ fun PdfPageSlot(
                                                 kind = PageMarkKind.SHAPE,
                                                 colorArgb = activeColorArgb,
                                                 opacity = activeOpacity,
-                                                strokeWidth = baseStrokeNorm,
-                                                rect = r,
-                                                shapeKind = sk,
-                                            ),
+                                                strokeWidth = strokeWidthNorm,
+                                                rect = finalR,
+                                                shapeKind = activeShapeKind,
+                                            )
                                         )
                                     }
                                 }
-                                PdfMarkupTool.ERASER -> {
-                                    eraserCursor = null
+                                else -> {
+                                    down.consume()
+                                    activePoints.clear()
+                                    activePoints.add(startPt)
+                                    var snappedShape: NotebookGeometry.DetectedSmartShape? = null
+                                    var holdAnchor = startPt
+                                    var holdJob = scope.launch {
+                                        delay(620L)
+                                        if (smartShapes && activeTool != PdfMarkupTool.MARKER) {
+                                            val snapshot = activePoints.toList()
+                                            snappedShape = withContext(Dispatchers.Default) {
+                                                NotebookGeometry.detectSmartShape(snapshot)
+                                            }
+                                        }
+                                    }
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!ch.pressed) break
+                                        ch.consume()
+                                        val cur = PageMarkPoint(
+                                            (ch.position.x / ptrWidthPx).coerceIn(0f, 1f),
+                                            (ch.position.y / ptrHeightPx).coerceIn(0f, 1f),
+                                        )
+                                        if (snappedShape == null) {
+                                            val prev = activePoints.lastOrNull()
+                                            if (prev == null || hypot(cur.x - prev.x, cur.y - prev.y) >= 0.002f) {
+                                                activePoints.add(cur)
+                                            }
+                                            if (hypot(cur.x - holdAnchor.x, cur.y - holdAnchor.y) > 0.015f) {
+                                                holdAnchor = cur
+                                                holdJob.cancel()
+                                                holdJob = scope.launch {
+                                                    delay(620L)
+                                                    if (smartShapes && activeTool != PdfMarkupTool.MARKER) {
+                                                        val snapshot = activePoints.toList()
+                                                        snappedShape = withContext(Dispatchers.Default) {
+                                                            NotebookGeometry.detectSmartShape(snapshot)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    holdJob.cancel()
+                                    val detected = snappedShape
+                                    val captured = activePoints.toList()
+                                    activePoints.clear()
+                                    if (detected != null) {
+                                        onAddMark(
+                                            PageMark(
+                                                id = UUID.randomUUID().toString(),
+                                                pageIndex = pageIndex,
+                                                scope = "reader",
+                                                kind = PageMarkKind.SHAPE,
+                                                colorArgb = activeColorArgb,
+                                                opacity = activeOpacity,
+                                                strokeWidth = strokeWidthNorm,
+                                                rect = detected.rect,
+                                                shapeKind = detected.shapeKind,
+                                            )
+                                        )
+                                    } else if (captured.size >= 2) {
+                                        onAddMark(
+                                            PageMark(
+                                                id = UUID.randomUUID().toString(),
+                                                pageIndex = pageIndex,
+                                                scope = "reader",
+                                                kind = PageMarkKind.INK,
+                                                colorArgb = activeColorArgb,
+                                                opacity = activeOpacity,
+                                                strokeWidth = strokeWidthNorm,
+                                                penStyle = activePenStyle,
+                                                points = NotebookGeometry.simplifyPoints(captured),
+                                            )
+                                        )
+                                    }
                                 }
-                                else -> Unit
                             }
                         }
                     }
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(pageIndex, activeTool) {
+                        val ptrWidthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val ptrHeightPx = size.height.toFloat().coerceAtLeast(1f)
+                        detectTapGestures(
+                            onDoubleTap = { onDoubleTapZoom() },
+                            onTap = { pos ->
+                                onTapPageSurface(
+                                    (pos.x / ptrWidthPx).coerceIn(0f, 1f),
+                                    (pos.y / ptrHeightPx).coerceIn(0f, 1f),
+                                )
+                            },
+                        )
+                    }
             }
 
-            val currentPenStyle = when (activeTool) {
-                PdfMarkupTool.FOUNTAIN -> InkPenStyle.FOUNTAIN
-                PdfMarkupTool.PENCIL -> InkPenStyle.PENCIL
-                PdfMarkupTool.MARKER -> InkPenStyle.MARKER
-                PdfMarkupTool.CRAYON -> InkPenStyle.CRAYON
-                else -> InkPenStyle.PEN
-            }
-            val currentShapeKind = when (activeTool) {
-                PdfMarkupTool.LINE -> MarkShapeKind.LINE
-                PdfMarkupTool.ARROW -> MarkShapeKind.ARROW
-                PdfMarkupTool.RECT -> MarkShapeKind.RECT
-                PdfMarkupTool.CIRCLE -> MarkShapeKind.CIRCLE
-                PdfMarkupTool.TRIANGLE -> MarkShapeKind.TRIANGLE
-                else -> null
-            }
-
-            Canvas(modifier = gestureModifier) {
+            Canvas(modifier = canvasModifier) {
                 AnnotationCanvasRenderer.drawMarks(
                     drawScope = this,
                     marks = pageMarks,
-                    activePoints = activeStrokePoints.toList(),
+                    selectedMarkId = selectedLassoId,
+                    activePoints = activePoints,
                     activeColorArgb = activeColorArgb,
                     activeOpacity = activeOpacity,
-                    activeStrokeWidthNorm = baseStrokeNorm,
-                    activePenStyle = currentPenStyle,
-                    activeShapeKind = currentShapeKind,
+                    activeStrokeWidthNorm = strokeWidthNorm,
+                    activePenStyle = activePenStyle,
+                    activeShapeKind = activeShapeKind,
                     activeShapeRect = activeShapeRect,
                     activeHighlightRect = activeHighlightRect,
                     eraserCursor = eraserCursor,
-                    eraserRadiusNorm = 0.03f,
-                    laserTrail = laserTrail.toList(),
-                    nowMs = laserClockMs,
+                    eraserRadiusNorm = eraserRadiusNorm,
+                    laserTrail = laserTrail,
+                    nowMs = laserTickMs,
                 )
+
+                // Reading Spotlight Focus Band
+                if (activeTool == PdfMarkupTool.SPOTLIGHT) {
+                    val bandTop = ((spotlightCenterY - 0.11f).coerceIn(0f, 0.8f)) * size.height
+                    val bandH = 0.22f * size.height
+                    drawRect(Color.Black.copy(alpha = 0.56f), Offset.Zero, Size(size.width, bandTop))
+                    drawRect(
+                        Color.Black.copy(alpha = 0.56f),
+                        Offset(0f, bandTop + bandH),
+                        Size(size.width, (size.height - (bandTop + bandH)).coerceAtLeast(0f)),
+                    )
+                }
             }
 
+            // Text & Sticky Notes anchored on the PDF page
             val noteMarks = remember(pageMarks) {
                 pageMarks.filter { it.kind == PageMarkKind.TEXT || it.kind == PageMarkKind.STICKY }
             }
             noteMarks.forEach { noteMark ->
-                NotebookNoteCard(
-                    mark = noteMark,
-                    containerWidthPx = widthPx,
-                    containerHeightPx = heightPx,
-                    fontScale = 1f,
-                    isDarkSurface = isDarkPageSurface,
-                    isEditing = editingMarkId == noteMark.id,
-                    lang = lang,
-                    onStartEdit = { onStartEditMark(noteMark.id) },
-                    onStopEdit = onStopEditMark,
-                    onUpdateMark = onUpdateMark,
-                    onDeleteMark = { onDeleteMark(noteMark.id) },
-                    onSpeakText = onSpeakText,
-                    onCopyText = {},
-                    onDraftChanged = onNoteDraftChanged,
-                )
-            }
+                    NotebookNoteCard(
+                        mark = noteMark,
+                        containerWidthPx = widthPx,
+                        containerHeightPx = heightPx,
+                        fontScale = 1f,
+                        isDarkSurface = false,
+                        isEditing = editingMarkId == noteMark.id,
+                        lang = lang,
+                        onStartEdit = { onStartEditMark(noteMark.id) },
+                        onStopEdit = onStopEditMark,
+                        onUpdateMark = onUpdateMark,
+                        onDeleteMark = { onDeleteMark(noteMark.id) },
+                        onSpeakText = onSpeakText,
+                        onCopyText = { txt -> clipboard.setText(AnnotatedString(txt)) },
+                        onDraftChanged = onNoteDraftChanged,
+                    )
+                }
 
+            // Subtle corner badge showing page number & mark count
             if (pageMarks.isNotEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(99.dp),
                     color = Color.Black.copy(alpha = 0.55f),
-                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp),

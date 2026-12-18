@@ -95,6 +95,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookCollection
@@ -1502,7 +1503,7 @@ fun OverlappingTopBookCircles(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 shown.forEachIndexed { index, book ->
-                    val normalizedCover = book.coverUrl?.trim()?.ifBlank { null }
+                    val normalizedCover = OpenShelfConfig.normalizeWorkerCoverUrl(book.coverUrl)
                     val paletteSeed = (book.id.hashCode() and 0x7FFFFFFF) % 3
                     val fallbackGradient = when (paletteSeed) {
                         0 -> listOf(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.tertiaryContainer)

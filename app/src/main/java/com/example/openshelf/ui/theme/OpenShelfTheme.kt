@@ -59,6 +59,7 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
+import com.example.ui.theme.buildBoooqdTypography
 
 /**
  * boooqd Native Android Glassmorphism & OLED White / Black Design System

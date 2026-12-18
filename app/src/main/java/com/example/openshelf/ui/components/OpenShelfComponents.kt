@@ -103,6 +103,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
@@ -228,7 +229,7 @@ fun BookCoverVisual(
         ARCHIVAL_BOOK_EDITIONS[editionHash % ARCHIVAL_BOOK_EDITIONS.size]
     }
     val coverUrl = remember(book.coverUrl) {
-        book.coverUrl?.trim()?.ifBlank { null }
+        OpenShelfConfig.normalizeWorkerCoverUrl(book.coverUrl)
     }
 
     val hasCoverUrl = !coverUrl.isNullOrBlank()
@@ -540,7 +541,7 @@ fun CollectionCardItem(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
                 val colCoverUrl = remember(collection.coverUrl) {
-                    collection.coverUrl?.trim()?.ifBlank { null }
+                    OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
                 }
                 val hasColCoverUrl = !colCoverUrl.isNullOrBlank()
                 var colCoverFailed by remember(colCoverUrl) { mutableStateOf(false) }
@@ -649,7 +650,7 @@ fun CollectionSpineShelfGraphic(collection: BookCollection) {
     }
     val covers = remember(collection.previewCovers) {
         collection.previewCovers
-            .mapNotNull { it?.trim()?.ifBlank { null } }
+            .mapNotNull { OpenShelfConfig.normalizeWorkerCoverUrl(it) }
             .distinct()
             .take(BooklistAssignmentLogic.MAX_PREVIEW_COVERS)
     }

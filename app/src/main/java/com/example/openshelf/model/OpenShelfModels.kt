@@ -285,10 +285,6 @@ data class Book(
     val rejectionReason: String? = null,
     val localFilePath: String? = null,
     val format: String? = null,
-    val slug: String? = null,
-    val categoryId: Int? = null,
-    val sha256: String? = null,
-    val approvedAt: String? = null,
 )
 
 @Immutable
@@ -300,9 +296,6 @@ data class Category(
     val sortOrder: Int = 0,
     val kind: String = "general",
     val isActive: Boolean = true,
-    val parentId: Int? = null,
-    val bookCount: Int = 0,
-    val totalBookCount: Int = 0,
 )
 
 @Immutable
@@ -330,12 +323,6 @@ data class BookCollection(
     val bookIds: List<String> = emptyList(),
     val previewCovers: List<String?> = emptyList(),
     val bookCount: Int = 0,
-    val slug: String? = null,
-    val ownerName: String? = null,
-    val ownerUsername: String? = null,
-    val ownerAvatar: String? = null,
-    val isFeatured: Boolean = false,
-    val profilePinned: Boolean = false,
 )
 
 object BooklistAssignmentLogic {
@@ -708,10 +695,6 @@ data class BookRequest(
     val rejectReason: String? = null,
     val voteCount: Int = 0,
     val createdAt: String = "",
-    val userId: String? = null,
-    val categoryName: String? = null,
-    val iVoted: Boolean = false,
-    val requesterName: String? = null,
 )
 
 @Immutable
@@ -755,7 +738,6 @@ data class UserSession(
     val email: String,
     val displayName: String,
     val refreshToken: String = "",
-    val expiresAtEpochSec: Long = 0L,
 )
 
 @Immutable
@@ -789,8 +771,6 @@ data class UserProfile(
     val followerCount: Int = 0,
     val iFollow: Boolean = false,
     val createdAt: String = "",
-    val email: String? = null,
-    val bannerUrl: String? = null,
 ) {
     val isAdminOrMod: Boolean
         get() = role.equals("admin", ignoreCase = true) || role.equals("moderator", ignoreCase = true)
@@ -808,8 +788,6 @@ data class UserQuota(
     val views: QuotaBucket = QuotaBucket(),
     val uploads: QuotaBucket = QuotaBucket(),
     val unlimited: Boolean = false,
-    val pendingCount: Int = 0,
-    val pendingLimit: Int = 0,
 )
 
 @Immutable

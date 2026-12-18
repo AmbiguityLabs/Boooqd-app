@@ -53,11 +53,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.openshelf.core.NotebookGeometry
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
-import com.example.openshelf.ui.theme.MonoFontFamily
+import com.example.ui.theme.MonoFontFamily
 import kotlin.math.roundToInt
 
 /**
@@ -86,7 +87,7 @@ fun PdfAppleColorPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var tabIndex by remember { mutableIntStateOf(0) } // 0 = Grid, 1 = Spectrum, 2 = Sliders
 
-    val initialHsv = remember(selectedColorArgb) { ReaderPaletteTheme.argbToHsv(selectedColorArgb) }
+    val initialHsv = remember(selectedColorArgb) { NotebookGeometry.argbToHsv(selectedColorArgb) }
     var hue by remember(selectedColorArgb) { mutableFloatStateOf(initialHsv[0]) }
     var sat by remember(selectedColorArgb) { mutableFloatStateOf(initialHsv[1]) }
     var value by remember(selectedColorArgb) { mutableFloatStateOf(initialHsv[2]) }
@@ -126,7 +127,7 @@ fun PdfAppleColorPickerSheet(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = ReaderPaletteTheme.argbToHex(selectedColorArgb),
+                            text = NotebookGeometry.argbToHex(selectedColorArgb),
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = MonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -174,7 +175,7 @@ fun PdfAppleColorPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         maxItemsInEachRow = 6,
                     ) {
-                        ReaderPaletteTheme.APPLE_COLOR_GRID.forEach { argb ->
+                        NotebookGeometry.APPLE_COLOR_GRID.forEach { argb ->
                             val isSelected = (argb and 0xFFFFFFL) == (selectedColorArgb and 0xFFFFFFL)
                             Box(
                                 modifier = Modifier
@@ -215,7 +216,7 @@ fun PdfAppleColorPickerSheet(
                                     detectTapGestures { pos ->
                                         sat = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
                                         value = (1f - pos.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                        onSelectColor(ReaderPaletteTheme.hsvToArgb(hue, sat, value))
+                                        onSelectColor(NotebookGeometry.hsvToArgb(hue, sat, value))
                                     }
                                 }
                                 .pointerInput(hue) {
@@ -223,12 +224,12 @@ fun PdfAppleColorPickerSheet(
                                         change.consume()
                                         sat = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                                         value = (1f - change.position.y / size.height.toFloat()).coerceIn(0f, 1f)
-                                        onSelectColor(ReaderPaletteTheme.hsvToArgb(hue, sat, value))
+                                        onSelectColor(NotebookGeometry.hsvToArgb(hue, sat, value))
                                     }
                                 },
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val pureHue = Color(ReaderPaletteTheme.hsvToArgb(hue, 1f, 1f))
+                                val pureHue = Color(NotebookGeometry.hsvToArgb(hue, 1f, 1f))
                                 drawRect(Brush.horizontalGradient(listOf(Color.White, pureHue)))
                                 drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
                                 val cx = sat * size.width
@@ -258,14 +259,14 @@ fun PdfAppleColorPickerSheet(
                                 .pointerInput(Unit) {
                                     detectTapGestures { pos ->
                                         hue = ((pos.x / size.width.toFloat()) * 360f).coerceIn(0f, 360f)
-                                        onSelectColor(ReaderPaletteTheme.hsvToArgb(hue, sat, value))
+                                        onSelectColor(NotebookGeometry.hsvToArgb(hue, sat, value))
                                     }
                                 }
                                 .pointerInput(Unit) {
                                     detectDragGestures { change, _ ->
                                         change.consume()
                                         hue = ((change.position.x / size.width.toFloat()) * 360f).coerceIn(0f, 360f)
-                                        onSelectColor(ReaderPaletteTheme.hsvToArgb(hue, sat, value))
+                                        onSelectColor(NotebookGeometry.hsvToArgb(hue, sat, value))
                                     }
                                 },
                         ) {

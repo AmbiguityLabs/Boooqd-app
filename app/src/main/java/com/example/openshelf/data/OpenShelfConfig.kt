@@ -1,83 +1,103 @@
 package com.example.openshelf.data
 
-import com.example.BuildConfig
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import java.net.URI
-import java.util.Locale
 
 /**
- * Exact backend configuration and URL normalization matching BookvoidBd `src/api/config.ts`.
+ * Live backend configuration mirrored from AmbiguityLabs/BookvoidBd (`src/api/config.ts`).
  */
 object OpenShelfConfig {
-    const val WORKER_BASE_URL: String = "https://api.boooqd.com"
-    const val SUPABASE_URL: String = "https://msuetondmaoivismldpy.supabase.co"
-    const val SUPABASE_ANON_KEY: String =
+    const val WORKER_BASE_URL = "https://api.boooqd.com"
+    const val WEB_BASE_URL = "https://boooqd.com"
+    const val SUPABASE_URL = "https://msuetondmaoivismldpy.supabase.co"
+    const val SUPABASE_ANON_KEY =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1zdWV0b25kbWFvaXZpc21sZHB5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI5MTgwODMsImV4cCI6MjEwODQ5NDA4M30.WfZtHf2N6mV7uGnXQIVWRbSjK4jEcgPN_z_TrNgMpWo"
 
-    const val OAUTH_REDIRECT_URI: String = "boooqd://auth/callback"
-
     /**
-     * Lean column projection for public book catalog & listings.
-     * Deliberately excludes sensitive `file_url` / internal paths as required by the blueprint.
+     * Public Google OAuth 2.0 Web Client ID currently active on the live Supabase Auth server
+     * (`msuetondmaoivismldpy.supabase.co`). OAuth Client IDs are public identifiers (not secrets).
      */
-    const val BOOK_PUBLIC_COLUMNS: String =
-        "id,slug,title,author,category,category_id,description,language,pages,size_bytes,cover_url," +
-            "status,uploader_id,is_featured,featured_order,is_private,view_count,download_count," +
-            "like_count,bookmark_count,rating_count,rating_avg,created_at,approved_at"
+    const val DEFAULT_GOOGLE_WEB_CLIENT_ID =
+        "693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com"
 
-    const val BOOK_DETAIL_COLUMNS: String =
-        "$BOOK_PUBLIC_COLUMNS,reject_reason,sha256,updated_at"
+    const val OAUTH_REDIRECT_SCHEME = "com.boooqd.app"
+    const val OAUTH_REDIRECT_HOST = "auth-callback"
+    const val OAUTH_REDIRECT_URI = "$OAUTH_REDIRECT_SCHEME://$OAUTH_REDIRECT_HOST"
+    const val MAX_UPLOAD_PDF_BYTES = 500L * 1024L * 1024L
 
-    private val LEGACY_COVERS_PREFIX = Regex("^/covers/", RegexOption.IGNORE_CASE)
-    private val COVER_UUID_PATH = Regex("^/cover/[0-9a-f-]{36}$", RegexOption.IGNORE_CASE)
+    val ADMIN_EMAILS: Set<String> = setOf(
+        "sb2127061@gmail.com",
+    )
 
-    fun resolveGoogleClientId(
-        siteClientId: String? = null,
-        workerClientId: String? = null,
-    ): String {
-        val candidates = listOf(
-            siteClientId,
-            workerClientId,
-            BuildConfig.GOOGLE_WEB_CLIENT_ID_OVERRIDE,
-        )
-        for (c in candidates) {
-            val trimmed = c?.trim().orEmpty()
-            if (trimmed.isNotEmpty()) return trimmed
-        }
-        return ""
+    fun isAdminEmail(email: String?): Boolean {
+        val clean = email?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return clean.isNotEmpty() && clean in ADMIN_EMAILS
     }
 
+    private val COVER_UUID_REGEX = Regex("""^/cover/[0-9a-f-]{36}$""", RegexOption.IGNORE_CASE)
+    private val COVERS_PREFIX_REGEX = Regex("""^/covers/""", RegexOption.IGNORE_CASE)
+
     /**
-     * Rewrites legacy `*.workers.dev/cover(s)/...` or mistaken `/covers/...` URLs
-     * to `https://api.boooqd.com/cover/:uuid`.
+     * Exact port of `normalizeWorkerCoverUrl` from BookvoidBd:
+     * rewrites legacy `*.workers.dev/cover(s)/...` URLs to active `https://api.boooqd.com/cover/...`.
      */
     fun normalizeWorkerCoverUrl(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
-        if (trimmed.startsWith("data:image/", ignoreCase = true)) return trimmed
         return try {
             val uri = URI(trimmed)
-            val host = uri.host?.lowercase(Locale.US).orEmpty()
-            val rawPath = uri.rawPath.orEmpty()
-            val fixedPath = rawPath.replace(LEGACY_COVERS_PREFIX, "/cover/")
-            val queryPart = uri.rawQuery?.let { "?$it" }.orEmpty()
-            val workerHost = URI(WORKER_BASE_URL).host?.lowercase(Locale.US).orEmpty()
-            when {
-                COVER_UUID_PATH.matches(fixedPath) && host.endsWith(".workers.dev") ->
-                    "$WORKER_BASE_URL$fixedPath$queryPart"
-                COVER_UUID_PATH.matches(fixedPath) && host == workerHost ->
-                    "$WORKER_BASE_URL$fixedPath$queryPart"
-                uri.scheme.equals("http", ignoreCase = true) && host == "api.boooqd.com" ->
-                    "$WORKER_BASE_URL$fixedPath$queryPart"
-                else -> trimmed
+            val rawPath = uri.path ?: return trimmed
+            val fixedPath = rawPath.replaceFirst(COVERS_PREFIX_REGEX, "/cover/")
+            val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+            val host = uri.host.orEmpty().lowercase()
+            if (COVER_UUID_REGEX.matches(fixedPath) && (host.endsWith(".workers.dev") || host == "api.boooqd.com")) {
+                "$WORKER_BASE_URL$fixedPath$query"
+            } else if (uri.scheme == "http" && host == "api.boooqd.com") {
+                "https://api.boooqd.com$fixedPath$query"
+            } else {
+                trimmed
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             trimmed
         }
     }
 
-    fun canonicalBookPageUrl(bookId: String): String =
-        "https://boooqd.com/book/${bookId.trim()}"
+    /**
+     * Opens [url] in an external web browser (explicitly excluding this app's own package
+     * so `Open by default` App Links on `boooqd.com` never loop back into MainActivity).
+     */
+    fun openExternalWebsite(context: Context, url: String = WEB_BASE_URL) {
+        val targetUri = Uri.parse(url)
+        val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))
+        val browserPkg = runCatching {
+            val defaultHandler = context.packageManager.resolveActivity(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                ?.activityInfo?.packageName
+            if (!defaultHandler.isNullOrBlank() && defaultHandler != context.packageName) {
+                defaultHandler
+            } else {
+                context.packageManager.queryIntentActivities(probeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                    .firstOrNull { it.activityInfo?.packageName != null && it.activityInfo.packageName != context.packageName }
+                    ?.activityInfo?.packageName
+            }
+        }.getOrNull()
 
-    fun workerCoverUrlForBook(bookId: String): String =
-        "$WORKER_BASE_URL/cover/${bookId.trim()}"
+        val viewIntent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!browserPkg.isNullOrBlank()) {
+                setPackage(browserPkg)
+            }
+        }
+        runCatching { context.startActivity(viewIntent) }
+            .onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(Intent(Intent.ACTION_VIEW, targetUri), url)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            }
+    }
 }
