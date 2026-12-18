@@ -5,25 +5,23 @@ package com.example.openshelf.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.os.SystemClock
-import android.speech.RecognizerIntent
-import android.speech.tts.TextToSpeech
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -34,10 +32,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -50,34 +54,48 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryBooks
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -87,6 +105,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +120,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -111,24 +133,35 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
 import com.example.R
-import com.example.openshelf.core.ReaderEngineKind
+import com.example.openshelf.data.CrashLogEntry
+import com.example.openshelf.data.CrashLogStore
+import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
-import com.example.openshelf.model.AuthorShowcasePrefs
-import com.example.openshelf.model.BookArchiveMetaCodec
-import com.example.openshelf.model.PdfInvertMode
+import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookCollection
+import com.example.openshelf.model.BooklistAssignmentLogic
+import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.ReadingProgress
 import com.example.openshelf.ui.components.AnimatedBottomNavUploadIcon
 import com.example.openshelf.ui.components.AppUpdateAvailableDialog
 import com.example.openshelf.ui.components.AuthModalDialog
+import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
+import com.example.openshelf.ui.components.BooklistMultiAssignDialog
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
 import com.example.openshelf.ui.components.BoooqdGlassToastHost
+import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.BoooqdScrollCollapseState
 import com.example.openshelf.ui.components.BoooqdSlideOverDrawer
 import com.example.openshelf.ui.components.BoooqdUpgradedBottomBar
 import com.example.openshelf.ui.components.CapsuleTabItemSpec
+import com.example.openshelf.ui.components.CollectionSpineShelfGraphic
 import com.example.openshelf.ui.components.CollapsingLiquidHeader
 import com.example.openshelf.ui.components.ConfettiBurstOverlay
 import com.example.openshelf.ui.components.CrashLogViewerDialog
@@ -137,24 +170,21 @@ import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
-import com.example.openshelf.ui.components.LocalUnsavedGuardController
 import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.OfflineStatusBanner
+import com.example.openshelf.ui.components.PaginationControlsBar
 import com.example.openshelf.ui.components.SlickAnimatedNavIcon
 import com.example.openshelf.ui.components.TabLongPressShortcut
 import com.example.openshelf.ui.components.ThemeCustomizationDialog
+import com.example.openshelf.ui.components.LocalUnsavedGuardController
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
 import com.example.openshelf.ui.components.UnreadCrashPromptDialog
-import com.example.openshelf.ui.components.UnsavedChangesDialog
 import com.example.openshelf.ui.components.UnsavedGuardController
-import com.example.openshelf.ui.components.UnsavedWarningContext
-import com.example.openshelf.ui.reader.EbookReaderView
 import com.example.openshelf.ui.screens.AdminScreen
 import com.example.openshelf.ui.screens.AuthorMiniAppScreen
 import com.example.openshelf.ui.screens.BookDetailScreen
 import com.example.openshelf.ui.screens.BrowseScreen
-import com.example.openshelf.ui.screens.CollectionDetailOverlay
 import com.example.openshelf.ui.screens.ExploreHubScreen
 import com.example.openshelf.ui.screens.HomeScreen
 import com.example.openshelf.ui.screens.LegalScreen
@@ -165,134 +195,24 @@ import com.example.openshelf.ui.screens.PublicProfileScreen
 import com.example.openshelf.ui.screens.SettingsScreen
 import com.example.openshelf.ui.screens.UploadScreen
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
+import com.example.openshelf.ui.theme.BoooqdFilterChip
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.OpenShelfTheme
+import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.rememberBoooqdMotionPolicy
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
-import com.example.openshelf.ui.viewmodel.addExtraNotebookPage
-import com.example.openshelf.ui.viewmodel.addPageMark
-import com.example.openshelf.ui.viewmodel.applyMoodPreset
-import com.example.openshelf.ui.viewmodel.approvePendingBook
-import com.example.openshelf.ui.viewmodel.banAdminUser
-import com.example.openshelf.ui.viewmodel.cancelActiveUpload
-import com.example.openshelf.ui.viewmodel.checkDuplicateForUpload
-import com.example.openshelf.ui.viewmodel.checkForAppUpdate
-import com.example.openshelf.ui.viewmodel.clearAllOfflineDownloads
-import com.example.openshelf.ui.viewmodel.clearDuplicateUpload
-import com.example.openshelf.ui.viewmodel.clearPdfCache
-import com.example.openshelf.ui.viewmodel.clearPendingEdition
-import com.example.openshelf.ui.viewmodel.clearPreferredCategories
-import com.example.openshelf.ui.viewmodel.clearReadingHistory
-import com.example.openshelf.ui.viewmodel.clearScopeMarks
-import com.example.openshelf.ui.viewmodel.clearStreamCache
-import com.example.openshelf.ui.viewmodel.clearUploadError
-import com.example.openshelf.ui.viewmodel.closeAuthorMiniApp
-import com.example.openshelf.ui.viewmodel.closeCollection
-import com.example.openshelf.ui.viewmodel.closePublicProfile
-import com.example.openshelf.ui.viewmodel.closeReader
-import com.example.openshelf.ui.viewmodel.consumePendingUploadSource
-import com.example.openshelf.ui.viewmodel.consumeRequestedLibraryFeed
-import com.example.openshelf.ui.viewmodel.createAdminCategory
-import com.example.openshelf.ui.viewmodel.createBookRequest
-import com.example.openshelf.ui.viewmodel.createCollectionWithBooks
-import com.example.openshelf.ui.viewmodel.customizeCopyOfCollection
-import com.example.openshelf.ui.viewmodel.deleteAdminBook
-import com.example.openshelf.ui.viewmodel.deleteBookDownload
-import com.example.openshelf.ui.viewmodel.deleteCollection
-import com.example.openshelf.ui.viewmodel.deletePageMark
-import com.example.openshelf.ui.viewmodel.dismissActiveAnnouncement
-import com.example.openshelf.ui.viewmodel.dismissCrashLogViewer
-import com.example.openshelf.ui.viewmodel.dismissExternalFilePrompt
-import com.example.openshelf.ui.viewmodel.dismissUnreadCrashPrompt
-import com.example.openshelf.ui.viewmodel.dismissUpdateDialog
-import com.example.openshelf.ui.viewmodel.downloadAndInstallUpdate
-import com.example.openshelf.ui.viewmodel.erasePageMarkStep
-import com.example.openshelf.ui.viewmodel.executeBookUpload
-import com.example.openshelf.ui.viewmodel.exportBookToDevice
-import com.example.openshelf.ui.viewmodel.fallbackToSystemApkInstaller
-import com.example.openshelf.ui.viewmodel.fulfillAdminRequest
-import com.example.openshelf.ui.viewmodel.loadAdminDashboard
-import com.example.openshelf.ui.viewmodel.loadBooksByIds
-import com.example.openshelf.ui.viewmodel.markAllNotificationsRead
-import com.example.openshelf.ui.viewmodel.moveExploreFeedSection
-import com.example.openshelf.ui.viewmodel.moveHomeFeedSection
-import com.example.openshelf.ui.viewmodel.moveLibraryFeedSection
-import com.example.openshelf.ui.viewmodel.moveMenuShortcut
-import com.example.openshelf.ui.viewmodel.onReaderPageChanged
-import com.example.openshelf.ui.viewmodel.openAuthorMiniApp
-import com.example.openshelf.ui.viewmodel.openCollection
-import com.example.openshelf.ui.viewmodel.openCrashLogViewer
-import com.example.openshelf.ui.viewmodel.openPublicProfile
-import com.example.openshelf.ui.viewmodel.openUpdateDialog
-import com.example.openshelf.ui.viewmodel.openUploadWithLocalFile
-import com.example.openshelf.ui.viewmodel.pauseBookDownload
-import com.example.openshelf.ui.viewmodel.prepareEbookFile
-import com.example.openshelf.ui.viewmodel.quickEditBook
-import com.example.openshelf.ui.viewmodel.readBookOnline
-import com.example.openshelf.ui.viewmodel.redoPageMark
-import com.example.openshelf.ui.viewmodel.refreshCrashLogs
-import com.example.openshelf.ui.viewmodel.refreshExploreHub
-import com.example.openshelf.ui.viewmodel.rejectAdminRequest
-import com.example.openshelf.ui.viewmodel.rejectPendingBook
-import com.example.openshelf.ui.viewmodel.removeBookFromCollection
-import com.example.openshelf.ui.viewmodel.reorderCollectionBooks
-import com.example.openshelf.ui.viewmodel.renameCollection
-import com.example.openshelf.ui.viewmodel.resolveAdminReport
-import com.example.openshelf.ui.viewmodel.resolveExternalFilePrompt
-import com.example.openshelf.ui.viewmodel.resumeReadingProgress
-import com.example.openshelf.ui.viewmodel.retryActivePdf
-import com.example.openshelf.ui.viewmodel.retryEbookSession
-import com.example.openshelf.ui.viewmodel.retryInstallDownloadedApk
-import com.example.openshelf.ui.viewmodel.saveAuthorMeta
-import com.example.openshelf.ui.viewmodel.saveAuthorShowcasePrefs
-import com.example.openshelf.ui.viewmodel.saveBooklist
-import com.example.openshelf.ui.viewmodel.searchAdminCatalog
-import com.example.openshelf.ui.viewmodel.searchAdminUsers
-import com.example.openshelf.ui.viewmodel.setActiveLegalDoc
-import com.example.openshelf.ui.viewmodel.setAuthorMiniAppTab
-import com.example.openshelf.ui.viewmodel.setBooklistSearchQuery
-import com.example.openshelf.ui.viewmodel.setMoodModalOpen
-import com.example.openshelf.ui.viewmodel.setNotificationsDialogOpen
-import com.example.openshelf.ui.viewmodel.setThemeDialogOpen
-import com.example.openshelf.ui.viewmodel.shareAnnotatedPage
-import com.example.openshelf.ui.viewmodel.startBookDownload
-import com.example.openshelf.ui.viewmodel.toggleAdminCategoryActive
-import com.example.openshelf.ui.viewmodel.toggleBengaliDigits
-import com.example.openshelf.ui.viewmodel.toggleCollectionBooks
-import com.example.openshelf.ui.viewmodel.toggleExploreFeedSection
-import com.example.openshelf.ui.viewmodel.toggleFollowAuthor
-import com.example.openshelf.ui.viewmodel.toggleFollowCreator
-import com.example.openshelf.ui.viewmodel.toggleHomeFeedSection
-import com.example.openshelf.ui.viewmodel.toggleLibraryFeedSection
-import com.example.openshelf.ui.viewmodel.toggleMenuShortcut
-import com.example.openshelf.ui.viewmodel.toggleNotifyAuthor
-import com.example.openshelf.ui.viewmodel.togglePreferredCategory
-import com.example.openshelf.ui.viewmodel.toggleReaderBookmarkPage
-import com.example.openshelf.ui.viewmodel.toggleSavePublicCollection
-import com.example.openshelf.ui.viewmodel.toggleUploadCloudAnimation
-import com.example.openshelf.ui.viewmodel.toggleVoteRequest
-import com.example.openshelf.ui.viewmodel.unbanAdminUser
-import com.example.openshelf.ui.viewmodel.undoPageMark
-import com.example.openshelf.ui.viewmodel.updateBrandPalette
-import com.example.openshelf.ui.viewmodel.updateCollectionMetadata
-import com.example.openshelf.ui.viewmodel.updateColorTone
-import com.example.openshelf.ui.viewmodel.updateExternalFilePrefs
-import com.example.openshelf.ui.viewmodel.updateFeedPrefs
-import com.example.openshelf.ui.viewmodel.updateLangSetting
-import com.example.openshelf.ui.viewmodel.updateNotebookPrefs
-import com.example.openshelf.ui.viewmodel.updatePageMark
-import com.example.openshelf.ui.viewmodel.updateReaderPrefs
-import com.example.openshelf.ui.viewmodel.updateThemeSetting
-import com.example.openshelf.ui.viewmodel.resetExploreFeed
-import com.example.openshelf.ui.viewmodel.resetHomeFeed
-import com.example.openshelf.ui.viewmodel.resetLibraryFeed
-import com.example.openshelf.ui.viewmodel.resetMenuShortcuts
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
+
+private val SAFE_EXPORT_FILENAME_REGEX = Regex("""[^\p{L}\p{N}._\- ]""")
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -371,74 +291,58 @@ private fun titleForTab(tab: OpenShelfTab, lang: AppLang): String {
 
 @Composable
 fun OpenShelfApp(
-    viewModel: OpenShelfViewModel = androidx.lifecycle.viewmodel.compose.viewModel(),
+    viewModel: OpenShelfViewModel = viewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val uploadProgress by viewModel.uploadProgressFlow.collectAsStateWithLifecycle()
-    val activePdfDocument by viewModel.activePdfDocument.collectAsStateWithLifecycle()
-    val isPdfLoading by viewModel.isPdfLoading.collectAsStateWithLifecycle()
-    val pdfLoadError by viewModel.pdfLoadError.collectAsStateWithLifecycle()
-    val crashLogCount by viewModel.crashLogCount.collectAsStateWithLifecycle()
-    val unreadCrashEntry by viewModel.unreadCrashEntry.collectAsStateWithLifecycle()
-    val showCrashLogViewer by viewModel.showCrashLogViewer.collectAsStateWithLifecycle()
-    val pendingExternalFilePrompt by viewModel.pendingExternalFilePrompt.collectAsStateWithLifecycle()
-
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val view = LocalView.current
 
     var hubMenuOpen by remember { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
     var activeToastMessage by remember { mutableStateOf<String?>(null) }
-    var activeToastIsError by remember { mutableStateOf(false) }
-
-    LaunchedEffect(state.snackbarToken, state.snackbarMessage) {
-        val msg = state.snackbarMessage
-        if (!msg.isNullOrBlank()) {
-            activeToastMessage = msg
-            activeToastIsError = state.snackbarIsError
-            delay(if (state.snackbarIsError) 3600L else 2800L)
-            activeToastMessage = null
-            viewModel.clearSnackbar()
-        } else {
-            activeToastMessage = null
-        }
-    }
-
-    var pendingVoiceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
-    val voiceLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-        val spoken = matches?.firstOrNull()?.trim().orEmpty()
-        if (spoken.isNotEmpty()) {
-            pendingVoiceCallback?.invoke(spoken)
-        }
-        pendingVoiceCallback = null
-    }
-
-    var ttsReady by remember { mutableStateOf(false) }
-    val tts = remember(context) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
-            }
-        }
-        instance
-    }
-    DisposableEffect(tts) {
-        onDispose {
-            runCatching {
-                tts.stop()
-                tts.shutdown()
-            }
-        }
-    }
+    var showCrashLogsDialog by remember { mutableStateOf(false) }
+    var unreadCrashPromptEntry by remember { mutableStateOf<CrashLogEntry?>(null) }
+    var crashLogCount by remember { mutableIntStateOf(0) }
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
     val celebrationController = remember { BoooqdCelebrationController() }
     val unsavedGuardController = remember { UnsavedGuardController() }
     val motionPolicy = rememberBoooqdMotionPolicy()
+
+    LaunchedEffect(Unit) {
+        val savedLogs = withContext(Dispatchers.IO) { CrashLogStore.loadLogs(context) }
+        crashLogCount = savedLogs.size
+        unreadCrashPromptEntry = savedLogs.firstOrNull { it.isUnread }
+    }
+
+    LaunchedEffect(
+        state.activeTab,
+        state.activeHubSection,
+        state.selectedBook?.id,
+        state.selectedCollection?.id,
+        state.activeReader?.book?.id,
+        state.activeAuthorMiniApp,
+        state.publicProfile?.id,
+    ) {
+        val activeScreenLabel = when {
+            state.activeReader != null -> "Reader: ${state.activeReader?.book?.id ?: "unknown"}"
+            state.selectedBook != null -> "BookDetail: ${state.selectedBook?.id ?: "unknown"}"
+            state.selectedCollection != null -> "Collection: ${state.selectedCollection?.id ?: "unknown"}"
+            state.activeAuthorMiniApp != null -> "AuthorMiniApp: ${state.activeAuthorMiniApp}"
+            state.publicProfile != null -> "PublicProfile: ${state.publicProfile?.id}"
+            state.activeTab == OpenShelfTab.HUB -> "Tab: HUB (section=${state.activeHubSection})"
+            else -> "Tab: ${state.activeTab.name}"
+        }
+        CrashLogStore.updateLastScreen(activeScreenLabel)
+    }
+
+    val systemLanguage = remember(configuration) {
+        configuration.locales.get(0)?.language ?: Locale.getDefault().language
+    }
+    LaunchedEffect(systemLanguage) {
+        viewModel.syncSystemLanguage(systemLanguage)
+    }
 
     LaunchedEffect(state.activeTab, state.prefs.lang) {
         scrollCollapseState.onTabChanged(state.activeTab, titleForTab(state.activeTab, state.prefs.lang))
@@ -446,7 +350,7 @@ fun OpenShelfApp(
 
     LaunchedEffect(scrollCollapseState.isActivelyScrolling) {
         while (scrollCollapseState.isActivelyScrolling) {
-            delay(65L)
+            kotlinx.coroutines.delay(65L)
             val elapsed = SystemClock.uptimeMillis() - scrollCollapseState.lastScrollDeltaAtMs
             if (elapsed >= 130L) {
                 scrollCollapseState.onVerticalScrollStopped()
@@ -471,6 +375,40 @@ fun OpenShelfApp(
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 scrollCollapseState.onVerticalScrollStopped()
                 return Velocity.Zero
+            }
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        viewModel.exportPendingBookToUri(uri)
+    }
+
+    // Celebrate milestone actions (sign in, upload success, collection created, booklist approved)
+    var wasSignedIn by remember { mutableStateOf(state.prefs.session != null) }
+    LaunchedEffect(state.prefs.session) {
+        val nowSignedIn = state.prefs.session != null
+        if (!wasSignedIn && nowSignedIn) {
+            celebrationController.fireConfetti()
+        }
+        wasSignedIn = nowSignedIn
+    }
+
+    LaunchedEffect(state.snackbarMessage) {
+        val msg = state.snackbarMessage
+        if (!msg.isNullOrBlank()) {
+            activeToastMessage = msg
+            val low = msg.lowercase()
+            if (low.contains("uploaded") || low.contains("approved") || low.contains("created") ||
+                low.contains("welcome") || low.contains("আপলোড") || low.contains("তৈরি")
+            ) {
+                celebrationController.fireConfetti()
+            }
+            delay(2700L)
+            if (activeToastMessage == msg) {
+                activeToastMessage = null
+                viewModel.clearSnackbar()
             }
         }
     }
@@ -518,12 +456,22 @@ fun OpenShelfApp(
             !state.showMoodModal &&
             !state.showThemeDialog &&
             !state.showNotificationsDialog &&
-            !state.showUpdateDialog &&
-            !showCrashLogViewer &&
-            unreadCrashEntry == null &&
-            pendingExternalFilePrompt == null,
+            !state.showUpdateDialog,
     ) {
-        guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.setActiveTab(OpenShelfTab.HOME) }
+        guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
+    }
+
+    val resumeReadingAction: (ReadingProgress) -> Unit = { prog ->
+        val pool = state.allCachedBooks + state.bookmarks + state.history + state.browseResults
+        val book = pool.firstOrNull { it.id == prog.bookId } ?: Book(
+            id = prog.bookId,
+            title = prog.bookTitle,
+            author = prog.bookAuthor,
+            category = "",
+            coverUrl = prog.coverUrl,
+            localFilePath = prog.localFilePath,
+        )
+        viewModel.openBookInReader(book)
     }
 
     OpenShelfTheme(
@@ -556,18 +504,8 @@ fun OpenShelfApp(
                 val unreadNotifs = remember(state.notifications) { state.notifications.count { !it.isRead } }
                 val isBn = state.prefs.lang == AppLang.BN
 
-                val candidateBooksPool = remember(
-                    state.history,
-                    state.bookmarks,
-                    state.myUploads,
-                    state.homeFeedBooks,
-                    state.browseResults,
-                    state.allCachedBooks,
-                ) {
-                    (state.history + state.bookmarks + state.myUploads + state.homeFeedBooks + state.browseResults + state.allCachedBooks)
-                        .distinctBy { it.id }
-                }
-
+                // GPU-friendly stage recess & dim scrim (deferred into graphicsLayer/drawBehind to avoid
+                // full-tree recompositions and expensive full-screen RenderEffect blurs)
                 val backdropScaleState = animateFloatAsState(
                     targetValue = if (drawerOpen) 0.975f else 1f,
                     animationSpec = BoooqdMotion.silkyEnterTween(260),
@@ -584,11 +522,15 @@ fun OpenShelfApp(
                 )
                 val showDimScrim by remember { derivedStateOf { dimAlphaState.value > 0.005f } }
 
+                val quickContinueReading: () -> Unit = {
+                    val latest = state.readingProgress.firstOrNull()
+                    if (latest != null) resumeReadingAction(latest)
+                }
                 val toggleDarkLight: () -> Unit = {
-                    val next = if (glass.isDark) AppThemeSetting.LIGHT else AppThemeSetting.DARK
-                    viewModel.updateThemeSetting(next)
+                    viewModel.setTheme(if (glass.isDark) AppThemeSetting.LIGHT else AppThemeSetting.DARK)
                 }
 
+                // Synchronized HorizontalPager for main bottom-capsule tabs (#6 Swipe to switch tabs)
                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { mainTabs.size })
                 val isOnMainCapsuleTab = mainTabs.any { it.tab == state.activeTab }
                 var lastSyncedPagerIdx by remember { mutableIntStateOf(0) }
@@ -616,7 +558,7 @@ fun OpenShelfApp(
                                 lastSyncedPagerIdx = settled
                                 val target = mainTabs[settled.coerceIn(0, mainTabs.lastIndex)].tab
                                 if (target != state.activeTab) {
-                                    viewModel.setActiveTab(target)
+                                    viewModel.selectTab(target)
                                 }
                             }
                         }
@@ -633,6 +575,7 @@ fun OpenShelfApp(
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
+                    // Main stage container (reads animated scale strictly in graphicsLayer phase)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -642,519 +585,508 @@ fun OpenShelfApp(
                                 scaleY = s
                             },
                     ) {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val isWide = maxWidth >= 600.dp
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val isWide = maxWidth >= 600.dp
 
-                            if (isWide) {
-                                Row(modifier = Modifier.fillMaxSize()) {
-                                    NavigationRail(
-                                        containerColor = glass.barBg,
+                        if (isWide) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                // Tab Idea #8: Bar becomes a menu (adaptive NavigationRail on wide displays)
+                                NavigationRail(
+                                    containerColor = glass.barBg,
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .statusBarsPadding()
+                                        .navigationBarsPadding(),
+                                ) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .fillMaxHeight()
-                                            .statusBarsPadding()
-                                            .navigationBarsPadding(),
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable { guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) } },
                                     ) {
-                                        Spacer(Modifier.height(8.dp))
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    guardedLeaveUpload(OpenShelfTab.HOME) {
-                                                        viewModel.setActiveTab(OpenShelfTab.HOME)
-                                                    }
-                                                },
-                                        ) {
-                                            BoooqdBrandLogo(modifier = Modifier.size(30.dp))
-                                        }
-                                        Spacer(Modifier.height(6.dp))
+                                        BoooqdBrandLogo(modifier = Modifier.size(30.dp))
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    NavigationRailItem(
+                                        selected = drawerOpen,
+                                        onClick = { drawerOpen = true },
+                                        icon = {
+                                            Icon(Icons.Rounded.Menu, contentDescription = if (isBn) "মেনু" else "Menu", modifier = Modifier.size(22.dp))
+                                        },
+                                        label = null,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    mainTabs.forEach { item ->
+                                        val selected = state.activeTab == item.tab
+                                        val label = if (isBn) item.labelBn else item.labelEn
                                         NavigationRailItem(
-                                            selected = drawerOpen,
-                                            onClick = { drawerOpen = true },
+                                            selected = selected,
+                                            onClick = { guardedLeaveUpload(item.tab) { viewModel.selectTab(item.tab) } },
                                             icon = {
-                                                Icon(
-                                                    Icons.Rounded.Menu,
-                                                    contentDescription = if (isBn) "মেনু" else "Menu",
-                                                    modifier = Modifier.size(22.dp),
-                                                )
-                                            },
-                                            label = null,
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        mainTabs.forEach { item ->
-                                            val selected = state.activeTab == item.tab
-                                            val label = if (isBn) item.labelBn else item.labelEn
-                                            NavigationRailItem(
-                                                selected = selected,
-                                                onClick = {
-                                                    guardedLeaveUpload(item.tab) { viewModel.setActiveTab(item.tab) }
-                                                },
-                                                icon = {
-                                                    if (item.tab == OpenShelfTab.UPLOAD) {
-                                                        AnimatedBottomNavUploadIcon(
-                                                            isUploading = state.isUploadingBook,
-                                                            uploadProgressFlow = viewModel.uploadProgressFlow,
-                                                            selected = selected,
-                                                            selectedIcon = item.selectedIcon,
-                                                            unselectedIcon = item.unselectedIcon,
-                                                            contentDescription = label,
-                                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            size = 22.dp,
-                                                            lang = state.prefs.lang,
-                                                        )
-                                                    } else {
-                                                        SlickAnimatedNavIcon(
-                                                            selected = selected,
-                                                            selectedIcon = item.selectedIcon,
-                                                            unselectedIcon = item.unselectedIcon,
-                                                            contentDescription = label,
-                                                            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            size = 22.dp,
-                                                            showActivePill = false,
-                                                        )
-                                                    }
-                                                },
-                                                label = null,
-                                                modifier = Modifier.testTag(item.tag),
-                                            )
-                                        }
-                                        val settingsSel = state.activeTab == OpenShelfTab.SETTINGS
-                                        NavigationRailItem(
-                                            selected = settingsSel,
-                                            onClick = {
-                                                guardedLeaveUpload(OpenShelfTab.SETTINGS) {
-                                                    viewModel.setActiveTab(OpenShelfTab.SETTINGS)
-                                                }
-                                            },
-                                            icon = {
-                                                SlickAnimatedNavIcon(
-                                                    selected = settingsSel,
-                                                    selectedIcon = Icons.Filled.Settings,
-                                                    unselectedIcon = Icons.Outlined.Settings,
-                                                    contentDescription = if (isBn) "সেটিংস" else "Settings",
-                                                    tint = if (settingsSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    size = 22.dp,
-                                                    showActivePill = false,
-                                                )
-                                            },
-                                            label = null,
-                                            modifier = Modifier.testTag("nav_tab_settings"),
-                                        )
-                                        val hubSel = state.activeTab == OpenShelfTab.HUB
-                                        NavigationRailItem(
-                                            selected = hubSel,
-                                            onClick = {
-                                                guardedLeaveUpload(OpenShelfTab.HUB) {
-                                                    viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 3)
-                                                }
-                                            },
-                                            icon = {
-                                                SlickAnimatedNavIcon(
-                                                    selected = hubSel,
-                                                    selectedIcon = Icons.Filled.Apps,
-                                                    unselectedIcon = Icons.Outlined.Apps,
-                                                    contentDescription = if (isBn) "আরও" else "More",
-                                                    tint = if (hubSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    size = 22.dp,
-                                                    showActivePill = false,
-                                                )
-                                            },
-                                            label = null,
-                                            modifier = Modifier.testTag("nav_tab_hub"),
-                                        )
-                                        if (isSignedIn && isAdminOrMod) {
-                                            val adminSel = state.activeTab == OpenShelfTab.ADMIN
-                                            NavigationRailItem(
-                                                selected = adminSel,
-                                                onClick = {
-                                                    guardedLeaveUpload(OpenShelfTab.ADMIN) {
-                                                        viewModel.setActiveTab(OpenShelfTab.ADMIN)
-                                                    }
-                                                },
-                                                icon = {
+                                                if (item.tab == OpenShelfTab.UPLOAD) {
+                                                    AnimatedBottomNavUploadIcon(
+                                                        isUploading = state.isUploadingBook,
+                                                        uploadProgressFlow = viewModel.uploadProgressFlow,
+                                                        selected = selected,
+                                                        selectedIcon = item.selectedIcon,
+                                                        unselectedIcon = item.unselectedIcon,
+                                                        contentDescription = label,
+                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        size = 22.dp,
+                                                        lang = state.prefs.lang,
+                                                    )
+                                                } else {
                                                     SlickAnimatedNavIcon(
-                                                        selected = adminSel,
-                                                        selectedIcon = Icons.Filled.AdminPanelSettings,
-                                                        unselectedIcon = Icons.Outlined.AdminPanelSettings,
-                                                        contentDescription = if (isBn) "অ্যাডমিন" else "Admin",
-                                                        tint = if (adminSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        selected = selected,
+                                                        selectedIcon = item.selectedIcon,
+                                                        unselectedIcon = item.unselectedIcon,
+                                                        contentDescription = label,
+                                                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         size = 22.dp,
                                                         showActivePill = false,
                                                     )
-                                                },
-                                                label = null,
+                                                }
+                                            },
+                                            label = null,
+                                            modifier = Modifier.testTag(item.tag),
+                                        )
+                                    }
+                                    val settingsSel = state.activeTab == OpenShelfTab.SETTINGS
+                                    NavigationRailItem(
+                                        selected = settingsSel,
+                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                        icon = {
+                                            SlickAnimatedNavIcon(
+                                                selected = settingsSel,
+                                                selectedIcon = Icons.Filled.Settings,
+                                                unselectedIcon = Icons.Outlined.Settings,
+                                                contentDescription = if (isBn) "সেটিংস" else "Settings",
+                                                tint = if (settingsSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                size = 22.dp,
+                                                showActivePill = false,
                                             )
-                                        }
-                                        Spacer(Modifier.weight(1f))
+                                        },
+                                        label = null,
+                                        modifier = Modifier.testTag("nav_tab_settings"),
+                                    )
+                                    val hubSel = state.activeTab == OpenShelfTab.HUB
+                                    NavigationRailItem(
+                                        selected = hubSel,
+                                        onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(3) } },
+                                        icon = {
+                                            SlickAnimatedNavIcon(
+                                                selected = hubSel,
+                                                selectedIcon = Icons.Filled.Apps,
+                                                unselectedIcon = Icons.Outlined.Apps,
+                                                contentDescription = if (isBn) "আরও" else "More",
+                                                tint = if (hubSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                size = 22.dp,
+                                                showActivePill = false,
+                                            )
+                                        },
+                                        label = null,
+                                        modifier = Modifier.testTag("nav_tab_hub"),
+                                    )
+                                    if (isSignedIn && isAdminOrMod) {
+                                        val adminSel = state.activeTab == OpenShelfTab.ADMIN
                                         NavigationRailItem(
-                                            selected = state.showSpotlightSearch,
-                                            onClick = { viewModel.setSpotlightOpen(!state.showSpotlightSearch) },
+                                            selected = adminSel,
+                                            onClick = { guardedLeaveUpload(OpenShelfTab.ADMIN) { viewModel.selectTab(OpenShelfTab.ADMIN) } },
                                             icon = {
-                                                Icon(
-                                                    Icons.Rounded.Search,
-                                                    contentDescription = stringResource(R.string.action_search),
-                                                    modifier = Modifier.size(22.dp),
+                                                SlickAnimatedNavIcon(
+                                                    selected = adminSel,
+                                                    selectedIcon = Icons.Filled.AdminPanelSettings,
+                                                    unselectedIcon = Icons.Outlined.AdminPanelSettings,
+                                                    contentDescription = if (isBn) "অ্যাডমিন" else "Admin",
+                                                    tint = if (adminSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    size = 22.dp,
+                                                    showActivePill = false,
                                                 )
                                             },
                                             label = null,
                                         )
-                                        Spacer(Modifier.height(8.dp))
                                     }
-                                    VerticalDivider(color = glass.borderSubtle)
-                                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                        CollapsingLiquidHeader(
-                                            lang = state.prefs.lang,
-                                            isWide = true,
-                                            collapseFractionProvider = { scrollCollapseState.collapseFraction },
-                                            sectionTitleProvider = { scrollCollapseState.collapsedTitle },
-                                            isSearchOpen = state.showSpotlightSearch,
-                                            searchQuery = state.spotlightQuery,
-                                            onOpenDrawer = { drawerOpen = true },
-                                            onBrandClick = {
-                                                guardedLeaveUpload(OpenShelfTab.HOME) {
-                                                    viewModel.setActiveTab(OpenShelfTab.HOME)
+                                    Spacer(Modifier.weight(1f))
+                                    NavigationRailItem(
+                                        selected = state.showSpotlightSearch,
+                                        onClick = { viewModel.setSpotlightOpen(!state.showSpotlightSearch) },
+                                        icon = {
+                                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.action_search), modifier = Modifier.size(22.dp))
+                                        },
+                                        label = null,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                VerticalDivider(color = glass.borderSubtle)
+                                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    CollapsingLiquidHeader(
+                                        lang = state.prefs.lang,
+                                        isWide = true,
+                                        collapseFractionProvider = { scrollCollapseState.collapseFraction },
+                                        sectionTitleProvider = { scrollCollapseState.collapsedTitle },
+                                        isSearchOpen = state.showSpotlightSearch,
+                                        searchQuery = state.spotlightQuery,
+                                        onOpenDrawer = {
+                                            drawerOpen = true
+                                        },
+                                        onBrandClick = { guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) } },
+                                        onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
+                                        onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
+                                        onSearchSubmit = { q ->
+                                            viewModel.setSpotlightOpen(true)
+                                            viewModel.submitDatabaseSearch(q)
+                                        },
+                                    )
+                                    OfflineStatusBanner(
+                                        visible = state.isOffline,
+                                        offlineBookCount = state.offlineReadyCount,
+                                        lang = state.prefs.lang,
+                                        useBnDigits = state.useBnDigits,
+                                        showAction = state.activeTab != OpenShelfTab.LIBRARY,
+                                        onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .navigationBarsPadding(),
+                                    ) {
+                                        TabHostContainer(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            isOnMainCapsuleTab = isOnMainCapsuleTab,
+                                            mainTabs = mainTabs,
+                                            pagerState = pagerState,
+                                            hasUnsavedUploadDraft = hasUnsavedUploadDraft,
+                                            discardUploadDraftToken = discardUploadDraftToken,
+                                            crashLogCount = crashLogCount,
+                                            onOpenCrashLogs = { showCrashLogsDialog = true },
+                                            onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
+                                            onResumeReading = resumeReadingAction,
+                                            onExportBook = { book ->
+                                                viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
+                                                    val safeName = readyBook.title
+                                                        .replace(SAFE_EXPORT_FILENAME_REGEX, "")
+                                                        .trim()
+                                                        .ifBlank { "boooqd_book" }
+                                                        .take(60)
+                                                    exportPdfLauncher.launch("$safeName.pdf")
                                                 }
                                             },
-                                            onSetSearchOpen = { viewModel.setSpotlightOpen(it) },
-                                            onSearchQueryChange = { viewModel.setSpotlightQuery(it) },
-                                            onSearchSubmit = {
-                                                viewModel.setSpotlightOpen(false)
-                                                viewModel.setBrowseQuery(state.spotlightQuery)
-                                                viewModel.setActiveTab(OpenShelfTab.BROWSE)
-                                            },
                                         )
-                                        OfflineStatusBanner(
-                                            visible = state.isOffline,
-                                            offlineBookCount = state.offlineReadyCount,
-                                            lang = state.prefs.lang,
-                                            useBnDigits = state.useBnDigits,
-                                            showAction = state.activeTab != OpenShelfTab.LIBRARY,
-                                            onOpenOfflineDownloads = { viewModel.setActiveTab(OpenShelfTab.LIBRARY) },
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxWidth()
-                                                .navigationBarsPadding(),
-                                        ) {
-                                            TabHostContainer(
-                                                state = state,
-                                                viewModel = viewModel,
-                                                uploadProgress = uploadProgress,
-                                                candidateBooksPool = candidateBooksPool,
-                                                isOnMainCapsuleTab = isOnMainCapsuleTab,
-                                                mainTabs = mainTabs,
-                                                pagerState = pagerState,
-                                                hasUnsavedUploadDraft = hasUnsavedUploadDraft,
-                                                discardUploadDraftToken = discardUploadDraftToken,
-                                                onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
-                                            )
-                                            if (state.showSpotlightSearch) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .zIndex(15f)
-                                                        .clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                            onClick = { viewModel.setSpotlightOpen(false) },
-                                                        ),
-                                                )
-                                            }
-                                            TopSearchResultsOverlay(
-                                                visible = state.showSpotlightSearch,
-                                                isWide = true,
-                                                query = state.spotlightQuery,
-                                                results = state.spotlightResults,
-                                                isSearching = state.isSpotlightSearching,
-                                                lang = state.prefs.lang,
-                                                onSelectBook = { viewModel.openBookDetail(it) },
-                                                onQuickRead = { book ->
-                                                    viewModel.setSpotlightOpen(false)
-                                                    viewModel.readBookOnline(book)
-                                                },
-                                                onViewAll = {
-                                                    viewModel.setSpotlightOpen(false)
-                                                    viewModel.setBrowseQuery(state.spotlightQuery)
-                                                    viewModel.setActiveTab(OpenShelfTab.BROWSE)
-                                                },
+                                        if (state.showSpotlightSearch) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(top = 6.dp, start = 14.dp, end = 14.dp)
-                                                    .zIndex(30f),
+                                                    .fillMaxSize()
+                                                    .zIndex(15f)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = { viewModel.setSpotlightOpen(false) },
+                                                    ),
                                             )
                                         }
+                                        TopSearchResultsOverlay(
+                                            visible = state.showSpotlightSearch,
+                                            isWide = true,
+                                            query = state.spotlightQuery,
+                                            results = state.spotlightResults,
+                                            isSearching = state.isSpotlightSearching,
+                                            lang = state.prefs.lang,
+                                            onSelectBook = { viewModel.openBookDetail(it) },
+                                            onQuickRead = { book ->
+                                                viewModel.setSpotlightOpen(false)
+                                                viewModel.openBookInReader(book)
+                                            },
+                                            onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 6.dp, start = 14.dp, end = 14.dp)
+                                                .zIndex(30f),
+                                        )
                                     }
                                 }
-                            } else {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        CollapsingLiquidHeader(
-                                            lang = state.prefs.lang,
-                                            isWide = false,
-                                            collapseFractionProvider = { scrollCollapseState.collapseFraction },
-                                            sectionTitleProvider = { scrollCollapseState.collapsedTitle },
-                                            isSearchOpen = state.showSpotlightSearch,
-                                            searchQuery = state.spotlightQuery,
-                                            onOpenDrawer = {
-                                                hubMenuOpen = false
-                                                drawerOpen = true
-                                            },
-                                            onBrandClick = {
-                                                hubMenuOpen = false
-                                                guardedLeaveUpload(OpenShelfTab.HOME) {
-                                                    viewModel.setActiveTab(OpenShelfTab.HOME)
-                                                }
-                                            },
-                                            onSetSearchOpen = { open ->
-                                                hubMenuOpen = false
-                                                viewModel.setSpotlightOpen(open)
-                                            },
-                                            onSearchQueryChange = { viewModel.setSpotlightQuery(it) },
-                                            onSearchSubmit = {
-                                                viewModel.setSpotlightOpen(false)
-                                                viewModel.setBrowseQuery(state.spotlightQuery)
-                                                viewModel.setActiveTab(OpenShelfTab.BROWSE)
-                                            },
-                                        )
-                                        OfflineStatusBanner(
-                                            visible = state.isOffline,
-                                            offlineBookCount = state.offlineReadyCount,
-                                            lang = state.prefs.lang,
-                                            useBnDigits = state.useBnDigits,
-                                            showAction = state.activeTab != OpenShelfTab.LIBRARY,
-                                            onOpenOfflineDownloads = {
-                                                hubMenuOpen = false
-                                                viewModel.setActiveTab(OpenShelfTab.LIBRARY)
-                                            },
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxWidth()
-                                                .nestedScroll(stageScrollConnection)
-                                                .pointerInput(scrollCollapseState) {
-                                                    val touchSlop = viewConfiguration.touchSlop
-                                                    var lastTapUpAtMs = 0L
-                                                    var lastTapPos = Offset.Zero
-                                                    awaitEachGesture {
-                                                        val down = awaitFirstDown(
-                                                            requireUnconsumed = false,
-                                                            pass = PointerEventPass.Initial,
-                                                        )
-                                                        val downTime = System.currentTimeMillis()
-                                                        val downPos = down.position
-                                                        val downId = down.id
-                                                        var movedTooFar = false
-                                                        var upPos = downPos
-                                                        while (true) {
-                                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
-                                                            if (ev.changes.size > 1) movedTooFar = true
-                                                            val c = ev.changes.firstOrNull { it.id == downId }
-                                                            if (c == null || !c.pressed) {
-                                                                if (c != null) upPos = c.position
-                                                                break
-                                                            }
-                                                            if ((c.position - downPos).getDistance() > touchSlop) {
-                                                                movedTooFar = true
-                                                            }
+                            }
+                        } else {
+                            // Compact Handheld: Collapsing Top Header + Top Search Bar + Pager Main Tabs + Capsule Bar
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    CollapsingLiquidHeader(
+                                        lang = state.prefs.lang,
+                                        isWide = false,
+                                        collapseFractionProvider = { scrollCollapseState.collapseFraction },
+                                        sectionTitleProvider = { scrollCollapseState.collapsedTitle },
+                                        isSearchOpen = state.showSpotlightSearch,
+                                        searchQuery = state.spotlightQuery,
+                                        onOpenDrawer = {
+                                            hubMenuOpen = false
+                                            drawerOpen = true
+                                        },
+                                        onBrandClick = {
+                                            hubMenuOpen = false
+                                            guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
+                                        },
+                                        onSetSearchOpen = { open ->
+                                            hubMenuOpen = false
+                                            viewModel.setSpotlightOpen(open)
+                                        },
+                                        onSearchQueryChange = { viewModel.onSpotlightQueryChanged(it) },
+                                        onSearchSubmit = { q ->
+                                            viewModel.setSpotlightOpen(true)
+                                            viewModel.submitDatabaseSearch(q)
+                                        },
+                                    )
+                                    OfflineStatusBanner(
+                                        visible = state.isOffline,
+                                        offlineBookCount = state.offlineReadyCount,
+                                        lang = state.prefs.lang,
+                                        useBnDigits = state.useBnDigits,
+                                        showAction = state.activeTab != OpenShelfTab.LIBRARY,
+                                        onOpenOfflineDownloads = {
+                                            hubMenuOpen = false
+                                            viewModel.openOfflineDownloads()
+                                        },
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth()
+                                            .nestedScroll(stageScrollConnection)
+                                            .pointerInput(scrollCollapseState) {
+                                                val touchSlop = viewConfiguration.touchSlop
+                                                var lastTapUpAtMs = 0L
+                                                var lastTapPos = Offset.Zero
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(
+                                                        requireUnconsumed = false,
+                                                        pass = PointerEventPass.Initial,
+                                                    )
+                                                    val downTime = System.currentTimeMillis()
+                                                    val downPos = down.position
+                                                    val downId = down.id
+                                                    var movedTooFar = false
+                                                    var upPos = downPos
+                                                    while (true) {
+                                                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                                        if (ev.changes.size > 1) movedTooFar = true
+                                                        val c = ev.changes.firstOrNull { it.id == downId }
+                                                        if (c == null || !c.pressed) {
+                                                            if (c != null) upPos = c.position
+                                                            break
                                                         }
-                                                        val upTime = System.currentTimeMillis()
-                                                        if (!movedTooFar && (upTime - downTime) <= 260L) {
-                                                            if (lastTapUpAtMs > 0L &&
-                                                                (upTime - lastTapUpAtMs) <= 340L &&
-                                                                (upPos - lastTapPos).getDistance() <= touchSlop * 3f
-                                                            ) {
-                                                                scrollCollapseState.revealBottomNav(fromHold = false)
-                                                                lastTapUpAtMs = 0L
-                                                            } else {
-                                                                lastTapUpAtMs = upTime
-                                                                lastTapPos = upPos
-                                                            }
-                                                        } else {
-                                                            lastTapUpAtMs = 0L
+                                                        if ((c.position - downPos).getDistance() > touchSlop) {
+                                                            movedTooFar = true
                                                         }
                                                     }
-                                                },
-                                        ) {
-                                            TabHostContainer(
-                                                state = state,
-                                                viewModel = viewModel,
-                                                uploadProgress = uploadProgress,
-                                                candidateBooksPool = candidateBooksPool,
-                                                isOnMainCapsuleTab = isOnMainCapsuleTab,
-                                                mainTabs = mainTabs,
-                                                pagerState = pagerState,
-                                                hasUnsavedUploadDraft = hasUnsavedUploadDraft,
-                                                discardUploadDraftToken = discardUploadDraftToken,
-                                                onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
-                                            )
-                                            if (state.showSpotlightSearch || hubMenuOpen) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .zIndex(15f)
-                                                        .clickable(
-                                                            interactionSource = remember { MutableInteractionSource() },
-                                                            indication = null,
-                                                            onClick = {
-                                                                if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
-                                                                if (hubMenuOpen) hubMenuOpen = false
-                                                            },
-                                                        ),
-                                                )
+                                                    val upTime = System.currentTimeMillis()
+                                                    if (!movedTooFar && (upTime - downTime) <= 260L) {
+                                                        if (lastTapUpAtMs > 0L &&
+                                                            (upTime - lastTapUpAtMs) <= 340L &&
+                                                            (upPos - lastTapPos).getDistance() <= touchSlop * 3f
+                                                        ) {
+                                                            scrollCollapseState.revealBottomNav(fromHold = false)
+                                                            lastTapUpAtMs = 0L
+                                                        } else {
+                                                            lastTapUpAtMs = upTime
+                                                            lastTapPos = upPos
+                                                        }
+                                                    } else {
+                                                        lastTapUpAtMs = 0L
+                                                    }
+                                                }
+                                            },
+                                    ) {
+                                        val launchPdfExport: (Book) -> Unit = remember(exportPdfLauncher) {
+                                            { readyBook ->
+                                                val safeName = readyBook.title
+                                                    .replace(SAFE_EXPORT_FILENAME_REGEX, "")
+                                                    .trim()
+                                                    .ifBlank { "boooqd_book" }
+                                                    .take(60)
+                                                exportPdfLauncher.launch("$safeName.pdf")
                                             }
-                                            TopSearchResultsOverlay(
-                                                visible = state.showSpotlightSearch,
-                                                isWide = false,
-                                                query = state.spotlightQuery,
-                                                results = state.spotlightResults,
-                                                isSearching = state.isSpotlightSearching,
-                                                lang = state.prefs.lang,
-                                                onSelectBook = { viewModel.openBookDetail(it) },
-                                                onQuickRead = { book ->
-                                                    viewModel.setSpotlightOpen(false)
-                                                    viewModel.readBookOnline(book)
-                                                },
-                                                onViewAll = {
-                                                    viewModel.setSpotlightOpen(false)
-                                                    viewModel.setBrowseQuery(state.spotlightQuery)
-                                                    viewModel.setActiveTab(OpenShelfTab.BROWSE)
-                                                },
+                                        }
+                                        TabHostContainer(
+                                            state = state,
+                                            viewModel = viewModel,
+                                            isOnMainCapsuleTab = isOnMainCapsuleTab,
+                                            mainTabs = mainTabs,
+                                            pagerState = pagerState,
+                                            hasUnsavedUploadDraft = hasUnsavedUploadDraft,
+                                            discardUploadDraftToken = discardUploadDraftToken,
+                                            crashLogCount = crashLogCount,
+                                            onOpenCrashLogs = { showCrashLogsDialog = true },
+                                            onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
+                                            onResumeReading = resumeReadingAction,
+                                            onExportBook = { book ->
+                                                viewModel.downloadBookForOfflineOrExport(book, launchPdfExport)
+                                            },
+                                        )
+                                        // Dismiss active top search or hub popover when tapping below the header
+                                        if (state.showSpotlightSearch || hubMenuOpen) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .padding(top = 6.dp, start = 14.dp, end = 14.dp)
-                                                    .zIndex(30f),
+                                                    .fillMaxSize()
+                                                    .zIndex(15f)
+                                                    .clickable(
+                                                        interactionSource = remember { MutableInteractionSource() },
+                                                        indication = null,
+                                                        onClick = {
+                                                            if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                                            if (hubMenuOpen) hubMenuOpen = false
+                                                        },
+                                                    ),
                                             )
                                         }
+                                        TopSearchResultsOverlay(
+                                            visible = state.showSpotlightSearch,
+                                            isWide = false,
+                                            query = state.spotlightQuery,
+                                            results = state.spotlightResults,
+                                            isSearching = state.isSpotlightSearching,
+                                            lang = state.prefs.lang,
+                                            onSelectBook = { viewModel.openBookDetail(it) },
+                                            onQuickRead = { book ->
+                                                viewModel.setSpotlightOpen(false)
+                                                viewModel.openBookInReader(book)
+                                            },
+                                            onViewAll = { viewModel.openBrowseWithQuery(state.spotlightQuery.trim()) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 6.dp, start = 14.dp, end = 14.dp)
+                                                .zIndex(30f),
+                                        )
                                     }
-
-                                    BoooqdUpgradedBottomBar(
-                                        mainTabs = mainTabs,
-                                        hubItems = hubItems,
-                                        activeTab = state.activeTab,
-                                        activeHubSection = state.activeHubSection,
-                                        pagerSlotFractionProvider = pagerSlotFractionProvider,
-                                        collapseFraction = 0f,
-                                        isScrollingHiddenProvider = {
-                                            scrollCollapseState.isActivelyScrolling &&
-                                                !scrollCollapseState.isBottomNavHoldRevealed &&
-                                                !scrollCollapseState.isBottomNavForceRevealed
-                                        },
-                                        onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
-                                        isUploadingBook = state.isUploadingBook,
-                                        uploadProgressFlow = viewModel.uploadProgressFlow,
-                                        avatarUrl = state.userProfile?.avatarUrl,
-                                        lang = state.prefs.lang,
-                                        hubMenuOpen = hubMenuOpen,
-                                        shortcutsForTab = { tab ->
-                                            when (tab) {
-                                                OpenShelfTab.HOME -> listOf(
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "বুকলিস্ট" else "Booklists",
-                                                        icon = Icons.Rounded.CollectionsBookmark,
-                                                        onClick = { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 1) },
-                                                    ),
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "মুড চেক-ইন" else "Mood Check-In",
-                                                        icon = Icons.Rounded.Mood,
-                                                        onClick = { viewModel.setMoodModalOpen(true) },
-                                                    ),
-                                                )
-                                                OpenShelfTab.BROWSE -> listOf(
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "বইয়ের চাহিদা" else "Requests",
-                                                        icon = Icons.Rounded.LocalFireDepartment,
-                                                        onClick = { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 0) },
-                                                    ),
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "লেখক" else "Authors",
-                                                        icon = Icons.Rounded.Group,
-                                                        onClick = { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 2) },
-                                                    ),
-                                                )
-                                                OpenShelfTab.UPLOAD -> listOf(
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
-                                                        icon = Icons.Rounded.Explore,
-                                                        onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.setActiveTab(OpenShelfTab.BROWSE) } },
-                                                    ),
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "সেটিংস" else "Settings",
-                                                        icon = Icons.Rounded.Settings,
-                                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.setActiveTab(OpenShelfTab.SETTINGS) } },
-                                                    ),
-                                                )
-                                                OpenShelfTab.LIBRARY -> listOf(
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "বুকলিস্ট" else "Booklists",
-                                                        icon = Icons.Rounded.CollectionsBookmark,
-                                                        onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 1) } },
-                                                    ),
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
-                                                        icon = Icons.Rounded.Explore,
-                                                        onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.setActiveTab(OpenShelfTab.BROWSE) } },
-                                                    ),
-                                                )
-                                                OpenShelfTab.PROFILE -> listOf(
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "সেটিংস" else "Settings",
-                                                        icon = Icons.Rounded.Settings,
-                                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.setActiveTab(OpenShelfTab.SETTINGS) } },
-                                                    ),
-                                                    TabLongPressShortcut(
-                                                        label = if (isBn) "নোটিফিকেশন" else "Notifications",
-                                                        icon = Icons.Rounded.Notifications,
-                                                        onClick = { viewModel.setNotificationsDialogOpen(true) },
-                                                    ),
-                                                )
-                                                else -> emptyList()
-                                            }
-                                        },
-                                        onSelectMainTab = { tab ->
-                                            hubMenuOpen = false
-                                            guardedLeaveUpload(tab) { viewModel.setActiveTab(tab) }
-                                        },
-                                        onToggleHubMenu = {
-                                            if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
-                                            hubMenuOpen = !hubMenuOpen
-                                        },
-                                        onHubAction = { action ->
-                                            hubMenuOpen = false
-                                            when (action) {
-                                                is HubDestinationAction.Section -> guardedLeaveUpload(OpenShelfTab.HUB) {
-                                                    viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = action.index)
-                                                }
-                                                is HubDestinationAction.Tab -> guardedLeaveUpload(action.tab) {
-                                                    viewModel.setActiveTab(action.tab)
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .zIndex(25f)
-                                            .navigationBarsPadding()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    )
                                 }
+
+                                // Floating Prism Warp Capsule + Long-press Shortcuts + Detached Hub Orb
+                                BoooqdUpgradedBottomBar(
+                                    mainTabs = mainTabs,
+                                    hubItems = hubItems,
+                                    activeTab = state.activeTab,
+                                    activeHubSection = state.activeHubSection,
+                                    pagerSlotFractionProvider = pagerSlotFractionProvider,
+                                    collapseFraction = 0f,
+                                    isScrollingHiddenProvider = {
+                                        scrollCollapseState.isActivelyScrolling &&
+                                            !scrollCollapseState.isBottomNavHoldRevealed &&
+                                            !scrollCollapseState.isBottomNavForceRevealed
+                                    },
+                                    onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
+                                    isUploadingBook = state.isUploadingBook,
+                                    uploadProgressFlow = viewModel.uploadProgressFlow,
+                                    avatarUrl = state.userProfile?.avatarUrl,
+                                    lang = state.prefs.lang,
+                                    hubMenuOpen = hubMenuOpen,
+                                    shortcutsForTab = { tab ->
+                                        when (tab) {
+                                            OpenShelfTab.HOME -> listOf(
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "বুকলিস্ট" else "Booklists",
+                                                    icon = Icons.Rounded.CollectionsBookmark,
+                                                    onClick = { viewModel.selectHubSection(1) },
+                                                ),
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "মুড চেক-ইন" else "Mood Check-In",
+                                                    icon = Icons.Rounded.Mood,
+                                                    onClick = { viewModel.setMoodModalOpen(true) },
+                                                ),
+                                            )
+                                            OpenShelfTab.BROWSE -> listOf(
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "বইয়ের চাহিদা" else "Requests",
+                                                    icon = Icons.Rounded.LocalFireDepartment,
+                                                    onClick = { viewModel.selectHubSection(0) },
+                                                ),
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "লেখক" else "Authors",
+                                                    icon = Icons.Rounded.Group,
+                                                    onClick = { viewModel.selectHubSection(2) },
+                                                ),
+                                            )
+                                            OpenShelfTab.UPLOAD -> listOf(
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
+                                                    icon = Icons.Rounded.Explore,
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
+                                                ),
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "সেটিংস" else "Settings",
+                                                    icon = Icons.Rounded.Settings,
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                                ),
+                                            )
+                                            OpenShelfTab.LIBRARY -> listOf(
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "বুকলিস্ট" else "Booklists",
+                                                    icon = Icons.Rounded.CollectionsBookmark,
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(1) } },
+                                                ),
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "ক্যাটালগ খুঁজুন" else "Browse Catalog",
+                                                    icon = Icons.Rounded.Explore,
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
+                                                ),
+                                            )
+                                            OpenShelfTab.PROFILE -> listOf(
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "সেটিংস" else "Settings",
+                                                    icon = Icons.Rounded.Settings,
+                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                                ),
+                                                TabLongPressShortcut(
+                                                    label = if (isBn) "নোটিফিকেশন" else "Notifications",
+                                                    icon = Icons.Rounded.Notifications,
+                                                    onClick = { viewModel.setNotificationsOpen(true) },
+                                                ),
+                                            )
+                                            else -> emptyList()
+                                        }
+                                    },
+                                    onSelectMainTab = { tab ->
+                                        hubMenuOpen = false
+                                        guardedLeaveUpload(tab) { viewModel.selectTab(tab) }
+                                    },
+                                    onToggleHubMenu = {
+                                        if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                        hubMenuOpen = !hubMenuOpen
+                                    },
+                                    onHubAction = { action ->
+                                        hubMenuOpen = false
+                                        when (action) {
+                                            is HubDestinationAction.Section -> guardedLeaveUpload(OpenShelfTab.HUB) {
+                                                viewModel.selectHubSection(action.index)
+                                            }
+                                            is HubDestinationAction.Tab -> guardedLeaveUpload(action.tab) {
+                                                viewModel.selectTab(action.tab)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .zIndex(25f)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
                             }
                         }
                     }
 
-                    // Full-screen Author Mini-App overlay
+                    // Full-screen Author Mini-App overlay wrapped in EdgeSwipeBackWrapper
                     AnimatedVisibility(
                         visible = state.activeAuthorMiniApp != null,
                         enter = BoooqdMotion.overlayEnter(),
                         exit = BoooqdMotion.overlayExit(),
                     ) {
                         state.activeAuthorMiniApp?.let { authorName ->
-                            val key = "author_${authorName.trim().lowercase()}"
-                            val showcasePrefs = state.showcasePrefsMap[key] ?: AuthorShowcasePrefs()
-                            val normAuthorKey = BookArchiveMetaCodec.normalizeAuthorKey(authorName)
+                            val key = viewModel.showcaseKeyForAuthor(authorName)
+                            val showcasePrefs = state.showcasePrefsMap[key] ?: com.example.openshelf.model.AuthorShowcasePrefs()
+                            val normAuthorKey = com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey(authorName)
                             val authorMetaEntry = (state.remoteAuthors + state.createdAuthors).firstOrNull {
-                                BookArchiveMetaCodec.normalizeAuthorKey(it.name) == normAuthorKey
+                                com.example.openshelf.model.BookArchiveMetaCodec.normalizeAuthorKey(it.name) == normAuthorKey
                             }
                             EdgeSwipeBackWrapper(onBack = { viewModel.closeAuthorMiniApp() }) {
                                 AuthorMiniAppScreen(
@@ -1168,36 +1100,27 @@ fun OpenShelfApp(
                                     bookmarkedIds = state.bookmarkedIds,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
-                                    onSelectTab = { viewModel.setAuthorMiniAppTab(it) },
-                                    onSaveShowcasePrefs = { prefs -> viewModel.saveAuthorShowcasePrefs(key, prefs) },
-                                    onSelectBook = { book ->
-                                        viewModel.closeAuthorMiniApp()
-                                        viewModel.openBookDetail(book)
-                                    },
-                                    onQuickRead = { book ->
-                                        viewModel.closeAuthorMiniApp()
-                                        viewModel.readBookOnline(book)
-                                    },
+                                    onSelectTab = { viewModel.selectAuthorMiniAppTab(it) },
+                                    onSaveShowcasePrefs = { updated -> viewModel.saveShowcasePrefs(key, updated) },
+                                    onSelectBook = { book -> viewModel.openBookDetail(book) },
+                                    onQuickRead = { book -> viewModel.openBookInReader(book) },
                                     onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
-                                    onSelectCollection = { col ->
-                                        viewModel.closeAuthorMiniApp()
-                                        viewModel.openCollection(col)
-                                    },
+                                    onSelectCollection = { col -> viewModel.openCollection(col) },
                                     onBack = { viewModel.closeAuthorMiniApp() },
                                     authorBio = authorMetaEntry?.bio,
                                     authorAvatarOverride = authorMetaEntry?.avatarUrl,
                                     isFollowing = normAuthorKey in state.followedAuthors,
                                     isNotifying = normAuthorKey in state.notifiedAuthors,
-                                    canEditAuthorMeta = isAdminOrMod,
-                                    onToggleFollow = { viewModel.toggleFollowAuthor(authorName) },
-                                    onToggleNotify = { viewModel.toggleNotifyAuthor(authorName) },
-                                    onSaveAuthorMeta = { avatarUrl, bio -> viewModel.saveAuthorMeta(authorName, avatarUrl, bio) },
+                                    canEditAuthorMeta = state.prefs.session != null,
+                                    onToggleFollow = { viewModel.toggleAuthorFollow(authorName) },
+                                    onToggleNotify = { viewModel.toggleAuthorNotify(authorName) },
+                                    onSaveAuthorMeta = { av, bio -> viewModel.saveAuthorBioAndPhoto(authorName, av, bio) },
                                 )
                             }
                         }
                     }
 
-                    // Full-screen Collection Detail overlay
+                    // Full-screen Collection Detail overlay wrapped in EdgeSwipeBackWrapper (#10 Swipe back anywhere)
                     AnimatedVisibility(
                         visible = state.selectedCollection != null,
                         enter = BoooqdMotion.overlayEnter(),
@@ -1205,75 +1128,97 @@ fun OpenShelfApp(
                     ) {
                         state.selectedCollection?.let { collection ->
                             EdgeSwipeBackWrapper(onBack = { viewModel.closeCollection() }) {
+                                val candidatePool = remember(
+                                    state.history,
+                                    state.bookmarks,
+                                    state.myUploads,
+                                    state.allCachedBooks,
+                                    state.browseResults,
+                                ) {
+                                    (state.history + state.bookmarks + state.myUploads + state.allCachedBooks + state.browseResults)
+                                        .distinctBy { it.id }
+                                }
                                 val currentUserId = state.prefs.session?.userId
-                                val canManage = collection.isLocal ||
-                                    (currentUserId != null && collection.ownerId == currentUserId) ||
-                                    isAdminOrMod
+                                val isAdminOrMod = state.userProfile?.isAdminOrMod == true
+                                val canManageCol = viewModel.isCollectionEditableByUser(collection)
+                                val managedPool = remember(
+                                    state.localCollections,
+                                    state.publicCollections,
+                                    state.savedPublicCollections,
+                                    collection,
+                                    currentUserId,
+                                    isAdminOrMod,
+                                ) {
+                                    val cloudEditable = (state.publicCollections + state.savedPublicCollections)
+                                        .filter { viewModel.isCollectionEditableByUser(it) }
+                                    val combined = (listOfNotNull(collection.takeIf { canManageCol }) +
+                                        state.localCollections + cloudEditable).distinctBy { it.id }
+                                    combined
+                                }
                                 CollectionDetailOverlay(
                                     collection = collection,
                                     books = state.selectedCollectionBooks,
                                     isLoading = state.isLoadingCollectionBooks,
-                                    canManageCollection = canManage,
+                                    canManageCollection = canManageCol,
                                     currentUserId = currentUserId,
                                     isAdminOrMod = isAdminOrMod,
-                                    localCollections = state.localCollections,
-                                    candidateBooks = candidateBooksPool,
+                                    localCollections = managedPool,
+                                    candidateBooks = candidatePool,
                                     myUploads = state.myUploads,
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
                                     isSavedPublicCollection = state.savedPublicCollections.any { it.id == collection.id },
                                     onToggleSavePublicCollection = { viewModel.toggleSavePublicCollection(collection) },
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
-                                    onLoadBooksByIds = { ids -> viewModel.loadBooksByIds(ids) },
+                                    onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
                                     onBack = { viewModel.closeCollection() },
-                                    onSelectBook = { book ->
-                                        viewModel.closeCollection()
-                                        viewModel.openBookDetail(book)
-                                    },
-                                    onQuickRead = { book ->
-                                        viewModel.closeCollection()
-                                        viewModel.readBookOnline(book)
-                                    },
-                                    onExploreAuthor = { author ->
-                                        viewModel.closeCollection()
-                                        viewModel.openAuthorMiniApp(author)
-                                    },
+                                    onSelectBook = { book -> viewModel.openBookDetail(book) },
+                                    onQuickRead = { book -> viewModel.openBookInReader(book) },
+                                    onExploreAuthor = { author -> viewModel.openAuthorMiniApp(author) },
                                     onRemoveBookFromLocal = { bookId ->
-                                        viewModel.removeBookFromCollection(collection.id, bookId)
+                                        viewModel.removeBookFromManagedCollection(collection.id, bookId)
                                     },
-                                    onToggleCollectionBooks = { colId, books ->
-                                        viewModel.toggleCollectionBooks(colId, books)
+                                    onToggleCollectionBooks = { colId, bks ->
+                                        viewModel.toggleBooksInManagedCollection(colId, bks)
                                     },
-                                    onCreateCollectionWithBooks = { name, books ->
-                                        viewModel.createCollectionWithBooks(name, books)
+                                    onCreateCollectionWithBooks = { name, bks ->
+                                        viewModel.createBooklistAndAddBooks(name, bks)
                                     },
-                                    onReorderCollectionBooks = { colId, ids ->
-                                        viewModel.reorderCollectionBooks(colId, ids)
+                                    onReorderCollectionBooks = { colId, orderedIds ->
+                                        viewModel.reorderBooksInManagedCollection(colId, orderedIds)
                                     },
                                     onRenameCollection = { colId, newName ->
-                                        viewModel.renameCollection(colId, newName)
+                                        viewModel.updateManagedCollectionMetadata(colId, newName)
                                     },
-                                    onUpdateCollectionMetadata = { colId, name, desc ->
-                                        viewModel.updateCollectionMetadata(colId, name, desc)
+                                    onUpdateCollectionMetadata = { newName, newDesc, newTone ->
+                                        viewModel.updateManagedCollectionMetadata(collection.id, newName, newDesc, newTone)
                                     },
-                                    onDeleteCollectionById = { colId -> viewModel.deleteCollection(colId) },
-                                    onDeleteLocalCollection = { viewModel.deleteCollection(collection.id) },
-                                    onCustomizeCopy = { viewModel.customizeCopyOfCollection(collection) },
-                                    onQuickEditBook = { book, title, author, category, desc, tagsCsv ->
-                                        viewModel.quickEditBook(book, title, author, category, desc, tagsCsv)
+                                    onDeleteCollectionById = { colId ->
+                                        viewModel.deleteManagedCollection(colId)
+                                    },
+                                    onDeleteLocalCollection = {
+                                        viewModel.deleteManagedCollection(collection.id)
+                                    },
+                                    onCustomizeCopy = {
+                                        viewModel.duplicatePublicCollectionToPersonal(collection, state.selectedCollectionBooks)
+                                    },
+                                    onQuickEditBook = { b, title, author, cat, desc, langCode ->
+                                        viewModel.quickEditUploadedBook(b, title, author, cat, desc, langCode)
                                     },
                                 )
                             }
                         }
                     }
 
-                    // Full-screen Book Detail overlay
+                    // Full-screen Book Detail overlay wrapped in EdgeSwipeBackWrapper
                     AnimatedVisibility(
                         visible = state.selectedBook != null,
                         enter = BoooqdMotion.overlayEnter(),
                         exit = BoooqdMotion.overlayExit(),
                     ) {
                         state.selectedBook?.let { selectedBook ->
+                            val isCached = state.cachedPdfIds.contains(selectedBook.id) ||
+                                !selectedBook.localFilePath.isNullOrBlank()
                             EdgeSwipeBackWrapper(
                                 onBack = {
                                     if (bookDetailHasUnsavedReview) {
@@ -1283,94 +1228,106 @@ fun OpenShelfApp(
                                     }
                                 },
                             ) {
-                                val canManageBook = (state.prefs.session?.userId != null &&
-                                    state.prefs.session?.userId == selectedBook.uploaderId) || isAdminOrMod
+                                val pdfPrepareProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
+                                val currentUserId = state.prefs.session?.userId
+                                val canManage = (currentUserId != null && selectedBook.uploaderId == currentUserId) ||
+                                    state.userProfile?.isAdminOrMod == true
                                 BookDetailScreen(
                                     book = selectedBook,
                                     isBookmarked = state.bookmarkedIds.contains(selectedBook.id),
                                     isLiked = state.likedBookIds.contains(selectedBook.id),
-                                    isCachedOffline = selectedBook.id in state.cachedPdfIds,
+                                    isCachedOffline = isCached,
                                     relatedBooks = state.relatedBooks,
                                     reviews = state.bookReviews,
                                     localCollections = state.localCollections,
                                     bookmarkedIds = state.bookmarkedIds,
-                                    isPreparingPdf = state.isPreparingPdf && state.preparingBook?.id == selectedBook.id,
-                                    pdfDownloadProgress = state.pdfDownloadProgress,
+                                    isPreparingPdf = state.isPreparingPdf,
+                                    pdfDownloadProgress = pdfPrepareProgress,
                                     lang = state.prefs.lang,
                                     useBnDigits = state.useBnDigits,
                                     onBack = { viewModel.closeBookDetail() },
-                                    onReadOnline = { book -> viewModel.readBookOnline(book) },
-                                    onDownloadPdf = { book -> viewModel.startBookDownload(book, fromActiveReader = false) },
+                                    onReadOnline = { book -> viewModel.openBookInReader(book) },
+                                    onDownloadPdf = { book ->
+                                        viewModel.downloadBookForOfflineOrExport(book) { readyBook ->
+                                            val fmt = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(book = readyBook)
+                                            val safeName = readyBook.title
+                                                .replace(SAFE_EXPORT_FILENAME_REGEX, "")
+                                                .trim()
+                                                .ifBlank { "boooqd_book" }
+                                                .take(60)
+                                            exportPdfLauncher.launch("$safeName.$fmt")
+                                        }
+                                    },
                                     onToggleBookmark = { book -> viewModel.toggleBookmark(book) },
                                     onToggleLike = { book -> viewModel.toggleLike(book) },
-                                    onSelectAuthor = { author ->
-                                        viewModel.closeBookDetail()
-                                        viewModel.openAuthorMiniApp(author)
-                                    },
-                                    onSelectCategory = { category ->
-                                        viewModel.closeBookDetail()
-                                        viewModel.setBrowseCategory(category, switchToBrowse = true)
-                                    },
-                                    onSelectRelatedBook = { related -> viewModel.openBookDetail(related) },
-                                    onAddToCollection = { colId, book ->
-                                        viewModel.toggleCollectionBooks(colId, listOf(book))
-                                    },
-                                    onSubmitReview = { rating, body -> viewModel.submitReview(rating, body) },
-                                    onOpenPublicProfile = { uid ->
-                                        viewModel.closeBookDetail()
-                                        viewModel.openPublicProfile(uid)
-                                    },
-                                    onReportBook = { targetId, reason, details ->
-                                        viewModel.reportBook(targetId, reason, details)
-                                    },
+                                    onSelectAuthor = { author -> viewModel.openAuthorMiniApp(author) },
+                                    onSelectCategory = { cat -> viewModel.navigateToCategory(cat) },
+                                    onSelectRelatedBook = { rel -> viewModel.openBookDetail(rel) },
+                                    onAddToCollection = { colId, b -> viewModel.addBookToLocalCollection(colId, b) },
+                                    onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
+                                    onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
+                                    onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
-                                    onToggleCollection = { colId, book ->
-                                        viewModel.toggleCollectionBooks(colId, listOf(book))
+                                    onToggleCollection = { colId, b -> viewModel.toggleBookInLocalCollection(colId, b) },
+                                    onCreateCollectionWithBook = { name, b -> viewModel.createBooklistAndAddBook(name, b) },
+                                    candidateBooksForBooklist = remember(
+                                        state.history,
+                                        state.bookmarks,
+                                        state.myUploads,
+                                        state.allCachedBooks,
+                                    ) {
+                                        (state.history + state.bookmarks + state.myUploads + state.allCachedBooks)
+                                            .distinctBy { it.id }
                                     },
-                                    onCreateCollectionWithBook = { name, book ->
-                                        viewModel.createCollectionWithBooks(name, listOf(book))
-                                    },
-                                    candidateBooksForBooklist = candidateBooksPool,
                                     myUploadsForBooklist = state.myUploads,
-                                    onLoadBooksByIdsForBooklist = { ids -> viewModel.loadBooksByIds(ids) },
+                                    onLoadBooksByIdsForBooklist = { ids -> viewModel.loadBooksByIdsCached(ids) },
                                     onToggleCollectionBooks = { colId, books ->
-                                        viewModel.toggleCollectionBooks(colId, books)
+                                        viewModel.toggleBooksInLocalCollection(colId, books)
                                     },
                                     onCreateCollectionWithBooks = { name, books ->
-                                        viewModel.createCollectionWithBooks(name, books)
+                                        viewModel.createBooklistAndAddBooks(name, books)
                                     },
-                                    onReorderCollectionBooks = { colId, ids ->
-                                        viewModel.reorderCollectionBooks(colId, ids)
+                                    onReorderCollectionBooks = { colId, orderedIds ->
+                                        viewModel.reorderBooksInLocalCollection(colId, orderedIds)
                                     },
                                     onRenameCollection = { colId, newName ->
-                                        viewModel.renameCollection(colId, newName)
+                                        viewModel.renameLocalCollection(colId, newName)
                                     },
-                                    onDeleteCollection = { colId -> viewModel.deleteCollection(colId) },
+                                    onDeleteCollection = { colId ->
+                                        viewModel.deleteLocalCollection(colId)
+                                    },
                                     downloadRecord = state.downloadRecords[selectedBook.id],
                                     onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
-                                    onResumeDownload = { book -> viewModel.startBookDownload(book) },
+                                    onResumeDownload = { book -> viewModel.startOrResumeBookDownload(book) },
                                     onDeleteDownload = { book -> viewModel.deleteBookDownload(book.id) },
                                     onSelectHashtag = { tag ->
                                         viewModel.closeBookDetail()
-                                        viewModel.setBrowseQuery("#${tag.removePrefix("#")}")
-                                        viewModel.setActiveTab(OpenShelfTab.BROWSE)
+                                        viewModel.openBrowseWithQuery(tag)
                                     },
                                     backAttemptToken = bookDetailBackAttemptToken,
                                     onHasUnsavedReviewChanged = { bookDetailHasUnsavedReview = it },
                                     isOffline = state.isOffline,
                                     editions = state.selectedBookEditions,
                                     publicCollections = state.selectedBookPublicCollections,
-                                    canManageBook = canManageBook,
-                                    onSelectEdition = { edition -> viewModel.openBookDetail(edition) },
-                                    onUploadNewEdition = { parent -> viewModel.openUploadForEdition(parent) },
-                                    onSelectPublicCollection = { col ->
+                                    canManageBook = canManage,
+                                    onSelectEdition = { ed -> viewModel.openBookDetail(ed) },
+                                    onUploadNewEdition = { b -> viewModel.startNewEditionUpload(b) },
+                                    onSelectPublicCollection = { col -> viewModel.openCollection(col) },
+                                    onTogglePrivacy = { b, priv ->
+                                        if (state.userProfile?.isAdminOrMod == true && b.uploaderId != state.prefs.session?.userId) {
+                                            viewModel.adminToggleBookVisibility(b.id, priv)
+                                        } else {
+                                            viewModel.toggleBookVisibility(b.id, priv)
+                                        }
+                                    },
+                                    onDeleteOwnBook = { b ->
+                                        if (state.userProfile?.isAdminOrMod == true && b.uploaderId != state.prefs.session?.userId) {
+                                            viewModel.adminDeleteBook(b.id)
+                                        } else {
+                                            viewModel.deleteOwnBook(b.id)
+                                        }
                                         viewModel.closeBookDetail()
-                                        viewModel.openCollection(col)
                                     },
-                                    onTogglePrivacy = { book, isPrivate ->
-                                        viewModel.toggleBookPrivacy(book.id, isPrivate)
-                                    },
-                                    onDeleteOwnBook = { book -> viewModel.deleteOwnBook(book.id) },
                                 )
                             }
                         }
@@ -1379,9 +1336,10 @@ fun OpenShelfApp(
                     // Live Book Read Opening Stage
                     val prepBook = state.preparingBook
                     if (state.isPreparingPdf && !state.isPreparingForDownload && prepBook != null) {
+                        val openingProgress by viewModel.pdfPrepareProgressFlow.collectAsStateWithLifecycle()
                         BookReadOpeningStageOverlay(
                             book = prepBook,
-                            progress = 0.45f,
+                            progress = openingProgress,
                             lang = state.prefs.lang,
                             useBnDigits = state.useBnDigits,
                         )
@@ -1407,7 +1365,7 @@ fun OpenShelfApp(
                                 followerCount = state.publicProfileFollowerCount,
                                 isFollowing = state.publicProfileIFollow,
                                 currentUserId = state.prefs.session?.userId,
-                                onToggleFollow = { viewModel.toggleFollowCreator() },
+                                onToggleFollow = { viewModel.toggleCreatorFollow() },
                                 onSelectCollection = { col ->
                                     viewModel.closePublicProfile()
                                     viewModel.openCollection(col)
@@ -1418,118 +1376,86 @@ fun OpenShelfApp(
 
                     // Full-screen Legal Policies overlay
                     state.activeLegalDoc?.let { docKind ->
-                        EdgeSwipeBackWrapper(onBack = { viewModel.setActiveLegalDoc(null) }) {
+                        EdgeSwipeBackWrapper(onBack = { viewModel.closeLegalDoc() }) {
                             LegalScreen(
                                 docKind = docKind,
                                 lang = state.prefs.lang,
-                                onSelectDoc = { viewModel.setActiveLegalDoc(it) },
-                                onBack = { viewModel.setActiveLegalDoc(null) },
+                                onSelectDoc = { viewModel.openLegalDoc(it) },
+                                onBack = { viewModel.closeLegalDoc() },
                             )
                         }
                     }
 
-                    // Full-screen Reader overlay (Native PDF or Multi-Format Ebook/CBZ/Download-Only)
+                    // Full-screen Native PDF Reader overlay with safe edge-swipe back
                     state.activeReader?.let { readerSession ->
-                        val isCached = readerSession.book.id in state.cachedPdfIds ||
-                            readerSession.localPdfFile != null
+                        val isReaderBookCached = state.cachedPdfIds.contains(readerSession.book.id) ||
+                            !readerSession.book.localFilePath.isNullOrBlank()
+                        val readerOfflineProgress by viewModel.readerOfflineSaveProgressFlow.collectAsStateWithLifecycle()
                         EdgeSwipeBackWrapper(onBack = { viewModel.closeReader() }) {
-                            if (readerSession.engineKind == ReaderEngineKind.PDF) {
-                                PdfReaderScreen(
-                                    session = readerSession,
-                                    readerTheme = state.prefs.readerTheme,
-                                    viewMode = state.prefs.readerViewMode,
-                                    fitMode = state.prefs.readerFitMode,
-                                    invertMode = state.prefs.readerInvertMode,
-                                    warmth = state.prefs.readerWarmth,
-                                    doubleTapZoom = state.prefs.readerDoubleTapZoom,
-                                    tapZonesEnabled = state.prefs.readerTapZones,
-                                    keepScreenOn = state.prefs.readerKeepScreenOn,
-                                    isCachedOffline = isCached,
-                                    isSavingOffline = state.isSavingReaderOffline,
-                                    offlineSaveProgress = state.readerOfflineSaveProgress,
-                                    notebookPrefs = state.prefs.notebookPrefs,
-                                    annotations = state.activeBookAnnotations,
-                                    canUndo = state.canUndoMark,
-                                    canRedo = state.canRedoMark,
-                                    lang = state.prefs.lang,
-                                    useBnDigits = state.useBnDigits,
-                                    onChangeReaderTheme = { viewModel.updateReaderPrefs(readerTheme = it) },
-                                    onChangeViewMode = { viewModel.updateReaderPrefs(viewMode = it) },
-                                    onChangeFitMode = { viewModel.updateReaderPrefs(fitMode = it) },
-                                    onChangeInvertMode = { viewModel.updateReaderPrefs(invertMode = it) },
-                                    onChangeWarmth = { viewModel.updateReaderPrefs(warmth = it) },
-                                    onChangeDoubleTapZoom = { viewModel.updateReaderPrefs(doubleTapZoom = it) },
-                                    onToggleTapZones = { viewModel.updateReaderPrefs(tapZones = it) },
-                                    onToggleKeepScreenOn = { viewModel.updateReaderPrefs(keepScreenOn = it) },
-                                    onSaveOffline = { book -> viewModel.startBookDownload(book, fromActiveReader = true) },
-                                    onUpdateNotebookPrefs = { viewModel.updateNotebookPrefs(it) },
-                                    onPageChanged = { book, zeroPage, total ->
-                                        viewModel.onReaderPageChanged(book, zeroPage, total)
-                                    },
-                                    onToggleBookmarkPage = { viewModel.toggleReaderBookmarkPage(it) },
-                                    onAddMark = { viewModel.addPageMark(it) },
-                                    onUpdateMark = { viewModel.updatePageMark(it) },
-                                    onEraseStep = { pageIdx, scopeKey, prev, curr, rad ->
-                                        viewModel.erasePageMarkStep(pageIdx, scopeKey, prev, curr, rad)
-                                    },
-                                    onDeleteMark = { viewModel.deletePageMark(it) },
-                                    onClearScopeMarks = { pageIdx, scopeKey ->
-                                        viewModel.clearScopeMarks(pageIdx, scopeKey)
-                                    },
-                                    onUndoMark = { viewModel.undoPageMark() },
-                                    onRedoMark = { viewModel.redoPageMark() },
-                                    onAddExtraNotebookPage = { viewModel.addExtraNotebookPage() },
-                                    onClose = { viewModel.closeReader() },
-                                    pdfDocument = activePdfDocument,
-                                    isPdfLoading = isPdfLoading,
-                                    pdfLoadError = pdfLoadError,
-                                    onRetryLoadPdf = { viewModel.retryActivePdf() },
-                                    onLaunchVoiceDictation = { onResult ->
-                                        pendingVoiceCallback = onResult
-                                        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isBn) "bn-BD" else "en-US")
-                                        }
-                                        runCatching { voiceLauncher.launch(speechIntent) }
-                                    },
-                                    onShareAnnotatedPage = { pageIdx, bmp ->
-                                        viewModel.shareAnnotatedPage(pageIdx, bmp)
-                                    },
-                                    onSpeakText = { spokenText ->
-                                        if (ttsReady && spokenText.isNotBlank()) {
-                                            tts.language = if (isBn) Locale("bn", "BD") else Locale.US
-                                            tts.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, "boooqd_note_tts")
-                                        }
-                                    },
-                                )
-                            } else {
-                                EbookReaderView(
-                                    session = readerSession,
-                                    engineKind = readerSession.engineKind,
-                                    readerTheme = state.prefs.readerTheme,
-                                    invertMode = state.prefs.readerInvertMode,
-                                    tapZonesEnabled = state.prefs.readerTapZones,
-                                    isCachedOffline = isCached,
-                                    isSavingOffline = state.isSavingReaderOffline,
-                                    offlineSaveProgress = state.readerOfflineSaveProgress,
-                                    downloadRecord = state.downloadRecords[readerSession.book.id],
-                                    lang = state.prefs.lang,
-                                    useBnDigits = state.useBnDigits,
-                                    onChangeReaderTheme = { viewModel.updateReaderPrefs(readerTheme = it) },
-                                    onChangeInvertMode = { viewModel.updateReaderPrefs(invertMode = it) },
-                                    onPrepareEbookFile = { s, onProg -> viewModel.prepareEbookFile(s, onProg) },
-                                    onRetryEbookSession = { s -> viewModel.retryEbookSession(s) },
-                                    onPageChanged = { book, zeroPage, total ->
-                                        viewModel.onReaderPageChanged(book, zeroPage, total)
-                                    },
-                                    onSaveOffline = { book -> viewModel.startBookDownload(book, fromActiveReader = true) },
-                                    onStartBookDownload = { book -> viewModel.startBookDownload(book, fromActiveReader = true) },
-                                    onPauseBookDownload = { bookId -> viewModel.pauseBookDownload(bookId) },
-                                    onExportBook = { book -> viewModel.exportBookToDevice(book) },
-                                    onUploadLocalBook = { file, name -> viewModel.openUploadWithLocalFile(file, name) },
-                                    onClose = { viewModel.closeReader() },
-                                )
-                            }
+                            PdfReaderScreen(
+                                session = readerSession,
+                                readerTheme = state.prefs.readerTheme,
+                                viewMode = state.prefs.readerViewMode,
+                                fitMode = state.prefs.readerFitMode,
+                                invertMode = state.prefs.readerInvertMode,
+                                warmth = state.prefs.readerWarmth,
+                                doubleTapZoom = state.prefs.readerDoubleTapZoom,
+                                tapZonesEnabled = state.prefs.readerTapZones,
+                                keepScreenOn = state.prefs.readerKeepScreenOn,
+                                isCachedOffline = isReaderBookCached,
+                                isSavingOffline = state.isSavingReaderOffline,
+                                offlineSaveProgress = readerOfflineProgress,
+                                notebookPrefs = state.prefs.notebookPrefs,
+                                annotations = state.activeBookAnnotations,
+                                canUndo = state.canUndoMark,
+                                canRedo = state.canRedoMark,
+                                lang = state.prefs.lang,
+                                useBnDigits = state.useBnDigits,
+                                onChangeReaderTheme = { theme -> viewModel.setReaderTheme(theme) },
+                                onChangeViewMode = { mode -> viewModel.setReaderViewMode(mode) },
+                                onChangeFitMode = { fit -> viewModel.setReaderFitMode(fit) },
+                                onChangeInvertMode = { inv -> viewModel.setReaderInvertMode(inv) },
+                                onChangeWarmth = { w -> viewModel.setReaderWarmth(w) },
+                                onChangeDoubleTapZoom = { z -> viewModel.setReaderDoubleTapZoom(z) },
+                                onToggleTapZones = { en -> viewModel.setReaderTapZones(en) },
+                                onToggleKeepScreenOn = { keep -> viewModel.setReaderKeepScreenOn(keep) },
+                                onSaveOffline = { book -> viewModel.saveCurrentBookOfflineInReader(book) },
+                                onUpdateNotebookPrefs = { prefs -> viewModel.setNotebookPrefs(prefs) },
+                                onPageChanged = { book, pageIdx, total -> viewModel.saveReadingPage(book, pageIdx, total) },
+                                onToggleBookmarkPage = { pageIdx -> viewModel.toggleBookPageBookmark(pageIdx) },
+                                onAddMark = { mark -> viewModel.addPageMark(mark) },
+                                onUpdateMark = { mark -> viewModel.updatePageMark(mark) },
+                                onEraseStep = { pageIdx, scopeName, prev, curr, radius ->
+                                    viewModel.erasePageMarks(pageIdx, scopeName, prev, curr, radius)
+                                },
+                                onDeleteMark = { id -> viewModel.deletePageMark(id) },
+                                onClearScopeMarks = { pageIdx, scopeName -> viewModel.clearScopeMarks(pageIdx, scopeName) },
+                                onUndoMark = { viewModel.undoPageMark() },
+                                onRedoMark = { viewModel.redoPageMark() },
+                                onAddExtraNotebookPage = { viewModel.addNotebookExtraPage() },
+                                onOpenPdfDescriptor = { s -> viewModel.openPdfDescriptorForSession(s) },
+                                onRetryOpenPdfDescriptor = { s -> viewModel.retryPdfDescriptorForSession(s) },
+                                onClose = { viewModel.closeReader() },
+                                onUploadLocalPdf = { file, title -> viewModel.sendLocalPdfToUpload(file, title) },
+                                downloadRecord = state.downloadRecords[readerSession.book.id],
+                                onPrepareEbookFile = { s, onProg -> viewModel.prepareEbookFileForSession(s, onProg) },
+                                onRetryEbookSession = { s -> viewModel.refreshEbookReaderSession(s) },
+                                onStartBookDownload = { book -> viewModel.startOrResumeBookDownload(book) },
+                                onPauseBookDownload = { bookId -> viewModel.pauseBookDownload(bookId) },
+                                onExportBook = { readyBook ->
+                                    viewModel.downloadBookForOfflineOrExport(readyBook) { b ->
+                                        val fmt = com.example.openshelf.core.BookFormatSupport.resolveBookFormat(book = b)
+                                        val safeName = b.title
+                                            .replace(SAFE_EXPORT_FILENAME_REGEX, "")
+                                            .trim()
+                                            .ifBlank { "boooqd_book" }
+                                            .take(60)
+                                        exportPdfLauncher.launch("$safeName.$fmt")
+                                    }
+                                },
+                            )
+                        }
+                    }
                         }
                     }
 
@@ -1545,6 +1471,7 @@ fun OpenShelfApp(
                         )
                     }
 
+                    // Root Overlays placed OUTSIDE SharedTransitionLayout so NO book cover can ever bleed above them
                     BoooqdSlideOverDrawer(
                         visible = drawerOpen,
                         lang = state.prefs.lang,
@@ -1557,29 +1484,20 @@ fun OpenShelfApp(
                         feedPrefs = state.prefs.feedPrefs,
                         hasContinueReading = state.readingProgress.isNotEmpty(),
                         onDismiss = { drawerOpen = false },
-                        onSelectTab = { tab -> guardedLeaveUpload(tab) { viewModel.setActiveTab(tab) } },
-                        onSelectHubSection = { idx ->
-                            guardedLeaveUpload(OpenShelfTab.HUB) {
-                                viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = idx)
-                            }
-                        },
+                        onSelectTab = { tab -> guardedLeaveUpload(tab) { viewModel.selectTab(tab) } },
+                        onSelectHubSection = { idx -> guardedLeaveUpload(OpenShelfTab.HUB) { viewModel.selectHubSection(idx) } },
                         onOpenThumbSearch = { viewModel.setSpotlightOpen(true) },
                         onOpenMood = { viewModel.setMoodModalOpen(true) },
-                        onOpenNotifications = { viewModel.setNotificationsDialogOpen(true) },
-                        onOpenCrashLogs = { viewModel.openCrashLogViewer() },
+                        onOpenNotifications = { viewModel.setNotificationsOpen(true) },
+                        onOpenCrashLogs = { showCrashLogsDialog = true },
                         onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-                        onQuickContinueReading = {
-                            state.readingProgress.firstOrNull()?.let { viewModel.resumeReadingProgress(it) }
-                        },
+                        onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
                         onOpenThemes = { viewModel.setThemeDialogOpen(true) },
-                        onCustomizeMenu = {
-                            guardedLeaveUpload(OpenShelfTab.SETTINGS) {
-                                viewModel.setActiveTab(OpenShelfTab.SETTINGS)
-                            }
-                        },
+                        onCustomizeMenu = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                     )
 
+                    // Modals
                     if (state.showMoodModal) {
                         MoodCheckInModal(
                             currentPalette = state.prefs.palette,
@@ -1601,10 +1519,10 @@ fun OpenShelfApp(
                             langSetting = state.prefs.langSetting,
                             lang = state.prefs.lang,
                             isDark = glass.isDark,
-                            onSelectTheme = { viewModel.updateThemeSetting(it) },
-                            onSelectPalette = { viewModel.updateBrandPalette(it) },
-                            onSelectColorTone = { viewModel.updateColorTone(it) },
-                            onSelectLangSetting = { viewModel.updateLangSetting(it) },
+                            onSelectTheme = { viewModel.setTheme(it) },
+                            onSelectPalette = { viewModel.setPalette(it) },
+                            onSelectColorTone = { viewModel.setColorTone(it) },
+                            onSelectLangSetting = { viewModel.setLangSetting(it) },
                             onDismiss = { viewModel.setThemeDialogOpen(false) },
                         )
                     }
@@ -1614,7 +1532,7 @@ fun OpenShelfApp(
                             notifications = state.notifications,
                             lang = state.prefs.lang,
                             onMarkAllRead = { viewModel.markAllNotificationsRead() },
-                            onDismiss = { viewModel.setNotificationsDialogOpen(false) },
+                            onDismiss = { viewModel.setNotificationsOpen(false) },
                         )
                     }
 
@@ -1624,117 +1542,44 @@ fun OpenShelfApp(
                             isLoading = state.authLoading,
                             errorMessage = state.authError,
                             onContinueWithEmail = { email, password ->
-                                viewModel.continueWithEmail(email, password)
+                                viewModel.signInWithEmail(email, password)
                             },
-                            onContinueWithGoogle = {
-                                viewModel.continueWithGoogle(context.findActivity())
-                            },
+                            onContinueWithGoogle = { viewModel.signInWithGoogle(context) },
                             onDismiss = { viewModel.setAuthDialogOpen(false) },
                         )
                     }
 
-                    if (state.showUpdateDialog && state.appUpdateInfo != null) {
-                        state.appUpdateInfo?.let { info ->
+                    if (state.showUpdateDialog) {
+                        state.appUpdateInfo?.let { updateInfo ->
                             AppUpdateAvailableDialog(
-                                updateInfo = info,
+                                updateInfo = updateInfo,
+                                lang = state.prefs.lang,
+                                useBnDigits = state.useBnDigits,
                                 isDownloading = state.isDownloadingUpdate,
                                 downloadProgress = state.updateDownloadProgress,
                                 downloadedBytes = state.updateDownloadedBytes,
                                 totalBytes = state.updateTotalBytes,
-                                downloadError = state.updateDownloadError,
-                                hasInstallPermission = state.hasInstallPermission,
                                 downloadedApkPath = state.downloadedUpdateApkPath,
+                                downloadError = state.updateDownloadError,
+                                needsInstallPermission = state.needsInstallPermission,
+                                hasInstallPermission = state.hasInstallPermission,
                                 installState = state.updateInstallState,
-                                lang = state.prefs.lang,
-                                useBnDigits = state.useBnDigits,
-                                onStartDownload = { viewModel.downloadAndInstallUpdate() },
-                                onRetryInstall = { viewModel.retryInstallDownloadedApk() },
-                                onFallbackSystemInstaller = { viewModel.fallbackToSystemApkInstaller() },
-                                onDismiss = { viewModel.dismissUpdateDialog() },
+                                onStartDownload = { viewModel.startInAppUpdateDownload() },
+                                onCancelDownload = { viewModel.cancelInAppUpdateDownload() },
+                                onInstallNow = { viewModel.installDownloadedUpdate(context) },
+                                onFallbackSystemInstall = { viewModel.fallbackToSystemApkInstaller(context) },
+                                onConsumePendingInstallIntent = { viewModel.consumePendingInstallConfirmIntent() },
+                                onOpenPermissionSettings = { viewModel.openInstallPermissionSettings(context) },
+                                onRefreshPermission = { viewModel.refreshInstallPermissionState(context) },
+                                onDismissLater = { viewModel.dismissUpdateDialog(suppressForVersion = true) },
+                                onDismissClose = { viewModel.dismissUpdateDialog(suppressForVersion = false) },
                             )
                         }
                     }
 
-                    unreadCrashEntry?.let { entry ->
-                        UnreadCrashPromptDialog(
-                            entry = entry,
-                            lang = state.prefs.lang,
-                            onViewLogs = { viewModel.openCrashLogViewer() },
-                            onDismiss = { viewModel.dismissUnreadCrashPrompt() },
-                        )
-                    }
-
-                    if (showCrashLogViewer) {
-                        CrashLogViewerDialog(
-                            lang = state.prefs.lang,
-                            useBnDigits = state.useBnDigits,
-                            onLogsChanged = { viewModel.refreshCrashLogs(checkUnreadPrompt = false) },
-                            onDismiss = { viewModel.dismissCrashLogViewer() },
-                        )
-                    }
-
-                    pendingExternalFilePrompt?.let { pending ->
-                        AlertDialog(
-                            onDismissRequest = { viewModel.dismissExternalFilePrompt() },
-                            containerColor = glass.sheetBg,
-                            title = {
-                                Text(
-                                    text = if (isBn) "বই ফাইল খোলা হয়েছে" else "Book File Received",
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = pending.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = if (isBn) {
-                                            "আপনি কি এই ফাইলটি সরাসরি রিডারে পড়তে চান নাকি boooqd-এ আপলোড করতে চান?"
-                                        } else {
-                                            "Would you like to open this file directly in the reader or upload it to boooqd?"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = { viewModel.resolveExternalFilePrompt(openAsReader = true) },
-                                    shape = CircleShape,
-                                    modifier = Modifier.height(48.dp),
-                                ) {
-                                    Text(if (isBn) "রিডারে পড়ুন" else "Open in Reader")
-                                }
-                            },
-                            dismissButton = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(
-                                        onClick = { viewModel.dismissExternalFilePrompt() },
-                                        modifier = Modifier.height(48.dp),
-                                    ) {
-                                        Text(if (isBn) "বাতিল" else "Cancel")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.resolveExternalFilePrompt(openAsReader = false) },
-                                        shape = CircleShape,
-                                        modifier = Modifier.height(48.dp),
-                                    ) {
-                                        Text(if (isBn) "আপলোড" else "Upload")
-                                    }
-                                }
-                            },
-                        )
-                    }
-
                     pendingUploadExitAction?.let { proceed ->
-                        UnsavedChangesDialog(
-                            warningContext = UnsavedWarningContext.UPLOAD_DRAFT,
+                        com.example.openshelf.ui.components.UnsavedChangesDialog(
+                            warningContext = com.example.openshelf.ui.components.UnsavedWarningContext.UPLOAD_DRAFT,
                             lang = state.prefs.lang,
                             onKeepEditing = { pendingUploadExitAction = null },
                             onDiscard = {
@@ -1746,9 +1591,39 @@ fun OpenShelfApp(
                         )
                     }
 
+                    unreadCrashPromptEntry?.let { unreadEntry ->
+                        if (!showCrashLogsDialog) {
+                            UnreadCrashPromptDialog(
+                                entry = unreadEntry,
+                                lang = state.prefs.lang,
+                                onViewLogs = {
+                                    unreadCrashPromptEntry = null
+                                    CrashLogStore.markAllRead(context)
+                                    showCrashLogsDialog = true
+                                },
+                                onDismiss = {
+                                    unreadCrashPromptEntry = null
+                                    CrashLogStore.markAllRead(context)
+                                },
+                            )
+                        }
+                    }
+
+                    if (showCrashLogsDialog) {
+                        CrashLogViewerDialog(
+                            lang = state.prefs.lang,
+                            useBnDigits = state.useBnDigits,
+                            onLogsChanged = {
+                                crashLogCount = CrashLogStore.loadLogs(context).size
+                            },
+                            onDismiss = { showCrashLogsDialog = false },
+                        )
+                    }
+
+                    // Interaction #17: Floating Liquid-Glass Toast Open/Close Banner
                     BoooqdGlassToastHost(
                         message = activeToastMessage,
-                        isSuccess = !activeToastIsError,
+                        isSuccess = true,
                         onDismiss = {
                             activeToastMessage = null
                             viewModel.clearSnackbar()
@@ -1763,6 +1638,7 @@ fun OpenShelfApp(
                             ),
                     )
 
+                    // Interaction #4: Global Confetti Burst Overlay
                     ConfettiBurstOverlay(
                         triggerKey = celebrationController.confettiTrigger,
                         modifier = Modifier.zIndex(95f),
@@ -1777,14 +1653,16 @@ fun OpenShelfApp(
 private fun TabHostContainer(
     state: OpenShelfUiState,
     viewModel: OpenShelfViewModel,
-    uploadProgress: Float,
-    candidateBooksPool: List<com.example.openshelf.model.Book>,
     isOnMainCapsuleTab: Boolean,
     mainTabs: List<CapsuleTabItemSpec>,
     pagerState: androidx.compose.foundation.pager.PagerState,
     hasUnsavedUploadDraft: Boolean,
     discardUploadDraftToken: Int,
+    crashLogCount: Int,
+    onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
+    onResumeReading: (ReadingProgress) -> Unit,
+    onExportBook: (Book) -> Unit,
 ) {
     val targetPair = isOnMainCapsuleTab to (if (isOnMainCapsuleTab) null else state.activeTab)
     AnimatedContent(
@@ -1796,6 +1674,7 @@ private fun TabHostContainer(
             .clipToBounds(),
     ) { (usePager, nonMainTab) ->
         if (usePager) {
+            // Tab Idea #6: Swipe horizontally across main tabs (lock swipe while an upload draft is unsaved)
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
@@ -1814,10 +1693,12 @@ private fun TabHostContainer(
                         targetTab = tabAtPage,
                         state = state,
                         viewModel = viewModel,
-                        uploadProgress = uploadProgress,
-                        candidateBooksPool = candidateBooksPool,
                         discardUploadDraftToken = discardUploadDraftToken,
+                        crashLogCount = crashLogCount,
+                        onOpenCrashLogs = onOpenCrashLogs,
                         onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
+                        onResumeReading = onResumeReading,
+                        onExportBook = onExportBook,
                     )
                 }
             }
@@ -1831,10 +1712,12 @@ private fun TabHostContainer(
                     targetTab = nonMainTab ?: state.activeTab,
                     state = state,
                     viewModel = viewModel,
-                    uploadProgress = uploadProgress,
-                    candidateBooksPool = candidateBooksPool,
                     discardUploadDraftToken = discardUploadDraftToken,
+                    crashLogCount = crashLogCount,
+                    onOpenCrashLogs = onOpenCrashLogs,
                     onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
+                    onResumeReading = onResumeReading,
+                    onExportBook = onExportBook,
                 )
             }
         }
@@ -1846,179 +1729,186 @@ private fun SingleTabContent(
     targetTab: OpenShelfTab,
     state: OpenShelfUiState,
     viewModel: OpenShelfViewModel,
-    uploadProgress: Float,
-    candidateBooksPool: List<com.example.openshelf.model.Book>,
     discardUploadDraftToken: Int,
+    crashLogCount: Int,
+    onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
+    onResumeReading: (ReadingProgress) -> Unit,
+    onExportBook: (Book) -> Unit,
 ) {
     when (targetTab) {
         OpenShelfTab.HOME -> HomeScreen(
             state = state,
             onSelectBook = { viewModel.openBookDetail(it) },
-            onResumeReading = { viewModel.resumeReadingProgress(it) },
-            onExploreAllBooks = { viewModel.setActiveTab(OpenShelfTab.BROWSE) },
-            onDismissAnnouncement = { viewModel.dismissActiveAnnouncement() },
-            onRetry = { viewModel.refreshHome(silent = false) },
-            onRefresh = { viewModel.refreshHome(silent = true) },
-            onOpenOfflineDownloads = { viewModel.setActiveTab(OpenShelfTab.LIBRARY) },
+            onResumeReading = onResumeReading,
+            onExploreAllBooks = { viewModel.openCatalogBrowse() },
+            onDismissAnnouncement = { viewModel.dismissAnnouncement() },
+            onRetry = { viewModel.refreshHome(isUserPull = false) },
+            onRefresh = { viewModel.refreshHome(isUserPull = true) },
+            onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
         )
 
         OpenShelfTab.BROWSE -> BrowseScreen(
             state = state,
-            onQueryChange = { viewModel.setBrowseQuery(it) },
-            onCategorySelect = { viewModel.setBrowseCategory(it) },
-            onLanguageSelect = { viewModel.setBrowseLanguage(it) },
-            onClearAuthor = { viewModel.clearBrowseAuthor() },
-            onSortSelect = { viewModel.setBrowseSort(it) },
+            onQueryChange = { q -> viewModel.updateBrowseFilters(query = q) },
+            onCategorySelect = { cat -> viewModel.updateBrowseFilters(category = cat) },
+            onLanguageSelect = { langCode -> viewModel.updateBrowseFilters(language = langCode) },
+            onClearAuthor = { viewModel.updateBrowseFilters(author = null) },
+            onSortSelect = { sort -> viewModel.updateBrowseFilters(sort = sort) },
             onSelectBook = { viewModel.openBookDetail(it) },
-            onQuickRead = { viewModel.readBookOnline(it) },
+            onQuickRead = { viewModel.openBookInReader(it) },
             onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
             onToggleBookmark = { viewModel.toggleBookmark(it) },
             onSelectCollection = { viewModel.openCollection(it) },
-            onOpenDemandHub = { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 0) },
-            onOpenCollectionsHub = { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 1) },
-            onOpenAuthorsHub = { viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = 2) },
-            onOpenUpload = { viewModel.setActiveTab(OpenShelfTab.UPLOAD) },
+            onOpenDemandHub = { viewModel.selectHubSection(0) },
+            onOpenCollectionsHub = { viewModel.selectHubSection(1) },
+            onOpenAuthorsHub = { viewModel.selectHubSection(2) },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
             onRetryHomeFeed = { viewModel.retryHomeFeed() },
             onOpenPublicProfile = { viewModel.openPublicProfile(it) },
-            onLoadMore = { viewModel.loadMoreBrowse() },
-            onRefresh = {
-                viewModel.refreshBrowse(reset = true)
-                viewModel.refreshHome(silent = true)
-            },
+            onLoadMore = { viewModel.reloadBrowse(loadMore = true) },
+            onRefresh = { viewModel.refreshBrowse() },
         )
 
-        OpenShelfTab.UPLOAD -> UploadScreen(
-            session = state.prefs.session,
-            categories = state.categories,
-            authors = state.authorDirectory,
-            availableTags = state.availableTags,
-            quota = state.userQuota,
-            lang = state.prefs.lang,
-            useBnDigits = state.useBnDigits,
-            isUploading = state.isUploadingBook,
-            uploadProgress = uploadProgress,
-            uploadCloudAnimationEnabled = state.prefs.uploadCloudAnimationEnabled,
-            uploadError = state.uploadError,
-            existingDuplicateBook = state.existingDuplicateBook,
-            isCheckingDuplicatePdf = state.isCheckingDuplicatePdf,
-            activeUploadTitle = state.activeUploadTitle,
-            activeUploadAuthor = state.activeUploadAuthor,
-            activeUploadBytes = state.activeUploadBytes,
-            activeUploadPages = state.activeUploadPages,
-            uploadSuccessToken = state.uploadSuccessToken,
-            pendingUploadSource = state.pendingUploadSource,
-            onConsumePendingUploadSource = { viewModel.consumePendingUploadSource(it) },
-            onCheckDuplicatePdf = { sha256, titleGuess, authorGuess ->
-                viewModel.checkDuplicateForUpload(sha256, titleGuess, authorGuess)
-            },
-            onClearExistingDuplicateBook = { viewModel.clearDuplicateUpload() },
-            onOpenExistingBook = { viewModel.openBookDetail(it) },
-            onReadExistingBook = { viewModel.readBookOnline(it) },
-            onClearUploadError = { viewModel.clearUploadError() },
-            onCancelUpload = { viewModel.cancelActiveUpload() },
-            onOpenAuth = { viewModel.setAuthDialogOpen(true) },
-            onUploadBook = { pdfFile, coverFile, title, author, category, categoryId, language, description,
-                             hashtags, publishedYear, editionLabel, isPrivate, precomputedSha256, precomputedHeadHex,
-                             ownedByStaging, pageCount, authorAvatarUrl, publishedDate, editionNumber, parentBookId,
-                             workGroupId, onSuccess ->
-                viewModel.executeBookUpload(
-                    pdfFile = pdfFile,
-                    coverFile = coverFile,
-                    title = title,
-                    author = author,
-                    category = category,
-                    categoryId = categoryId,
-                    language = language,
-                    description = description,
-                    hashtags = hashtags,
-                    publishedYear = publishedYear,
-                    editionLabel = editionLabel,
-                    isPrivate = isPrivate,
-                    precomputedSha256 = precomputedSha256,
-                    precomputedHeadHex = precomputedHeadHex,
-                    ownedByStaging = ownedByStaging,
-                    pageCount = pageCount,
-                    authorAvatarUrl = authorAvatarUrl,
-                    publishedDate = publishedDate,
-                    editionNumber = editionNumber,
-                    parentBookId = parentBookId,
-                    workGroupId = workGroupId,
-                    onSuccess = onSuccess,
-                )
-            },
-            pendingEditionParentBook = state.pendingEditionParentBook,
-            onClearPendingEdition = { viewModel.clearPendingEdition() },
-            discardDraftToken = discardUploadDraftToken,
-            onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
-        )
+        OpenShelfTab.UPLOAD -> {
+            val liveUploadProgress by viewModel.uploadProgressFlow.collectAsStateWithLifecycle()
+            UploadScreen(
+                session = state.prefs.session,
+                categories = state.categories,
+                authors = state.authorDirectory,
+                availableTags = state.availableTags,
+                quota = state.userQuota,
+                lang = state.prefs.lang,
+                useBnDigits = state.useBnDigits,
+                isUploading = state.isUploadingBook,
+                uploadProgress = liveUploadProgress,
+                uploadCloudAnimationEnabled = state.prefs.uploadCloudAnimationEnabled,
+                uploadError = state.uploadError,
+                existingDuplicateBook = state.existingDuplicateBook,
+                isCheckingDuplicatePdf = state.isCheckingDuplicatePdf,
+                activeUploadTitle = state.activeUploadTitle,
+                activeUploadAuthor = state.activeUploadAuthor,
+                activeUploadBytes = state.activeUploadBytes,
+                activeUploadPages = state.activeUploadPages,
+                uploadSuccessToken = state.uploadSuccessToken,
+                pendingUploadSource = state.pendingUploadSource,
+                onConsumePendingUploadSource = { token -> viewModel.consumePendingUploadSource(token) },
+                onCheckDuplicatePdf = { sha256, titleGuess, authorGuess ->
+                    viewModel.checkExistingBookByPdfHash(sha256, titleGuess, authorGuess)
+                },
+                onClearExistingDuplicateBook = { viewModel.clearExistingDuplicateBook() },
+                onOpenExistingBook = { book -> viewModel.openBookDetail(book) },
+                onReadExistingBook = { book -> viewModel.openBookInReader(book) },
+                onClearUploadError = { viewModel.clearUploadError() },
+                onCancelUpload = { viewModel.cancelActiveUpload() },
+                onOpenAuth = { viewModel.setAuthDialogOpen(true) },
+                onUploadBook = { pdf, cover, title, author, cat, catId, langCode, desc, hashtags, year, edition, priv, sha256, headHex, ownedByStaging, pageCount, authorAvatarUrl, publishedDate, editionNumber, parentBookId, workGroupId, onDone ->
+                    viewModel.uploadBook(
+                        pdfFile = pdf,
+                        coverFile = cover,
+                        title = title,
+                        author = author,
+                        authorAvatarUrl = authorAvatarUrl,
+                        category = cat,
+                        categoryId = catId,
+                        language = langCode,
+                        description = desc,
+                        publishedYear = year,
+                        editionLabel = edition,
+                        isPrivate = priv,
+                        hashtags = hashtags,
+                        precomputedSha256 = sha256,
+                        precomputedHeadHex = headHex,
+                        ownedByStaging = ownedByStaging,
+                        pageCount = pageCount,
+                        publishedDate = publishedDate,
+                        editionNumber = editionNumber,
+                        parentBookId = parentBookId,
+                        workGroupId = workGroupId,
+                        onSuccess = onDone,
+                    )
+                },
+                pendingEditionParentBook = state.pendingEditionParentBook,
+                onClearPendingEdition = { viewModel.clearPendingEditionParentBook() },
+                discardDraftToken = discardUploadDraftToken,
+                onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
+            )
+        }
 
         OpenShelfTab.LIBRARY -> LibraryScreen(
             state = state,
             onSelectBook = { viewModel.openBookDetail(it) },
-            onResumeReading = { viewModel.resumeReadingProgress(it) },
+            onResumeReading = onResumeReading,
             onSelectCollection = { viewModel.openCollection(it) },
-            onSaveBooklist = { existingId, name, desc, accentTone, books ->
-                viewModel.saveBooklist(existingId, name, desc, accentTone, books)
+            onSaveBooklist = { existingId, name, desc, accentTone, orderedBooks ->
+                viewModel.saveOrUpdateLocalCollection(existingId, name, desc, accentTone, orderedBooks)
             },
-            onBooklistSearchQueryChange = { viewModel.setBooklistSearchQuery(it) },
-            onOpenUpload = { viewModel.setActiveTab(OpenShelfTab.UPLOAD) },
-            onClearHistory = { viewModel.clearReadingHistory() },
-            onToggleCollectionBooks = { colId, books -> viewModel.toggleCollectionBooks(colId, books) },
-            onCreateCollectionWithBooks = { name, books -> viewModel.createCollectionWithBooks(name, books) },
-            onReorderCollectionBooks = { colId, ids -> viewModel.reorderCollectionBooks(colId, ids) },
-            onRenameCollection = { colId, newName -> viewModel.renameCollection(colId, newName) },
-            onDeleteCollection = { colId -> viewModel.deleteCollection(colId) },
-            onPauseDownload = { bookId -> viewModel.pauseBookDownload(bookId) },
-            onResumeDownload = { book -> viewModel.startBookDownload(book) },
-            onDeleteDownload = { bookId -> viewModel.deleteBookDownload(bookId) },
-            onExportDownload = { book -> viewModel.exportBookToDevice(book) },
-            onReadOffline = { book -> viewModel.readBookOnline(book) },
+            onBooklistSearchQueryChange = { viewModel.onBooklistSearchQueryChanged(it) },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+            onClearHistory = { viewModel.clearHistory() },
+            onToggleCollectionBooks = { colId, books ->
+                viewModel.toggleBooksInLocalCollection(colId, books)
+            },
+            onCreateCollectionWithBooks = { name, books ->
+                viewModel.createBooklistAndAddBooks(name, books)
+            },
+            onReorderCollectionBooks = { colId, orderedIds ->
+                viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+            },
+            onRenameCollection = { colId, newName ->
+                viewModel.renameLocalCollection(colId, newName)
+            },
+            onDeleteCollection = { colId ->
+                viewModel.deleteLocalCollection(colId)
+            },
+            onPauseDownload = { viewModel.pauseBookDownload(it) },
+            onResumeDownload = { viewModel.startOrResumeBookDownload(it) },
+            onDeleteDownload = { viewModel.deleteBookDownload(it) },
+            onExportDownload = onExportBook,
+            onReadOffline = { viewModel.openBookInReader(it) },
             requestedFeedId = state.requestedLibraryFeed,
             onConsumeRequestedFeed = { viewModel.consumeRequestedLibraryFeed() },
-            onLoadBooksByIds = { ids -> viewModel.loadBooksByIds(ids) },
+            onLoadBooksByIds = { ids -> viewModel.loadBooksByIdsCached(ids) },
         )
 
         OpenShelfTab.HUB -> ExploreHubScreen(
             state = state,
-            onSelectSection = { idx -> viewModel.setActiveTab(OpenShelfTab.HUB, hubSection = idx) },
-            onToggleVote = { req -> viewModel.toggleVoteRequest(req.id) },
-            onCreateRequest = { title, author, categoryId, note ->
-                viewModel.createBookRequest(title, author, categoryId, note)
+            onSelectSection = { idx -> viewModel.selectHubSection(idx) },
+            onToggleVote = { viewModel.toggleRequestVote(it) },
+            onCreateRequest = { title, author, catId, note ->
+                viewModel.createBookRequest(title, author, catId, note)
             },
-            onOpenFulfilledBook = { bookId -> viewModel.openBookById(bookId) },
+            onOpenFulfilledBook = { bookId -> viewModel.openFulfilledBook(bookId) },
             onSelectCollection = { viewModel.openCollection(it) },
             onSelectAuthor = { viewModel.openAuthorMiniApp(it) },
             onSelectBook = { viewModel.openBookDetail(it) },
             onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onSelectCategory = { cat -> viewModel.setBrowseCategory(cat, switchToBrowse = true) },
-            onExploreAllBooks = { viewModel.setActiveTab(OpenShelfTab.BROWSE) },
-            onOpenUpload = { viewModel.setActiveTab(OpenShelfTab.UPLOAD) },
+            onSelectCategory = { viewModel.navigateToCategory(it) },
+            onExploreAllBooks = { viewModel.openCatalogBrowse() },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onLoadMoreHomeFeed = { viewModel.loadMoreHomeFeed() },
             onRetryHomeFeed = { viewModel.retryHomeFeed() },
             onOpenPublicProfile = { viewModel.openPublicProfile(it) },
-            onRefresh = { viewModel.refreshExploreHub() },
+            onRefresh = { viewModel.refreshHub() },
         )
 
         OpenShelfTab.PROFILE -> ProfileScreen(
             state = state,
             onOpenAuth = { viewModel.setAuthDialogOpen(true) },
             onSignOut = { viewModel.signOut() },
-            onUpdateProfile = { displayName, bio, avatar ->
-                viewModel.updateProfile(displayName, bio, avatar)
-            },
-            onOpenPublicProfile = { viewModel.openPublicProfile(it) },
-            onOpenAuthorMiniApp = { viewModel.openAuthorMiniApp(it) },
-            onSaveShowcasePrefs = { key, prefs -> viewModel.saveAuthorShowcasePrefs(key, prefs) },
-            onOpenSettings = { viewModel.setActiveTab(OpenShelfTab.SETTINGS) },
-            onOpenNotifications = { viewModel.setNotificationsDialogOpen(true) },
-            onOpenAdmin = { viewModel.setActiveTab(OpenShelfTab.ADMIN) },
-            onToggleBookVisibility = { bookId, isPrivate -> viewModel.toggleBookPrivacy(bookId, isPrivate) },
+            onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
+            onOpenPublicProfile = { idOrUser -> viewModel.openPublicProfile(idOrUser) },
+            onOpenAuthorMiniApp = { authorName -> viewModel.openAuthorMiniApp(authorName) },
+            onSaveShowcasePrefs = { key, prefs -> viewModel.saveShowcasePrefs(key, prefs) },
+            onOpenSettings = { viewModel.selectTab(OpenShelfTab.SETTINGS) },
+            onOpenNotifications = { viewModel.setNotificationsOpen(true) },
+            onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
+            onToggleBookVisibility = { bookId, isPriv -> viewModel.toggleBookVisibility(bookId, isPriv) },
             onDeleteOwnBook = { bookId -> viewModel.deleteOwnBook(bookId) },
             onSelectBook = { viewModel.openBookDetail(it) },
-            onOpenLibrary = { viewModel.setActiveTab(OpenShelfTab.LIBRARY) },
-            onOpenUpload = { viewModel.setActiveTab(OpenShelfTab.UPLOAD) },
+            onOpenLibrary = { viewModel.selectTab(OpenShelfTab.LIBRARY) },
+            onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onSelectCollection = { viewModel.openCollection(it) },
         )
 
@@ -2026,67 +1916,57 @@ private fun SingleTabContent(
             state = state,
             onOpenAuth = { viewModel.setAuthDialogOpen(true) },
             onSignOut = { viewModel.signOut() },
-            onUpdateProfile = { displayName, bio, avatar ->
-                viewModel.updateProfile(displayName, bio, avatar)
-            },
+            onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
             onOpenMoodModal = { viewModel.setMoodModalOpen(true) },
-            onOpenAdmin = { viewModel.setActiveTab(OpenShelfTab.ADMIN) },
-            onOpenLegal = { doc -> viewModel.setActiveLegalDoc(doc) },
-            onSelectLangSetting = { viewModel.updateLangSetting(it) },
-            onSelectTheme = { viewModel.updateThemeSetting(it) },
-            onSelectPalette = { viewModel.updateBrandPalette(it) },
-            onSelectColorTone = { viewModel.updateColorTone(it) },
-            onToggleBengaliDigits = { viewModel.toggleBengaliDigits(it) },
-            onToggleUploadCloudAnimation = { viewModel.toggleUploadCloudAnimation(it) },
+            onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
+            onOpenLegal = { doc -> viewModel.openLegalDoc(doc) },
+            onSelectLangSetting = { viewModel.setLangSetting(it) },
+            onSelectTheme = { viewModel.setTheme(it) },
+            onSelectPalette = { viewModel.setPalette(it) },
+            onSelectColorTone = { viewModel.setColorTone(it) },
+            onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
+            onToggleUploadCloudAnimation = { viewModel.setUploadCloudAnimationEnabled(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },
-            onClearStreamCache = { viewModel.clearStreamCache() },
-            onClearOfflineDownloads = { viewModel.clearAllOfflineDownloads() },
-            onSelectOpenWithFilePref = { viewModel.updateExternalFilePrefs(openWith = it) },
-            onSelectShareToFilePref = { viewModel.updateExternalFilePrefs(shareTo = it) },
-            onCheckForUpdate = { viewModel.checkForAppUpdate(silent = false) },
+            onClearStreamCache = { viewModel.clearStreamCacheOnly() },
+            onClearOfflineDownloads = { viewModel.clearOfflineDownloadsOnly() },
+            onSelectOpenWithFilePref = { viewModel.setOpenWithFilePref(it) },
+            onSelectShareToFilePref = { viewModel.setShareToFilePref(it) },
+            onCheckForUpdate = { viewModel.checkForAppUpdate(manual = true) },
             onOpenUpdateDialog = { viewModel.openUpdateDialog() },
-            onSelectHeroMode = { mode -> viewModel.updateFeedPrefs { it.copy(heroMode = mode) } },
-            onToggleHomeAnnouncements = { enabled -> viewModel.updateFeedPrefs { it.copy(showHomeAnnouncements = enabled) } },
-            onMoveHomeFeedSection = { id, delta -> viewModel.moveHomeFeedSection(id, delta) },
-            onToggleHomeFeedSection = { id -> viewModel.toggleHomeFeedSection(id) },
-            onResetHomeFeed = { viewModel.resetHomeFeed() },
-            onMoveExploreFeedSection = { id, delta -> viewModel.moveExploreFeedSection(id, delta) },
-            onToggleExploreFeedSection = { id -> viewModel.toggleExploreFeedSection(id) },
-            onResetExploreFeed = { viewModel.resetExploreFeed() },
-            onSelectFeedLangFilter = { filter -> viewModel.updateFeedPrefs { it.copy(feedLangFilter = filter) } },
-            onSelectDefaultBrowseSort = { sort -> viewModel.updateFeedPrefs { it.copy(defaultBrowseSort = sort) } },
-            onTogglePreferredCategory = { cat -> viewModel.togglePreferredCategory(cat) },
+            onSelectHeroMode = { viewModel.setHeroFeedMode(it) },
+            onToggleHomeAnnouncements = { viewModel.setShowHomeAnnouncements(it) },
+            onMoveHomeFeedSection = { id, dir -> viewModel.moveHomeFeedSection(id, dir) },
+            onToggleHomeFeedSection = { viewModel.toggleHomeFeedSection(it) },
+            onResetHomeFeed = { viewModel.resetHomeFeedPrefs() },
+            onMoveExploreFeedSection = { id, dir -> viewModel.moveExploreFeedSection(id, dir) },
+            onToggleExploreFeedSection = { viewModel.toggleExploreFeedSection(it) },
+            onResetExploreFeed = { viewModel.resetExploreFeedPrefs() },
+            onSelectFeedLangFilter = { viewModel.setFeedLangFilter(it) },
+            onSelectDefaultBrowseSort = { viewModel.setDefaultBrowseSort(it) },
+            onTogglePreferredCategory = { viewModel.togglePreferredCategory(it) },
             onClearPreferredCategories = { viewModel.clearPreferredCategories() },
-            onMoveLibraryFeedSection = { id, delta -> viewModel.moveLibraryFeedSection(id, delta) },
-            onToggleLibraryFeedSection = { id -> viewModel.toggleLibraryFeedSection(id) },
-            onResetLibraryFeed = { viewModel.resetLibraryFeed() },
-            onSelectReaderTheme = { viewModel.updateReaderPrefs(readerTheme = it) },
-            onSelectReaderViewMode = { viewModel.updateReaderPrefs(viewMode = it) },
-            onSelectReaderFitMode = { viewModel.updateReaderPrefs(fitMode = it) },
-            onSelectReaderInvertMode = { viewModel.updateReaderPrefs(invertMode = it) },
-            onChangeReaderWarmth = { viewModel.updateReaderPrefs(warmth = it) },
-            onSelectReaderDoubleTapZoom = { viewModel.updateReaderPrefs(doubleTapZoom = it) },
-            onToggleReaderTapZones = { viewModel.updateReaderPrefs(tapZones = it) },
-            onToggleReaderInvertDark = { enabled ->
-                viewModel.updateReaderPrefs(invertMode = if (enabled) PdfInvertMode.SMART else PdfInvertMode.OFF)
-            },
-            onToggleReaderKeepScreenOn = { viewModel.updateReaderPrefs(keepScreenOn = it) },
-            onMoveMenuShortcut = { id, delta -> viewModel.moveMenuShortcut(id, delta) },
-            onToggleMenuShortcut = { id -> viewModel.toggleMenuShortcut(id) },
+            onMoveLibraryFeedSection = { id, dir -> viewModel.moveLibraryFeedSection(id, dir) },
+            onToggleLibraryFeedSection = { viewModel.toggleLibraryFeedSection(it) },
+            onResetLibraryFeed = { viewModel.resetLibraryFeedPrefs() },
+            onSelectReaderTheme = { viewModel.setReaderTheme(it) },
+            onSelectReaderViewMode = { viewModel.setReaderViewMode(it) },
+            onSelectReaderFitMode = { viewModel.setReaderFitMode(it) },
+            onSelectReaderInvertMode = { viewModel.setReaderInvertMode(it) },
+            onChangeReaderWarmth = { viewModel.setReaderWarmth(it) },
+            onSelectReaderDoubleTapZoom = { viewModel.setReaderDoubleTapZoom(it) },
+            onToggleReaderTapZones = { viewModel.setReaderTapZones(it) },
+            onToggleReaderInvertDark = { viewModel.setReaderInvertDark(it) },
+            onToggleReaderKeepScreenOn = { viewModel.setReaderKeepScreenOn(it) },
+            onMoveMenuShortcut = { id, dir -> viewModel.moveMenuShortcut(id, dir) },
+            onToggleMenuShortcut = { viewModel.toggleMenuShortcut(it) },
             onResetMenuShortcuts = { viewModel.resetMenuShortcuts() },
-            onSearchBooksInDatabase = { query -> viewModel.setSpotlightQuery(query) },
-            onSubmitDatabaseSearch = { query ->
-                viewModel.setBrowseQuery(query)
-                viewModel.setActiveTab(OpenShelfTab.BROWSE)
-            },
+            onSearchBooksInDatabase = { viewModel.onSpotlightQueryChanged(it) },
+            onSubmitDatabaseSearch = { viewModel.submitDatabaseSearch(it) },
             onSelectBook = { viewModel.openBookDetail(it) },
-            onQuickReadBook = { viewModel.readBookOnline(it) },
-            onOpenBrowseWithQuery = { query ->
-                viewModel.setBrowseQuery(query)
-                viewModel.setActiveTab(OpenShelfTab.BROWSE)
-            },
-            crashLogCount = state.let { viewModel.crashLogCount.collectAsStateWithLifecycle().value },
-            onOpenCrashLogs = { viewModel.openCrashLogViewer() },
+            onQuickReadBook = { viewModel.openBookInReader(it) },
+            onOpenBrowseWithQuery = { viewModel.openBrowseWithQuery(it) },
+            crashLogCount = crashLogCount,
+            onOpenCrashLogs = onOpenCrashLogs,
         )
 
         OpenShelfTab.ADMIN -> AdminScreen(
@@ -2097,13 +1977,13 @@ private fun SingleTabContent(
             isRefreshing = state.isRefreshingAdmin,
             lang = state.prefs.lang,
             useBnDigits = state.useBnDigits,
-            onInitialLoad = { viewModel.loadAdminDashboard(refresh = false) },
-            onRefresh = { viewModel.loadAdminDashboard(refresh = true) },
-            onApproveBook = { bookId -> viewModel.approvePendingBook(bookId) },
-            onRejectBook = { bookId, reason -> viewModel.rejectPendingBook(bookId, reason) },
-            onDeleteBook = { bookId -> viewModel.deleteAdminBook(bookId) },
-            onResolveReport = { reportId, status -> viewModel.resolveAdminReport(reportId, status) },
-            onOpenBookById = { bookId -> viewModel.openBookById(bookId) },
+            onInitialLoad = { viewModel.loadAdminQueue(isUserPull = false) },
+            onRefresh = { viewModel.loadAdminQueue(isUserPull = true) },
+            onApproveBook = { viewModel.adminApproveBook(it) },
+            onRejectBook = { id, reason -> viewModel.adminRejectBook(id, reason) },
+            onDeleteBook = { viewModel.adminDeleteBook(it) },
+            onResolveReport = { id, status -> viewModel.adminResolveReport(id, status) },
+            onOpenBookById = { viewModel.openFulfilledBook(it) },
             adminStats = state.adminStats,
             catalogBooks = state.adminCatalogBooks,
             catalogQuery = state.adminCatalogQuery,
@@ -2111,15 +1991,702 @@ private fun SingleTabContent(
             categories = state.adminCategories,
             users = state.adminUsers,
             usersQuery = state.adminUsersQuery,
-            onSearchCatalog = { query -> viewModel.searchAdminCatalog(query) },
-            onToggleBookVisibility = { bookId, isPrivate -> viewModel.toggleBookPrivacy(bookId, isPrivate) },
-            onFulfillRequest = { reqId, bookId -> viewModel.fulfillAdminRequest(reqId, bookId) },
-            onRejectRequest = { reqId, reason -> viewModel.rejectAdminRequest(reqId, reason) },
-            onCreateCategory = { name, slug, kind -> viewModel.createAdminCategory(name, slug, kind) },
-            onToggleCategoryActive = { catId, active -> viewModel.toggleAdminCategoryActive(catId, active) },
-            onSearchUsers = { query -> viewModel.searchAdminUsers(query) },
-            onBanUser = { userId, reason -> viewModel.banAdminUser(userId, reason) },
-            onUnbanUser = { userId -> viewModel.unbanAdminUser(userId) },
+            onSearchCatalog = { viewModel.searchAdminCatalogBooks(it) },
+            onToggleBookVisibility = { id, priv -> viewModel.adminToggleBookVisibility(id, priv) },
+            onFulfillRequest = { reqId, bookId -> viewModel.adminFulfillRequest(reqId, bookId) },
+            onRejectRequest = { reqId, reason -> viewModel.adminRejectRequest(reqId, reason) },
+            onCreateCategory = { name, slug, kind -> viewModel.adminCreateCategory(name, slug, kind) },
+            onToggleCategoryActive = { id, active -> viewModel.adminToggleCategoryActive(id, active) },
+            onSearchUsers = { viewModel.searchAdminUsers(it) },
+            onBanUser = { uid, reason -> viewModel.adminBanUser(uid, reason) },
+            onUnbanUser = { viewModel.adminUnbanUser(it) },
+        )
+    }
+}
+
+@Composable
+private fun CollectionDetailOverlay(
+    collection: BookCollection,
+    books: List<Book>,
+    isLoading: Boolean,
+    canManageCollection: Boolean,
+    currentUserId: String?,
+    isAdminOrMod: Boolean,
+    localCollections: List<BookCollection>,
+    candidateBooks: List<Book>,
+    myUploads: List<Book>,
+    userCreatedAuthorGroups: List<com.example.openshelf.model.CreatedAuthorWithBooks>,
+    isSavedPublicCollection: Boolean = false,
+    onToggleSavePublicCollection: () -> Unit = {},
+    lang: AppLang,
+    useBnDigits: Boolean,
+    onLoadBooksByIds: (suspend (List<String>) -> List<Book>)? = null,
+    onBack: () -> Unit,
+    onSelectBook: (Book) -> Unit,
+    onQuickRead: (Book) -> Unit,
+    onExploreAuthor: (String) -> Unit,
+    onRemoveBookFromLocal: (String) -> Unit,
+    onToggleCollectionBooks: (String, List<Book>) -> Unit,
+    onCreateCollectionWithBooks: (String, List<Book>) -> Unit,
+    onReorderCollectionBooks: (String, List<String>) -> Unit = { _, _ -> },
+    onRenameCollection: (String, String) -> Unit = { _, _ -> },
+    onUpdateCollectionMetadata: (String, String, String) -> Unit = { _, _, _ -> },
+    onDeleteCollectionById: (String) -> Unit = {},
+    onDeleteLocalCollection: () -> Unit,
+    onCustomizeCopy: () -> Unit = {},
+    onQuickEditBook: (Book, String, String, String, String, String) -> Unit = { _, _, _, _, _, _ -> },
+) {
+    BackHandler(onBack = onBack)
+    val isBn = lang == AppLang.BN
+    val glass = LocalBoooqdGlass.current
+    var showAddBooksDialog by remember { mutableStateOf(false) }
+    var showEditCollectionDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var inlineReorderMode by remember(collection.id) { mutableStateOf(false) }
+    var editingBook by remember { mutableStateOf<Book?>(null) }
+    var detailPage by remember(collection.id) { mutableIntStateOf(0) }
+    val detailPageSize = 15
+    val myUploadIds = remember(myUploads) { myUploads.mapTo(HashSet(myUploads.size)) { it.id } }
+    val pagedDetailBooks = remember(books, detailPage) {
+        BooklistAssignmentLogic.paginate(books, detailPage, detailPageSize)
+    }
+
+    BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("collection_detail_back"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = stringResource(R.string.cd_back),
+                    )
+                }
+                Text(
+                    text = collection.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (canManageCollection) {
+                    IconButton(
+                        onClick = { showEditCollectionDialog = true },
+                        modifier = Modifier.testTag("collection_edit_info_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = if (isBn) "তথ্য সম্পাদনা" else "Edit booklist details",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(
+                        onClick = { showAddBooksDialog = true },
+                        modifier = Modifier.testTag("collection_top_add_books_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAdd,
+                            contentDescription = if (isBn) "বই যোগ ও সাজান" else "Manage books in booklist",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    IconButton(
+                        onClick = { showDeleteConfirmDialog = true },
+                        modifier = Modifier.testTag("collection_delete_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = if (isBn) "বুকলিস্ট মুছুন" else "Delete booklist",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else if (!collection.id.startsWith("col_author_")) {
+                    IconButton(
+                        onClick = onCustomizeCopy,
+                        modifier = Modifier.testTag("collection_top_customize_copy_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LibraryAdd,
+                            contentDescription = if (isBn) "আমার লিস্ট হিসেবে এডিট করুন" else "Customize as my booklist",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleSavePublicCollection,
+                        modifier = Modifier.testTag("collection_save_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector = if (isSavedPublicCollection) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isSavedPublicCollection) {
+                                if (isBn) "সংরক্ষিত থেকে সরান" else "Remove saved booklist"
+                            } else {
+                                if (isBn) "বুকলিস্ট সংরক্ষণ করুন" else "Save booklist"
+                            },
+                            tint = if (isSavedPublicCollection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = glass.borderSubtle)
+
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                item(key = "col_showcase") {
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        tone = BoooqdGlassTone.CARD,
+                    ) {
+                        Column {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(164.dp),
+                            ) {
+                                val normalizedCover = remember(collection.coverUrl) {
+                                    OpenShelfConfig.normalizeWorkerCoverUrl(collection.coverUrl)
+                                }
+                                var coverLoaded by remember(normalizedCover) { mutableStateOf(false) }
+                                if (normalizedCover.isNullOrBlank() || !coverLoaded) {
+                                    CollectionSpineShelfGraphic(collection)
+                                }
+                                if (!normalizedCover.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = normalizedCover,
+                                        contentDescription = collection.name,
+                                        contentScale = ContentScale.Crop,
+                                        onSuccess = { coverLoaded = true },
+                                        onError = { coverLoaded = false },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = collection.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "${Formatters.number(collection.bookCount, useBnDigits)}" +
+                                        (if (isBn) "টি বই" else " books") +
+                                        if (!collection.authorFocus.isNullOrBlank()) " · ${collection.authorFocus}" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (!collection.description.isNullOrBlank()) {
+                                    Text(
+                                        text = collection.description,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (books.isNotEmpty() || canManageCollection || !collection.id.startsWith("col_author_")) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (books.isNotEmpty()) {
+                                            val playInteraction = remember { MutableInteractionSource() }
+                                            Button(
+                                                onClick = { onQuickRead(books.first()) },
+                                                interactionSource = playInteraction,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .boooqdPressScale(playInteraction)
+                                                    .weight(1f)
+                                                    .height(48.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = if (isBn) "পড়া শুরু করুন" else "Start Reading",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (canManageCollection) {
+                                            FilledTonalButton(
+                                                onClick = { showAddBooksDialog = true },
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .then(if (books.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                                                    .height(48.dp)
+                                                    .testTag("collection_add_books_button"),
+                                            ) {
+                                                Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (isBn) "ম্যানেজ" else "Manage Books")
+                                            }
+                                        } else if (!collection.id.startsWith("col_author_")) {
+                                            FilledTonalButton(
+                                                onClick = onCustomizeCopy,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .then(if (books.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                                                    .height(48.dp)
+                                                    .testTag("collection_customize_copy_button"),
+                                            ) {
+                                                Icon(Icons.Rounded.LibraryAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (isBn) "কাস্টমাইজ করুন" else "Customize List")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                when {
+                    isLoading && books.isEmpty() -> {
+                        item(key = "col_loading") {
+                            BookListSkeletonRows(count = 4, showRankNumber = true)
+                        }
+                    }
+                    books.isEmpty() -> {
+                        item(key = "col_empty") {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 28.dp),
+                            ) {
+                                Text(
+                                    text = if (canManageCollection) {
+                                        if (isBn) "এই বুকলিস্টে এখনো কোনো বই যোগ করা হয়নি" else "No books added to this booklist yet"
+                                    } else {
+                                        if (isBn) "এই কালেকশনের বইগুলো ক্যাটালগে খুঁজুন" else "Explore books from this collection in the catalog"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!collection.authorFocus.isNullOrBlank()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = { onExploreAuthor(collection.authorFocus) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Text(
+                                            if (isBn) "${collection.authorFocus}-এর বই দেখুন" else "Browse ${collection.authorFocus}",
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (canManageCollection && books.size > 1) {
+                            item(key = "col_manage_bar") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = if (isBn) {
+                                            "তালিকার বই (${Formatters.number(books.size, useBnDigits)})"
+                                        } else {
+                                            "Books in List (${books.size})"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    BoooqdFilterChip(
+                                        selected = inlineReorderMode,
+                                        onClick = { inlineReorderMode = !inlineReorderMode },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SwapVert,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        label = { Text(if (isBn) "ক্রম সাজান" else "Reorder") },
+                                        modifier = Modifier.testTag("collection_inline_reorder_toggle"),
+                                    )
+                                }
+                            }
+                        }
+                        itemsIndexed(pagedDetailBooks.items, key = { idxInPage, book -> "col_bk_${idxInPage}_${book.id}" }) { idxInPage, book ->
+                            val globalIdx = pagedDetailBooks.page * detailPageSize + idxInPage
+                            val rankNum = globalIdx + 1
+                            val canEditThisBook = (currentUserId != null && book.uploaderId == currentUserId) ||
+                                myUploadIds.contains(book.id) || isAdminOrMod
+                            BoooqdGlassSurface(
+                                onClick = { onSelectBook(book) },
+                                shape = RoundedCornerShape(16.dp),
+                                tone = BoooqdGlassTone.CARD,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(10.dp),
+                                ) {
+                                    Text(
+                                        text = Formatters.digits(rankNum.toString().padStart(2, '0'), useBnDigits),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(26.dp),
+                                    )
+                                    BookCoverVisual(
+                                        book = book,
+                                        modifier = Modifier.width(50.dp),
+                                        cornerRadius = 7.dp,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = book.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = book.author,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        val sizeLabel = Formatters.fileSize(book.sizeBytes, useBnDigits)
+                                        if (sizeLabel.isNotEmpty() || book.category.isNotBlank()) {
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                text = listOf(book.category, sizeLabel)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" • "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    if (canManageCollection && inlineReorderMode) {
+                                        if (globalIdx > 0) {
+                                            IconButton(
+                                                onClick = {
+                                                    val ids = books.map { it.id }
+                                                    val moved = BooklistAssignmentLogic.reorderBookIds(ids, globalIdx, globalIdx - 1)
+                                                    onReorderCollectionBooks(collection.id, moved)
+                                                },
+                                                modifier = Modifier.testTag("collection_move_up_${book.id}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                                                    contentDescription = if (isBn) "উপরে নিন" else "Move up",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                        if (globalIdx < books.lastIndex) {
+                                            IconButton(
+                                                onClick = {
+                                                    val ids = books.map { it.id }
+                                                    val moved = BooklistAssignmentLogic.reorderBookIds(ids, globalIdx, globalIdx + 1)
+                                                    onReorderCollectionBooks(collection.id, moved)
+                                                },
+                                                modifier = Modifier.testTag("collection_move_down_${book.id}"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = if (isBn) "নিচে নিন" else "Move down",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    } else if (canEditThisBook) {
+                                        IconButton(
+                                            onClick = { editingBook = book },
+                                            modifier = Modifier.testTag("collection_edit_book_${book.id}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Edit,
+                                                contentDescription = if (isBn) "বই সম্পাদনা করুন" else "Edit uploaded book",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    if (canManageCollection) {
+                                        IconButton(
+                                            onClick = { onRemoveBookFromLocal(book.id) },
+                                            modifier = Modifier.testTag("collection_remove_book_${book.id}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.RemoveCircleOutline,
+                                                contentDescription = if (isBn) "সরিয়ে ফেলুন" else "Remove book",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (pagedDetailBooks.totalPages > 1) {
+                            item(key = "collection_detail_pagination") {
+                                PaginationControlsBar(
+                                    page = pagedDetailBooks.page,
+                                    totalPages = pagedDetailBooks.totalPages,
+                                    totalCount = pagedDetailBooks.totalCount,
+                                    isBn = isBn,
+                                    useBnDigits = useBnDigits,
+                                    onPrev = { detailPage = (pagedDetailBooks.page - 1).coerceAtLeast(0) },
+                                    onNext = { detailPage = (pagedDetailBooks.page + 1).coerceAtMost(pagedDetailBooks.totalPages - 1) },
+                                    prevTag = "collection_detail_prev",
+                                    nextTag = "collection_detail_next",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddBooksDialog) {
+        BooklistMultiAssignDialog(
+            initialBook = null,
+            localCollections = localCollections,
+            candidateBooks = candidateBooks,
+            myUploads = myUploads,
+            userCreatedAuthorGroups = userCreatedAuthorGroups,
+            lang = lang,
+            useBnDigits = useBnDigits,
+            preselectedCollectionId = collection.id,
+            startInEditMode = true,
+            onLoadBooksByIds = onLoadBooksByIds,
+            onToggleBooksInCollection = onToggleCollectionBooks,
+            onCreateCollectionWithBooks = onCreateCollectionWithBooks,
+            onReorderCollectionBooks = onReorderCollectionBooks,
+            onRenameCollection = onRenameCollection,
+            onDeleteCollection = onDeleteCollectionById,
+            onDismiss = { showAddBooksDialog = false },
+        )
+    }
+
+    if (showEditCollectionDialog) {
+        var nameDraft by remember(collection.id) { mutableStateOf(collection.name) }
+        var descDraft by remember(collection.id) { mutableStateOf(collection.description.orEmpty()) }
+        var toneDraft by remember(collection.id) { mutableStateOf(collection.accentTone) }
+        val tones = remember { listOf("evergreen", "teal", "indigo", "terracotta", "plum", "amber") }
+        AlertDialog(
+            onDismissRequest = { showEditCollectionDialog = false },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(
+                    text = if (isBn) "বুকলিস্ট তথ্য সম্পাদনা" else "Edit Booklist Info",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it },
+                        label = { Text(if (isBn) "বুকলিস্টের নাম" else "Booklist Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("collection_meta_name_input"),
+                    )
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text(if (isBn) "বিবরণ (ঐচ্ছিক)" else "Description (optional)") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("collection_meta_desc_input"),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        tones.forEach { t ->
+                            BoooqdFilterChip(
+                                selected = toneDraft.equals(t, ignoreCase = true),
+                                onClick = { toneDraft = t },
+                                label = { Text(t.replaceFirstChar { it.uppercase() }) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateCollectionMetadata(nameDraft, descDraft, toneDraft)
+                        showEditCollectionDialog = false
+                    },
+                    enabled = nameDraft.trim().isNotEmpty(),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("collection_meta_save_button"),
+                ) {
+                    Text(if (isBn) "সংরক্ষণ" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditCollectionDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(
+                    text = if (isBn) "বুকলিস্ট মুছবেন?" else "Delete Booklist?",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(
+                    text = if (isBn) {
+                        "\"${collection.name}\" বুকলিস্টটি স্থায়ীভাবে মুছে যাবে। বইগুলো লাইব্রেরিতে আগের মতোই থাকবে।"
+                    } else {
+                        "\"${collection.name}\" will be deleted permanently. The books themselves stay in the library."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDeleteLocalCollection()
+                    },
+                    modifier = Modifier.testTag("collection_confirm_delete_button"),
+                ) {
+                    Text(
+                        text = if (isBn) "মুছুন" else "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
+    editingBook?.let { targetBook ->
+        var titleDraft by remember(targetBook.id) { mutableStateOf(targetBook.title) }
+        var authorDraft by remember(targetBook.id) { mutableStateOf(targetBook.author) }
+        var catDraft by remember(targetBook.id) { mutableStateOf(targetBook.category) }
+        var descDraft by remember(targetBook.id) { mutableStateOf(targetBook.description.orEmpty()) }
+        var langDraft by remember(targetBook.id) { mutableStateOf(targetBook.language.ifBlank { "bn" }) }
+        AlertDialog(
+            onDismissRequest = { editingBook = null },
+            containerColor = glass.sheetBg,
+            title = {
+                Text(
+                    text = if (isBn) "আপলোড করা বই সম্পাদনা" else "Edit Uploaded Book",
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = titleDraft,
+                        onValueChange = { titleDraft = it },
+                        label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_title"),
+                    )
+                    OutlinedTextField(
+                        value = authorDraft,
+                        onValueChange = { authorDraft = it },
+                        label = { Text(if (isBn) "লেখক" else "Author") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_author"),
+                    )
+                    OutlinedTextField(
+                        value = catDraft,
+                        onValueChange = { catDraft = it },
+                        label = { Text(if (isBn) "বিভাগ" else "Category") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_category"),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("bn" to "বাংলা", "en" to "English").forEach { (code, label) ->
+                            BoooqdFilterChip(
+                                selected = langDraft.equals(code, ignoreCase = true),
+                                onClick = { langDraft = code },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = descDraft,
+                        onValueChange = { descDraft = it },
+                        label = { Text(if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_edit_book_desc"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onQuickEditBook(targetBook, titleDraft, authorDraft, catDraft, descDraft, langDraft)
+                        editingBook = null
+                    },
+                    enabled = titleDraft.trim().isNotEmpty() && authorDraft.trim().isNotEmpty(),
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("quick_edit_book_save"),
+                ) {
+                    Text(if (isBn) "সংরক্ষণ" else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBook = null }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
         )
     }
 }

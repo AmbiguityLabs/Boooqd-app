@@ -1,8 +1,9 @@
 package com.example.openshelf.ui.screens
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,10 +42,8 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,12 +52,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,10 +76,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.example.openshelf.core.BookFormatSupport
-import com.example.openshelf.core.BoooqdNativeCore
-import com.example.openshelf.core.EbookDocumentEngine
+import com.example.engine.rust.NativeRustPdfBridge
+import com.example.engine.rust.RustCompressionConfig
+import com.example.engine.rust.RustCompressionMode
+import com.example.engine.rust.RustCompressionProgress
+import com.example.engine.rust.RustCompressionResult
+import com.example.openshelf.core.HashtagUtils
+import com.example.openshelf.core.PdfUploadStaging
+import com.example.openshelf.core.StagedUploadPdf
+import com.example.openshelf.data.DraftAutosaveStore
+import com.example.openshelf.data.UploadDraftSnapshot
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
 import com.example.openshelf.model.Book
@@ -91,13 +99,20 @@ import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.AnimatedCheckToggle
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.CloudHeartBookUploadStage
+import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
+import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
+import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
+import com.example.openshelf.ui.components.M3ExpressiveLoadingIndicator
 import com.example.openshelf.ui.components.PinnedUploadLoadingBar
+import com.example.openshelf.ui.components.RegisterUnsavedGuard
+import com.example.openshelf.ui.components.UnsavedWarningContext
 import com.example.openshelf.ui.components.UploadChoreographyPhase
 import com.example.openshelf.ui.components.boooqdErrorShake
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
@@ -108,18 +123,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-
-private data class StagedUploadFile(
-    val file: File,
-    val displayName: String,
-    val format: String,
-    val sizeBytes: Long,
-    val pageCount: Int,
-    val sha256: String,
-    val headHex: String,
-    val ownedByStaging: Boolean,
-    val autoCoverBitmap: Bitmap? = null,
-)
 
 @Composable
 fun UploadScreen(
@@ -182,13 +185,28 @@ fun UploadScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val glass = LocalBoooqdGlass.current
     val scrollCollapse = LocalBoooqdScrollCollapse.current
+    val celebration = LocalBoooqdCelebration.current
     val isBn = lang == AppLang.BN
 
-    var stagedFile by remember { mutableStateOf<StagedUploadFile?>(null) }
-    var isStagingFile by remember { mutableStateOf(false) }
-    var localValidationError by remember { mutableStateOf<String?>(null) }
+    var stagedPdf by remember { mutableStateOf<StagedUploadPdf?>(null) }
+    var isStagingPdf by remember { mutableStateOf(false) }
+    var stagingDisplayName by remember { mutableStateOf<String?>(null) }
+    var stagingCopiedBytes by remember { mutableLongStateOf(0L) }
+    var stagingTotalBytes by remember { mutableLongStateOf(0L) }
+    var pdfError by remember { mutableStateOf<String?>(null) }
+    var customCoverFile by remember { mutableStateOf<File?>(null) }
+    var customCoverUri by remember { mutableStateOf<Uri?>(null) }
 
+    // Smart PDF Optimization state (tucked inside More Options)
+    var optimizationMode by remember { mutableStateOf(RustCompressionMode.ZERO_LOSS_STRICT) }
+    var isOptimizingPdf by remember { mutableStateOf(false) }
+    var optimizeProgress by remember { mutableStateOf<RustCompressionProgress?>(null) }
+    var optimizedResult by remember { mutableStateOf<RustCompressionResult?>(null) }
+    var optimizedFile by remember { mutableStateOf<File?>(null) }
+
+    // Simple, zero-hardcode form fields
     var title by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
     var selectedAuthorAvatarUrl by remember { mutableStateOf<String?>(null) }
@@ -204,23 +222,66 @@ fun UploadScreen(
     var isPrivate by remember { mutableStateOf(false) }
     var rightsConfirmed by remember { mutableStateOf(false) }
     var moreOptionsExpanded by remember { mutableStateOf(false) }
+
     var attemptedSubmit by remember { mutableStateOf(false) }
     var pdfShake by remember { mutableIntStateOf(0) }
+    var metaShake by remember { mutableIntStateOf(0) }
+    var rightsShake by remember { mutableIntStateOf(0) }
     var submitErrorShake by remember { mutableIntStateOf(0) }
     var uploadSuccessCheck by remember { mutableStateOf(false) }
-    var customCoverUri by remember { mutableStateOf<Uri?>(null) }
-    var customCoverFile by remember { mutableStateOf<File?>(null) }
+    var lastHandledSuccessToken by remember { mutableIntStateOf(uploadSuccessToken) }
+    var lastHandledDiscardToken by remember { mutableIntStateOf(discardDraftToken) }
 
-    fun resetFormDraft() {
-        val old = stagedFile
-        if (old != null && old.ownedByStaging) {
-            runCatching { old.file.delete() }
-        }
-        stagedFile = null
-        customCoverFile?.let { runCatching { it.delete() } }
+    // Choreographed cloud-heart upload state + visual snapshots (preserved through exit ascent)
+    var choreographyPhase by remember {
+        mutableStateOf(if (isUploading) UploadChoreographyPhase.UPLOADING else UploadChoreographyPhase.IDLE)
+    }
+    var uploadCoverBitmapSnap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var uploadCoverUriSnap by remember { mutableStateOf<Uri?>(null) }
+    var uploadTitleSnap by remember { mutableStateOf(activeUploadTitle.orEmpty()) }
+    var uploadAuthorSnap by remember { mutableStateOf(activeUploadAuthor.orEmpty()) }
+    var uploadBytesSnap by remember { mutableLongStateOf(activeUploadBytes) }
+    var pendingSuccessReset by remember { mutableStateOf(false) }
+    var hasObservedActiveUpload by remember { mutableStateOf(isUploading) }
+
+    // Deferred action while waiting for optional Android 13+ notification permission prompt
+    var pendingDispatchAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Always proceed with upload even if user declines notification permission
+        pendingDispatchAction?.invoke()
+        pendingDispatchAction = null
+    }
+
+    var restorableDraft by remember { mutableStateOf<UploadDraftSnapshot?>(null) }
+    var draftPromptResolved by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pendingEditionParentBook?.id) {
+        val parent = pendingEditionParentBook ?: return@LaunchedEffect
+        title = parent.title
+        author = parent.author
+        selectedAuthorAvatarUrl = parent.authorAvatarUrl
+        nicheText = parent.category
+        language = parent.language
+        val nextNum = (parent.editionNumber ?: 1) + 1
+        editionNumberText = nextNum.toString()
+        editionLabel = if (isBn) "${Formatters.number(nextNum, useBnDigits)}ম সংস্করণ" else "Edition $nextNum"
+        moreOptionsExpanded = true
+        restorableDraft = null
+        draftPromptResolved = true
+    }
+
+    fun clearDraft() {
+        attemptedSubmit = false
+        stagedPdf = null
+        optimizedResult = null
+        optimizedFile = null
+        optimizeProgress = null
         customCoverFile = null
         customCoverUri = null
-        localValidationError = null
+        pdfError = null
         title = ""
         author = ""
         selectedAuthorAvatarUrl = null
@@ -228,260 +289,308 @@ fun UploadScreen(
         hashtagInput = ""
         hashtags = emptyList()
         description = ""
-        language = "bn"
         publishedYearText = ""
         publishedDateText = ""
         editionNumberText = ""
         editionLabel = ""
         isPrivate = false
         rightsConfirmed = false
-        attemptedSubmit = false
-        onClearExistingDuplicateBook()
+        restorableDraft = null
+        onClearPendingEdition()
+        scope.launch { DraftAutosaveStore.clearUploadDraft(context) }
         onClearUploadError()
+        onClearExistingDuplicateBook()
     }
 
-    suspend fun stageBookFile(
-        file: File,
-        displayName: String,
-        ownedByStaging: Boolean,
+    fun resetFormAfterSuccess() {
+        celebration?.fireConfetti()
+        uploadSuccessCheck = true
+        clearDraft()
+    }
+
+    val hasUnsavedDraft = session != null && !isUploading && (
+        stagedPdf != null ||
+            isStagingPdf ||
+            customCoverFile != null ||
+            title.isNotBlank() ||
+            author.isNotBlank() ||
+            nicheText.isNotBlank() ||
+            hashtagInput.isNotBlank() ||
+            hashtags.isNotEmpty() ||
+            description.isNotBlank() ||
+            publishedYearText.isNotBlank() ||
+            editionLabel.isNotBlank()
+        )
+
+    RegisterUnsavedGuard(
+        key = "upload_draft",
+        warningContext = UnsavedWarningContext.UPLOAD_DRAFT,
+        isDirty = hasUnsavedDraft,
+    )
+
+    // Check for crash-safe autosaved draft on mount
+    LaunchedEffect(session?.userId) {
+        if (session != null && !draftPromptResolved && !hasUnsavedDraft && pendingUploadSource == null) {
+            val saved = DraftAutosaveStore.loadUploadDraft(context)
+            if (saved != null) {
+                restorableDraft = saved
+            } else {
+                draftPromptResolved = true
+            }
+        }
+    }
+
+    // Debounced atomic autosave while editing
+    LaunchedEffect(
+        session?.userId,
+        isUploading,
+        restorableDraft,
+        title,
+        author,
+        nicheText,
+        hashtags,
+        description,
+        language,
+        publishedYearText,
+        editionLabel,
+        isPrivate,
     ) {
-        isStagingFile = true
-        localValidationError = null
-        onClearUploadError()
-        onClearExistingDuplicateBook()
-        try {
-            val result = withContext(Dispatchers.IO) {
-                if (!BookFormatSupport.supportsUploadFile(file, displayName)) {
-                    throw IllegalStateException(
-                        if (isBn) "সমর্থিত নয় এমন ফাইল ফরম্যাট। PDF, EPUB, MOBI, AZW3, FB2 বা CBZ বাছুন।"
-                        else "Unsupported file format. Please select a PDF, EPUB, MOBI, AZW3, FB2, or CBZ file.",
-                    )
-                }
-                val fmt = BookFormatSupport.resolveBookFormat(fileName = displayName, file = file)
-                var pageCount = 0
-                var autoTitle: String? = null
-                var autoAuthor: String? = null
-                var coverBmp: Bitmap? = null
-
-                val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
-                val tmpCover = File(stagingDir, "preview_${System.currentTimeMillis()}.jpg")
-
-                if (fmt == "pdf") {
-                    val probe = BoooqdNativeCore.probePdfFile(file)
-                    if (!probe.isValidHeader) {
-                        throw IllegalStateException(
-                            if (isBn) "ফাইলটি বৈধ PDF নয়।" else "Selected file is not a valid PDF document.",
-                        )
-                    }
-                    if (probe.isPasswordProtected) {
-                        throw IllegalStateException(
-                            if (isBn) "পাসওয়ার্ড-সুরক্ষিত PDF আপলোড করা যাবে না।"
-                            else "Password-protected PDFs cannot be uploaded.",
-                        )
-                    }
-                    pageCount = probe.pageCount
-                    val coverFile = BoooqdNativeCore.extractFirstPageCoverJpeg(file, tmpCover, targetWidthPx = 420)
-                    if (coverFile != null) {
-                        coverBmp = BitmapFactory.decodeFile(coverFile.absolutePath)
-                    }
-                    runCatching { tmpCover.delete() }
-                } else {
-                    val (meta, extractedBmp) = EbookDocumentEngine.extractStagingMetadataAndCover(
-                        file = file,
-                        formatRaw = fmt,
-                        coverTargetFile = tmpCover,
-                    )
-                    pageCount = meta.estimatedPages
-                    autoTitle = meta.title?.takeIf { it.isNotBlank() }
-                    autoAuthor = meta.author?.takeIf { it.isNotBlank() }
-                    coverBmp = extractedBmp
-                    runCatching { tmpCover.delete() }
-                }
-
-                val sha256 = BoooqdNativeCore.sha256Hex(file)
-                val (headHex, _) = BoooqdNativeCore.readHeadHexAndBase64(file, 4096)
-
-                StagedUploadFile(
-                    file = file,
-                    displayName = displayName,
-                    format = fmt,
-                    sizeBytes = file.length(),
-                    pageCount = pageCount,
-                    sha256 = sha256,
-                    headHex = headHex,
-                    ownedByStaging = ownedByStaging,
-                    autoCoverBitmap = coverBmp,
-                ) to (autoTitle to autoAuthor)
-            }
-
-            val prev = stagedFile
-            if (prev != null && prev.ownedByStaging && prev.file.absolutePath != result.first.file.absolutePath) {
-                runCatching { prev.file.delete() }
-            }
-            stagedFile = result.first
-            val (metaTitle, metaAuthor) = result.second
-            if (title.isBlank()) {
-                val cleanedFilenameTitle = displayName
-                    .substringBeforeLast('.')
-                    .replace(Regex("[_]+"), " ")
-                    .trim()
-                title = (metaTitle ?: cleanedFilenameTitle).take(140)
-            }
-            if (author.isBlank() && !metaAuthor.isNullOrBlank()) {
-                author = metaAuthor.take(80)
-            }
-            onCheckDuplicatePdf(result.first.sha256, title.ifBlank { null }, author.ifBlank { null })
-        } catch (t: Throwable) {
-            if (ownedByStaging) runCatching { file.delete() }
-            localValidationError = t.message
-                ?: if (isBn) "ফাইলটি প্রস্তুত করা যায়নি।" else "Failed to prepare selected file."
-            pdfShake++
-        } finally {
-            isStagingFile = false
-        }
+        if (session == null || isUploading || restorableDraft != null) return@LaunchedEffect
+        val snapshot = UploadDraftSnapshot(
+            title = title,
+            author = author,
+            nicheText = nicheText,
+            hashtags = hashtags,
+            description = description,
+            language = language,
+            publishedYearText = publishedYearText,
+            editionLabel = editionLabel,
+            isPrivate = isPrivate,
+        )
+        if (!snapshot.hasMeaningfulContent) return@LaunchedEffect
+        delay(500L)
+        DraftAutosaveStore.saveUploadDraft(context, snapshot)
     }
 
-    val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                isStagingFile = true
-                localValidationError = null
-                try {
-                    val displayName = withContext(Dispatchers.IO) {
-                        BoooqdNativeCore.resolveDisplayName(context, uri) ?: "book_${System.currentTimeMillis()}.pdf"
-                    }
-                    val stagingDir = File(context.cacheDir, "upload_staging")
-                    val copied = BoooqdNativeCore.copyUriToTempFile(
-                        context = context,
-                        uri = uri,
-                        destDir = stagingDir,
-                        fileNameHint = displayName,
-                    )
-                    stageBookFile(copied, displayName, ownedByStaging = true)
-                } catch (t: Throwable) {
-                    isStagingFile = false
-                    localValidationError = t.message
-                        ?: if (isBn) "ফাইল পড়া যায়নি।" else "Could not read selected file."
-                    pdfShake++
-                }
-            }
-        }
+    LaunchedEffect(hasUnsavedDraft) {
+        onUnsavedDraftChanged(hasUnsavedDraft)
     }
-
-    val coverPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            customCoverUri = uri
-            scope.launch(Dispatchers.IO) {
-                runCatching {
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: return@runCatching
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
-                    val maxDim = 900
-                    val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
-                        val ratio = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height)
-                        Bitmap.createScaledBitmap(
-                            bmp,
-                            (bmp.width * ratio).toInt().coerceAtLeast(1),
-                            (bmp.height * ratio).toInt().coerceAtLeast(1),
-                            true,
-                        )
-                    } else {
-                        bmp
-                    }
-                    val outDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
-                    val outFile = File(outDir, "custom_cover_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(outFile).use { fos ->
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 86, fos)
-                        fos.flush()
-                    }
-                    if (scaled !== bmp) scaled.recycle()
-                    bmp.recycle()
-                    withContext(Dispatchers.Main) {
-                        customCoverFile?.let { runCatching { it.delete() } }
-                        customCoverFile = outFile
-                    }
-                }
-            }
-        }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onUnsavedDraftChanged(false) }
     }
 
     LaunchedEffect(discardDraftToken) {
-        if (discardDraftToken > 0) {
-            resetFormDraft()
+        if (discardDraftToken > lastHandledDiscardToken) {
+            lastHandledDiscardToken = discardDraftToken
+            clearDraft()
         }
     }
 
-    LaunchedEffect(uploadSuccessToken) {
-        if (uploadSuccessToken > 0) {
-            uploadSuccessCheck = true
+    // Drive upload cloud-heart choreography transitions (or instant bar-only reset when toggled off in Settings)
+    LaunchedEffect(
+        isUploading,
+        uploadSuccessToken,
+        uploadCloudAnimationEnabled,
+        activeUploadTitle,
+        activeUploadAuthor,
+        activeUploadBytes,
+    ) {
+        if (isUploading) {
+            hasObservedActiveUpload = true
+            uploadCoverBitmapSnap = stagedPdf?.autoCoverBitmap ?: uploadCoverBitmapSnap
+            uploadCoverUriSnap = customCoverUri ?: uploadCoverUriSnap
+            uploadTitleSnap = (activeUploadTitle ?: title).ifBlank { uploadTitleSnap }
+            uploadAuthorSnap = (activeUploadAuthor ?: author).ifBlank { uploadAuthorSnap }
+            uploadBytesSnap = activeUploadBytes.takeIf { it > 0L }
+                ?: stagedPdf?.probe?.fileSizeBytes
+                ?: uploadBytesSnap
+            if (choreographyPhase == UploadChoreographyPhase.IDLE) {
+                pendingSuccessReset = false
+                choreographyPhase = UploadChoreographyPhase.UPLOADING
+            }
+        } else if (uploadSuccessToken > lastHandledSuccessToken) {
+            lastHandledSuccessToken = uploadSuccessToken
+            hasObservedActiveUpload = false
+            if (uploadCloudAnimationEnabled && choreographyPhase == UploadChoreographyPhase.UPLOADING) {
+                pendingSuccessReset = true
+                choreographyPhase = UploadChoreographyPhase.ASCENDING
+            } else {
+                pendingSuccessReset = false
+                choreographyPhase = UploadChoreographyPhase.IDLE
+                uploadCoverBitmapSnap = null
+                uploadCoverUriSnap = null
+                uploadTitleSnap = ""
+                uploadAuthorSnap = ""
+                uploadBytesSnap = 0L
+                resetFormAfterSuccess()
+            }
+        } else if (hasObservedActiveUpload && choreographyPhase == UploadChoreographyPhase.UPLOADING && !pendingSuccessReset) {
+            // Upload failed or cancelled — return form UI cleanly so errors/matches are visible
+            hasObservedActiveUpload = false
+            choreographyPhase = UploadChoreographyPhase.IDLE
+            uploadCoverBitmapSnap = null
+            uploadCoverUriSnap = null
+        } else if (!uploadCloudAnimationEnabled &&
+            (choreographyPhase == UploadChoreographyPhase.ASCENDING || choreographyPhase == UploadChoreographyPhase.RESTORING_UI)
+        ) {
+            if (pendingSuccessReset) {
+                pendingSuccessReset = false
+                resetFormAfterSuccess()
+            }
+            hasObservedActiveUpload = false
+            choreographyPhase = UploadChoreographyPhase.IDLE
+            uploadCoverBitmapSnap = null
+            uploadCoverUriSnap = null
+            uploadTitleSnap = ""
+            uploadAuthorSnap = ""
+            uploadBytesSnap = 0L
+        }
+    }
+
+    LaunchedEffect(choreographyPhase, isUploading, hasObservedActiveUpload) {
+        if (choreographyPhase == UploadChoreographyPhase.UPLOADING && !isUploading && !hasObservedActiveUpload) {
             delay(1800L)
+            if (!isUploading && !hasObservedActiveUpload && choreographyPhase == UploadChoreographyPhase.UPLOADING) {
+                choreographyPhase = UploadChoreographyPhase.IDLE
+            }
+        }
+        if (choreographyPhase == UploadChoreographyPhase.RESTORING_UI) {
+            delay(460L)
+            hasObservedActiveUpload = false
+            choreographyPhase = UploadChoreographyPhase.IDLE
+            uploadCoverBitmapSnap = null
+            uploadCoverUriSnap = null
+            uploadTitleSnap = ""
+            uploadAuthorSnap = ""
+            uploadBytesSnap = 0L
+            pendingSuccessReset = false
+        }
+    }
+
+    LaunchedEffect(uploadSuccessCheck) {
+        if (uploadSuccessCheck) {
+            delay(2400L)
             uploadSuccessCheck = false
-            resetFormDraft()
         }
     }
 
-    LaunchedEffect(pendingEditionParentBook?.id) {
-        val parent = pendingEditionParentBook ?: return@LaunchedEffect
-        if (title.isBlank()) title = parent.title
-        if (author.isBlank() && parent.author.isNotBlank()) {
-            author = parent.author
-            selectedAuthorAvatarUrl = parent.authorAvatarUrl
+    fun applyStagedResult(info: StagedUploadPdf, replaceTitleAuthor: Boolean) {
+        stagedPdf = info
+        pdfError = null
+        val t = info.rustTriage
+        if (t != null && (t.colorScanPages > 0 || t.hybridPages > 0) && t.vectorPages == 0) {
+            optimizationMode = RustCompressionMode.MRC_VISUALLY_LOSSLESS
         }
-        if (nicheText.isBlank() && parent.category.isNotBlank()) {
-            nicheText = parent.category
+        if (replaceTitleAuthor || title.isBlank()) {
+            title = info.autoFill.title
         }
-        if (parent.language.isNotBlank()) {
-            language = parent.language
+        if (replaceTitleAuthor || author.isBlank()) {
+            author = info.autoFill.author
         }
-        if (editionNumberText.isBlank()) {
-            val nextEd = ((parent.editionNumber ?: 1) + 1).coerceAtLeast(2)
-            editionNumberText = nextEd.toString()
-        }
-        moreOptionsExpanded = true
+        language = info.autoFill.language
+        onCheckDuplicatePdf(info.probe.sha256Hex, info.autoFill.title, info.autoFill.author)
     }
 
-    LaunchedEffect(session?.userId, pendingUploadSource?.token) {
-        val pending = pendingUploadSource ?: return@LaunchedEffect
+    fun stageFromUri(uri: Uri, fallbackName: String?, replaceTitleAuthor: Boolean) {
+        isStagingPdf = true
+        stagingDisplayName = fallbackName
+        stagingCopiedBytes = 0L
+        stagingTotalBytes = 0L
+        pdfError = null
+        onClearUploadError()
+        onClearExistingDuplicateBook()
+        optimizedResult = null
+        optimizedFile = null
+        optimizeProgress = null
+        customCoverFile = null
+        customCoverUri = null
+
+        scope.launch {
+            try {
+                val staged = PdfUploadStaging.stagePdfFromUri(
+                    context = context,
+                    uri = uri,
+                    isBn = isBn,
+                    fallbackDisplayName = fallbackName,
+                    onCopyProgress = { copied, total ->
+                        stagingCopiedBytes = copied
+                        stagingTotalBytes = total
+                    },
+                )
+                applyStagedResult(staged, replaceTitleAuthor = replaceTitleAuthor)
+            } catch (t: Throwable) {
+                pdfError = t.message ?: if (isBn) "বই ফাইলটি যাচাই করা যায়নি" else "Could not prepare book file"
+            } finally {
+                isStagingPdf = false
+                stagingDisplayName = null
+            }
+        }
+    }
+
+    fun stageFromLocalFile(file: File, displayName: String) {
+        isStagingPdf = true
+        stagingDisplayName = displayName
+        stagingCopiedBytes = 0L
+        stagingTotalBytes = file.length()
+        pdfError = null
+        onClearUploadError()
+        onClearExistingDuplicateBook()
+        optimizedResult = null
+        optimizedFile = null
+        optimizeProgress = null
+        customCoverFile = null
+        customCoverUri = null
+
+        scope.launch {
+            try {
+                val staged = PdfUploadStaging.stageExistingLocalPdf(
+                    context = context,
+                    file = file,
+                    displayName = displayName,
+                    isBn = isBn,
+                )
+                applyStagedResult(staged, replaceTitleAuthor = true)
+            } catch (t: Throwable) {
+                pdfError = t.message ?: if (isBn) "বই ফাইলটি যাচাই করা যায়নি" else "Could not prepare book file"
+            } finally {
+                isStagingPdf = false
+                stagingDisplayName = null
+            }
+        }
+    }
+
+    // Consume PDF handed off from Telegram / floating Share Chooser / Local Reader once signed in
+    LaunchedEffect(pendingUploadSource?.token, session != null) {
+        val src = pendingUploadSource ?: return@LaunchedEffect
         if (session == null) return@LaunchedEffect
-        when (pending) {
-            is PendingUploadSource.SharedUri -> {
-                onConsumePendingUploadSource(pending.token)
-                val stagingDir = File(context.cacheDir, "upload_staging")
-                val name = pending.displayName
-                    ?: withContext(Dispatchers.IO) { BoooqdNativeCore.resolveDisplayName(context, pending.uri) }
-                    ?: "shared_${System.currentTimeMillis()}.pdf"
-                runCatching {
-                    BoooqdNativeCore.copyUriToTempFile(context, pending.uri, stagingDir, name)
-                }.onSuccess { copied ->
-                    stageBookFile(copied, name, ownedByStaging = true)
-                }.onFailure { err ->
-                    localValidationError = err.message
-                        ?: if (isBn) "শেয়ার করা ফাইল পড়া যায়নি।" else "Failed to read shared file."
-                }
-            }
-            is PendingUploadSource.LocalFile -> {
-                onConsumePendingUploadSource(pending.token)
-                stageBookFile(pending.file, pending.displayName, ownedByStaging = false)
-            }
+        onConsumePendingUploadSource(src.token)
+        when (src) {
+            is PendingUploadSource.SharedUri -> stageFromUri(src.uri, src.displayName, replaceTitleAuthor = true)
+            is PendingUploadSource.LocalFile -> stageFromLocalFile(src.file, src.displayName)
         }
     }
 
-    val hasAnyDraft = stagedFile != null ||
-        title.isNotBlank() ||
-        author.isNotBlank() ||
-        nicheText.isNotBlank() ||
-        description.isNotBlank() ||
-        hashtags.isNotEmpty() ||
-        customCoverUri != null
-    LaunchedEffect(hasAnyDraft, isUploading) {
-        onUnsavedDraftChanged(hasAnyDraft && !isUploading)
+    // Zero-permission SAF PDF picker
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        stageFromUri(uri, fallbackName = null, replaceTitleAuthor = true)
     }
 
-    val choreographyPhase = if (isUploading) UploadChoreographyPhase.UPLOADING else UploadChoreographyPhase.IDLE
+    // Zero-permission Android Photo Picker for custom cover
+    val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        customCoverUri = uri
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val stagingDir = File(context.cacheDir, "upload_staging").apply { mkdirs() }
+                val out = File(stagingDir, "custom_cover_${System.currentTimeMillis()}.jpg")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(out).use { fos -> input.copyTo(fos, 131_072) }
+                }
+                customCoverFile = out
+            }
+        }
+    }
 
     if (session == null) {
         Box(
@@ -562,7 +671,24 @@ fun UploadScreen(
         return
     }
 
-    val cleanNiche = nicheText.trim().replace(Regex("\\s+"), " ")
+    val cleanNiche = HashtagUtils.normalizeNicheName(nicheText)
+    val matchedCategory = remember(cleanNiche, categories) {
+        if (cleanNiche.isBlank()) null
+        else categories.firstOrNull { it.name.equals(cleanNiche, ignoreCase = true) }
+    }
+    val effectivePdfFile = optimizedFile?.takeIf { it.exists() && it.length() > 100L }
+        ?: stagedPdf?.file?.takeIf { it.exists() && it.length() > 16L }
+
+    val missingUploadReason = when {
+        isStagingPdf -> if (isBn) "বই ফাইল প্রস্তুত হচ্ছে, একটু অপেক্ষা করুন..." else "Preparing your book file, please wait..."
+        effectivePdfFile == null -> if (isBn) "প্রথমে একটি বই ফাইল নির্বাচন করুন।" else "Select a book file first."
+        title.trim().length < 2 -> if (isBn) "বইয়ের নাম লিখুন (কমপক্ষে ২ অক্ষর)।" else "Enter the book title (minimum 2 characters)."
+        cleanNiche.length < 2 -> if (isBn) "ক্যাটাগরি বা নতুন নিশের নাম লিখুন।" else "Pick or type a category / niche."
+        !rightsConfirmed -> if (isBn) "উপরে শেয়ার করার অনুমতি বক্সটি টিক দিন।" else "Confirm the sharing permission checkbox above."
+        else -> null
+    }
+    val canSubmit = !isUploading && !isStagingPdf && !isOptimizingPdf && missingUploadReason == null
+
     val uploadListState = rememberLazyListState()
     val collapseFraction by remember {
         derivedStateOf {
@@ -578,27 +704,38 @@ fun UploadScreen(
         )
     }
 
-    val isFormHiddenForChoreography = uploadCloudAnimationEnabled && isUploading
-    val showPinnedBar = isUploading
+    val isFormHiddenForChoreography = uploadCloudAnimationEnabled && (
+        choreographyPhase == UploadChoreographyPhase.UPLOADING ||
+            choreographyPhase == UploadChoreographyPhase.ASCENDING
+        )
+    val showPinnedBar = choreographyPhase != UploadChoreographyPhase.IDLE || isUploading
     val formTopPadding by animateDpAsState(
         targetValue = if (!uploadCloudAnimationEnabled && showPinnedBar) 92.dp else 8.dp,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "upload_form_top_clearance",
     )
+
     val formAlpha by animateFloatAsState(
         targetValue = if (isFormHiddenForChoreography) 0f else 1f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = if (isFormHiddenForChoreography) {
+            tween(durationMillis = 170, easing = FastOutSlowInEasing)
+        } else {
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
+        },
         label = "upload_form_vanish_alpha",
     )
     val formScale by animateFloatAsState(
         targetValue = if (isFormHiddenForChoreography) 0.94f else 1f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = if (isFormHiddenForChoreography) {
+            tween(durationMillis = 170, easing = FastOutSlowInEasing)
+        } else {
+            tween(durationMillis = 360, easing = FastOutSlowInEasing)
+        },
         label = "upload_form_vanish_scale",
     )
 
-    val combinedError = localValidationError ?: uploadError
-
     Box(modifier = modifier.fillMaxSize()) {
+        // 1. Upload Form UI Elements (vanish cleanly on submit when animation is ON, or stay visible when OFF)
         if (!isFormHiddenForChoreography || formAlpha > 0.01f) {
             LazyColumn(
                 state = uploadListState,
@@ -618,233 +755,305 @@ fun UploadScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                item(key = "upload_header") {
+        item(key = "upload_header") {
+            Text(
+                text = if (isBn) "বই আপলোড" else "Upload Book",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        if (pendingEditionParentBook != null && !isUploading) {
+            item(key = "upload_edition_parent_banner") {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
+                    tone = BoooqdGlassTone.CARD,
+                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                    borderWidth = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_edition_parent_banner"),
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = if (isBn) "বই আপলোড" else "Upload Book",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (quota != null && !quota.unlimited) {
-                            val used = Formatters.digits(quota.uploads.used.toString(), useBnDigits)
-                            val limit = Formatters.digits(quota.uploads.limit.toString(), useBnDigits)
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                            ) {
-                                Text(
-                                    text = if (isBn) "আজ $used/$limit" else "$used/$limit today",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isBn) "নতুন সংস্করণ আপলোড হচ্ছে" else "Uploading New Edition",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = pendingEditionParentBook.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
-                    }
-                }
-
-                if (pendingEditionParentBook != null && !isUploading) {
-                    item(key = "upload_edition_parent_banner") {
-                        BoooqdGlassSurface(
-                            shape = RoundedCornerShape(18.dp),
-                            tone = BoooqdGlassTone.CARD,
-                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                            borderWidth = 1.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("upload_edition_parent_banner"),
+                        IconButton(
+                            onClick = onClearPendingEdition,
+                            modifier = Modifier.testTag("upload_clear_edition_parent"),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = if (isBn) "নতুন সংস্করণ আপলোড হচ্ছে" else "Uploading New Edition",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = pendingEditionParentBook.title,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = onClearPendingEdition,
-                                    modifier = Modifier.testTag("upload_clear_edition_parent"),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = if (isBn) "নতুন সংস্করণ বাতিল" else "Clear parent edition",
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = if (isBn) "নতুন সংস্করণ বাতিল" else "Clear parent edition",
+                            )
                         }
                     }
                 }
+            }
+        }
 
-                item(key = "upload_pdf_picker") {
-                    val accentColor = MaterialTheme.colorScheme.primary
-                    val activeFile = stagedFile
-                    BoooqdGlassSurface(
-                        onClick = {
-                            if (!isUploading && !isStagingFile) {
-                                documentPickerLauncher.launch(BookFormatSupport.UPLOAD_ACCEPT_MIME_TYPES)
-                            }
-                        },
-                        enabled = !isUploading && !isStagingFile,
-                        shape = RoundedCornerShape(24.dp),
-                        tone = if (activeFile != null) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
-                        borderColor = if (attemptedSubmit && activeFile == null) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-                        } else if (activeFile != null) {
-                            accentColor.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                        },
-                        borderWidth = if (activeFile != null || (attemptedSubmit && activeFile == null)) 1.1.dp else 0.75.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .boooqdErrorShake(pdfShake)
-                            .testTag("upload_pick_pdf_card"),
+        // Crash-safe autosaved draft recovery banner
+        val savedDraft = restorableDraft
+        if (savedDraft != null && !isUploading) {
+            item(key = "upload_restore_draft_banner") {
+                val previewLabel = savedDraft.title.ifBlank { savedDraft.nicheText.ifBlank { savedDraft.author } }
+                DraftRestoredBanner(
+                    titleEn = "Unfinished upload draft found",
+                    titleBn = "অসমাপ্ত আপলোড খসড়া পাওয়া গেছে",
+                    subtitleEn = if (previewLabel.isNotBlank()) {
+                        "Pick up where you left off on \"$previewLabel\"."
+                    } else {
+                        "We kept the book details you entered safe."
+                    },
+                    subtitleBn = if (previewLabel.isNotBlank()) {
+                        "\"$previewLabel\"-এর কাজ যেখান থেকে ছেড়েছিলেন সেখান থেকেই শুরু করুন।"
+                    } else {
+                        "আপনার লেখা বইয়ের তথ্যগুলো নিরাপদে সংরক্ষিত আছে।"
+                    },
+                    lang = lang,
+                    testTagPrefix = "upload_draft_restore",
+                    onRestore = {
+                        title = savedDraft.title
+                        author = savedDraft.author
+                        nicheText = savedDraft.nicheText
+                        hashtags = savedDraft.hashtags
+                        description = savedDraft.description
+                        language = savedDraft.language
+                        publishedYearText = savedDraft.publishedYearText
+                        editionLabel = savedDraft.editionLabel
+                        isPrivate = savedDraft.isPrivate
+                        restorableDraft = null
+                        draftPromptResolved = true
+                    },
+                    onDismiss = {
+                        restorableDraft = null
+                        draftPromptResolved = true
+                        scope.launch { DraftAutosaveStore.clearUploadDraft(context) }
+                    },
+                )
+            }
+        }
+
+        // Minimal centered PDF upload selector
+        item(key = "upload_pdf_picker") {
+            val showPdfMissing = attemptedSubmit && effectivePdfFile == null && !isStagingPdf
+            val stripShape = RoundedCornerShape(24.dp)
+            val accentColor = when {
+                showPdfMissing || !pdfError.isNullOrBlank() -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.primary
+            }
+            BoooqdGlassSurface(
+                onClick = { pdfPicker.launch(com.example.openshelf.core.BookFormatSupport.UPLOAD_ACCEPT_MIME_TYPES) },
+                enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
+                shape = stripShape,
+                tone = BoooqdGlassTone.SUBTLE,
+                borderColor = when {
+                    showPdfMissing || !pdfError.isNullOrBlank() -> MaterialTheme.colorScheme.error
+                    stagedPdf != null -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                },
+                borderWidth = if (showPdfMissing || !pdfError.isNullOrBlank() || stagedPdf != null) 1.dp else 0.75.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .boooqdErrorShake(pdfShake)
+                    .testTag("upload_pick_pdf_card"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                ) {
+                    if (stagedPdf != null && !isUploading && !isStagingPdf && !isOptimizingPdf) {
+                        IconButton(
+                            onClick = {
+                                stagedPdf = null
+                                optimizedResult = null
+                                optimizedFile = null
+                                optimizeProgress = null
+                                customCoverFile = null
+                                customCoverUri = null
+                                pdfError = null
+                                onClearExistingDuplicateBook()
+                                onClearUploadError()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .testTag("upload_clear_pdf_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = if (isBn) "PDF সরান" else "Clear selected PDF",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (isStagingFile) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(18.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                                Text(
-                                    text = if (isBn) "ফাইল যাচাই ও কভার তৈরি হচ্ছে..."
-                                    else "Validating document and preparing cover...",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        } else if (activeFile != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
+                        when {
+                            isStagingPdf -> {
                                 Box(
                                     modifier = Modifier
-                                        .size(width = 58.dp, height = 80.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                                        .size(60.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                                        .border(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                            RoundedCornerShape(20.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    M3ExpressiveLoadingIndicator(
+                                        size = 28.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Text(
+                                    text = stagingDisplayName ?: if (isBn) "PDF প্রস্তুত হচ্ছে..." else "Preparing PDF...",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (stagingTotalBytes > 0L) {
+                                    val frac = (stagingCopiedBytes.toFloat() / stagingTotalBytes.coerceAtLeast(1L).toFloat())
+                                        .coerceIn(0.05f, 1f)
+                                    val cStr = Formatters.fileSize(stagingCopiedBytes, useBnDigits)
+                                    val tStr = Formatters.fileSize(stagingTotalBytes, useBnDigits)
+                                    M3ExpressiveLinearProgress(
+                                        progress = { frac },
+                                        modifier = Modifier.fillMaxWidth(0.7f),
+                                    )
+                                    Text(
+                                        text = "$cStr / $tStr",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            stagedPdf != null -> {
+                                val info = stagedPdf!!
+                                val sizeStr = Formatters.fileSize(effectivePdfFile?.length() ?: info.probe.fileSizeBytes, useBnDigits)
+                                val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
+                                val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .border(
+                                            0.75.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                            RoundedCornerShape(11.dp),
+                                        ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     when {
-                                        customCoverUri != null -> AsyncImage(
-                                            model = customCoverUri,
-                                            contentDescription = activeFile.displayName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                        activeFile.autoCoverBitmap != null -> Image(
-                                            bitmap = activeFile.autoCoverBitmap.asImageBitmap(),
-                                            contentDescription = activeFile.displayName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize(),
-                                        )
-                                        else -> Icon(
-                                            imageVector = Icons.Outlined.PictureAsPdf,
-                                            contentDescription = null,
-                                            tint = accentColor,
-                                            modifier = Modifier.size(28.dp),
-                                        )
+                                        customCoverUri != null -> {
+                                            AsyncImage(
+                                                model = customCoverUri,
+                                                contentDescription = if (isBn) "নির্বাচিত কভার" else "Selected cover",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        info.autoCoverBitmap != null -> {
+                                            val autoCoverImageBitmap = remember(info.autoCoverBitmap) {
+                                                info.autoCoverBitmap.asImageBitmap()
+                                            }
+                                            Image(
+                                                bitmap = autoCoverImageBitmap,
+                                                contentDescription = if (isBn) "স্বয়ংক্রিয় কভার" else "Auto cover",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                        else -> {
+                                            Icon(
+                                                Icons.Outlined.PictureAsPdf,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(26.dp),
+                                            )
+                                        }
                                     }
                                 }
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = accentColor.copy(alpha = 0.14f),
-                                        ) {
-                                            Text(
-                                                text = BookFormatSupport.formatDisplayBadge(activeFile.format),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = accentColor,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            tint = accentColor,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                    Text(
-                                        text = activeFile.displayName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    val statsLine = buildList {
-                                        add(Formatters.fileSize(activeFile.sizeBytes, useBnDigits))
-                                        if (activeFile.pageCount > 0) {
-                                            val pStr = Formatters.digits(activeFile.pageCount.toString(), useBnDigits)
-                                            add(if (isBn) "$pStr পৃষ্ঠা" else "$pStr pages")
-                                        }
-                                        if (isCheckingDuplicatePdf) {
-                                            add(if (isBn) "ডুপ্লিকেট পরীক্ষা চলছে..." else "Checking library...")
-                                        }
-                                    }.joinToString(" • ")
-                                    Text(
-                                        text = statsLine,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                Text(
+                                    text = info.displayName,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 24.dp),
+                                )
+                                Text(
+                                    text = "$sizeStr$pagesStr",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
 
                                 OutlinedButton(
                                     onClick = {
-                                        documentPickerLauncher.launch(BookFormatSupport.UPLOAD_ACCEPT_MIME_TYPES)
+                                        coverPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
                                     },
                                     enabled = !isUploading,
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("upload_replace_file_button"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("upload_pick_cover_button"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.SwapHoriz,
-                                        contentDescription = if (isBn) "ফাইল বদলান" else "Replace",
-                                        modifier = Modifier.size(16.dp),
+                                        Icons.Outlined.Image,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (customCoverUri != null) {
+                                            if (isBn) "কভার বদলান" else "Change cover"
+                                        } else {
+                                            if (isBn) "কভার বাছুন" else "Cover"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                     )
                                 }
                             }
-                        } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+
+                            else -> {
+                                // Centered decorative PDF upload emblem
                                 Box(
                                     modifier = Modifier.size(72.dp),
                                     contentAlignment = Alignment.Center,
@@ -898,400 +1107,460 @@ fun UploadScreen(
                                 }
 
                                 Text(
-                                    text = if (isBn) "বই ফাইল বাছাই করুন *" else "Pick Book File *",
+                                    text = if (isBn) "বই ফাইল আপলোড *" else "Upload Book File *",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (showPdfMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                     textAlign = TextAlign.Center,
                                 )
                                 Text(
-                                    text = if (isBn) "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • সর্বোচ্চ ৫০০ MB"
-                                    else "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • Max 500 MB",
+                                    text = when {
+                                        showPdfMissing -> if (isBn) "বইয়ের ফাইল বাছুন" else "Select book file"
+                                        else -> if (isBn) "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • সর্বোচ্চ ৫০০ MB"
+                                        else "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • Max 500 MB"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                    color = if (showPdfMissing) {
+                                        MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                    },
                                     textAlign = TextAlign.Center,
                                 )
                             }
                         }
                     }
-
-                    Spacer(Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                coverPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                            enabled = !isUploading,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("upload_pick_cover_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Image,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = when {
-                                    customCoverUri != null -> if (isBn) "কভার পরিবর্তন করুন" else "Change Cover Image"
-                                    else -> if (isBn) "ঐচ্ছিক কভার ছবি বাছুন" else "Optional Custom Cover"
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (customCoverUri != null) {
-                            TextButton(
-                                onClick = {
-                                    customCoverUri = null
-                                    customCoverFile?.let { runCatching { it.delete() } }
-                                    customCoverFile = null
-                                },
-                                enabled = !isUploading,
-                                modifier = Modifier.height(48.dp),
-                            ) {
-                                Text(if (isBn) "সরান" else "Reset")
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = existingDuplicateBook != null && !isUploading) {
-                        existingDuplicateBook?.let { match ->
-                            Column {
-                                Spacer(Modifier.height(10.dp))
-                                ExistingDatabaseBookCard(
-                                    book = match,
-                                    currentUserId = session.userId,
-                                    lang = lang,
-                                    useBnDigits = useBnDigits,
-                                    onReadNow = { onReadExistingBook(match) },
-                                    onOpenDetails = { onOpenExistingBook(match) },
-                                    testTagPrefix = "upload_existing_book",
-                                )
-                            }
-                        }
-                    }
                 }
-
-                item(key = "upload_metadata") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = {
-                                title = it
-                                localValidationError = null
-                                onClearUploadError()
-                            },
-                            label = { Text(if (isBn) "বইয়ের নাম *" else "Book Title *") },
-                            isError = attemptedSubmit && title.trim().length < 2,
-                            singleLine = true,
-                            enabled = !isUploading,
-                            shape = UploadEditorialFieldShape,
-                            colors = uploadEditorialFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("upload_title_input"),
-                        )
-
-                        DynamicAuthorSelectorSection(
-                            authorText = author,
-                            selectedAvatarUrl = selectedAuthorAvatarUrl,
-                            onAuthorSelected = { name, avatar ->
-                                author = name
-                                selectedAuthorAvatarUrl = avatar
-                                localValidationError = null
-                                onClearUploadError()
-                            },
-                            authors = authors,
-                            enabled = !isUploading,
-                            isBn = isBn,
-                        )
-
-                        DynamicNicheSelectorSection(
-                            nicheText = nicheText,
-                            onNicheTextChange = {
-                                nicheText = it
-                                localValidationError = null
-                                onClearUploadError()
-                            },
-                            categories = categories,
-                            isError = attemptedSubmit && cleanNiche.length < 2,
-                            enabled = !isUploading,
-                            isBn = isBn,
-                        )
-
-                        DynamicHashtagSelectorSection(
-                            hashtagInput = hashtagInput,
-                            onHashtagInputChange = { hashtagInput = it },
-                            hashtags = hashtags,
-                            onAddHashtag = { rawTag ->
-                                val norm = rawTag.trim().removePrefix("#").trim().replace(Regex("\\s+"), "_")
-                                if (norm.isNotEmpty() && hashtags.none { it.equals(norm, ignoreCase = true) }) {
-                                    hashtags = (hashtags + norm).take(15)
-                                }
-                            },
-                            onRemoveHashtag = { tag ->
-                                hashtags = hashtags.filterNot { it.equals(tag, ignoreCase = true) }
-                            },
-                            availableTags = availableTags,
-                            enabled = !isUploading,
-                            isBn = isBn,
-                        )
-
-                        OutlinedTextField(
-                            value = description,
-                            onValueChange = { description = it },
-                            label = { Text(if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description") },
-                            placeholder = {
-                                Text(
-                                    if (isBn) "বইটি সম্পর্কে ছোট নোট লিখুন (ঐচ্ছিক)"
-                                    else "Add a short note or summary (optional)",
-                                )
-                            },
-                            minLines = 3,
-                            maxLines = 5,
-                            enabled = !isUploading,
-                            shape = UploadEditorialFieldShape,
-                            colors = uploadEditorialFieldColors(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("upload_description_input"),
-                        )
-                    }
-                }
-
-                item(key = "upload_more_options") {
-                    LearnMoreAccordionCard(
-                        title = if (isBn) "আরও অপশন • ভাষা ও প্রাইভেসি"
-                        else "More Options • Language & Privacy",
-                        expanded = moreOptionsExpanded,
-                        onToggle = { moreOptionsExpanded = !moreOptionsExpanded },
-                        modifier = Modifier.testTag("upload_more_options_accordion"),
-                    ) {
-                        UploadMoreOptionsContent(
-                            language = language,
-                            onLanguageChange = { language = it; onClearUploadError() },
-                            isPrivate = isPrivate,
-                            onPrivateChange = { isPrivate = it },
-                            publishedYearText = publishedYearText,
-                            onPublishedYearChange = { publishedYearText = it },
-                            editionLabel = editionLabel,
-                            onEditionLabelChange = { editionLabel = it },
-                            publishedDateText = publishedDateText,
-                            onPublishedDateChange = { publishedDateText = it },
-                            editionNumberText = editionNumberText,
-                            onEditionNumberChange = { editionNumberText = it },
+            }
+            if (!pdfError.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = pdfError!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            AnimatedVisibility(visible = existingDuplicateBook != null && !isUploading) {
+                existingDuplicateBook?.let { match ->
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        ExistingDatabaseBookCard(
+                            book = match,
+                            currentUserId = session.userId,
                             lang = lang,
-                            enabled = !isUploading,
-                        )
-                    }
-                }
-
-                item(key = "upload_rights") {
-                    BoooqdGlassSurface(
-                        shape = RoundedCornerShape(20.dp),
-                        tone = BoooqdGlassTone.SUBTLE,
-                        borderColor = if (attemptedSubmit && !rightsConfirmed) {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                        },
-                        borderWidth = if (attemptedSubmit && !rightsConfirmed) 1.dp else 0.75.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        AnimatedCheckToggle(
-                            checked = rightsConfirmed,
-                            onCheckedChange = {
-                                if (!isUploading) {
-                                    rightsConfirmed = it
-                                    localValidationError = null
-                                    onClearUploadError()
-                                }
-                            },
-                            label = if (isBn) {
-                                "আমি নিশ্চিত করছি যে এই বইটি পাবলিক ডোমেইন, ওপেন-লাইসেন্সড অথবা শেয়ার করার অনুমতি আমার রয়েছে।"
-                            } else {
-                                "I confirm this work is public domain, openly licensed, or I hold permission to share it."
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp)
-                                .testTag("upload_rights_checkbox"),
-                        )
-                    }
-                }
-
-                item(key = "upload_submit") {
-                    val submitInteraction = remember { MutableInteractionSource() }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        AnimatedVisibility(visible = !combinedError.isNullOrBlank()) {
-                            BoooqdGlassSurface(
-                                shape = RoundedCornerShape(20.dp),
-                                tone = BoooqdGlassTone.SUBTLE,
-                                borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                borderWidth = 0.9.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("upload_error_banner"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ErrorOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = combinedError.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = {
-                                attemptedSubmit = true
-                                val currentStaged = stagedFile
-                                when {
-                                    currentStaged == null -> {
-                                        localValidationError = if (isBn) {
-                                            "প্রথমে একটি বইয়ের ফাইল বাছাই করুন।"
-                                        } else {
-                                            "Please select a book file to upload."
-                                        }
-                                        pdfShake++
-                                        submitErrorShake++
-                                    }
-                                    title.trim().length < 2 -> {
-                                        localValidationError = if (isBn) {
-                                            "অনুগ্রহ করে বইয়ের নাম লিখুন।"
-                                        } else {
-                                            "Please enter a valid book title."
-                                        }
-                                        submitErrorShake++
-                                    }
-                                    cleanNiche.length < 2 -> {
-                                        localValidationError = if (isBn) {
-                                            "একটি ক্যাটাগরি বা নিশ নির্বাচন করুন।"
-                                        } else {
-                                            "Please pick or type a category or niche."
-                                        }
-                                        submitErrorShake++
-                                    }
-                                    !rightsConfirmed -> {
-                                        localValidationError = if (isBn) {
-                                            "আপলোড করার আগে কপিরাইট ও শেয়ারিং সম্মতি নিশ্চিত করুন।"
-                                        } else {
-                                            "Please confirm your rights/permission checkbox before uploading."
-                                        }
-                                        submitErrorShake++
-                                    }
-                                    else -> {
-                                        localValidationError = null
-                                        val matchedCatId = categories.firstOrNull {
-                                            it.name.equals(cleanNiche, ignoreCase = true)
-                                        }?.id
-                                        val pubYear = publishedYearText.trim().toIntOrNull()
-                                        val edNum = editionNumberText.trim().toIntOrNull()
-                                        onUploadBook(
-                                            currentStaged.file,
-                                            customCoverFile,
-                                            title.trim(),
-                                            author.trim().ifBlank { "Unknown" },
-                                            cleanNiche,
-                                            matchedCatId,
-                                            language,
-                                            description.trim(),
-                                            hashtags,
-                                            pubYear,
-                                            editionLabel.trim().ifBlank { null },
-                                            isPrivate,
-                                            currentStaged.sha256,
-                                            currentStaged.headHex,
-                                            currentStaged.ownedByStaging,
-                                            currentStaged.pageCount,
-                                            selectedAuthorAvatarUrl,
-                                            publishedDateText.trim().ifBlank { null },
-                                            edNum,
-                                            pendingEditionParentBook?.id,
-                                            pendingEditionParentBook?.workGroupId ?: pendingEditionParentBook?.id,
-                                        ) {
-                                            // Reset handled cleanly via uploadSuccessToken LaunchedEffect
-                                        }
-                                    }
-                                }
-                            },
-                            enabled = !isUploading && !isStagingFile,
-                            interactionSource = submitInteraction,
-                            shape = RoundedCornerShape(22.dp),
-                            modifier = Modifier
-                                .boooqdErrorShake(submitErrorShake)
-                                .boooqdPressScale(submitInteraction)
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("upload_submit_button"),
-                        ) {
-                            Icon(Icons.Outlined.CloudUpload, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (isUploading) {
-                                    if (isBn) "ব্যাকগ্রাউন্ডে আপলোড হচ্ছে..." else "Uploading in background..."
-                                } else {
-                                    if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        AnimatedSuccessCheck(
-                            visible = uploadSuccessCheck,
-                            size = 44.dp,
-                            accentColor = MaterialTheme.colorScheme.primary,
+                            useBnDigits = useBnDigits,
+                            onReadNow = { onReadExistingBook(match) },
+                            onOpenDetails = { onOpenExistingBook(match) },
+                            testTagPrefix = "upload_existing_book",
                         )
                     }
                 }
             }
+            AnimatedVisibility(visible = isCheckingDuplicatePdf && existingDuplicateBook == null && !isUploading) {
+                Column {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (isBn) "ডাটাবেসে বইটি আগে থেকে আছে কিনা যাচাই হচ্ছে..." else "Checking if this book already exists in database...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
-        if (uploadCloudAnimationEnabled && isUploading) {
+        // Core Editorial Metadata Section: Title, Author (signature pill), Niche, Hashtags, Description
+        item(key = "upload_metadata") {
+            Column(
+                modifier = Modifier.boooqdErrorShake(metaShake),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it; onClearUploadError() },
+                    label = { Text(if (isBn) "বইয়ের নাম *" else "Book Title *") },
+                    isError = attemptedSubmit && title.trim().length < 2,
+                    singleLine = true,
+                    enabled = !isUploading,
+                    shape = UploadEditorialFieldShape,
+                    colors = uploadEditorialFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_title_input"),
+                )
+
+                DynamicAuthorSelectorSection(
+                    authorText = author,
+                    selectedAvatarUrl = selectedAuthorAvatarUrl,
+                    onAuthorSelected = { name, avatar ->
+                        author = name
+                        selectedAuthorAvatarUrl = avatar
+                        onClearUploadError()
+                    },
+                    authors = authors,
+                    enabled = !isUploading,
+                    isBn = isBn,
+                )
+
+                DynamicNicheSelectorSection(
+                    nicheText = nicheText,
+                    onNicheTextChange = {
+                        nicheText = it
+                        onClearUploadError()
+                    },
+                    categories = categories,
+                    isError = attemptedSubmit && cleanNiche.length < 2,
+                    enabled = !isUploading,
+                    isBn = isBn,
+                )
+
+                DynamicHashtagSelectorSection(
+                    hashtagInput = hashtagInput,
+                    onHashtagInputChange = { hashtagInput = it },
+                    hashtags = hashtags,
+                    onAddHashtag = { rawTag ->
+                        val norm = HashtagUtils.normalizeTagName(rawTag)
+                        if (norm.isNotEmpty() && hashtags.none { it.equals(norm, ignoreCase = true) }) {
+                            hashtags = (hashtags + norm).take(15)
+                        }
+                    },
+                    onRemoveHashtag = { tag ->
+                        hashtags = hashtags.filterNot { it.equals(tag, ignoreCase = true) }
+                    },
+                    availableTags = availableTags,
+                    enabled = !isUploading,
+                    isBn = isBn,
+                )
+
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text(if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description") },
+                    placeholder = {
+                        Text(
+                            if (isBn) "বইটি সম্পর্কে ছোট নোট লিখুন (ঐচ্ছিক)"
+                            else "Add a short note or summary (optional)",
+                        )
+                    },
+                    minLines = 3,
+                    maxLines = 5,
+                    enabled = !isUploading,
+                    shape = UploadEditorialFieldShape,
+                    colors = uploadEditorialFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_description_input"),
+                )
+            }
+        }
+
+        // Collapsed More Options (Language, Privacy, Year/Edition, Smart PDF Optimization)
+        item(key = "upload_more_options") {
+            LearnMoreAccordionCard(
+                title = if (isBn) "আরও অপশন • ভাষা, প্রাইভেসি ও PDF অপটিমাইজেশন"
+                else "More Options • Language, Privacy & PDF Optimization",
+                expanded = moreOptionsExpanded,
+                onToggle = { moreOptionsExpanded = !moreOptionsExpanded },
+                modifier = Modifier.testTag("upload_more_options_accordion"),
+            ) {
+                UploadMoreOptionsContent(
+                    language = language,
+                    onLanguageChange = { language = it; onClearUploadError() },
+                    isPrivate = isPrivate,
+                    onPrivateChange = { isPrivate = it },
+                    publishedYearText = publishedYearText,
+                    onPublishedYearChange = { publishedYearText = it },
+                    editionLabel = editionLabel,
+                    onEditionLabelChange = { editionLabel = it },
+                    publishedDateText = publishedDateText,
+                    onPublishedDateChange = { publishedDateText = it },
+                    editionNumberText = editionNumberText,
+                    onEditionNumberChange = { editionNumberText = it },
+                    triage = stagedPdf?.rustTriage,
+                    optimizationMode = optimizationMode,
+                    onOptimizationModeChange = { optimizationMode = it },
+                    isOptimizingPdf = isOptimizingPdf,
+                    optimizeProgress = optimizeProgress,
+                    optimizedResult = optimizedResult,
+                    onRunOptimization = {
+                        val info = stagedPdf ?: return@UploadMoreOptionsContent
+                        isOptimizingPdf = true
+                        scope.launch {
+                            val outFile = File(info.file.parentFile, "opt_${info.file.name}")
+                            val runRes = withContext(Dispatchers.IO) {
+                                NativeRustPdfBridge.compressPdf(
+                                    inputFile = info.file,
+                                    displayName = info.displayName,
+                                    outputFile = outFile,
+                                    config = RustCompressionConfig(mode = optimizationMode),
+                                    onProgress = { p -> optimizeProgress = p },
+                                )
+                            }
+                            isOptimizingPdf = false
+                            runRes.onSuccess { res ->
+                                optimizedResult = res
+                                if (!res.alreadyOptimal && outFile.exists() && outFile.length() > 100L) {
+                                    optimizedFile = outFile
+                                }
+                            }.onFailure { err ->
+                                pdfError = err.message
+                            }
+                        }
+                    },
+                    lang = lang,
+                    useBnDigits = useBnDigits,
+                    enabled = !isUploading,
+                )
+            }
+        }
+
+        // Rights Confirmation
+        item(key = "upload_rights") {
+            val showRightsMissing = attemptedSubmit && !rightsConfirmed
+            BoooqdGlassSurface(
+                shape = RoundedCornerShape(20.dp),
+                tone = BoooqdGlassTone.SUBTLE,
+                borderColor = if (showRightsMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                borderWidth = if (showRightsMissing) 1.dp else 0.75.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .boooqdErrorShake(rightsShake),
+            ) {
+                AnimatedCheckToggle(
+                    checked = rightsConfirmed,
+                    onCheckedChange = {
+                        if (!isUploading) {
+                            rightsConfirmed = it
+                            onClearUploadError()
+                        }
+                    },
+                    label = if (isBn) {
+                        "আমি নিশ্চিত করছি যে এই বইটি পাবলিক ডোমেইন, ওপেন-লাইসেন্সড অথবা শেয়ার করার অনুমতি আমার রয়েছে।"
+                    } else {
+                        "I confirm this work is public domain, openly licensed, or I hold permission to share it."
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp)
+                        .testTag("upload_rights_checkbox"),
+                )
+            }
+        }
+
+        // Submit CTA
+        item(key = "upload_submit") {
+            val submitInteraction = remember { MutableInteractionSource() }
+            val activeBannerError = when {
+                !uploadError.isNullOrBlank() -> uploadError
+                attemptedSubmit && missingUploadReason != null -> missingUploadReason
+                else -> null
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AnimatedVisibility(visible = !uploadError.isNullOrBlank() && existingDuplicateBook != null) {
+                    existingDuplicateBook?.let { match ->
+                        ExistingDatabaseBookCard(
+                            book = match,
+                            currentUserId = session.userId,
+                            lang = lang,
+                            useBnDigits = useBnDigits,
+                            onReadNow = { onReadExistingBook(match) },
+                            onOpenDetails = { onOpenExistingBook(match) },
+                            testTagPrefix = "upload_error_existing_book",
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !activeBannerError.isNullOrBlank() && (uploadError.isNullOrBlank() || existingDuplicateBook == null),
+                ) {
+                    BoooqdGlassSurface(
+                        shape = RoundedCornerShape(20.dp),
+                        tone = BoooqdGlassTone.SUBTLE,
+                        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
+                        borderWidth = 0.9.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("upload_error_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = activeBannerError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (!canSubmit) {
+                            attemptedSubmit = true
+                            submitErrorShake++
+                            scope.launch {
+                                val draftOffset = if (restorableDraft != null) 1 else 0
+                                when {
+                                    effectivePdfFile == null -> {
+                                        pdfShake++
+                                        uploadListState.animateScrollToItem(1 + draftOffset)
+                                    }
+                                    title.trim().length < 2 || cleanNiche.length < 2 -> {
+                                        metaShake++
+                                        uploadListState.animateScrollToItem(2 + draftOffset)
+                                    }
+                                    !rightsConfirmed -> {
+                                        rightsShake++
+                                        uploadListState.animateScrollToItem(4 + draftOffset)
+                                    }
+                                }
+                            }
+                            return@Button
+                        }
+
+                        // Commit any uncommitted hashtag still typed in the input box
+                        val trailingTag = HashtagUtils.normalizeTagName(hashtagInput)
+                        val finalTags = if (trailingTag.isNotEmpty() && hashtags.none { it.equals(trailingTag, ignoreCase = true) }) {
+                            (hashtags + trailingTag).take(15)
+                        } else {
+                            hashtags
+                        }
+                        if (trailingTag.isNotEmpty()) {
+                            hashtags = finalTags
+                            hashtagInput = ""
+                        }
+
+                        attemptedSubmit = false
+                        onClearUploadError()
+                        val info = stagedPdf ?: return@Button
+                        val isOptimized = optimizedFile != null && optimizedFile == effectivePdfFile
+                        val submitFile = effectivePdfFile ?: info.file
+                        val coverToUse = customCoverFile ?: info.autoCoverFile
+                        val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
+                        val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
+
+                        val resolvedAvatar = selectedAuthorAvatarUrl
+                            ?: authors.firstOrNull { it.name.trim().equals(author.trim(), ignoreCase = true) }?.avatarUrl
+
+                        val dispatchUpload: () -> Unit = {
+                            uploadCoverBitmapSnap = info.autoCoverBitmap
+                            uploadCoverUriSnap = customCoverUri
+                            uploadTitleSnap = title.trim()
+                            uploadAuthorSnap = author.trim()
+                            uploadBytesSnap = submitFile.length()
+                            pendingSuccessReset = false
+                            choreographyPhase = UploadChoreographyPhase.UPLOADING
+
+                            onUploadBook(
+                                submitFile,
+                                coverToUse,
+                                title.trim(),
+                                author.trim(),
+                                cleanNiche,
+                                matchedCategory?.id?.takeIf { it > 0 },
+                                language,
+                                description.trim(),
+                                finalTags,
+                                year,
+                                editionLabel.trim().ifBlank { null },
+                                isPrivate,
+                                if (!isOptimized) info.probe.sha256Hex else null,
+                                if (!isOptimized) info.probe.headHex else null,
+                                if (isOptimized) true else info.ownedByStaging,
+                                pages,
+                                resolvedAvatar,
+                                publishedDateText.trim().ifBlank { null },
+                                editionNumberText.toIntOrNull()?.takeIf { it > 0 },
+                                pendingEditionParentBook?.id,
+                                pendingEditionParentBook?.workGroupId ?: pendingEditionParentBook?.id,
+                            ) {
+                                // Handled via uploadSuccessToken -> ASCENDING -> RESTORING_UI choreography
+                            }
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingDispatchAction = dispatchUpload
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            dispatchUpload()
+                        }
+                    },
+                    enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
+                    interactionSource = submitInteraction,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .boooqdErrorShake(submitErrorShake)
+                        .boooqdPressScale(submitInteraction)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("upload_submit_button"),
+                ) {
+                    Icon(Icons.Outlined.CloudUpload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isUploading) {
+                            if (isBn) "ব্যাকগ্রাউন্ডে আপলোড হচ্ছে..." else "Uploading in background..."
+                        } else {
+                            if (isBn) "লাইব্রেরিতে জমা দিন" else "Submit to Library"
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                AnimatedSuccessCheck(
+                    visible = uploadSuccessCheck,
+                    size = 44.dp,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+            }
+        }
+
+        // 2. Three-Cloud Heart & Connector-Free Floating White Book Stage (only when enabled in Settings)
+        if (uploadCloudAnimationEnabled && (
+                choreographyPhase == UploadChoreographyPhase.UPLOADING ||
+                    choreographyPhase == UploadChoreographyPhase.ASCENDING
+                )
+        ) {
             CloudHeartBookUploadStage(
                 phase = choreographyPhase,
                 progress = uploadProgress,
-                bookTitle = activeUploadTitle ?: title,
-                bookAuthor = activeUploadAuthor ?: author,
-                coverBitmap = stagedFile?.autoCoverBitmap,
-                coverUri = customCoverUri,
+                bookTitle = uploadTitleSnap.ifBlank { activeUploadTitle ?: title },
+                bookAuthor = uploadAuthorSnap.ifBlank { activeUploadAuthor ?: author },
+                coverBitmap = uploadCoverBitmapSnap ?: stagedPdf?.autoCoverBitmap,
+                coverUri = uploadCoverUriSnap ?: customCoverUri,
                 lang = lang,
-                onAscendFinished = {},
+                onAscendFinished = {
+                    if (pendingSuccessReset) {
+                        resetFormAfterSuccess()
+                        pendingSuccessReset = false
+                    }
+                    choreographyPhase = UploadChoreographyPhase.RESTORING_UI
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = 74.dp, bottom = boooqdBottomNavClearance(80.dp)),
             )
         }
 
+        // 3. Maintained Top Loading Bar across upload lifecycle
         AnimatedVisibility(
             visible = showPinnedBar,
             enter = fadeIn(tween(150)),
@@ -1303,11 +1572,17 @@ fun UploadScreen(
             PinnedUploadLoadingBar(
                 progress = uploadProgress,
                 phase = choreographyPhase,
-                title = activeUploadTitle ?: title,
-                bytesTotal = activeUploadBytes,
+                title = uploadTitleSnap.ifBlank { activeUploadTitle ?: title },
+                bytesTotal = uploadBytesSnap.takeIf { it > 0L }
+                    ?: activeUploadBytes.takeIf { it > 0L }
+                    ?: effectivePdfFile?.length()
+                    ?: 0L,
                 lang = lang,
                 useBnDigits = useBnDigits,
-                onCancelUpload = onCancelUpload,
+                onCancelUpload = {
+                    choreographyPhase = UploadChoreographyPhase.IDLE
+                    onCancelUpload()
+                },
             )
         }
     }

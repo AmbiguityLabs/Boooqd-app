@@ -53,7 +53,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -2032,11 +2031,7 @@ fun BoooqdGlassToastHost(
             onClick = onDismiss,
             shape = CircleShape,
             tone = BoooqdGlassTone.SHEET,
-            borderColor = if (isSuccess) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-            } else {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-            },
+            borderColor = if (isSuccess) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else glass.border,
             shadowElevation = 12.dp,
         ) {
             Row(
@@ -2052,9 +2047,9 @@ fun BoooqdGlassToastHost(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Outlined.ErrorOutline,
+                        imageVector = Icons.Outlined.CheckCircle,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
