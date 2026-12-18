@@ -1263,12 +1263,12 @@ fun OpenShelfApp(
                                     onSelectAuthor = { author -> viewModel.openAuthorMiniApp(author) },
                                     onSelectCategory = { cat -> viewModel.navigateToCategory(cat) },
                                     onSelectRelatedBook = { rel -> viewModel.openBookDetail(rel) },
-                                    onAddToCollection = { colId, b -> viewModel.addBookToLocalCollection(colId, b) },
+                                    onAddToCollection = { colId, b -> viewModel.addBookToManagedCollection(colId, b) },
                                     onSubmitReview = { rating, body -> viewModel.postReview(selectedBook.id, rating, body) },
                                     onOpenPublicProfile = { uploaderId -> viewModel.openPublicProfile(uploaderId) },
                                     onReportBook = { bookId, reason, details -> viewModel.submitBookReport(bookId, reason, details) },
                                     userCreatedAuthorGroups = state.userCreatedAuthorGroups,
-                                    onToggleCollection = { colId, b -> viewModel.toggleBookInLocalCollection(colId, b) },
+                                    onToggleCollection = { colId, b -> viewModel.toggleBooksInManagedCollection(colId, listOf(b)) },
                                     onCreateCollectionWithBook = { name, b -> viewModel.createBooklistAndAddBook(name, b) },
                                     candidateBooksForBooklist = remember(
                                         state.history,
@@ -1282,19 +1282,19 @@ fun OpenShelfApp(
                                     myUploadsForBooklist = state.myUploads,
                                     onLoadBooksByIdsForBooklist = { ids -> viewModel.loadBooksByIdsCached(ids) },
                                     onToggleCollectionBooks = { colId, books ->
-                                        viewModel.toggleBooksInLocalCollection(colId, books)
+                                        viewModel.toggleBooksInManagedCollection(colId, books)
                                     },
                                     onCreateCollectionWithBooks = { name, books ->
                                         viewModel.createBooklistAndAddBooks(name, books)
                                     },
                                     onReorderCollectionBooks = { colId, orderedIds ->
-                                        viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+                                        viewModel.reorderBooksInManagedCollection(colId, orderedIds)
                                     },
                                     onRenameCollection = { colId, newName ->
-                                        viewModel.renameLocalCollection(colId, newName)
+                                        viewModel.updateManagedCollectionMetadata(colId, newName)
                                     },
                                     onDeleteCollection = { colId ->
-                                        viewModel.deleteLocalCollection(colId)
+                                        viewModel.deleteManagedCollection(colId)
                                     },
                                     downloadRecord = state.downloadRecords[selectedBook.id],
                                     onPauseDownload = { book -> viewModel.pauseBookDownload(book.id) },
@@ -1848,19 +1848,19 @@ private fun SingleTabContent(
             onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
             onClearHistory = { viewModel.clearHistory() },
             onToggleCollectionBooks = { colId, books ->
-                viewModel.toggleBooksInLocalCollection(colId, books)
+                viewModel.toggleBooksInManagedCollection(colId, books)
             },
             onCreateCollectionWithBooks = { name, books ->
                 viewModel.createBooklistAndAddBooks(name, books)
             },
             onReorderCollectionBooks = { colId, orderedIds ->
-                viewModel.reorderBooksInLocalCollection(colId, orderedIds)
+                viewModel.reorderBooksInManagedCollection(colId, orderedIds)
             },
             onRenameCollection = { colId, newName ->
-                viewModel.renameLocalCollection(colId, newName)
+                viewModel.updateManagedCollectionMetadata(colId, newName)
             },
             onDeleteCollection = { colId ->
-                viewModel.deleteLocalCollection(colId)
+                viewModel.deleteManagedCollection(colId)
             },
             onPauseDownload = { viewModel.pauseBookDownload(it) },
             onResumeDownload = { viewModel.startOrResumeBookDownload(it) },

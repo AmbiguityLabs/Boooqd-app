@@ -474,11 +474,15 @@ fun LibraryScreen(
             ) { currentFeedId ->
                 when (currentFeedId) {
                     LibraryFeedId.BOOKLISTS -> {
-                        val filteredCols = remember(allCols, colScope, colKind) {
+                        val currentUserId = state.prefs.session?.userId
+                        val filteredCols = remember(allCols, colScope, colKind, currentUserId) {
                             allCols.filter { col ->
+                                val isMine = col.isLocal ||
+                                    col.id.startsWith("local_") ||
+                                    (!currentUserId.isNullOrBlank() && col.ownerId == currentUserId)
                                 val scopeOk = when (colScope) {
-                                    "mine" -> col.isLocal
-                                    "public" -> !col.isLocal
+                                    "mine" -> isMine
+                                    "public" -> !col.isLocal && !col.id.startsWith("local_") && col.isPublic
                                     else -> true
                                 }
                                 val kindNorm = col.kind.lowercase(Locale.US)
@@ -567,7 +571,10 @@ fun LibraryScreen(
                                                 onClick = { onSelectCollection(col) },
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
-                                            if (col.isLocal) {
+                                            val canEditCol = col.isLocal ||
+                                                col.id.startsWith("local_") ||
+                                                (!currentUserId.isNullOrBlank() && col.ownerId == currentUserId)
+                                            if (canEditCol) {
                                                 Surface(
                                                     onClick = {
                                                         builderCollection = col

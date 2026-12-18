@@ -757,23 +757,34 @@ class LocalShelfStore(private val context: Context) {
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").trim()
+                val name = o.optString("name").trim()
+                if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
                 val idsArr = o.optJSONArray("bookIds") ?: JSONArray()
-                val ids = (0 until idsArr.length()).map { idsArr.getString(it) }
+                val ids = (0 until idsArr.length())
+                    .mapNotNull { idx -> idsArr.optString(idx).takeIf { it.isNotBlank() } }
                 val covArr = o.optJSONArray("previewCovers") ?: JSONArray()
-                val covers = (0 until covArr.length()).mapNotNull { j -> covArr.optString(j).takeIf { it.isNotBlank() } }
+                val covers = (0 until covArr.length())
+                    .mapNotNull { j -> covArr.optString(j).takeIf { it.isNotBlank() } }
+                val isLocal = if (id.startsWith("local_")) true else o.optBoolean("isLocal", true)
                 BookCollection(
-                    id = o.getString("id"),
-                    name = o.getString("name"),
+                    id = id,
+                    name = name,
                     description = o.optString("description").takeIf { it.isNotBlank() },
-                    kind = "personal",
-                    accentTone = o.optString("accentTone", "evergreen"),
-                    isPublic = false,
-                    isLocal = true,
+                    kind = o.optString("kind", "personal").ifBlank { "personal" },
+                    authorFocus = o.optString("authorFocus").takeIf { it.isNotBlank() },
+                    accentTone = o.optString("accentTone", "evergreen").ifBlank { "evergreen" },
+                    coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
+                    isPublic = o.optBoolean("isPublic", false),
+                    isLocal = isLocal,
+                    ownerId = o.optString("ownerId", ""),
+                    saveCount = o.optInt("saveCount", 0),
+                    iSaved = o.optBoolean("iSaved", false),
                     bookIds = ids,
                     previewCovers = covers,
-                    bookCount = ids.size,
+                    bookCount = maxOf(ids.size, o.optInt("bookCount", ids.size)),
                 )
             }
         }.getOrDefault(emptyList())
@@ -781,13 +792,22 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun saveLocalCollections(cols: List<BookCollection>, userId: String? = null) = withContext(Dispatchers.IO) {
         val arr = JSONArray()
-        for (c in cols) {
+        for (c in cols.distinctBy { it.id }) {
             arr.put(
                 JSONObject().apply {
                     put("id", c.id)
                     put("name", c.name)
                     put("description", c.description ?: "")
+                    put("kind", c.kind)
+                    put("authorFocus", c.authorFocus ?: "")
                     put("accentTone", c.accentTone)
+                    put("coverUrl", c.coverUrl ?: "")
+                    put("isPublic", c.isPublic)
+                    put("isLocal", c.isLocal || c.id.startsWith("local_"))
+                    put("ownerId", c.ownerId)
+                    put("saveCount", c.saveCount)
+                    put("iSaved", c.iSaved)
+                    put("bookCount", maxOf(c.bookCount, c.bookIds.size))
                     put("bookIds", JSONArray(c.bookIds))
                     put("previewCovers", JSONArray(c.previewCovers.filterNotNull()))
                 }

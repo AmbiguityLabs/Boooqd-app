@@ -119,6 +119,23 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         private val TRAILING_PAREN_REGEX = Regex("""\s*\([^)]*\)\s*$""")
         private val POSTGREST_FILTER_UNSAFE_REGEX = Regex("""[%,()\\*'"`]""")
 
+        internal fun normalizeCollectionKind(raw: String?): String =
+            when (raw?.trim()?.lowercase()) {
+                "somogro", "series", "curated", "reading_list" -> raw.trim().lowercase()
+                "personal", "", null -> "reading_list"
+                else -> "reading_list"
+            }
+
+        internal fun normalizeCollectionAccentTone(raw: String?): String =
+            when (raw?.trim()?.lowercase()) {
+                "evergreen", "rust", "indigo", "amber", "crimson" -> raw.trim().lowercase()
+                "teal", "emerald" -> "evergreen"
+                "cobalt", "slate" -> "indigo"
+                "terracotta" -> "rust"
+                "plum", "rose" -> "crimson"
+                else -> "evergreen"
+            }
+
         internal fun sanitizeFilterQuery(raw: String): String =
             raw.trim()
                 .replace(POSTGREST_FILTER_UNSAFE_REGEX, " ")
@@ -3624,93 +3641,91 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         accessToken: String,
         coverLookup: Map<String, String?> = emptyMap(),
     ): Pair<List<BookCollection>, List<BookCollection>> = withContext(Dispatchers.IO) {
-        runCatching {
-            val ownedUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections".toHttpUrl().newBuilder()
+        val ownedUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections".toHttpUrl().newBuilder()
+            .addQueryParameter("select", COLLECTION_SELECT_COLUMNS)
+            .addQueryParameter("owner_id", "eq.$userId")
+            .addQueryParameter("order", "updated_at.desc")
+            .addQueryParameter("limit", "100")
+            .build().toString()
+        val ownedArr = executeSupabaseGetArray(ownedUrl, accessToken)
+
+        val savedJoinUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_saves".toHttpUrl().newBuilder()
+            .addQueryParameter("select", "collection_id")
+            .addQueryParameter("user_id", "eq.$userId")
+            .addQueryParameter("limit", "100")
+            .build().toString()
+        val savedJoinArr = runCatching { executeSupabaseGetArray(savedJoinUrl, accessToken) }.getOrElse { JSONArray() }
+        val savedColIds = (0 until savedJoinArr.length())
+            .mapNotNull { savedJoinArr.getJSONObject(it).optNullableString("collection_id") }
+            .distinct()
+
+        val savedColsArr = if (savedColIds.isNotEmpty()) {
+            val savedUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections".toHttpUrl().newBuilder()
                 .addQueryParameter("select", COLLECTION_SELECT_COLUMNS)
-                .addQueryParameter("owner_id", "eq.$userId")
-                .addQueryParameter("order", "updated_at.desc")
-                .addQueryParameter("limit", "100")
+                .addQueryParameter("id", "in.(${savedColIds.joinToString(",")})")
+                .addQueryParameter("limit", savedColIds.size.toString())
                 .build().toString()
-            val ownedArr = executeSupabaseGetArray(ownedUrl, accessToken)
+            runCatching { executeSupabaseGetArray(savedUrl, accessToken) }.getOrElse { JSONArray() }
+        } else {
+            JSONArray()
+        }
 
-            val savedJoinUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_saves".toHttpUrl().newBuilder()
-                .addQueryParameter("select", "collection_id")
-                .addQueryParameter("user_id", "eq.$userId")
-                .addQueryParameter("limit", "100")
+        val allIds = LinkedHashSet<String>()
+        for (i in 0 until ownedArr.length()) {
+            ownedArr.getJSONObject(i).optNullableString("id")?.let { allIds.add(it) }
+        }
+        allIds.addAll(savedColIds)
+
+        val colToBooks = HashMap<String, MutableList<String>>()
+        if (allIds.isNotEmpty()) {
+            val booksJoinUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books".toHttpUrl().newBuilder()
+                .addQueryParameter("select", COLLECTION_BOOK_SELECT_COLUMNS)
+                .addQueryParameter("collection_id", "in.(${allIds.joinToString(",")})")
+                .addQueryParameter("order", "position.asc")
+                .addQueryParameter("limit", "1000")
                 .build().toString()
-            val savedJoinArr = runCatching { executeSupabaseGetArray(savedJoinUrl, accessToken) }.getOrElse { JSONArray() }
-            val savedColIds = (0 until savedJoinArr.length())
-                .mapNotNull { savedJoinArr.getJSONObject(it).optNullableString("collection_id") }
-                .distinct()
-
-            val savedColsArr = if (savedColIds.isNotEmpty()) {
-                val savedUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections".toHttpUrl().newBuilder()
-                    .addQueryParameter("select", COLLECTION_SELECT_COLUMNS)
-                    .addQueryParameter("id", "in.(${savedColIds.joinToString(",")})")
-                    .addQueryParameter("limit", savedColIds.size.toString())
-                    .build().toString()
-                runCatching { executeSupabaseGetArray(savedUrl, accessToken) }.getOrElse { JSONArray() }
-            } else {
-                JSONArray()
-            }
-
-            val allIds = LinkedHashSet<String>()
-            for (i in 0 until ownedArr.length()) {
-                ownedArr.getJSONObject(i).optNullableString("id")?.let { allIds.add(it) }
-            }
-            allIds.addAll(savedColIds)
-
-            val colToBooks = HashMap<String, MutableList<String>>()
-            if (allIds.isNotEmpty()) {
-                val booksJoinUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books".toHttpUrl().newBuilder()
-                    .addQueryParameter("select", COLLECTION_BOOK_SELECT_COLUMNS)
-                    .addQueryParameter("collection_id", "in.(${allIds.joinToString(",")})")
-                    .addQueryParameter("order", "position.asc")
-                    .addQueryParameter("limit", "1000")
-                    .build().toString()
-                val cbArr = runCatching { executeSupabaseGetArray(booksJoinUrl, accessToken) }.getOrElse { JSONArray() }
-                for (i in 0 until cbArr.length()) {
-                    val j = cbArr.getJSONObject(i)
-                    val cid = j.optString("collection_id")
-                    val bid = j.optString("book_id")
-                    if (cid.isNotEmpty() && bid.isNotEmpty()) {
-                        colToBooks.getOrPut(cid) { mutableListOf() }.add(bid)
-                    }
+            val cbArr = runCatching { executeSupabaseGetArray(booksJoinUrl, accessToken) }.getOrElse { JSONArray() }
+            for (i in 0 until cbArr.length()) {
+                val j = cbArr.getJSONObject(i)
+                val cid = j.optString("collection_id")
+                val bid = j.optString("book_id")
+                if (cid.isNotEmpty() && bid.isNotEmpty()) {
+                    colToBooks.getOrPut(cid) { mutableListOf() }.add(bid)
                 }
             }
+        }
 
-            fun parseColArray(arr: JSONArray, savedFlag: Boolean): List<BookCollection> {
-                val list = ArrayList<BookCollection>(arr.length())
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val cid = o.optString("id")
-                    val ids = colToBooks[cid].orEmpty().distinct()
-                    val covers = BooklistAssignmentLogic.buildPreviewCovers(ids, coverLookup)
-                    list.add(
-                        BookCollection(
-                            id = cid,
-                            name = o.optString("name"),
-                            description = o.optNullableString("description"),
-                            kind = o.optString("kind", "reading_list"),
-                            authorFocus = o.optNullableString("author_focus"),
-                            accentTone = o.optString("accent_tone", "evergreen"),
-                            coverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("cover_url")),
-                            isPublic = o.optBoolean("is_public", false),
-                            ownerId = o.optNullableString("owner_id").orEmpty(),
-                            saveCount = o.optInt("save_count", 0),
-                            iSaved = savedFlag || savedColIds.contains(cid),
-                            bookIds = ids,
-                            previewCovers = covers,
-                            bookCount = ids.size,
-                            isLocal = false,
-                        )
+        fun parseColArray(arr: JSONArray, savedFlag: Boolean): List<BookCollection> {
+            val list = ArrayList<BookCollection>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val cid = o.optString("id")
+                val ids = colToBooks[cid].orEmpty().distinct()
+                val covers = BooklistAssignmentLogic.buildPreviewCovers(ids, coverLookup)
+                list.add(
+                    BookCollection(
+                        id = cid,
+                        name = o.optString("name"),
+                        description = o.optNullableString("description"),
+                        kind = o.optString("kind", "reading_list"),
+                        authorFocus = o.optNullableString("author_focus"),
+                        accentTone = o.optString("accent_tone", "evergreen"),
+                        coverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("cover_url")),
+                        isPublic = o.optBoolean("is_public", false),
+                        ownerId = o.optNullableString("owner_id").orEmpty(),
+                        saveCount = o.optInt("save_count", 0),
+                        iSaved = savedFlag || savedColIds.contains(cid),
+                        bookIds = ids,
+                        previewCovers = covers,
+                        bookCount = maxOf(ids.size, o.optInt("book_count", ids.size)),
+                        isLocal = false,
                     )
-                }
-                return list
+                )
             }
+            return list
+        }
 
-            parseColArray(ownedArr, savedFlag = false) to parseColArray(savedColsArr, savedFlag = true)
-        }.getOrDefault(emptyList<BookCollection>() to emptyList())
+        parseColArray(ownedArr, savedFlag = false) to parseColArray(savedColsArr, savedFlag = true)
     }
 
     suspend fun toggleCollectionSave(
@@ -3783,34 +3798,41 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         kind: String,
         isPublic: Boolean,
         accessToken: String,
-    ): BookCollection? = withContext(Dispatchers.IO) {
+        accentTone: String = "evergreen",
+    ): BookCollection = withContext(Dispatchers.IO) {
+        val safeKind = normalizeCollectionKind(kind)
+        val safeTone = normalizeCollectionAccentTone(accentTone)
         val payload = JSONObject().apply {
             put("owner_id", userId)
             put("name", name.trim())
             if (!description.isNullOrBlank()) put("description", description.trim())
-            put("kind", kind)
+            put("kind", safeKind)
+            put("accent_tone", safeTone)
             put("is_public", isPublic)
         }
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections"
         val req = Request.Builder()
-            .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/collections")
+            .url(url)
             .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
             .header("Authorization", "Bearer $accessToken")
             .header("Prefer", "return=representation")
             .post(payload.toString().toRequestBody(jsonMediaType))
             .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val arr = JSONArray(resp.body?.string().orEmpty())
-            if (arr.length() == 0) return@use null
+
+        fun parseCreatedCollection(rawJson: String): BookCollection {
+            val arr = JSONArray(rawJson)
+            if (arr.length() == 0) {
+                throw OpenShelfApiException(500, "Server returned an empty booklist response")
+            }
             val o = arr.getJSONObject(0)
             publicCollectionsCache = null
-            BookCollection(
+            return BookCollection(
                 id = o.optString("id"),
-                name = o.optString("name"),
+                name = o.optString("name", name.trim()),
                 description = o.optNullableString("description"),
-                kind = o.optString("kind", kind),
+                kind = o.optString("kind", safeKind),
                 authorFocus = o.optNullableString("author_focus"),
-                accentTone = o.optString("accent_tone", "evergreen"),
+                accentTone = o.optString("accent_tone", safeTone),
                 coverUrl = OpenShelfConfig.normalizeWorkerCoverUrl(o.optNullableString("cover_url")),
                 isPublic = o.optBoolean("is_public", isPublic),
                 ownerId = o.optNullableString("owner_id") ?: userId,
@@ -3821,10 +3843,50 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 isLocal = false,
             )
         }
+
+        client.newCall(req).execute().use { resp ->
+            val rawBody = resp.body?.string().orEmpty()
+            if (resp.isSuccessful) {
+                return@use parseCreatedCollection(rawBody)
+            }
+            if (resp.code == 400) {
+                val minimalPayload = JSONObject().apply {
+                    put("owner_id", userId)
+                    put("name", name.trim())
+                    if (!description.isNullOrBlank()) put("description", description.trim())
+                    put("kind", safeKind)
+                    put("is_public", isPublic)
+                }
+                val retryReq = Request.Builder()
+                    .url(url)
+                    .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+                    .header("Authorization", "Bearer $accessToken")
+                    .header("Prefer", "return=representation")
+                    .post(minimalPayload.toString().toRequestBody(jsonMediaType))
+                    .build()
+                client.newCall(retryReq).execute().use { retryResp ->
+                    val retryBody = retryResp.body?.string().orEmpty()
+                    if (retryResp.isSuccessful) {
+                        return@use parseCreatedCollection(retryBody)
+                    }
+                    throw OpenShelfApiException(
+                        retryResp.code,
+                        parseErrorBody(retryBody, "Could not create booklist"),
+                    )
+                }
+            }
+            throw OpenShelfApiException(
+                resp.code,
+                parseErrorBody(rawBody, "Could not create booklist"),
+            )
+        }
     }
 
     suspend fun addBookToCloudCollection(collectionId: String, bookId: String, accessToken: String) =
         withContext(Dispatchers.IO) {
+            if (!UUID_REGEX.matches(collectionId) || !UUID_REGEX.matches(bookId)) {
+                return@withContext
+            }
             val payload = JSONObject().put("collection_id", collectionId).put("book_id", bookId)
             val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books".toHttpUrl().newBuilder()
                 .addQueryParameter("on_conflict", "collection_id,book_id")
@@ -3918,7 +3980,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             val fullPayload = JSONObject().apply {
                 put("name", name.trim())
                 if (description.isNullOrBlank()) put("description", JSONObject.NULL) else put("description", description.trim())
-                if (!accentTone.isNullOrBlank()) put("accent_tone", accentTone)
+                if (!accentTone.isNullOrBlank()) put("accent_tone", normalizeCollectionAccentTone(accentTone))
                 if (isPublic != null) put("is_public", isPublic)
             }
             val req = Request.Builder()
@@ -3963,7 +4025,10 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         accessToken: String,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanIds = orderedBookIds.distinct()
+            if (!UUID_REGEX.matches(collectionId)) {
+                throw OpenShelfApiException(400, "Invalid cloud booklist id")
+            }
+            val cleanIds = orderedBookIds.filter { UUID_REGEX.matches(it) }.distinct()
             val delUrl = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/collection_books".toHttpUrl().newBuilder()
                 .addQueryParameter("collection_id", "eq.$collectionId")
                 .build().toString()

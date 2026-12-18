@@ -34,6 +34,7 @@ import com.example.openshelf.data.AuthRefreshResult
 import com.example.openshelf.data.BatteryAwarePolicy
 import com.example.openshelf.data.BookUploadWorker
 import com.example.openshelf.data.BoooqdApkInstaller
+import com.example.openshelf.data.CrashLogStore
 import com.example.openshelf.data.ExternalFileActionPref
 import com.example.openshelf.data.HumanMessages
 import com.example.openshelf.data.InstallProgressState
@@ -102,6 +103,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,6 +121,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 enum class OpenShelfTab { HOME, BROWSE, UPLOAD, LIBRARY, HUB, PROFILE, SETTINGS, ADMIN }
 
@@ -480,8 +483,28 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastCheckedUploadSha256: String? = null
     @Volatile
     private var hasTrimmedStreamCacheOnce: Boolean = false
+    private val userScopeEpoch = AtomicLong(0L)
+    private val syncingLocalCollectionIds = ConcurrentHashMap.newKeySet<String>()
 
     private fun currentUserId(): String? = _uiState.value.prefs.session?.userId?.takeIf { it.isNotBlank() }
+
+    private fun logCloudSyncFailure(sourceTag: String, error: Throwable) {
+        if (error is CancellationException) return
+        runCatching {
+            CrashLogStore.recordNonFatalError(
+                context = getApplication(),
+                sourceTag = sourceTag,
+                throwable = error,
+                markUnread = false,
+            )
+        }
+    }
+
+    private suspend fun persistCollectionsToDisk(cols: List<BookCollection>, userId: String?) {
+        withContext(NonCancellable) {
+            store.saveLocalCollections(cols, userId)
+        }
+    }
 
     private data class CachedPdfTicket(
         val ticket: PdfTicket,
@@ -896,11 +919,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             runCatching {
+                val initScopeId = currentUserId()
+                val initScopeEpoch = userScopeEpoch.get()
                 supervisorScope {
                     // 1. Instant Stale-While-Revalidate disk snapshot hydration (< 15ms cold start)
                     val snapshotDef = async { runCatching { store.loadHomeSnapshot() }.getOrNull() }
                     val showcaseDef = async { runCatching { store.loadAllShowcasePrefs() }.getOrDefault(emptyMap()) }
-                    val uid = currentUserId()
+                    val uid = initScopeId
                     val bookmarksDef = async { runCatching { store.loadBookmarks(uid) }.getOrDefault(emptyList()) }
                     val historyDef = async { runCatching { store.loadHistory(uid) }.getOrDefault(emptyList()) }
                     val likesDef = async { runCatching { store.loadLikedIds(uid) }.getOrDefault(emptySet()) }
@@ -943,6 +968,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         }.toMap()
                     }
 
+                    val canHydrateUserScopeFromInit =
+                        !hasInitializedUserScope &&
+                            lastScopedStorageId == uid &&
+                            userScopeEpoch.get() == initScopeEpoch
+
                     if (snapshot != null) {
                         val (mergedList, authors) = withContext(Dispatchers.Default) {
                             val mergedMap = LinkedHashMap<String, Book>(
@@ -956,6 +986,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             list to BoooqdNativeCore.aggregateAuthors(list)
                         }
                         _uiState.update { state ->
+                            val resolvedLocalCols = if (canHydrateUserScopeFromInit && state.localCollections.isEmpty()) {
+                                localCols
+                            } else {
+                                state.localCollections
+                            }
                             state.copy(
                                 isLoadingHome = false,
                                 trendingBooks = snapshot.trending,
@@ -967,30 +1002,35 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 categories = snapshot.categories,
                                 publicCollections = snapshot.collections,
                                 authors = authors,
-                                createdAuthors = createdAuthors,
+                                createdAuthors = if (canHydrateUserScopeFromInit) createdAuthors else state.createdAuthors,
                                 bookRequests = emptyList(),
                                 browseResults = if (state.browseResults.isEmpty()) snapshot.trending else state.browseResults,
-                                bookmarks = bookmarks,
-                                history = history,
-                                likedBookIds = likes,
-                                votedRequestIds = voted,
-                                readingProgress = progress,
-                                pageNotes = notes,
-                                localCollections = localCols,
+                                bookmarks = if (canHydrateUserScopeFromInit) bookmarks else state.bookmarks,
+                                history = if (canHydrateUserScopeFromInit) history else state.history,
+                                likedBookIds = if (canHydrateUserScopeFromInit) likes else state.likedBookIds,
+                                votedRequestIds = if (canHydrateUserScopeFromInit) voted else state.votedRequestIds,
+                                readingProgress = if (canHydrateUserScopeFromInit) progress else state.readingProgress,
+                                pageNotes = if (canHydrateUserScopeFromInit) notes else state.pageNotes,
+                                localCollections = resolvedLocalCols,
                                 showcasePrefsMap = showcases,
                                 downloadRecords = dlMap,
                             )
                         }
-                    } else {
-                        _uiState.update {
-                            it.copy(
+                    } else if (canHydrateUserScopeFromInit) {
+                        _uiState.update { state ->
+                            val resolvedLocalCols = if (state.localCollections.isEmpty()) {
+                                localCols
+                            } else {
+                                state.localCollections
+                            }
+                            state.copy(
                                 bookmarks = bookmarks,
                                 history = history,
                                 likedBookIds = likes,
                                 votedRequestIds = voted,
                                 readingProgress = progress,
                                 pageNotes = notes,
-                                localCollections = localCols,
+                                localCollections = resolvedLocalCols,
                                 createdAuthors = createdAuthors,
                                 showcasePrefsMap = showcases,
                                 downloadRecords = dlMap,
@@ -1009,6 +1049,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun reloadUserScopedShelf(userId: String?) {
+        val myEpoch = userScopeEpoch.incrementAndGet()
         viewModelScope.launch {
             runCatching {
                 supervisorScope {
@@ -1031,6 +1072,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val createdAuthors = createdAuthorsDef.await()
 
                     _uiState.update { state ->
+                        if (userScopeEpoch.get() != myEpoch || currentUserId() != userId) {
+                            return@update state
+                        }
+                        val preservedCloud = if (!userId.isNullOrBlank()) {
+                            state.localCollections.filter {
+                                !it.isLocal && !it.id.startsWith("local_") && (it.ownerId.isBlank() || it.ownerId == userId)
+                            }
+                        } else {
+                            emptyList()
+                        }
+                        val mergedCols = when {
+                            preservedCloud.isNotEmpty() ->
+                                (preservedCloud + localCols.filter { it.isLocal || it.id.startsWith("local_") }).distinctBy { it.id }
+                            userId.isNullOrBlank() ->
+                                localCols.filter { it.isLocal || it.id.startsWith("local_") }
+                            else -> localCols
+                        }
                         state.copy(
                             bookmarks = bookmarks,
                             history = history,
@@ -1038,7 +1096,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             votedRequestIds = voted,
                             readingProgress = progress,
                             pageNotes = notes,
-                            localCollections = localCols,
+                            localCollections = mergedCols,
                             savedPublicCollections = emptyList(),
                             followedAuthors = emptySet(),
                             notifiedAuthors = emptySet(),
@@ -2017,6 +2075,132 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private suspend fun syncPendingLocalCollectionToCloud(
+        tempCollection: BookCollection,
+        userId: String,
+        notifyOnError: Boolean = true,
+    ) {
+        if (!tempCollection.isLocal && !tempCollection.id.startsWith("local_")) return
+        if (!syncingLocalCollectionIds.add(tempCollection.id)) return
+        try {
+            val createdCloud = withFreshAuth { fresh ->
+                val created = api.createCloudCollection(
+                    userId = fresh.userId,
+                    name = tempCollection.name,
+                    description = tempCollection.description,
+                    kind = tempCollection.kind,
+                    isPublic = tempCollection.isPublic,
+                    accessToken = fresh.accessToken,
+                    accentTone = tempCollection.accentTone,
+                )
+                val cloudBookIds = tempCollection.bookIds.filterNot { it.startsWith("local_") }.distinct()
+                if (cloudBookIds.isNotEmpty()) {
+                    api.replaceCloudCollectionBooks(created.id, cloudBookIds, fresh.accessToken).getOrThrow()
+                }
+                created.copy(
+                    ownerId = fresh.userId,
+                    bookIds = tempCollection.bookIds,
+                    previewCovers = tempCollection.previewCovers,
+                    bookCount = tempCollection.bookIds.size,
+                    isLocal = false,
+                )
+            }
+
+            var updatedListSnapshot: List<BookCollection> = emptyList()
+            var needsExtraMetadataUpdate: BookCollection? = null
+            var needsExtraBooksSync: BookCollection? = null
+            var wasDeletedWhileUploading = false
+
+            _uiState.update { state ->
+                val liveTemp = state.localCollections.firstOrNull { it.id == tempCollection.id }
+                if (liveTemp == null) {
+                    wasDeletedWhileUploading = true
+                    return@update state
+                }
+                val finalCol = createdCloud.copy(
+                    name = liveTemp.name,
+                    description = liveTemp.description,
+                    accentTone = liveTemp.accentTone,
+                    bookIds = liveTemp.bookIds,
+                    previewCovers = liveTemp.previewCovers,
+                    bookCount = liveTemp.bookIds.size,
+                    isLocal = false,
+                    ownerId = createdCloud.ownerId.ifBlank { userId },
+                )
+                if (liveTemp.name != tempCollection.name ||
+                    liveTemp.description != tempCollection.description ||
+                    liveTemp.accentTone != tempCollection.accentTone
+                ) {
+                    needsExtraMetadataUpdate = finalCol
+                }
+                if (liveTemp.bookIds != tempCollection.bookIds) {
+                    needsExtraBooksSync = finalCol
+                }
+                val nextCols = state.localCollections.map { col ->
+                    if (col.id == tempCollection.id) finalCol else col
+                }.distinctBy { it.id }
+                updatedListSnapshot = nextCols
+                state.copy(
+                    localCollections = nextCols,
+                    selectedCollection = if (state.selectedCollection?.id == tempCollection.id) finalCol else state.selectedCollection,
+                )
+            }
+
+            if (wasDeletedWhileUploading) {
+                runCatching {
+                    withFreshAuth { fresh -> api.deleteCloudCollection(createdCloud.id, fresh.accessToken) }
+                }
+                return
+            }
+
+            if (updatedListSnapshot.isNotEmpty() && currentUserId() == userId) {
+                persistCollectionsToDisk(updatedListSnapshot, userId)
+            }
+
+            needsExtraMetadataUpdate?.let { modCol ->
+                runCatching {
+                    withFreshAuth { fresh ->
+                        api.updateCloudCollection(
+                            collectionId = modCol.id,
+                            name = modCol.name,
+                            description = modCol.description,
+                            accentTone = modCol.accentTone,
+                            isPublic = modCol.isPublic,
+                            accessToken = fresh.accessToken,
+                        ).getOrThrow()
+                    }
+                }.onFailure { logCloudSyncFailure("BooklistCloudUpdateAfterCreate", it) }
+            }
+            needsExtraBooksSync?.let { modCol ->
+                val cleanIds = modCol.bookIds.filterNot { it.startsWith("local_") }.distinct()
+                runCatching {
+                    withFreshAuth { fresh ->
+                        api.replaceCloudCollectionBooks(modCol.id, cleanIds, fresh.accessToken).getOrThrow()
+                    }
+                }.onFailure { logCloudSyncFailure("BooklistCloudBooksAfterCreate", it) }
+            }
+        } catch (e: SessionExpiredException) {
+            logCloudSyncFailure("BooklistCloudCreate", e)
+            if (notifyOnError) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            }
+        } catch (e: Exception) {
+            logCloudSyncFailure("BooklistCloudCreate", e)
+            if (notifyOnError) {
+                val lang = _uiState.value.prefs.lang
+                val detail = HumanMessages.fromThrowable(
+                    e,
+                    lang,
+                    "Saved locally, but cloud sync failed.",
+                    "ফোনে সেভ হয়েছে, তবে ক্লাউডে সিঙ্ক করা যায়নি।",
+                )
+                _uiState.update { it.copy(snackbarMessage = detail) }
+            }
+        } finally {
+            syncingLocalCollectionIds.remove(tempCollection.id)
+        }
+    }
+
     fun saveOrUpdateLocalCollection(
         existingId: String?,
         name: String,
@@ -2035,38 +2219,94 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 .distinct()
                 .take(BooklistAssignmentLogic.MAX_PREVIEW_COVERS)
             val isBn = _uiState.value.prefs.lang == AppLang.BN
+            val uid = currentUserId()
 
             val current = _uiState.value.localCollections
-            val existing = existingId?.let { id -> current.firstOrNull { it.id == id } }
-            val updated = if (existing != null) {
-                current.map { col ->
-                    if (col.id == existing.id) {
-                        col.copy(
-                            name = clean,
-                            description = cleanDesc,
-                            accentTone = accentTone,
-                            bookIds = bookIds,
-                            previewCovers = previewCovers,
-                            bookCount = bookIds.size,
-                        )
-                    } else col
-                }
-            } else {
-                val created = BookCollection(
-                    id = "local_${UUID.randomUUID()}",
+            val existing = existingId?.let { id ->
+                current.firstOrNull { it.id == id } ?: findEditableCloudCollection(_uiState.value, id)
+            }
+
+            if (existing != null && !existing.isLocal && !existing.id.startsWith("local_")) {
+                val nextCol = existing.copy(
                     name = clean,
                     description = cleanDesc,
-                    kind = "personal",
                     accentTone = accentTone,
-                    isPublic = false,
-                    isLocal = true,
                     bookIds = bookIds,
                     previewCovers = previewCovers,
                     bookCount = bookIds.size,
                 )
-                listOf(created) + current
+                applyCloudCollectionUpdateToState(
+                    updatedCol = nextCol,
+                    orderedBooks = distinctBooks,
+                    snackbar = if (isBn) "বুকলিস্ট আপডেট হয়েছে" else "Booklist updated",
+                )
+                try {
+                    withFreshAuth { fresh ->
+                        api.updateCloudCollection(
+                            collectionId = existing.id,
+                            name = clean,
+                            description = cleanDesc,
+                            accentTone = accentTone,
+                            accessToken = fresh.accessToken,
+                        ).getOrThrow()
+                        api.replaceCloudCollectionBooks(
+                            collectionId = existing.id,
+                            orderedBookIds = bookIds.filterNot { it.startsWith("local_") },
+                            accessToken = fresh.accessToken,
+                        ).getOrThrow()
+                    }
+                } catch (e: SessionExpiredException) {
+                    logCloudSyncFailure("BooklistCloudEdit", e)
+                    applyCloudCollectionUpdateToState(existing)
+                    _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+                } catch (e: Exception) {
+                    logCloudSyncFailure("BooklistCloudEdit", e)
+                    applyCloudCollectionUpdateToState(existing)
+                    val lang = _uiState.value.prefs.lang
+                    _uiState.update {
+                        it.copy(
+                            snackbarMessage = HumanMessages.fromThrowable(
+                                e,
+                                lang,
+                                "Could not update booklist.",
+                                "বুকলিস্ট আপডেট করা যায়নি।",
+                            ),
+                        )
+                    }
+                }
+                return@launch
             }
-            store.saveLocalCollections(updated, currentUserId())
+
+            val targetCollection: BookCollection
+            val updated = if (existing != null) {
+                targetCollection = existing.copy(
+                    name = clean,
+                    description = cleanDesc,
+                    accentTone = accentTone,
+                    bookIds = bookIds,
+                    previewCovers = previewCovers,
+                    bookCount = bookIds.size,
+                )
+                current.map { col ->
+                    if (col.id == existing.id) targetCollection else col
+                }
+            } else {
+                targetCollection = BookCollection(
+                    id = "local_${UUID.randomUUID()}",
+                    name = clean,
+                    description = cleanDesc,
+                    kind = "reading_list",
+                    accentTone = accentTone,
+                    isPublic = false,
+                    isLocal = true,
+                    ownerId = uid.orEmpty(),
+                    bookIds = bookIds,
+                    previewCovers = previewCovers,
+                    bookCount = bookIds.size,
+                )
+                listOf(targetCollection) + current
+            }
+            persistCollectionsToDisk(updated, uid)
             _uiState.update { state ->
                 val activeCol = state.selectedCollection
                 state.copy(
@@ -2081,6 +2321,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         if (isBn) "বুকলিস্ট তৈরি হয়েছে" else "Booklist created"
                     },
                 )
+            }
+            if (uid != null && (targetCollection.isLocal || targetCollection.id.startsWith("local_"))) {
+                syncPendingLocalCollectionToCloud(targetCollection, uid, notifyOnError = true)
             }
         }
     }
@@ -2189,6 +2432,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addBookToLocalCollection(collectionId: String, book: Book) {
+        val target = _uiState.value.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(_uiState.value, collectionId)
+        if (target != null && !target.isLocal && !target.id.startsWith("local_")) {
+            addBookToManagedCollection(collectionId, book)
+            return
+        }
         viewModelScope.launch {
             val stateSnap = _uiState.value
             val lookup = coverLookupFromState(stateSnap) + (book.id to book.coverUrl)
@@ -2197,7 +2446,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     BooklistAssignmentLogic.toggleBooksInCollection(col, listOf(book), lookup).first
                 } else col
             }
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update {
                 it.copy(
@@ -2213,6 +2462,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleBooksInLocalCollection(collectionId: String, books: List<Book>) {
+        val target = _uiState.value.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(_uiState.value, collectionId)
+        if (target != null && !target.isLocal && !target.id.startsWith("local_")) {
+            toggleBooksInManagedCollection(collectionId, books)
+            return
+        }
         val distinctBooks = books.distinctBy { it.id }
         if (distinctBooks.isEmpty()) return
         viewModelScope.launch {
@@ -2228,7 +2483,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     nextCol
                 } else col
             }
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             val removedIds = distinctBooks.map { it.id }.toSet()
             val count = distinctBooks.size
@@ -2272,14 +2527,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val distinctBooks = books.distinctBy { it.id }
             val existing = _uiState.value.localCollections
+            val uid = currentUserId()
             val created = BookCollection(
                 id = "local_${UUID.randomUUID()}",
                 name = clean,
                 description = null,
-                kind = "personal",
+                kind = "reading_list",
                 accentTone = "evergreen",
                 isPublic = false,
                 isLocal = true,
+                ownerId = uid.orEmpty(),
                 bookIds = distinctBooks.map { it.id },
                 previewCovers = distinctBooks
                     .mapNotNull { it.coverUrl?.takeIf(String::isNotBlank) }
@@ -2288,7 +2545,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 bookCount = distinctBooks.size,
             )
             val updated = listOf(created) + existing
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, uid)
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             val count = distinctBooks.size
             _uiState.update { state ->
@@ -2301,10 +2558,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                 )
             }
+            if (uid != null) {
+                syncPendingLocalCollectionToCloud(created, uid, notifyOnError = true)
+            }
         }
     }
 
     fun removeBookFromLocalCollection(collectionId: String, bookId: String) {
+        val target = _uiState.value.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(_uiState.value, collectionId)
+        if (target != null && !target.isLocal && !target.id.startsWith("local_")) {
+            removeBookFromManagedCollection(collectionId, bookId)
+            return
+        }
         viewModelScope.launch {
             val stateSnap = _uiState.value
             val lookup = coverLookupFromState(stateSnap)
@@ -2323,7 +2589,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 } else col
             }
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, currentUserId())
             _uiState.update { state ->
                 val activeCol = state.selectedCollection
                 state.copy(
@@ -2340,9 +2606,15 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteLocalCollection(collectionId: String) {
+        val target = _uiState.value.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(_uiState.value, collectionId)
+        if (target != null && !target.isLocal && !target.id.startsWith("local_")) {
+            deleteManagedCollection(collectionId)
+            return
+        }
         viewModelScope.launch {
             val updated = _uiState.value.localCollections.filterNot { it.id == collectionId }
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update { state ->
                 state.copy(
@@ -2356,6 +2628,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun reorderBooksInLocalCollection(collectionId: String, orderedBookIds: List<String>) {
+        val target = _uiState.value.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(_uiState.value, collectionId)
+        if (target != null && !target.isLocal && !target.id.startsWith("local_")) {
+            reorderBooksInManagedCollection(collectionId, orderedBookIds)
+            return
+        }
         val cleanIds = orderedBookIds.distinct()
         viewModelScope.launch {
             val stateSnap = _uiState.value
@@ -2376,7 +2654,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 } else col
             }
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, currentUserId())
             _uiState.update { state ->
                 val activeCol = state.selectedCollection
                 val updatedCol = updated.firstOrNull { it.id == collectionId }
@@ -2398,11 +2676,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun renameLocalCollection(collectionId: String, newName: String) {
         val clean = newName.trim()
         if (clean.isEmpty()) return
+        val target = _uiState.value.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(_uiState.value, collectionId)
+        if (target != null && !target.isLocal && !target.id.startsWith("local_")) {
+            updateManagedCollectionMetadata(collectionId, clean)
+            return
+        }
         viewModelScope.launch {
             val updated = _uiState.value.localCollections.map { col ->
                 if (col.id == collectionId) col.copy(name = clean) else col
             }
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, currentUserId())
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update { state ->
                 val activeCol = state.selectedCollection
@@ -2418,15 +2702,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun isCollectionEditableByUser(collection: BookCollection): Boolean {
-        if (collection.isLocal) return true
+        if (collection.isLocal || collection.id.startsWith("local_")) return true
         if (collection.id.startsWith("col_author_")) return false
         val uid = currentUserId() ?: return false
         val isAdmin = _uiState.value.userProfile?.isAdminOrMod == true
         return isAdmin || (!collection.ownerId.isNullOrBlank() && collection.ownerId == uid)
     }
 
+    private fun isLocalOnlyCollection(state: OpenShelfUiState, collectionId: String): Boolean {
+        if (collectionId.startsWith("local_")) return true
+        val matched = state.localCollections.firstOrNull { it.id == collectionId } ?: return false
+        return matched.isLocal
+    }
+
     private fun findEditableCloudCollection(state: OpenShelfUiState, collectionId: String): BookCollection? {
-        val candidate = state.selectedCollection?.takeIf { it.id == collectionId && !it.isLocal }
+        val candidate = state.selectedCollection?.takeIf { it.id == collectionId && !it.isLocal && !it.id.startsWith("local_") }
+            ?: state.localCollections.firstOrNull { it.id == collectionId && !it.isLocal && !it.id.startsWith("local_") }
             ?: state.publicCollections.firstOrNull { it.id == collectionId }
             ?: state.savedPublicCollections.firstOrNull { it.id == collectionId }
             ?: state.publicProfileCollections.firstOrNull { it.id == collectionId }
@@ -2439,8 +2730,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         orderedBooks: List<Book>? = null,
         snackbar: String? = null,
     ) {
+        var persistedLocalCols: List<BookCollection>? = null
         _uiState.update { state ->
             fun List<BookCollection>.replaceMatch() = map { if (it.id == updatedCol.id) updatedCol else it }
+            val nextLocalCollections = state.localCollections.replaceMatch()
+            if (nextLocalCollections != state.localCollections) {
+                persistedLocalCols = nextLocalCollections
+            }
             val nextSelected = if (state.selectedCollection?.id == updatedCol.id) updatedCol else state.selectedCollection
             val nextSelectedBooks = if (state.selectedCollection?.id == updatedCol.id) {
                 orderedBooks ?: run {
@@ -2452,6 +2748,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 state.selectedCollectionBooks
             }
             state.copy(
+                localCollections = nextLocalCollections,
                 publicCollections = state.publicCollections.replaceMatch(),
                 savedPublicCollections = state.savedPublicCollections.replaceMatch(),
                 publicProfileCollections = state.publicProfileCollections.replaceMatch(),
@@ -2461,11 +2758,31 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 snackbarMessage = snackbar ?: state.snackbarMessage,
             )
         }
+        persistedLocalCols?.let { colsToSave ->
+            val uid = currentUserId()
+            viewModelScope.launch { persistCollectionsToDisk(colsToSave, uid) }
+        }
+    }
+
+    fun addBookToManagedCollection(collectionId: String, book: Book) {
+        val stateSnap = _uiState.value
+        val existing = stateSnap.localCollections.firstOrNull { it.id == collectionId }
+            ?: findEditableCloudCollection(stateSnap, collectionId)
+        if (existing != null && existing.bookIds.contains(book.id)) {
+            val isBn = stateSnap.prefs.lang == AppLang.BN
+            _uiState.update {
+                it.copy(
+                    snackbarMessage = if (isBn) "\"${existing.name}\"-এ বইটি ইতিমধ্যেই আছে" else "Already in \"${existing.name}\"",
+                )
+            }
+            return
+        }
+        toggleBooksInManagedCollection(collectionId, listOf(book))
     }
 
     fun toggleBooksInManagedCollection(collectionId: String, books: List<Book>) {
         val stateSnap = _uiState.value
-        if (stateSnap.localCollections.any { it.id == collectionId }) {
+        if (isLocalOnlyCollection(stateSnap, collectionId)) {
             toggleBooksInLocalCollection(collectionId, books)
             return
         }
@@ -2512,9 +2829,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 _uiState.update { it.copy(snackbarMessage = msg) }
             } catch (e: SessionExpiredException) {
+                logCloudSyncFailure("BooklistCloudToggleBooks", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                logCloudSyncFailure("BooklistCloudToggleBooks", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
@@ -2526,7 +2845,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun removeBookFromManagedCollection(collectionId: String, bookId: String) {
         val stateSnap = _uiState.value
-        if (stateSnap.localCollections.any { it.id == collectionId }) {
+        if (isLocalOnlyCollection(stateSnap, collectionId)) {
             removeBookFromLocalCollection(collectionId, bookId)
             return
         }
@@ -2552,9 +2871,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(snackbarMessage = if (isBn) "বইটি লিস্ট থেকে সরানো হয়েছে" else "Removed from booklist")
                 }
             } catch (e: SessionExpiredException) {
+                logCloudSyncFailure("BooklistCloudRemoveBook", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                logCloudSyncFailure("BooklistCloudRemoveBook", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
@@ -2566,7 +2887,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun reorderBooksInManagedCollection(collectionId: String, orderedBookIds: List<String>) {
         val stateSnap = _uiState.value
-        if (stateSnap.localCollections.any { it.id == collectionId }) {
+        if (isLocalOnlyCollection(stateSnap, collectionId)) {
             reorderBooksInLocalCollection(collectionId, orderedBookIds)
             return
         }
@@ -2590,9 +2911,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     api.replaceCloudCollectionBooks(collectionId, preserved, fresh.accessToken).getOrThrow()
                 }
             } catch (e: SessionExpiredException) {
+                logCloudSyncFailure("BooklistCloudReorder", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                logCloudSyncFailure("BooklistCloudReorder", e)
                 applyCloudCollectionUpdateToState(targetCol, stateSnap.selectedCollectionBooks)
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
@@ -2614,7 +2937,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         val stateSnap = _uiState.value
         val isBn = stateSnap.prefs.lang == AppLang.BN
 
-        if (stateSnap.localCollections.any { it.id == collectionId }) {
+        if (isLocalOnlyCollection(stateSnap, collectionId)) {
             viewModelScope.launch {
                 val updated = _uiState.value.localCollections.map { col ->
                     if (col.id == collectionId) {
@@ -2625,7 +2948,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     } else col
                 }
-                store.saveLocalCollections(updated, currentUserId())
+                persistCollectionsToDisk(updated, currentUserId())
                 _uiState.update { state ->
                     val activeCol = state.selectedCollection
                     state.copy(
@@ -2662,9 +2985,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(snackbarMessage = if (isBn) "বুকলিস্টের তথ্য আপডেট হয়েছে" else "Booklist updated")
                 }
             } catch (e: SessionExpiredException) {
+                logCloudSyncFailure("BooklistCloudUpdateMeta", e)
                 applyCloudCollectionUpdateToState(targetCol)
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                logCloudSyncFailure("BooklistCloudUpdateMeta", e)
                 applyCloudCollectionUpdateToState(targetCol)
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
@@ -2676,7 +3001,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteManagedCollection(collectionId: String) {
         val stateSnap = _uiState.value
-        if (stateSnap.localCollections.any { it.id == collectionId }) {
+        if (isLocalOnlyCollection(stateSnap, collectionId)) {
             deleteLocalCollection(collectionId)
             return
         }
@@ -2687,8 +3012,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 withFreshAuth { fresh ->
                     api.deleteCloudCollection(collectionId, fresh.accessToken)
                 }
+                var updatedLocalCols: List<BookCollection>? = null
                 _uiState.update { state ->
+                    val nextLocal = state.localCollections.filterNot { it.id == collectionId }
+                    if (nextLocal != state.localCollections) {
+                        updatedLocalCols = nextLocal
+                    }
                     state.copy(
+                        localCollections = nextLocal,
                         publicCollections = state.publicCollections.filterNot { it.id == collectionId },
                         savedPublicCollections = state.savedPublicCollections.filterNot { it.id == collectionId },
                         publicProfileCollections = state.publicProfileCollections.filterNot { it.id == collectionId },
@@ -2698,9 +3029,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         snackbarMessage = if (isBn) "বুকলিস্ট মুছে ফেলা হয়েছে" else "Booklist deleted",
                     )
                 }
+                updatedLocalCols?.let { cols ->
+                    persistCollectionsToDisk(cols, currentUserId())
+                }
             } catch (e: SessionExpiredException) {
+                logCloudSyncFailure("BooklistCloudDelete", e)
                 _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                logCloudSyncFailure("BooklistCloudDelete", e)
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(snackbarMessage = HumanMessages.fromThrowable(e, lang, "Could not delete booklist.", "বুকলিস্ট মুছে ফেলা যায়নি।"))
@@ -2719,21 +3055,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             }
             val lookup = coverLookupFromState(_uiState.value) + orderedBooks.associate { it.id to it.coverUrl }
             val covers = BooklistAssignmentLogic.buildPreviewCovers(bookIds, lookup, source.previewCovers)
+            val uid = currentUserId()
             val created = BookCollection(
                 id = "local_${UUID.randomUUID()}",
                 name = source.name,
                 description = source.description,
-                kind = "personal",
+                kind = "reading_list",
                 authorFocus = source.authorFocus,
                 accentTone = source.accentTone,
                 isPublic = false,
                 isLocal = true,
+                ownerId = uid.orEmpty(),
                 bookIds = bookIds,
                 previewCovers = covers,
                 bookCount = bookIds.size,
             )
             val updated = listOf(created) + _uiState.value.localCollections
-            store.saveLocalCollections(updated, currentUserId())
+            persistCollectionsToDisk(updated, uid)
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             _uiState.update { state ->
                 state.copy(
@@ -2746,6 +3084,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         "Editable copy saved — you can now add, remove & reorder books"
                     },
                 )
+            }
+            if (uid != null) {
+                syncPendingLocalCollectionToCloud(created, uid, notifyOnError = true)
             }
         }
     }
@@ -5102,7 +5443,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val cloudLikesDef = async { runCatching { api.fetchUserLikedBookIds(activeSession.userId, activeSession.accessToken) }.getOrNull() }
                     val cloudVotesDef = async { runCatching { api.fetchUserVotedRequestIds(activeSession.userId, activeSession.accessToken) }.getOrNull() }
                     val continueDef = async { runCatching { api.fetchContinueReading(activeSession.userId, activeSession.accessToken) }.getOrNull() }
-                    val myColsDef = async { runCatching { api.fetchMyCollections(activeSession.userId, activeSession.accessToken) }.getOrNull() }
+                    val myColsDef = async {
+                        runCatching {
+                            val coverLookup = coverLookupFromState(_uiState.value)
+                            api.fetchMyCollections(activeSession.userId, activeSession.accessToken, coverLookup)
+                        }.onFailure { err ->
+                            logCloudSyncFailure("BooklistCloudFetch", err)
+                        }.getOrNull()
+                    }
                     val authorFollowsDef = async { runCatching { api.fetchUserAuthorFollows(activeSession.userId, activeSession.accessToken) }.getOrNull() }
 
                     val rawProfile = profileDef.await()
@@ -5163,94 +5511,115 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
 
-                    _uiState.update { state ->
-                        val syncedAuthors = syncCreatedAuthorsFromUploads(state.createdAuthors, uploads)
-                        if (syncedAuthors != state.createdAuthors) {
-                            launch { store.saveCreatedAuthors(syncedAuthors, activeSession.userId) }
-                        }
-                        val mergedBookmarks = if (cloudBookmarkIds != null) {
-                            val localOnly = state.bookmarks.filter { it.id.startsWith("local_") }
-                            val byId = LinkedHashMap<String, Book>()
-                            state.bookmarks.forEach { byId[it.id] = it }
-                            cloudBookmarkIds.forEach { id ->
-                                fullPool[id]?.let { b -> byId.putIfAbsent(id, b) }
+                        var finalMergedColsForDisk: List<BookCollection>? = null
+                        var pendingToUploadCols: List<BookCollection> = emptyList()
+                        _uiState.update { state ->
+                            val syncedAuthors = syncCreatedAuthorsFromUploads(state.createdAuthors, uploads)
+                            if (syncedAuthors != state.createdAuthors) {
+                                launch { store.saveCreatedAuthors(syncedAuthors, activeSession.userId) }
                             }
-                            val combined = (localOnly + byId.values.filterNot { it.id.startsWith("local_") }).distinctBy { it.id }
-                            if (combined != state.bookmarks) {
-                                launch { store.saveBookmarks(combined, activeSession.userId) }
-                            }
-                            combined
-                        } else state.bookmarks
+                            val mergedBookmarks = if (cloudBookmarkIds != null) {
+                                val localOnly = state.bookmarks.filter { it.id.startsWith("local_") }
+                                val byId = LinkedHashMap<String, Book>()
+                                state.bookmarks.forEach { byId[it.id] = it }
+                                cloudBookmarkIds.forEach { id ->
+                                    fullPool[id]?.let { b -> byId.putIfAbsent(id, b) }
+                                }
+                                val combined = (localOnly + byId.values.filterNot { it.id.startsWith("local_") }).distinctBy { it.id }
+                                if (combined != state.bookmarks) {
+                                    launch { store.saveBookmarks(combined, activeSession.userId) }
+                                }
+                                combined
+                            } else state.bookmarks
 
-                        val mergedLikes = if (cloudLikedIds != null) {
-                            val next = state.likedBookIds + cloudLikedIds
-                            if (next != state.likedBookIds) {
-                                launch { store.saveLikedIds(next, activeSession.userId) }
-                            }
-                            next
-                        } else state.likedBookIds
+                            val mergedLikes = if (cloudLikedIds != null) {
+                                val next = state.likedBookIds + cloudLikedIds
+                                if (next != state.likedBookIds) {
+                                    launch { store.saveLikedIds(next, activeSession.userId) }
+                                }
+                                next
+                            } else state.likedBookIds
 
-                        val mergedVoted = if (cloudVotedIds != null) {
-                            val next = state.votedRequestIds + cloudVotedIds
-                            if (next != state.votedRequestIds) {
-                                launch { store.saveVotedRequestIds(next, activeSession.userId) }
-                            }
-                            next
-                        } else state.votedRequestIds
+                            val mergedVoted = if (cloudVotedIds != null) {
+                                val next = state.votedRequestIds + cloudVotedIds
+                                if (next != state.votedRequestIds) {
+                                    launch { store.saveVotedRequestIds(next, activeSession.userId) }
+                                }
+                                next
+                            } else state.votedRequestIds
 
-                        val mergedProgress = if (!cloudContinueMap.isNullOrEmpty()) {
-                            val byBookId = state.readingProgress.associateBy { it.bookId }.toMutableMap()
-                            var changed = false
-                            cloudContinueMap.forEach { (bookId, pageOneBased) ->
-                                val zeroBased = (pageOneBased - 1).coerceAtLeast(0)
-                                val existing = byBookId[bookId]
-                                if (existing == null) {
-                                    fullPool[bookId]?.let { b ->
-                                        byBookId[bookId] = ReadingProgress(
-                                            bookId = b.id,
-                                            bookTitle = b.title,
-                                            bookAuthor = b.author,
-                                            coverUrl = b.coverUrl,
-                                            lastPage = zeroBased,
-                                            totalPages = (b.pages ?: 1).coerceAtLeast(zeroBased + 1),
-                                            updatedAtMillis = System.currentTimeMillis(),
-                                            localFilePath = b.localFilePath,
-                                        )
-                                        changed = true
+                            val mergedProgress = if (!cloudContinueMap.isNullOrEmpty()) {
+                                val byBookId = state.readingProgress.associateBy { it.bookId }.toMutableMap()
+                                var changed = false
+                                cloudContinueMap.forEach { (bookId, pageOneBased) ->
+                                    val zeroBased = (pageOneBased - 1).coerceAtLeast(0)
+                                    val existing = byBookId[bookId]
+                                    if (existing == null) {
+                                        fullPool[bookId]?.let { b ->
+                                            byBookId[bookId] = ReadingProgress(
+                                                bookId = b.id,
+                                                bookTitle = b.title,
+                                                bookAuthor = b.author,
+                                                coverUrl = b.coverUrl,
+                                                lastPage = zeroBased,
+                                                totalPages = (b.pages ?: 1).coerceAtLeast(zeroBased + 1),
+                                                updatedAtMillis = System.currentTimeMillis(),
+                                                localFilePath = b.localFilePath,
+                                            )
+                                            changed = true
+                                        }
                                     }
                                 }
-                            }
-                            if (changed) {
-                                val list = byBookId.values.sortedByDescending { it.updatedAtMillis }
-                                launch { store.saveReadingProgress(list, activeSession.userId) }
-                                list
+                                if (changed) {
+                                    val list = byBookId.values.sortedByDescending { it.updatedAtMillis }
+                                    launch { store.saveReadingProgress(list, activeSession.userId) }
+                                    list
+                                } else state.readingProgress
                             } else state.readingProgress
-                        } else state.readingProgress
 
-                        val mergedLocalCols = if (myColsPair != null) {
-                            val localOnes = state.localCollections.filter { it.isLocal }
-                            val cloudOwned = myColsPair.first
-                            (cloudOwned + localOnes).distinctBy { it.id }
-                        } else state.localCollections
+                            val mergedLocalCols = if (myColsPair != null) {
+                                val localOnes = state.localCollections.filter { it.isLocal || it.id.startsWith("local_") }
+                                val cloudOwned = myColsPair.first
+                                val combined = (cloudOwned + localOnes).distinctBy { it.id }
+                                finalMergedColsForDisk = combined
+                                pendingToUploadCols = localOnes
+                                combined
+                            } else state.localCollections
 
-                        state.copy(
-                            userProfile = profile,
-                            userQuota = quota,
-                            myUploads = uploads,
-                            notifications = notifs,
-                            createdAuthors = syncedAuthors,
-                            bookmarks = mergedBookmarks,
-                            likedBookIds = mergedLikes,
-                            votedRequestIds = mergedVoted,
-                            readingProgress = mergedProgress,
-                            localCollections = mergedLocalCols,
-                            savedPublicCollections = myColsPair?.second ?: state.savedPublicCollections,
-                            followedAuthors = authorFollowsPair?.first ?: state.followedAuthors,
-                            notifiedAuthors = authorFollowsPair?.second ?: state.notifiedAuthors,
-                            allCachedBooks = if (hydratedBooks.isNotEmpty()) {
-                                mergeCatalogBooks(state.allCachedBooks, hydratedBooks)
-                            } else state.allCachedBooks,
-                        )
+                            state.copy(
+                                userProfile = profile,
+                                userQuota = quota,
+                                myUploads = uploads,
+                                notifications = notifs,
+                                createdAuthors = syncedAuthors,
+                                bookmarks = mergedBookmarks,
+                                likedBookIds = mergedLikes,
+                                votedRequestIds = mergedVoted,
+                                readingProgress = mergedProgress,
+                                localCollections = mergedLocalCols,
+                                savedPublicCollections = myColsPair?.second ?: state.savedPublicCollections,
+                                followedAuthors = authorFollowsPair?.first ?: state.followedAuthors,
+                                notifiedAuthors = authorFollowsPair?.second ?: state.notifiedAuthors,
+                                allCachedBooks = if (hydratedBooks.isNotEmpty()) {
+                                    mergeCatalogBooks(state.allCachedBooks, hydratedBooks)
+                                } else state.allCachedBooks,
+                            )
+                        }
+
+                        finalMergedColsForDisk?.let { combined ->
+                            launch { persistCollectionsToDisk(combined, activeSession.userId) }
+                        }
+                        if (pendingToUploadCols.isNotEmpty()) {
+                            launch {
+                                pendingToUploadCols.forEach { pendingCol ->
+                                    syncPendingLocalCollectionToCloud(
+                                        tempCollection = pendingCol,
+                                        userId = activeSession.userId,
+                                        notifyOnError = false,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

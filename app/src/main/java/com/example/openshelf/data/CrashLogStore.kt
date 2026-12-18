@@ -214,6 +214,54 @@ object CrashLogStore {
         }.getOrNull()
     }
 
+    fun recordNonFatalError(
+        context: Context,
+        sourceTag: String,
+        throwable: Throwable,
+        markUnread: Boolean = false,
+    ): CrashLogEntry? {
+        return runCatching {
+            val nowMs = System.currentTimeMillis()
+            val formatted = runCatching {
+                (crashDateFormat.get() ?: SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)).format(Date(nowMs))
+            }.getOrDefault(nowMs.toString())
+
+            val trace = runCatching {
+                val sw = StringWriter(1024)
+                PrintWriter(sw).use { pw -> throwable.printStackTrace(pw) }
+                sw.toString()
+            }.getOrDefault("${throwable::class.java.name}: ${throwable.message.orEmpty()}")
+
+            val rootCause = generateSequence(throwable) { it.cause }.lastOrNull() ?: throwable
+            val rawExcName = rootCause::class.java.simpleName.ifBlank { rootCause::class.java.name }
+            val excName = if (sourceTag.isNotBlank()) "$sourceTag · $rawExcName" else rawExcName
+            val topMsg = (throwable.message ?: rootCause.message).orEmpty()
+            val appVer = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+            val device = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+            val entry = CrashLogEntry(
+                id = UUID.randomUUID().toString(),
+                timestampMs = nowMs,
+                formattedTime = formatted,
+                threadName = CrashLogCodec.sanitize(Thread.currentThread().name),
+                exceptionName = CrashLogCodec.sanitize(excName),
+                message = CrashLogCodec.sanitize(topMsg).take(600),
+                appVersion = appVer,
+                deviceInfo = device,
+                lastScreen = CrashLogCodec.sanitize(lastScreen),
+                stackTrace = CrashLogCodec.sanitize(trace).take(24_000),
+                isUnread = markUnread,
+            )
+
+            synchronized(lock) {
+                val existing = loadLogsLocked(context)
+                val updated = listOf(entry) + existing
+                writeLogsLocked(context, updated)
+            }
+            entry
+        }.getOrNull()
+    }
+
     fun loadLogs(context: Context): List<CrashLogEntry> = synchronized(lock) {
         loadLogsLocked(context)
     }
