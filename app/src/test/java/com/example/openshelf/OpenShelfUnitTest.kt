@@ -1955,6 +1955,49 @@ class OpenShelfUnitTest {
         )
         assertEquals(afterBatchRemove, unchanged)
     }
+
+    @Test
+    fun workerV530_supports2MbChunksScopeConcurrencyAnd5MbUiProgressThreshold() {
+        val twoMb = 2L * 1024L * 1024L
+        assertEquals(twoMb, com.example.openshelf.data.OpenShelfApiClient.clampWorkerChunkBytes(twoMb))
+        assertEquals(twoMb, com.example.openshelf.data.OpenShelfApiClient.clampWorkerChunkBytes(4L * 1024L * 1024L))
+        assertEquals(64L * 1024L, com.example.openshelf.data.OpenShelfApiClient.clampWorkerChunkBytes(8L * 1024L))
+        assertEquals(2 * 1024 * 1024, com.example.openshelf.core.PdfGateRangeStreamSource.MAX_BLOCK_SIZE)
+
+        // FAIR_DL_CONCURRENCY = 2 for download scope, 3 for read scope (FAIR_READ_CONCURRENCY = 4)
+        assertEquals(2, com.example.openshelf.data.OpenShelfApiClient.concurrentWindowForScope("download"))
+        assertEquals(3, com.example.openshelf.data.OpenShelfApiClient.concurrentWindowForScope("read"))
+
+        // UI updates only after 5 MB+ downloaded (or when reaching completion)
+        val total = 20L * 1024L * 1024L
+        val fiveMb = 5L * 1024L * 1024L
+        assertFalse(
+            com.example.openshelf.ui.viewmodel.OpenShelfViewModel.shouldEmitDownloadUiProgress(
+                downloadedBytes = 1024L * 1024L,
+                lastUpdatedBytes = 0L,
+                totalBytes = total,
+            ),
+        )
+        assertFalse(
+            com.example.openshelf.ui.viewmodel.OpenShelfViewModel.shouldEmitDownloadUiProgress(
+                downloadedBytes = fiveMb - 1L,
+                lastUpdatedBytes = 0L,
+                totalBytes = total,
+            ),
+        )
+        assertTrue(
+            com.example.openshelf.ui.viewmodel.OpenShelfViewModel.shouldEmitDownloadUiProgress(
+                downloadedBytes = fiveMb,
+                lastUpdatedBytes = 0L,
+                totalBytes = total,
+            ),
+        )
+        assertTrue(
+            com.example.openshelf.ui.viewmodel.OpenShelfViewModel.shouldEmitDownloadUiProgress(
+                downloadedBytes = 3L * 1024L * 1024L,
+                lastUpdatedBytes = 0L,
+                totalBytes = 3L * 1024L * 1024L,
+            ),
+        )
+    }
 }
-
-

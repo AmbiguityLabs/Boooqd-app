@@ -4208,6 +4208,17 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     } else book
                 } else book
                 var finalFmt = initialFmt
+                var lastReaderUiBytes = 0L
+                val onReaderByteProgress: (Long, Long) -> Unit = { dlBytes, totalBytes ->
+                    val resolvedTotal = maxOf(totalBytes, book.sizeBytes, dlBytes)
+                    if (shouldEmitDownloadUiProgress(dlBytes, lastReaderUiBytes, resolvedTotal)) {
+                        lastReaderUiBytes = dlBytes
+                        if (resolvedTotal > 0L) {
+                            _readerOfflineSaveProgressFlow.value =
+                                (dlBytes.toFloat() / resolvedTotal.toFloat()).coerceIn(0f, 1f)
+                        }
+                    }
+                }
                 if (session != null) {
                     val ticket = try {
                         getOrRequestPdfTicket(resolvedBook.id, "download")
@@ -4220,14 +4231,16 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         bookId = resolvedBook.id,
                         initialTicket = ticket,
                         targetFile = cachedFile,
-                        onProgress = { prog ->
-                            _readerOfflineSaveProgressFlow.value = prog
-                        },
+                        onByteProgress = onReaderByteProgress,
+                        onProgress = {},
                     )
                 } else if (resolvedBook.fileUrl.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(resolvedBook.fileUrl)) {
-                    api.downloadPdfToFile(resolvedBook.fileUrl, cachedFile) { prog ->
-                        _readerOfflineSaveProgressFlow.value = prog
-                    }
+                    api.downloadPdfToFile(
+                        url = resolvedBook.fileUrl,
+                        targetFile = cachedFile,
+                        onByteProgress = onReaderByteProgress,
+                        onProgress = {},
+                    )
                 } else {
                     throw OpenShelfApiException(
                         401,
@@ -4410,30 +4423,35 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 var targetFile = store.getCachedBookFile(book.id, initialFormat)
                 var activePartFile = partFile
                 var resolvedBookWithFormat = book
+                var lastUiUpdateBytes = resumeBytes
                 var lastPersistMs = System.currentTimeMillis()
                 var lastPersistBytes = resumeBytes
 
                 val onByteProgress: (Long, Long) -> Unit = { dlBytes, totalBytes ->
                     val resolvedTotal = maxOf(totalBytes, book.sizeBytes, dlBytes)
-                    val rec = BookDownloadRecord(
-                        book = resolvedBookWithFormat,
-                        status = DownloadStatus.DOWNLOADING,
-                        downloadedBytes = dlBytes,
-                        totalBytes = resolvedTotal,
-                        partFilePath = activePartFile.absolutePath,
-                        errorMessage = null,
-                        updatedAtMillis = System.currentTimeMillis(),
-                    )
-                    var snapMap: Map<String, BookDownloadRecord> = emptyMap()
-                    _uiState.update {
-                        snapMap = it.downloadRecords + (book.id to rec)
-                        it.copy(downloadRecords = snapMap)
-                    }
-                    val now = System.currentTimeMillis()
-                    if (dlBytes - lastPersistBytes >= 512L * 1024L || now - lastPersistMs >= 650L) {
-                        lastPersistBytes = dlBytes
-                        lastPersistMs = now
-                        persistDownloadRecordsAsync(snapMap)
+                    if (shouldEmitDownloadUiProgress(dlBytes, lastUiUpdateBytes, resolvedTotal)) {
+                        lastUiUpdateBytes = dlBytes
+                        val rec = BookDownloadRecord(
+                            book = resolvedBookWithFormat,
+                            status = DownloadStatus.DOWNLOADING,
+                            downloadedBytes = dlBytes,
+                            totalBytes = resolvedTotal,
+                            partFilePath = activePartFile.absolutePath,
+                            errorMessage = null,
+                            updatedAtMillis = System.currentTimeMillis(),
+                        )
+                        var snapMap: Map<String, BookDownloadRecord> = emptyMap()
+                        _uiState.update {
+                            snapMap = it.downloadRecords + (book.id to rec)
+                            it.copy(downloadRecords = snapMap)
+                        }
+                        val now = System.currentTimeMillis()
+                        val reachedEnd = resolvedTotal > 0L && dlBytes >= resolvedTotal
+                        if (dlBytes - lastPersistBytes >= DOWNLOAD_UI_PROGRESS_STEP_BYTES || now - lastPersistMs >= 650L || reachedEnd) {
+                            lastPersistBytes = dlBytes
+                            lastPersistMs = now
+                            persistDownloadRecordsAsync(snapMap)
+                        }
                     }
                 }
 
@@ -7270,6 +7288,19 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     companion object {
         private const val HOME_FEED_PAGE_SIZE = 10
         private const val MAX_CACHED_CATALOG_BOOKS = 600
+        const val DOWNLOAD_UI_PROGRESS_STEP_BYTES = 5L * 1024L * 1024L
+
+        fun shouldEmitDownloadUiProgress(
+            downloadedBytes: Long,
+            lastUpdatedBytes: Long,
+            totalBytes: Long,
+            minStepBytes: Long = DOWNLOAD_UI_PROGRESS_STEP_BYTES,
+        ): Boolean {
+            if (downloadedBytes <= lastUpdatedBytes) return false
+            val reachedEnd = totalBytes > 0L && downloadedBytes >= totalBytes
+            return reachedEnd || (downloadedBytes - lastUpdatedBytes) >= minStepBytes
+        }
+
         private val UTC_ISO_SECONDS_FORMAT = ThreadLocal.withInitial {
             java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
                 timeZone = java.util.TimeZone.getTimeZone("UTC")

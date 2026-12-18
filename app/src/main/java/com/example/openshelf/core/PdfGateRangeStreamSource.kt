@@ -56,9 +56,9 @@ class PdfGateRangeStreamSource(
 ) : Closeable {
 
     companion object {
-        const val DEFAULT_BLOCK_SIZE: Int = 512 * 1024 // 512 KB — halves round trips while staying well under PDFGate 1 MB L1 cap
+        const val DEFAULT_BLOCK_SIZE: Int = 512 * 1024 // 512 KB — fast initial open while aligned under PDFGate v5.3.0 2 MB edge cache
         const val MIN_BLOCK_SIZE: Int = 64 * 1024
-        const val MAX_BLOCK_SIZE: Int = 1024 * 1024
+        const val MAX_BLOCK_SIZE: Int = 2 * 1024 * 1024
         private val SAFE_BOOK_ID_REGEX = Regex("""[^A-Za-z0-9_\-]""")
         private val SAFE_SHA_TAG_REGEX = Regex("""[^A-Za-z0-9]""")
         private val registryLock = Any()

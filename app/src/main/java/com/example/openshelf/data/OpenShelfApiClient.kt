@@ -276,6 +276,14 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             }
         }
 
+        const val WORKER_MAX_CHUNK_BYTES: Long = 2L * 1024L * 1024L
+
+        fun clampWorkerChunkBytes(rawBytes: Long): Long =
+            rawBytes.coerceIn(64L * 1024L, WORKER_MAX_CHUNK_BYTES)
+
+        fun concurrentWindowForScope(scope: String): Int =
+            if (scope.trim().equals("download", ignoreCase = true)) 2 else 3
+
         private const val BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
         /**
@@ -1878,10 +1886,10 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 json.optLong("size_bytes", 0L).takeIf { it > 0L }
             } else null
             val resolvedScope = json.optString("scope", scope).ifBlank { scope }
-            val maxChunk = json.optLong("max_chunk_bytes", 1024L * 1024L)
+            val maxChunk = json.optLong("max_chunk_bytes", WORKER_MAX_CHUNK_BYTES)
                 .takeIf { it > 0L }
-                ?.coerceIn(64L * 1024L, 1024L * 1024L)
-                ?: (1024L * 1024L)
+                ?.let { clampWorkerChunkBytes(it) }
+                ?: WORKER_MAX_CHUNK_BYTES
             val resolvedMime = json.optNullableString("mime_type")
             val resolvedExt = json.optNullableString("extension")
             val resolvedFormat = json.optNullableString("format")
@@ -2006,6 +2014,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         return downloadPdfInRangeChunks(
             url = targetUrl,
             headers = headers,
+            scope = ticket.scope,
             knownSizeBytes = ticket.sizeBytes,
             maxChunkBytes = ticket.maxChunkBytes,
             targetFile = targetFile,
@@ -2018,6 +2027,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
     private suspend fun downloadPdfInRangeChunks(
         url: String,
         headers: Map<String, String>,
+        scope: String,
         knownSizeBytes: Long?,
         maxChunkBytes: Long,
         targetFile: File,
@@ -2025,7 +2035,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         onByteProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         onProgress: (Float) -> Unit,
     ): File {
-        val step = maxChunkBytes.coerceIn(64L * 1024L, 1024L * 1024L)
+        val step = clampWorkerChunkBytes(maxChunkBytes)
         targetFile.parentFile?.mkdirs()
         val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
         val canResume = resumeFromBytes > 0L && tempFile.exists() && tempFile.length() > 0L
@@ -2094,8 +2104,8 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     }
                 }
 
-                // Concurrent 3-chunk sliding window written in strict order so pause/resume stays contiguous
-                val concurrentWindow = 3
+                // Scope-aware concurrent sliding window (2 for download = FAIR_DL_CONCURRENCY, 3 for read = FAIR_READ_CONCURRENCY)
+                val concurrentWindow = concurrentWindowForScope(scope)
                 while (totalBytes == null || offset < totalBytes!!) {
                     currentCoroutineContext().ensureActive()
                     val knownTotal = totalBytes
