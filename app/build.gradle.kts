@@ -58,6 +58,29 @@ android {
       "UPDATE_FEED_URL",
       "\"${updateFeedUrl.trim().replace("\"", "\\\"")}\"",
     )
+
+    val nativeAppKey = (project.findProperty("NATIVE_APP_KEY") as? String)
+      ?.takeIf { it.isNotBlank() }
+      ?: System.getenv("NATIVE_APP_KEY")?.takeIf { it.isNotBlank() }
+      ?: run {
+        val envFile = rootProject.file(".env")
+        if (envFile.exists()) {
+          envFile.readLines()
+            .firstOrNull { it.trimStart().startsWith("NATIVE_APP_KEY=") }
+            ?.substringAfter("=")
+            ?.trim()
+            ?.trim('"')
+            ?.trim('\'')
+        } else {
+          null
+        }
+      }
+      ?: ""
+    buildConfigField(
+      "String",
+      "NATIVE_APP_KEY",
+      "\"${nativeAppKey.trim().replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+    )
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -116,6 +139,7 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("MAX_ACTIVE_UPLOADS")
+  ignoreList.add("NATIVE_APP_KEY")
   ignoreList.add("PROXY_ALLOWED_HOSTS")
   ignoreList.add("PROXY_ENFORCE")
   ignoreList.add("VITE_GOOGLE_CLIENT_ID")

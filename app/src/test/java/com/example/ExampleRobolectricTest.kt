@@ -88,4 +88,64 @@ class ExampleRobolectricTest {
         com.example.openshelf.data.CrashLogStore.clearLogs(context)
         org.junit.Assert.assertTrue(com.example.openshelf.data.CrashLogStore.loadLogs(context).isEmpty())
     }
+
+    @Test
+    fun `apiClient parses PDFGate v6 app config and user quota`() {
+        val cfgJson = org.json.JSONObject(
+            """
+            {
+              "ok": true,
+              "version": "PDFGate v6.0.0",
+              "supported_formats": [{"ext": "pdf"}, {"ext": "epub"}],
+              "max_upload_mb": 250,
+              "max_cover_mb": 5,
+              "proxy_max_mb": 95,
+              "allow_anon": false,
+              "edge_cache": true,
+              "device_cache_sec": 604800,
+              "turnstile_sitekey": "0xTEST",
+              "turnstile_download": true,
+              "turnstile_read": false,
+              "turnstile_upload": false,
+              "resumable": { "upload_ttl_sec": 21600, "download_ttl_sec": 43200 },
+              "read": { "strict_range": true, "epub_allow_full_read": true, "epub_full_read_max_mb": 50, "max_chunk_mb": 1, "ticket_ttl_sec": 7200 },
+              "quotas": { "dl_per_day": 30, "view_per_day": null, "uploads_per_user_day": 20, "max_pending": 5, "storage_limit_mb": null }
+            }
+            """.trimIndent(),
+        )
+        val cfg = com.example.openshelf.data.OpenShelfApiClient.parseWorkerAppConfig(cfgJson)
+        assertEquals("PDFGate v6.0.0", cfg.version)
+        assertEquals(250, cfg.maxUploadMb)
+        assertEquals(5, cfg.maxCoverMb)
+        assertEquals(1, cfg.maxChunkMb)
+        assertEquals(604_800L, cfg.deviceCacheSec)
+        assertEquals("0xTEST", cfg.turnstileSitekey)
+        assertEquals(30, cfg.dlPerDay)
+        org.junit.Assert.assertNull(cfg.viewPerDay)
+        assertEquals(listOf("pdf", "epub"), cfg.supportedFormats)
+
+        val quotaJson = org.json.JSONObject(
+            """
+            {
+              "ok": true,
+              "role": "moderator",
+              "banned": false,
+              "unlimited": false,
+              "downloads": { "used": 2, "limit": 30 },
+              "views": { "used": 10, "limit": 100 },
+              "uploads": { "used": 1, "limit": 20 },
+              "pending": { "count": 3, "limit": 5 },
+              "storage": { "used_bytes": 1048576, "used_mb": 1, "limit_bytes": null, "limit_mb": null }
+            }
+            """.trimIndent(),
+        )
+        val quota = com.example.openshelf.data.OpenShelfApiClient.parseUserQuota(quotaJson)
+        assertEquals("moderator", quota.role)
+        org.junit.Assert.assertFalse(quota.banned)
+        assertEquals(2, quota.downloads.used)
+        assertEquals(3, quota.pending.used)
+        assertEquals(5, quota.pending.limit)
+        assertEquals(1048576L, quota.storageUsedBytes)
+        org.junit.Assert.assertNull(quota.storageLimitBytes)
+    }
 }

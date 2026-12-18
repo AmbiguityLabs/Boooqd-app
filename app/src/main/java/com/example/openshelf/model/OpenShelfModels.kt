@@ -799,13 +799,42 @@ data class PdfTicket(
     val sha256: String? = null,
     val lastPage: Int = 1,
     val readStrict: Boolean = false,
-    val maxChunkBytes: Long = 2L * 1024L * 1024L,
+    val maxChunkBytes: Long = 1L * 1024L * 1024L,
+    val deviceCacheSec: Long = 604_800L,
     val exp: Long = 0L,
     val token: String? = null,
     val format: String = "pdf",
     val mimeType: String? = null,
     val extension: String? = null,
     val allowFullRead: Boolean = false,
+)
+
+@Immutable
+data class WorkerAppConfig(
+    val version: String = "PDFGate v6.0.0",
+    val maxUploadMb: Int = 250,
+    val maxCoverMb: Int = 5,
+    val proxyMaxMb: Int = 95,
+    val allowAnon: Boolean = false,
+    val edgeCache: Boolean = true,
+    val deviceCacheSec: Long = 604_800L,
+    val turnstileSitekey: String? = null,
+    val turnstileDownload: Boolean = true,
+    val turnstileRead: Boolean = false,
+    val turnstileUpload: Boolean = false,
+    val uploadTtlSec: Long = 21_600L,
+    val downloadTtlSec: Long = 43_200L,
+    val strictRange: Boolean = true,
+    val epubAllowFullRead: Boolean = true,
+    val epubFullReadMaxMb: Int = 50,
+    val maxChunkMb: Int = 1,
+    val ticketTtlSec: Long = 7_200L,
+    val dlPerDay: Int? = 30,
+    val viewPerDay: Int? = 100,
+    val uploadsPerUserDay: Int = 20,
+    val maxPending: Int = 5,
+    val storageLimitMb: Long? = null,
+    val supportedFormats: List<String> = emptyList(),
 )
 
 @Immutable
@@ -837,7 +866,12 @@ data class UserQuota(
     val downloads: QuotaBucket = QuotaBucket(),
     val views: QuotaBucket = QuotaBucket(),
     val uploads: QuotaBucket = QuotaBucket(),
+    val pending: QuotaBucket = QuotaBucket(),
     val unlimited: Boolean = false,
+    val role: String = "user",
+    val banned: Boolean = false,
+    val storageUsedBytes: Long = 0L,
+    val storageLimitBytes: Long? = null,
 )
 
 @Immutable

@@ -674,6 +674,12 @@ class OpenShelfUnitTest {
         val untouchedHf = OpenShelfApiClient.applyWorkerHeadersIfNeeded(hfReq)
         assertNull(untouchedHf.header("Origin"))
         assertNull(untouchedHf.header("Referer"))
+        assertNull(untouchedHf.header("X-App-Key"))
+
+        val keyedWorker = OpenShelfApiClient.applyWorkerHeadersIfNeeded(workerReq, nativeAppKey = "secret-key-123")
+        assertEquals("secret-key-123", keyedWorker.header("X-App-Key"))
+        val untouchedKeyedSupabase = OpenShelfApiClient.applyWorkerHeadersIfNeeded(supabaseReq, nativeAppKey = "secret-key-123")
+        assertNull(untouchedKeyedSupabase.header("X-App-Key"))
     }
 
     @Test
@@ -1146,8 +1152,29 @@ class OpenShelfUnitTest {
     }
 
     @Test
-    fun openShelfConfig_supports500MbUploads() {
-        assertEquals(500L * 1024L * 1024L, OpenShelfConfig.MAX_UPLOAD_PDF_BYTES)
+    fun openShelfConfig_matchesPdfGateV6Defaults() {
+        assertEquals(250L * 1024L * 1024L, OpenShelfConfig.MAX_UPLOAD_PDF_BYTES)
+        assertEquals(5L * 1024L * 1024L, OpenShelfConfig.MAX_COVER_BYTES)
+        assertEquals(95L * 1024L * 1024L, OpenShelfConfig.DEFAULT_PROXY_MAX_BYTES)
+        assertEquals(1L * 1024L * 1024L, OpenShelfConfig.DEFAULT_READ_CHUNK_BYTES)
+        assertEquals(604_800L, OpenShelfConfig.DEFAULT_DEVICE_CACHE_SEC)
+    }
+
+    @Test
+    fun bookFormatSupport_readFileTailBytesHandlesLargeAndSmallFiles() {
+        val small = File.createTempFile("tail_small_", ".pdf").apply {
+            writeBytes("%%EOF".toByteArray())
+            deleteOnExit()
+        }
+        assertEquals("%%EOF", String(com.example.openshelf.core.BookFormatSupport.readFileTailBytes(small, 4096)))
+
+        val large = File.createTempFile("tail_large_", ".pdf").apply {
+            writeBytes(ByteArray(6000) { 'A'.code.toByte() } + "\n%%EOF\n".toByteArray())
+            deleteOnExit()
+        }
+        val tail = com.example.openshelf.core.BookFormatSupport.readFileTailBytes(large, 4096)
+        assertEquals(4096, tail.size)
+        assertTrue(String(tail).endsWith("\n%%EOF\n"))
     }
 
     @Test

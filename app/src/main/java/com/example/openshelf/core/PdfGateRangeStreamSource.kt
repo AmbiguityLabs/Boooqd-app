@@ -33,10 +33,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * On-demand HTTP `Range` chunk streamer built specifically for Cloudflare Worker `PDFGate v5.1.1`.
+ * On-demand HTTP `Range` chunk streamer built specifically for Cloudflare Worker `PDFGate v6.0.0`.
  *
  * Instead of downloading the entire 10–100 MB PDF upfront before opening the reader:
- * 1. Requests aligned 512 KB blocks (`<= ticket.maxChunkBytes`, fitting inside PDFGate's 1 MB L1 RAM cache)
+ * 1. Requests aligned 512 KB blocks (`<= ticket.maxChunkBytes`, fitting inside PDFGate's 1 MB `READ_CHUNK_MB`)
  *    and prefetches the next 2 blocks asynchronously so page turns stay instant.
  * 2. Caches fetched blocks in an in-memory LRU (16 MB) AND a per-book sparse disk block directory so each
  *    byte range is fetched over the network at most once.

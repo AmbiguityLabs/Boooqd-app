@@ -184,6 +184,31 @@ object BookFormatSupport {
     }
 
     /**
+     * Reads up to [maxBytes] (default 4 KB = 4096 bytes) from the end of [file] for `/upload/init`
+     * pre-upload EOF/ZIP validation (`STRICT_EOF=on` in PDFGate v6.0.0).
+     */
+    fun readFileTailBytes(file: File, maxBytes: Int = 4096): ByteArray {
+        if (!file.exists() || !file.isFile || maxBytes <= 0) return ByteArray(0)
+        val length = file.length()
+        if (length <= 0L) return ByteArray(0)
+        val toRead = minOf(length, maxBytes.toLong()).toInt()
+        val startOffset = (length - toRead).coerceAtLeast(0L)
+        val probe = ByteArray(toRead)
+        var filled = 0
+        runCatching {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                raf.seek(startOffset)
+                while (filled < toRead) {
+                    val n = raf.read(probe, filled, toRead - filled)
+                    if (n <= 0) break
+                    filled += n
+                }
+            }
+        }
+        return if (filled == probe.size) probe else probe.copyOf(filled)
+    }
+
+    /**
      * Verifies whether a PDF actually requires a user password to open by trying Android's
      * native `PdfRenderer`. PDFs with owner/permission `/Encrypt` dictionaries and an empty
      * user password open cleanly without throwing `SecurityException` and MUST be allowed.

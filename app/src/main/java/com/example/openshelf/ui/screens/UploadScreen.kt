@@ -1118,8 +1118,8 @@ fun UploadScreen(
                                 Text(
                                     text = when {
                                         showPdfMissing -> if (isBn) "বইয়ের ফাইল বাছুন" else "Select book file"
-                                        else -> if (isBn) "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • সর্বোচ্চ ৫০০ MB"
-                                        else "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • Max 500 MB"
+                                        else -> if (isBn) "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • সর্বোচ্চ ২৫০ MB"
+                                        else "PDF, EPUB, MOBI, AZW3, FB2, CBZ, DJVU • Max 250 MB"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     color = if (showPdfMissing) {

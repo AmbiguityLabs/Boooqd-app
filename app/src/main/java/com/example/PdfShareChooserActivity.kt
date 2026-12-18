@@ -369,8 +369,8 @@ private fun ShareChooserOverlay(
                                     text = when {
                                         invalidHeader && isBn -> "এটি বৈধ PDF ফাইল নয়। অনুগ্রহ করে একটি PDF শেয়ার করুন।"
                                         invalidHeader -> "This file does not look like a valid PDF document."
-                                        isBn -> "ফাইলটি ৫০০ এমবি সীমার বেশি — পড়তে পারবেন, তবে আপলোড করা যাবে না।"
-                                        else -> "File exceeds 500 MB — you can still read it locally, but upload is limited to 500 MB."
+                                        isBn -> "ফাইলটি ২৫০ এমবি সীমার বেশি — পড়তে পারবেন, তবে আপলোড করা যাবে না।"
+                                        else -> "File exceeds 250 MB — you can still read it locally, but upload is limited to 250 MB."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,

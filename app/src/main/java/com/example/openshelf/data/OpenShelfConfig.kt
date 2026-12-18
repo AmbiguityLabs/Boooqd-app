@@ -4,10 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import com.example.BuildConfig
 import java.net.URI
 
 /**
- * Live backend configuration mirrored from AmbiguityLabs/BookvoidBd (`src/api/config.ts`).
+ * Live backend configuration aligned with PDFGate v6.0.0 (`https://api.boooqd.com`).
  */
 object OpenShelfConfig {
     const val WORKER_BASE_URL = "https://api.boooqd.com"
@@ -26,7 +27,20 @@ object OpenShelfConfig {
     const val OAUTH_REDIRECT_SCHEME = "com.boooqd.app"
     const val OAUTH_REDIRECT_HOST = "auth-callback"
     const val OAUTH_REDIRECT_URI = "$OAUTH_REDIRECT_SCHEME://$OAUTH_REDIRECT_HOST"
-    const val MAX_UPLOAD_PDF_BYTES = 500L * 1024L * 1024L
+
+    // PDFGate v6.0.0 defaults (can be superseded dynamically by GET /app/config)
+    const val MAX_UPLOAD_PDF_BYTES = 250L * 1024L * 1024L
+    const val MAX_COVER_BYTES = 5L * 1024L * 1024L
+    const val DEFAULT_PROXY_MAX_BYTES = 95L * 1024L * 1024L
+    const val DEFAULT_READ_CHUNK_BYTES = 1L * 1024L * 1024L
+    const val DEFAULT_DEVICE_CACHE_SEC = 604_800L
+
+    /**
+     * Optional native app key injected via `.env` / AI Studio Secrets (`NATIVE_APP_KEY`).
+     * Sent as `X-App-Key` on PDFGate Worker requests when configured.
+     */
+    val nativeAppKey: String
+        get() = BuildConfig.NATIVE_APP_KEY.trim()
 
     val ADMIN_EMAILS: Set<String> = setOf(
         "sb2127061@gmail.com",

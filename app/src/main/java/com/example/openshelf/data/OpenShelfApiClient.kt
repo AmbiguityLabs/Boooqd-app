@@ -23,6 +23,7 @@ import com.example.openshelf.model.TopUserSummary
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
+import com.example.openshelf.model.WorkerAppConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -222,12 +223,18 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 host.endsWith(".workers.dev")
         }
 
-        fun applyWorkerHeadersIfNeeded(request: Request): Request {
+        fun applyWorkerHeadersIfNeeded(
+            request: Request,
+            nativeAppKey: String = OpenShelfConfig.nativeAppKey,
+        ): Request {
             if (!isWorkerDomainUrl(request.url.toString())) return request
+            val cleanAppKey = nativeAppKey.trim()
+            val needsAppKey = cleanAppKey.isNotEmpty() && request.header("X-App-Key") == null
             val hasOrigin = request.header("Origin") != null
             val hasReferer = request.header("Referer") != null
-            if (hasOrigin && hasReferer) return request
+            if (!needsAppKey && hasOrigin && hasReferer) return request
             return request.newBuilder().apply {
+                if (needsAppKey) header("X-App-Key", cleanAppKey)
                 if (!hasOrigin) header("Origin", OpenShelfConfig.WEB_BASE_URL)
                 if (!hasReferer) header("Referer", "${OpenShelfConfig.WEB_BASE_URL}/")
             }.build()
@@ -276,10 +283,88 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             }
         }
 
+        const val DEFAULT_WORKER_CHUNK_BYTES: Long = 1L * 1024L * 1024L
         const val WORKER_MAX_CHUNK_BYTES: Long = 2L * 1024L * 1024L
 
         fun clampWorkerChunkBytes(rawBytes: Long): Long =
             rawBytes.coerceIn(64L * 1024L, WORKER_MAX_CHUNK_BYTES)
+
+        fun parseWorkerAppConfig(json: JSONObject): WorkerAppConfig {
+            val resumable = json.optJSONObject("resumable")
+            val read = json.optJSONObject("read")
+            val quotas = json.optJSONObject("quotas")
+            val formatsArr = json.optJSONArray("supported_formats")
+            val formats = if (formatsArr != null) {
+                buildList {
+                    for (i in 0 until formatsArr.length()) {
+                        val item = formatsArr.opt(i)
+                        val ext = when (item) {
+                            is JSONObject -> item.optString("ext").trim()
+                            is String -> item.trim()
+                            else -> ""
+                        }
+                        if (ext.isNotEmpty()) add(ext.lowercase(java.util.Locale.ROOT))
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            fun optNullableInt(obj: JSONObject?, key: String): Int? =
+                if (obj == null || !obj.has(key) || obj.isNull(key)) null else obj.optInt(key)
+            fun optNullableLong(obj: JSONObject?, key: String): Long? =
+                if (obj == null || !obj.has(key) || obj.isNull(key)) null else obj.optLong(key)
+            return WorkerAppConfig(
+                version = json.optString("version", "PDFGate v6.0.0").ifBlank { "PDFGate v6.0.0" },
+                maxUploadMb = json.optInt("max_upload_mb", 250).coerceAtLeast(1),
+                maxCoverMb = json.optInt("max_cover_mb", 5).coerceAtLeast(1),
+                proxyMaxMb = json.optInt("proxy_max_mb", 95).coerceAtLeast(1),
+                allowAnon = json.optBoolean("allow_anon", false),
+                edgeCache = json.optBoolean("edge_cache", true),
+                deviceCacheSec = json.optLong("device_cache_sec", OpenShelfConfig.DEFAULT_DEVICE_CACHE_SEC).coerceAtLeast(0L),
+                turnstileSitekey = json.optNullableStringInternal("turnstile_sitekey"),
+                turnstileDownload = json.optBoolean("turnstile_download", true),
+                turnstileRead = json.optBoolean("turnstile_read", false),
+                turnstileUpload = json.optBoolean("turnstile_upload", false),
+                uploadTtlSec = resumable?.optLong("upload_ttl_sec", 21_600L) ?: 21_600L,
+                downloadTtlSec = resumable?.optLong("download_ttl_sec", 43_200L) ?: 43_200L,
+                strictRange = read?.optBoolean("strict_range", true) ?: true,
+                epubAllowFullRead = read?.optBoolean("epub_allow_full_read", true) ?: true,
+                epubFullReadMaxMb = read?.optInt("epub_full_read_max_mb", 50) ?: 50,
+                maxChunkMb = (read?.optInt("max_chunk_mb", 1) ?: 1).coerceAtLeast(1),
+                ticketTtlSec = read?.optLong("ticket_ttl_sec", 7_200L) ?: 7_200L,
+                dlPerDay = optNullableInt(quotas, "dl_per_day"),
+                viewPerDay = optNullableInt(quotas, "view_per_day"),
+                uploadsPerUserDay = quotas?.optInt("uploads_per_user_day", 20) ?: 20,
+                maxPending = quotas?.optInt("max_pending", 5) ?: 5,
+                storageLimitMb = optNullableLong(quotas, "storage_limit_mb"),
+                supportedFormats = formats,
+            )
+        }
+
+        fun parseUserQuota(j: JSONObject): UserQuota {
+            fun bucket(key: String, usedKey: String = "used"): QuotaBucket {
+                val o = j.optJSONObject(key)
+                val used = o?.optInt(usedKey, 0) ?: 0
+                val limit = if (o == null || o.isNull("limit")) 0 else o.optInt("limit", 0)
+                return QuotaBucket(used = used, limit = limit)
+            }
+            val storage = j.optJSONObject("storage")
+            return UserQuota(
+                downloads = bucket("downloads"),
+                views = bucket("views"),
+                uploads = bucket("uploads"),
+                pending = bucket("pending", usedKey = "count"),
+                unlimited = j.optBoolean("unlimited", false),
+                role = j.optString("role", "user").ifBlank { "user" },
+                banned = j.optBoolean("banned", false),
+                storageUsedBytes = storage?.optLong("used_bytes", 0L)?.coerceAtLeast(0L) ?: 0L,
+                storageLimitBytes = if (storage == null || !storage.has("limit_bytes") || storage.isNull("limit_bytes")) {
+                    null
+                } else {
+                    storage.optLong("limit_bytes", 0L).takeIf { it > 0L }
+                },
+            )
+        }
 
         fun concurrentWindowForScope(scope: String): Int =
             if (scope.trim().equals("download", ignoreCase = true)) 2 else 3
@@ -1851,7 +1936,20 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
     }
 
-    // --- PDFGate Worker (api.boooqd.com) Tickets & PDF Streaming ---
+    // --- PDFGate v6.0.0 Worker (api.boooqd.com) Config, Tickets & PDF Streaming ---
+
+    suspend fun fetchWorkerAppConfig(): WorkerAppConfig? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/app/config")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseWorkerAppConfig(JSONObject(resp.body?.string().orEmpty()))
+            }
+        }.getOrNull()
+    }
 
     suspend fun requestPdfTicket(
         bookId: String,
@@ -1866,7 +1964,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         val payload = JSONObject().apply {
             put("book_id", bookId)
             put("scope", scope)
-            put("turnstile", turnstileToken)
+            if (turnstileToken.isNotBlank()) put("turnstile", turnstileToken.trim())
         }
         val req = Request.Builder()
             .url("${OpenShelfConfig.WORKER_BASE_URL}/download/ticket")
@@ -1886,10 +1984,12 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 json.optLong("size_bytes", 0L).takeIf { it > 0L }
             } else null
             val resolvedScope = json.optString("scope", scope).ifBlank { scope }
-            val maxChunk = json.optLong("max_chunk_bytes", WORKER_MAX_CHUNK_BYTES)
+            val maxChunk = json.optLong("max_chunk_bytes", DEFAULT_WORKER_CHUNK_BYTES)
                 .takeIf { it > 0L }
                 ?.let { clampWorkerChunkBytes(it) }
-                ?: WORKER_MAX_CHUNK_BYTES
+                ?: DEFAULT_WORKER_CHUNK_BYTES
+            val deviceCacheSec = json.optLong("device_cache_sec", OpenShelfConfig.DEFAULT_DEVICE_CACHE_SEC)
+                .coerceAtLeast(0L)
             val resolvedMime = json.optNullableString("mime_type")
             val resolvedExt = json.optNullableString("extension")
             val resolvedFormat = json.optNullableString("format")
@@ -1907,6 +2007,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 lastPage = json.optInt("last_page", 1).coerceAtLeast(1),
                 readStrict = json.optBoolean("read_strict", resolvedScope == "read"),
                 maxChunkBytes = maxChunk,
+                deviceCacheSec = deviceCacheSec,
                 exp = json.optLong("exp", 0L),
                 token = json.optNullableString("token"),
                 format = resolvedFormat,
@@ -1923,7 +2024,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 val payload = JSONObject().apply {
                     put("book_id", bookId)
                     put("action", "read")
-                    put("last_page", lastPage.coerceAtLeast(1))
+                    put("last_page", lastPage.coerceIn(1, 100_000))
                 }
                 val req = Request.Builder()
                     .url("${OpenShelfConfig.WORKER_BASE_URL}/book/event")
@@ -2579,17 +2680,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val j = JSONObject(resp.body?.string().orEmpty())
-                fun bucket(key: String): QuotaBucket {
-                    val o = j.optJSONObject(key)
-                    return QuotaBucket(used = o?.optInt("used", 0) ?: 0, limit = o?.optInt("limit", 0) ?: 0)
-                }
-                UserQuota(
-                    downloads = bucket("downloads"),
-                    views = bucket("views"),
-                    uploads = bucket("uploads"),
-                    unlimited = j.optBoolean("unlimited", false),
-                )
+                parseUserQuota(JSONObject(resp.body?.string().orEmpty()))
             }
         }.getOrNull()
     }
@@ -2822,8 +2913,13 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     computeFileSha256Hex(uploadPdfFile)
                 }
             }
+            if (uploadPdfFile.length() > OpenShelfConfig.MAX_UPLOAD_PDF_BYTES) {
+                throw OpenShelfApiException(413, "File exceeds the 250 MB upload limit")
+            }
             val headBytes4Kb = com.example.openshelf.core.BookFormatSupport.readFileHeadBytes(uploadPdfFile, 4096)
+            val tailBytes4Kb = com.example.openshelf.core.BookFormatSupport.readFileTailBytes(uploadPdfFile, 4096)
             val headBase64 = encodeBase64(headBytes4Kb)
+            val tailBase64 = encodeBase64(tailBytes4Kb)
             onProgress(0.14f)
 
             val initToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: accessToken
@@ -2873,21 +2969,21 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             val remainingTags = resolvedTags.filter { it.id > 0L && it.id !in initTagIds }
             onProgress(0.18f)
 
-            // Matches PDFGate v5.1.1 uploadInit contract exactly (Base64 head + up to 5 tag_ids)
+            // Matches PDFGate v6.0.0 uploadInit contract (Base64 head + tail for STRICT_EOF + up to 5 unique tag_ids)
             val initPayload = JSONObject().apply {
-                put("name", uploadFileName)
+                put("name", uploadFileName.take(255))
                 put("size", uploadPdfFile.length())
-                put("sha256", sha256)
+                put("sha256", sha256.trim().lowercase(java.util.Locale.ROOT))
                 put("head", headBase64)
+                if (tailBase64.isNotEmpty()) put("tail", tailBase64)
                 put("rights_confirmed", true)
-                put("title", title.trim())
-                put("author", safeAuthor)
-                put("category", cleanCategory.ifBlank { "General" })
+                put("title", title.trim().take(200))
+                put("author", safeAuthor.take(100))
+                put("category", cleanCategory.ifBlank { "General" }.take(50))
                 if (resolvedCategoryId != null) put("category_id", resolvedCategoryId)
                 if (initTagIds.isNotEmpty()) put("tag_ids", JSONArray(initTagIds))
                 if (finalDescription.isNotBlank()) put("description", finalDescription.take(1000))
                 put("is_private", isPrivate)
-                put("turnstile", "")
             }
 
             val initReq = Request.Builder()
@@ -3126,7 +3222,9 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         val completeToken = getFreshAccessToken?.invoke()?.takeIf { it.isNotBlank() } ?: initToken
         val completePayload = JSONObject().apply {
             put("token", uploadToken)
-            put("etags", JSONArray(etags))
+            if (parsedPlan is ParsedUploadPlan.Multi || etags.isNotEmpty()) {
+                put("etags", JSONArray(etags))
+            }
         }
         val completeReq = Request.Builder()
             .url("${OpenShelfConfig.WORKER_BASE_URL}/upload/complete")
@@ -3209,7 +3307,14 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
 
     suspend fun uploadBookCoverImage(bookId: String, imageFile: File, accessToken: String): String? =
         withContext(Dispatchers.IO) {
-            val mime = if (imageFile.name.endsWith(".png", true)) "image/png" else "image/jpeg"
+            if (!imageFile.exists() || imageFile.length() <= 0L || imageFile.length() > OpenShelfConfig.MAX_COVER_BYTES) {
+                return@withContext null
+            }
+            val mime = when {
+                imageFile.name.endsWith(".webp", true) -> "image/webp"
+                imageFile.name.endsWith(".png", true) -> "image/png"
+                else -> "image/jpeg"
+            }
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("book_id", bookId)
@@ -3223,6 +3328,23 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             uploadControlClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 JSONObject(resp.body?.string().orEmpty()).optNullableString("cover_url")
+            }
+        }
+
+    suspend fun deleteBookCoverImage(bookId: String, accessToken: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().put("book_id", bookId)
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/cover/delete")
+                .header("Authorization", "Bearer $accessToken")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not delete cover"))
+                }
+                invalidateBookCaches(bookId)
+                true
             }
         }
 
@@ -4107,6 +4229,52 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
     }
 
+    /**
+     * Calls PDFGate v6.0.0 `POST /book/update` (strictly whitelisted fields).
+     */
+    suspend fun updateBookViaWorker(
+        bookId: String,
+        title: String? = null,
+        author: String? = null,
+        description: String? = null,
+        categoryId: Int? = null,
+        tagIds: List<Long>? = null,
+        accessToken: String,
+    ): Book? = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("book_id", bookId)
+            title?.trim()?.takeIf { it.isNotEmpty() }?.let { put("title", it.take(200)) }
+            if (author != null) {
+                val clean = author.trim()
+                put("author", if (clean.isEmpty()) JSONObject.NULL else clean.take(100))
+            }
+            if (description != null) {
+                val clean = description.trim()
+                put("description", if (clean.isEmpty()) JSONObject.NULL else clean.take(1000))
+            }
+            if (categoryId != null && categoryId > 0) {
+                put("category_id", categoryId)
+            }
+            if (tagIds != null) {
+                put("tag_ids", JSONArray(tagIds.filter { it > 0L }.distinct().take(5)))
+            }
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/book/update")
+            .header("Authorization", "Bearer $accessToken")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not update book details"))
+            }
+            invalidateBookCaches(bookId)
+            val bookJson = runCatching { JSONObject(body).optJSONObject("book") }.getOrNull()
+            bookJson?.let(::parseBook)
+        }
+    }
+
     suspend fun updateBookMetadata(
         bookId: String,
         title: String,
@@ -4117,16 +4285,27 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         accessToken: String,
     ): Result<Book?> = withContext(Dispatchers.IO) {
         runCatching {
+            val workerUpdated = runCatching {
+                updateBookViaWorker(
+                    bookId = bookId,
+                    title = title,
+                    author = author,
+                    description = description.orEmpty(),
+                    accessToken = accessToken,
+                )
+            }.getOrNull()
             val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/books".toHttpUrl().newBuilder()
                 .addQueryParameter("id", "eq.$bookId")
                 .addQueryParameter("select", BOOK_DETAIL_SELECT_COLUMNS)
                 .build().toString()
             val payload = JSONObject().apply {
-                put("title", title.trim())
-                put("author", author.trim())
-                put("category", category.trim())
+                if (workerUpdated == null) {
+                    put("title", title.trim().take(200))
+                    put("author", author.trim().take(100))
+                    if (description.isNullOrBlank()) put("description", JSONObject.NULL) else put("description", description.trim().take(1000))
+                }
+                put("category", category.trim().take(50))
                 put("language", language.trim().ifBlank { "bn" })
-                if (description.isNullOrBlank()) put("description", JSONObject.NULL) else put("description", description.trim())
             }
             val req = Request.Builder()
                 .url(url)
@@ -4137,11 +4316,12 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
+                    if (workerUpdated != null) return@use workerUpdated
                     throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not update book details"))
                 }
                 val arr = JSONArray(resp.body?.string().orEmpty())
                 invalidateBookCaches(bookId)
-                if (arr.length() > 0) parseBook(arr.getJSONObject(0)) else null
+                if (arr.length() > 0) parseBook(arr.getJSONObject(0)) else workerUpdated
             }
         }
     }

@@ -119,8 +119,8 @@ object PdfUploadStaging {
 
         if (meta.sizeBytes > maxBytes) {
             error(
-                if (isBn) "ফাইলের সাইজ সর্বোচ্চ ৫০০ এমবি সীমা অতিক্রম করেছে"
-                else "File exceeds the 500 MB upload limit",
+                if (isBn) "ফাইলের সাইজ সর্বোচ্চ ২৫০ এমবি সীমা অতিক্রম করেছে"
+                else "File exceeds the 250 MB upload limit",
             )
         }
 
@@ -178,8 +178,8 @@ object PdfUploadStaging {
                             out.close()
                             tempRaw.delete()
                             error(
-                                if (isBn) "ফাইলের সাইজ সর্বোচ্চ ৫০০ এমবি সীমা অতিক্রম করেছে"
-                                else "File exceeds the 500 MB upload limit",
+                                if (isBn) "ফাইলের সাইজ সর্বোচ্চ ২৫০ এমবি সীমা অতিক্রম করেছে"
+                                else "File exceeds the 250 MB upload limit",
                             )
                         }
 
@@ -360,8 +360,8 @@ object PdfUploadStaging {
         }
         if (file.length() > OpenShelfConfig.MAX_UPLOAD_PDF_BYTES) {
             error(
-                if (isBn) "ফাইলের সাইজ সর্বোচ্চ ৫০০ এমবি সীমা অতিক্রম করেছে"
-                else "File exceeds the 500 MB upload limit",
+                if (isBn) "ফাইলের সাইজ সর্বোচ্চ ২৫০ এমবি সীমা অতিক্রম করেছে"
+                else "File exceeds the 250 MB upload limit",
             )
         }
         val effectiveName = displayName.ifBlank { file.name }

@@ -1,0 +1,558 @@
+{
+  "schema_version": "1.0.0",
+  "service": {
+    "name": "e-bookbdbackend",
+    "engine": "PDFGate v6.0.0",
+    "base_url": "https://api.boooqd.com",
+    "runtime": "Cloudflare Workers (ES Modules)",
+    "compatibility_date": "2026-10-25",
+    "cron_schedules": ["0 3 * * *"],
+    "queue_consumer_note": "Idle consumer pdfgate-r2-warm (0 producers) safely acked via no-op queue() handler.",
+    "error_language": "en"
+  },
+  "architecture": {
+    "philosophy": "Thick Client, Thin Worker (Free-Tier & Ban-Safe)",
+    "client_responsibilities": [
+      "Compute file SHA-256 hash before calling /upload/init",
+      "Read and base64-encode first 4KB (head) and optional last 4KB (tail) for pre-upload validation",
+      "Resize/compress cover images to WebP/JPEG (~100-200KB) before calling /cover/upload",
+      "Upload chunks directly to signed storage URL when possible; fall back to PUT /upload/part on CORS restrictions",
+      "Render PDF/EPUB pages, zoom, search, bookmarks, and cache read chunks locally (7-day device cache)",
+      "Compute optional near-duplicate fingerprints (page count, text hash, visual hash) client-side if desired"
+    ],
+    "storage_tiers": {
+      "covers": {
+        "backend": "Cloudflare R2 (binding: BUCKET, bucket: bookvoid)",
+        "edge_cache": "Enabled for public covers only (custom domain caches.default)",
+        "private_covers": "Strict owner-only check with Cache-Control: private, no-store and CORP: same-origin"
+      },
+      "books_archive": {
+        "backend": "Private Hugging Face Dataset repositories (single or multi-account via hf_accounts)",
+        "load_balancing": "Free-space weighted random spread across active accounts",
+        "free_headroom_reserve_pct": 20,
+        "edge_cache": "STRICTLY DISABLED for Hugging Face origin (prevents Cloudflare non-HTML ToS violations)",
+        "signed_url_cache": "RAM-only per isolate (ZERO KV writes for hf_url:*)"
+      },
+      "books_r2_hot_cache": {
+        "default_enabled": false,
+        "env_switch": "R2_BOOKS (set to 'on' only when scaling to paid/dedicated R2 book delivery)",
+        "eviction_budget_mb": 8500,
+        "eviction_cron": "0 3 * * * (idle-days + hard byte-budget LRU accounting for covers)"
+      }
+    },
+    "bindings": {
+      "BUCKET": "R2 bucket (bookvoid)",
+      "KV": "KV namespace (boooqd-kv, id: 39f174b41b6446ea9a34ee32a7165bd5)",
+      "RL_IP": "Rate limiter (namespace_id: 1001, 120 req / 60s)",
+      "RL_USER": "Rate limiter (namespace_id: 1002, 60 req / 60s)"
+    }
+  },
+  "security": {
+    "domain_lock": {
+      "fail_closed": true,
+      "host_check": "Request hostname must match ALLOWED_HOSTS when DOMAIN_LOCK=on (mismatch returns 404).",
+      "web_origin_check": "Browser requests must send allowed Origin header (GET/HEAD also allow allowed Referer fallback for <img> cover loads).",
+      "native_app_auth": "Requests with NO Origin and NO Referer are blocked (403) unless secret NATIVE_APP_KEY is configured and exact-matched via X-App-Key header."
+    },
+    "cors": {
+      "wildcard": false,
+      "allowed_methods": ["GET", "HEAD", "POST", "PUT", "OPTIONS"],
+      "allowed_headers": [
+        "Content-Type",
+        "Authorization",
+        "Range",
+        "If-Range",
+        "If-None-Match",
+        "X-Forward-Headers",
+        "X-Read-Ticket",
+        "X-Book-Id",
+        "X-Health-Key",
+        "X-App-Key"
+      ],
+      "exposed_headers": [
+        "ETag",
+        "Content-Range",
+        "Content-Length",
+        "Content-Disposition",
+        "Accept-Ranges"
+      ]
+    },
+    "auth": {
+      "header": "Authorization: Bearer <Supabase JWT>",
+      "supported_jwt_algorithms": ["HS256", "ES256", "RS256"],
+      "verification": "Stateless HS256 (when SUPABASE_JWT_SECRET set) or JWKS (ES256/RS256 cached in isolate + KV), with /auth/v1/user fallback.",
+      "roles": ["user", "moderator", "admin"]
+    },
+    "tokens": {
+      "format": "v2.<base64url-iv>.<base64url-ciphertext>",
+      "algorithm": "AES-256-GCM (AEAD with additionalData='v2')",
+      "properties": "Opaque: hides HF repo, HF path, client IP, ASN, user ID, and SHA-256."
+    },
+    "revocation": "Instant per-isolate Map + rare KV rev:<book_id> write with 30s negative cache. Deleted/rejected/private books invalidate active tickets immediately."
+  },
+  "environment_config": {
+    "secrets_required": [
+      { "name": "ALLOWED_HOSTS", "description": "Comma-separated allowed Worker hostnames (e.g. api.boooqd.com)" },
+      { "name": "ALLOWED_ORIGINS", "description": "Comma-separated allowed web origins (e.g. https://boooqd.com)" },
+      { "name": "DOMAIN_LOCK", "description": "'on' (default) or 'off'" },
+      { "name": "HF_REPO", "description": "Primary private HF dataset repo (username/dataset)" },
+      { "name": "HF_TOKEN", "description": "Primary HF write token" },
+      { "name": "SIGN_KEY", "description": "HMAC secret for upload-part proxy signatures (and token fallback)" },
+      { "name": "TOKEN_KEY", "description": "Primary AES-256-GCM secret for v2 tickets and encrypted HF account tokens" },
+      { "name": "SUPABASE_URL", "description": "Supabase project URL" },
+      { "name": "SUPABASE_ANON_KEY", "description": "Supabase anon key (for /auth/v1/user fallback)" },
+      { "name": "SUPABASE_SERVICE_KEY", "description": "Supabase service_role key (server-side DB access)" },
+      { "name": "HEALTH_KEY", "description": "Secret required in X-Health-Key header for GET /health (returns 404 otherwise)" }
+    ],
+    "secrets_optional": [
+      { "name": "TURNSTILE_SECRET", "description": "Cloudflare Turnstile secret (enforced on downloads and optional on reads/uploads)" },
+      { "name": "TURNSTILE_SITEKEY", "description": "Public Turnstile sitekey returned by GET /app/config" },
+      { "name": "SUPABASE_JWT_SECRET", "description": "Enables zero-network HS256 JWT verification" },
+      { "name": "NATIVE_APP_KEY", "description": "Set only when launching Android/iOS/Desktop apps; apps send X-App-Key header" },
+      { "name": "HF_ACCOUNTS_JSON", "description": "Optional JSON map {'user/repo':'hf_token'} alternative to DB-managed /admin/hf-account" },
+      { "name": "BOOK_PAGE_URL", "description": "Optional frontend book URL template" },
+      { "name": "FAST_RPC", "description": "'true'/'on' enables single-call Supabase issue_file_ticket RPC with fallback" }
+    ],
+    "tuning_vars_with_defaults": {
+      "ALLOW_ANON": "false",
+      "ALLOWED_FORMATS": "pdf,epub,djvu,mobi,azw3,fb2,cbz,cbr,xps,oxps,fdf,xfdf",
+      "MAX_UPLOAD_MB": 250,
+      "COVER_MAX_MB": 5,
+      "PROXY_MAX_MB": 95,
+      "STRICT_EOF": "on",
+      "MAX_PENDING": 5,
+      "DEFAULT_USER_STORAGE_MB": 0,
+      "UPLOADS_PER_HOUR": 100,
+      "UPLOADS_PER_DAY": 1000,
+      "UPLOADS_PER_USER_DAY": 20,
+      "DL_PER_DAY": 30,
+      "VIEW_PER_DAY": 100,
+      "UPLOAD_TTL_SEC": 21600,
+      "DL_TTL_SEC": 43200,
+      "READ_TTL_SEC": 7200,
+      "DEVICE_CACHE_SEC": 604800,
+      "EDGE_CACHE": "on",
+      "EDGE_CACHE_SEC": 604800,
+      "READ_STRICT_RANGE": "on",
+      "READ_CHUNK_MB": 1,
+      "EPUB_ALLOW_FULL_READ": "on",
+      "EPUB_FULL_READ_MAX_MB": 50,
+      "UPLOAD_TURNSTILE": "off",
+      "READ_TURNSTILE": "off",
+      "R2_BOOKS": "off",
+      "R2_MAX_MB": 50,
+      "R2_PROMOTE_HITS": 3,
+      "R2_BUDGET_MB": 8500,
+      "R2_IDLE_DAYS": 30,
+      "R2_EVICT": "on",
+      "HF_RESERVE_PCT": 20,
+      "IP_LOCK": "isp"
+    }
+  },
+  "supported_formats": [
+    { "ext": "pdf", "mime": "application/pdf", "aliases": ["pdfa", "pdfx", "pdfua", "pdfe"], "allow_full_read": false },
+    { "ext": "epub", "mime": "application/epub+zip", "aliases": [], "allow_full_read": true },
+    { "ext": "djvu", "mime": "image/vnd.djvu", "aliases": ["djv"], "allow_full_read": true },
+    { "ext": "mobi", "mime": "application/x-mobipocket-ebook", "aliases": ["prc"], "allow_full_read": true },
+    { "ext": "azw3", "mime": "application/vnd.amazon.ebook", "aliases": ["kf8", "azw"], "allow_full_read": true },
+    { "ext": "fb2", "mime": "application/x-fictionbook+xml", "aliases": [], "allow_full_read": true },
+    { "ext": "cbz", "mime": "application/vnd.comicbook+zip", "aliases": [], "allow_full_read": true },
+    { "ext": "cbr", "mime": "application/vnd.comicbook-rar", "aliases": [], "allow_full_read": true },
+    { "ext": "xps", "mime": "application/vnd.ms-xpsdocument", "aliases": [], "allow_full_read": true },
+    { "ext": "oxps", "mime": "application/oxps", "aliases": [], "allow_full_read": true },
+    { "ext": "fdf", "mime": "application/vnd.fdf", "aliases": [], "allow_full_read": true },
+    { "ext": "xfdf", "mime": "application/vnd.adobe.xfdf", "aliases": [], "allow_full_read": true }
+  ],
+  "cover_formats": ["image/jpeg", "image/png", "image/webp"],
+  "error_format": {
+    "content_type": "application/json",
+    "body": { "detail": "Human-readable English error message" },
+    "common_status_codes": {
+      "304": "Not Modified (ETag matched)",
+      "400": "Invalid request payload, ID, format, or token",
+      "401": "Authentication required or session expired",
+      "403": "Unauthorized origin, missing X-App-Key, forbidden role/ownership, IP mismatch, Turnstile failed, or blocked read mode",
+      "404": "Book/cover/route not found or stealth health check mismatch",
+      "409": "Duplicate book (matching sha256)",
+      "410": "Expired session/ticket or already-used upload token",
+      "411": "Missing Content-Length header on PUT /upload/part",
+      "413": "File/cover/payload too large or user storage quota exceeded",
+      "415": "Unsupported or invalid binary header/tail",
+      "416": "Range Not Satisfiable",
+      "422": "Uploaded file failed post-commit size or binary validation",
+      "429": "Rate limit or daily/pending quota exceeded",
+      "502": "Upstream storage or database error",
+      "503": "All registered HF storage accounts reached usable capacity (including reserve margin)"
+    }
+  },
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "auth": "X-Health-Key header (returns 404 if missing or wrong; bypasses Origin check)",
+      "response_200": {
+        "ok": true,
+        "version": "PDFGate v6.0.0",
+        "domain_lock": true,
+        "edge_cache_r2_only": true,
+        "fast_rpc": true,
+        "token_v2_encrypted": true,
+        "r2": true,
+        "r2_books": false,
+        "r2_budget_mb": 8500,
+        "r2_max_mb": 50,
+        "r2_promote_hits": 3,
+        "r2_idle_days": 30,
+        "r2_evict": "on",
+        "hf_reserve_pct": 20,
+        "kv": true,
+        "rl_ip": true,
+        "rl_user": true,
+        "turnstile": true,
+        "jwks_cached": 0,
+        "timestamp": "ISO-8601 string"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/app/config",
+      "auth": "Guest-safe (requires allowed Origin/Referer or X-App-Key)",
+      "cache_control": "public, max-age=60",
+      "response_200": {
+        "ok": true,
+        "version": "PDFGate v6.0.0",
+        "supported_formats": "array of { ext, label, mime, aliases }",
+        "max_upload_mb": 250,
+        "max_cover_mb": 5,
+        "proxy_max_mb": 95,
+        "allow_anon": false,
+        "edge_cache": true,
+        "device_cache_sec": 604800,
+        "turnstile_sitekey": "string | null",
+        "turnstile_download": true,
+        "turnstile_read": false,
+        "turnstile_upload": false,
+        "resumable": { "upload_ttl_sec": 21600, "download_ttl_sec": 43200 },
+        "read": {
+          "strict_range": true,
+          "epub_allow_full_read": true,
+          "epub_full_read_max_mb": 50,
+          "max_chunk_mb": 1,
+          "ticket_ttl_sec": 7200
+        },
+        "quotas": {
+          "dl_per_day": "number | null",
+          "view_per_day": "number | null",
+          "uploads_per_user_day": 20,
+          "max_pending": 5,
+          "storage_limit_mb": "number | null"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/me/quota",
+      "auth": "Bearer JWT",
+      "response_200": {
+        "ok": true,
+        "user_id": "uuid",
+        "role": "user | moderator | admin",
+        "banned": false,
+        "unlimited": false,
+        "downloads": { "used": 0, "limit": 30 },
+        "views": { "used": 0, "limit": 100 },
+        "uploads": { "used": 0, "limit": 20 },
+        "pending": { "count": 0, "limit": 5 },
+        "storage": { "used_bytes": 0, "used_mb": 0, "limit_bytes": null, "limit_mb": null }
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/upload/init",
+      "auth": "Bearer JWT (required unless ALLOW_ANON=true; always required for is_private=true)",
+      "request_body": {
+        "name": "string (required, filename with allowed extension, max 255)",
+        "size": "integer (required, bytes, <= max_upload_mb)",
+        "sha256": "string (required, 64 lowercase/uppercase hex chars)",
+        "head": "string (optional, base64 first ~4KB for pre-upload magic-byte validation)",
+        "tail": "string (optional, base64 last ~4KB for pre-upload EOF/ZIP validation)",
+        "rights_confirmed": "boolean (required, must be true)",
+        "title": "string (optional, max 200)",
+        "author": "string (optional, max 100)",
+        "category": "string (optional, max 50)",
+        "category_id": "integer (optional, active category ID)",
+        "description": "string (optional, max 1000)",
+        "tag_ids": "integer[] (optional, max 5 unique IDs)",
+        "is_private": "boolean (optional, default false)",
+        "turnstile": "string (required if UPLOAD_TURNSTILE=true)"
+      },
+      "response_200": {
+        "token": "opaque v2 encrypted upload session token",
+        "session_exp": "unix seconds",
+        "format": "pdf",
+        "mime_type": "application/pdf",
+        "plan": {
+          "mode": "exists | single | multi",
+          "url": "signed PUT URL (single)",
+          "headers": "headers object (single)",
+          "chunk": "chunk size bytes (multi)",
+          "urls": "signed PUT URLs[] (multi)",
+          "canProxy": true,
+          "proxyMax": 99614720,
+          "pexp": "unix seconds",
+          "psig": "HMAC sig (single)",
+          "psigs": "HMAC sigs[] (multi)"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/upload/part",
+      "auth": "HMAC signature via query params (?u=&s=&e=) + allowed Origin/X-App-Key",
+      "query_params": {
+        "u": "URL-encoded signed target URL",
+        "s": "HMAC signature (psig or psigs[i])",
+        "e": "Unix expiry timestamp (pexp)"
+      },
+      "headers": {
+        "Content-Length": "required integer <= PROXY_MAX_MB",
+        "X-Forward-Headers": "optional JSON object of safe headers to forward (hop-by-hop stripped)"
+      },
+      "body": "raw binary chunk bytes (parallel-safe, zero artificial sleep)",
+      "response_200": { "ok": true, "etag": "string | null" }
+    },
+    {
+      "method": "POST",
+      "path": "/upload/complete",
+      "auth": "Bearer JWT matching upload session user",
+      "request_body": {
+        "token": "opaque v2 token from /upload/init",
+        "etags": "string[] (required if plan.mode === 'multi', length must match part count)"
+      },
+      "response_200": {
+        "ok": true,
+        "book_id": "uuid",
+        "status": "pending",
+        "is_private": false,
+        "format": "pdf",
+        "mime_type": "application/pdf",
+        "size": 123456,
+        "sha256": "64-hex",
+        "name": "original-name.pdf",
+        "meta": { "title": "", "author": "", "category": "", "description": "" }
+      },
+      "security_note": "Never exposes internal HF repo, HF path, or resolved storage URL."
+    },
+    {
+      "method": "POST",
+      "path": "/download/ticket",
+      "auth": "Bearer JWT",
+      "request_body": {
+        "book_id": "uuid (required)",
+        "scope": "'read' | 'download' (required)",
+        "turnstile": "string (required when scope='download' or READ_TURNSTILE=true)"
+      },
+      "response_200": {
+        "ok": true,
+        "scope": "read | download",
+        "book_id": "uuid",
+        "format": "pdf",
+        "mime_type": "application/pdf",
+        "extension": ".pdf",
+        "title": "string",
+        "author": "string | null",
+        "is_private": false,
+        "size_bytes": 123456,
+        "sha256": "64-hex | null",
+        "last_page": "integer (read scope only)",
+        "read_strict": "boolean (read scope only)",
+        "allow_full_read": "boolean (read scope only)",
+        "max_chunk_bytes": "integer (read scope only)",
+        "device_cache_sec": "integer (read scope only)",
+        "exp": "unix seconds",
+        "url": "https://api.boooqd.com/file/<book_id>?t=<v2_token>[&dl=1]"
+      }
+    },
+    {
+      "method": "GET | HEAD",
+      "path": "/file/:book_id",
+      "auth": "Opaque v2 ticket via ?t= query OR X-Read-Ticket header (locked to book_id, IP/ASN, scope, and revocation state)",
+      "query_params": {
+        "t": "v2 ticket token (required unless X-Read-Ticket header is sent)",
+        "dl": "1 for attachment download (requires scope='download')"
+      },
+      "headers": {
+        "Range": "bytes=start-end (required for strict PDF read mode, clamped to READ_CHUNK_MB)",
+        "If-Range": "ETag conditional range for resumable downloads",
+        "If-None-Match": "ETag conditional 304 support",
+        "Sec-Fetch-Dest": "document/iframe/object/embed blocked with 403 on strict read scope"
+      },
+      "response": "200 full stream, 206 partial chunk, 304 not modified, or 416 range unsatisfiable"
+    },
+    {
+      "method": "POST",
+      "path": "/cover/upload",
+      "auth": "Bearer JWT (owner; or staff for non-private books)",
+      "body_options": [
+        "multipart/form-data with fields: book_id (uuid), file (or cover)",
+        "Raw image bytes with header X-Book-Id (or ?book_id=) and max COVER_MAX_MB"
+      ],
+      "response_200": {
+        "ok": true,
+        "book_id": "uuid",
+        "cover_url": "https://api.boooqd.com/cover/<book_id>?v=<unix_sec>",
+        "content_type": "image/jpeg | image/png | image/webp",
+        "size": 12345
+      }
+    },
+    {
+      "method": "GET | HEAD",
+      "path": "/cover/:book_id",
+      "auth": "Public covers: allowed Origin/Referer or X-App-Key. Private covers: additionally requires Bearer JWT matching owner.",
+      "query_params": { "v": "optional cache-busting version string" },
+      "response": "200 image bytes (R2-backed Edge Cache on public covers) or 304 Not Modified"
+    },
+    {
+      "method": "POST",
+      "path": "/cover/delete",
+      "auth": "Bearer JWT (owner; or staff for non-private books)",
+      "request_body": { "book_id": "uuid" },
+      "response_200": { "ok": true, "book_id": "uuid", "deleted": true }
+    },
+    {
+      "method": "POST",
+      "path": "/book/event",
+      "auth": "Bearer JWT",
+      "request_body": {
+        "book_id": "uuid",
+        "action": "'read' | 'view' | 'download'",
+        "last_page": "integer 1..100000 (required when action='read', throttled 15s)"
+      },
+      "response_200": { "ok": true, "deduplicated": "optional boolean" }
+    },
+    {
+      "method": "POST",
+      "path": "/book/update",
+      "auth": "Bearer JWT (owner; or admin for private books; or staff for public books)",
+      "request_body": {
+        "book_id": "uuid (required)",
+        "title": "string (optional, non-empty, max 200)",
+        "author": "string | null (optional, max 100)",
+        "description": "string | null (optional, max 1000)",
+        "category_id": "integer | null (optional)",
+        "tag_ids": "integer[] (optional, max 5 unique IDs)"
+      },
+      "security_note": "Strictly whitelisted. Fields like status, hf_repo, hf_path, uploader_id, is_private are ignored.",
+      "response_200": { "ok": true, "book_id": "uuid", "book": "updated book object", "tag_ids": "optional integer[]" }
+    },
+    {
+      "method": "POST",
+      "path": "/book/visibility",
+      "auth": "Bearer JWT (owner or admin)",
+      "request_body": { "book_id": "uuid", "is_private": "boolean" },
+      "side_effects": "Revokes prior tickets when set private, purges cover Edge Cache, syncs R2 cover privacy metadata.",
+      "response_200": { "ok": true, "book_id": "uuid", "is_private": true, "status": "approved | pending | rejected" }
+    },
+    {
+      "method": "POST",
+      "path": "/book/delete",
+      "auth": "Bearer JWT (owner or admin)",
+      "request_body": { "book_id": "uuid" },
+      "side_effects": "Permanent zero-orphan purge: revokes tickets, deletes HF file, runs HF super-squash, deletes R2 book & cover, deletes Supabase rows, decrements hf_accounts usage.",
+      "response_200": {
+        "ok": true,
+        "book_id": "uuid",
+        "deleted": true,
+        "recoverable": false,
+        "r2_deleted": true,
+        "hf_deleted": true,
+        "hf_squashed": true
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/admin/approve",
+      "auth": "Bearer JWT (admin or moderator)",
+      "request_body": { "book_id": "uuid" },
+      "response_200": { "ok": true, "book_id": "uuid", "status": "approved" }
+    },
+    {
+      "method": "POST",
+      "path": "/admin/reject",
+      "auth": "Bearer JWT (admin or moderator)",
+      "request_body": { "book_id": "uuid", "reason": "string (required, max 500)" },
+      "response_200": { "ok": true, "book_id": "uuid", "status": "rejected" }
+    },
+    {
+      "method": "POST",
+      "path": "/admin/delete",
+      "auth": "Bearer JWT (admin only)",
+      "request_body": { "book_id": "uuid" },
+      "response_200": {
+        "ok": true,
+        "book_id": "uuid",
+        "deleted": true,
+        "recoverable": false,
+        "r2_deleted": true,
+        "hf_deleted": true,
+        "hf_squashed": true
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/admin/hf-accounts",
+      "auth": "Bearer JWT (admin only)",
+      "response_200": {
+        "ok": true,
+        "reserve_pct": 20,
+        "accounts": "array of { repo, label, used_bytes, capacity_bytes, active, created_at, used_gb, free_gb, usable_free_gb }"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/admin/hf-account",
+      "auth": "Bearer JWT (admin only)",
+      "request_body": {
+        "repo": "string (required, username/dataset-name)",
+        "token": "string (optional, verified against HF whoami + dataset write probe, encrypted AES-GCM before DB save)",
+        "capacity_gb": "number (optional, e.g. 100)",
+        "used_gb": "number (optional)",
+        "label": "string (optional, max 60)",
+        "active": "boolean (optional)"
+      },
+      "response_200": { "ok": true, "repo": "user/repo", "active": true, "used_gb": 0, "capacity_gb": 100 }
+    }
+  ],
+  "removed_endpoints": [
+    "GET /embed.js (returns 404)",
+    "GET /embed/:book_id (returns 404)",
+    "POST /embed/ticket (returns 404)"
+  ],
+  "client_flows": {
+    "web_setup": "Send Origin: https://boooqd.com automatically via browser fetch. Call GET /app/config on load (guest-safe).",
+    "native_app_setup": "Set secret NATIVE_APP_KEY on Worker. Send X-App-Key header on every API call from Android/iOS/Desktop apps. Direct signed PUT to HF avoids CORS proxy overhead.",
+    "upload_flow": [
+      "1. Client computes sha256 + base64 head (4KB) + optional base64 tail (4KB).",
+      "2. POST /upload/init -> receives encrypted token and plan (exists | single | multi).",
+      "3. If single/multi: upload chunk(s) directly to plan.url(s) OR via PUT /upload/part?u=...&s=...&e=... (parallel-safe).",
+      "4. Collect ETag headers for multi-part uploads.",
+      "5. POST /upload/complete with { token, etags } -> returns opaque book_id and status='pending'.",
+      "6. Optionally POST /cover/upload with resized WebP/JPEG cover image."
+    ],
+    "read_flow": [
+      "1. POST /download/ticket with { book_id, scope: 'read' }.",
+      "2. Fetch ticket.url with Range: bytes=start-end (<= max_chunk_bytes). Cache chunks locally for device_cache_sec.",
+      "3. Periodically report reading progress via POST /book/event with { book_id, action: 'read', last_page }."
+    ],
+    "download_flow": [
+      "1. Obtain Turnstile token if turnstile_download=true.",
+      "2. POST /download/ticket with { book_id, scope: 'download', turnstile }.",
+      "3. Download from ticket.url (supports Range and If-Range resume)."
+    ],
+    "multi_hf_account_onboarding": [
+      "1. Keep primary HF_REPO and HF_TOKEN in Worker secrets.",
+      "2. For each additional account (1-10), call POST /admin/hf-account as admin with { repo, token, capacity_gb, active: true }.",
+      "3. Worker verifies write access, creates private dataset if missing, encrypts token in Supabase hf_accounts, and balances daily uploads while keeping 20% free headroom per account."
+    ]
+  }
+}
