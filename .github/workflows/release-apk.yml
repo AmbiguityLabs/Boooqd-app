@@ -206,8 +206,12 @@ jobs:
         if: steps.unittests.outcome == 'failure'
         shell: bash
         run: |
-          MSG=$(grep -E -A4 "FAILED|^e: |What went wrong|error:" "${{ runner.temp }}/unit-test.log" | head -c 3000 | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g')
+          set +e +o pipefail
+          LOG="${{ runner.temp }}/unit-test.log"
+          MSG=$( { grep -aE "^e: |error:|FAILED|Unresolved|Unsupported|Redeclaration" "$LOG" | head -25; grep -a -A12 "What went wrong" "$LOG" | head -30; } | head -c 3000 )
+          MSG="${MSG//$'\r'/}"; MSG="${MSG//'%'/'%25'}"; MSG="${MSG//$'\n'/'%0A'}"
           echo "::error title=Unit test failure::${MSG}"
+          exit 0
 
       - name: Build Release APK
         run: |
