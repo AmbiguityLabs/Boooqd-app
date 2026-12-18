@@ -25,47 +25,15 @@ data class PdfProbeReport(
 }
 
 /**
- * 10x Optimized Low-Level Core Engine Bridge (`boooqd_core` v2.0).
+ * Low-level pure-Kotlin core engine (`boooqd_core` v2.0).
  *
- * Automatically binds to the compiled Rust JNI shared library (`libboooqd_core.so` from
- * `rust/boooqd_core/`) when packaged in `app/src/main/jniLibs/<abi>/`, and mirrors the exact
- * same zero-allocation primitive-array algorithms on ART otherwise:
+ * Uses zero-allocation primitive-array algorithms on ART:
  * 1. Flat trigram inverted index + `LongArray` bitset candidate filtering (zero boxed `Integer`s).
  * 2. Primitive Top-K partial selection instead of boxed `Pair` sorting.
  * 3. Single-pass 64 KiB streaming PDF binary probe + SHA-256 + `/Type /Page` scanner.
  * 4. Single-pass author aggregation & Bayesian trending ranker.
  */
 object BoooqdNativeCore {
-
-    val isRustNativeLoaded: Boolean = try {
-        System.loadLibrary("boooqd_core")
-        true
-    } catch (_: UnsatisfiedLinkError) {
-        false
-    }
-
-    @JvmStatic
-    private external fun nativeEngineInfo(): String
-
-    @JvmStatic
-    private external fun nativeRebuildSearchIndex(tsvInput: String): Int
-
-    @JvmStatic
-    private external fun nativeSearchBooks(query: String, limit: Int): String
-
-    @JvmStatic
-    private external fun nativeProbePdfFile(filePath: String): String
-
-    @JvmStatic
-    private external fun nativeProbeAndHashPdfFile(filePath: String): String
-
-    @JvmStatic
-    private external fun nativeRankCatalog(tsvInput: String): String
-
-    @JvmStatic
-    private external fun nativeAggregateAuthors(tsvInput: String): String
-
-    // --- Zero-Boxing ART Fast-Path Mirror ---
 
     private data class IndexedEntry(
         val id: String,
@@ -81,12 +49,6 @@ object BoooqdNativeCore {
 
     fun rebuildSearchIndex(books: List<Book>): Int {
         if (books.isEmpty()) return 0
-
-        if (isRustNativeLoaded) {
-            val tsv = buildSearchTsv(books)
-            val count = runCatching { nativeRebuildSearchIndex(tsv) }.getOrDefault(-1)
-            if (count >= 0) return count
-        }
 
         val count = books.size
         val built = Array(count) { i ->
@@ -145,13 +107,6 @@ object BoooqdNativeCore {
 
     fun searchBookIds(query: String, limit: Int = 24): List<String> {
         val clamped = limit.coerceIn(1, 100)
-        if (isRustNativeLoaded) {
-            val raw = runCatching { nativeSearchBooks(query, clamped) }.getOrNull()
-            if (raw != null) {
-                return if (raw.isEmpty()) emptyList() else raw.split('\n').filter { it.isNotEmpty() }
-            }
-        }
-
         val q = normalizeText(query)
         if (q.isEmpty()) return emptyList()
 
@@ -255,17 +210,6 @@ object BoooqdNativeCore {
         if (!file.exists() || !file.isFile) {
             return PdfProbeReport(false, false, false, 0, 0, 0, 0L)
         }
-        val canonicalPath = runCatching { file.canonicalPath }.getOrNull()
-            ?: return PdfProbeReport(false, false, false, 0, 0, 0, 0L)
-
-        if (isRustNativeLoaded) {
-            val wire = runCatching { nativeProbePdfFile(canonicalPath) }.getOrNull()
-            if (wire != null) {
-                val parsed = parseProbeWire(wire)
-                if (parsed != null) return parsed
-            }
-        }
-
         val size = file.length()
         if (size < 16L || size > 500L * 1024L * 1024L) {
             return PdfProbeReport(false, false, false, 0, 0, 0, size)
@@ -321,17 +265,6 @@ object BoooqdNativeCore {
         if (!file.exists() || !file.isFile) {
             return PdfProbeReport(false, false, false, 0, 0, 0, 0L)
         }
-        val canonicalPath = runCatching { file.canonicalPath }.getOrNull()
-            ?: return PdfProbeReport(false, false, false, 0, 0, 0, 0L)
-
-        if (isRustNativeLoaded) {
-            val wire = runCatching { nativeProbeAndHashPdfFile(canonicalPath) }.getOrNull()
-            if (wire != null) {
-                val parsed = parseProbeWire(wire)
-                if (parsed != null) return parsed
-            }
-        }
-
         val size = file.length()
         if (size < 16L || size > 500L * 1024L * 1024L) {
             return PdfProbeReport(false, false, false, 0, 0, 0, size)
@@ -439,32 +372,11 @@ object BoooqdNativeCore {
      */
     fun rankTrending(books: List<Book>): List<Book> {
         if (books.size <= 1) return books
-
-        if (isRustNativeLoaded) {
-            val tsv = buildString(books.size * 48) {
-                for (b in books) {
-                    append(b.id).append('\t')
-                        .append(b.downloadCount).append('\t')
-                        .append(b.viewCount).append('\t')
-                        .append(b.likeCount).append('\t')
-                        .append(b.ratingAvg).append('\t')
-                        .append(b.ratingCount).append('\t')
-                        .append(if (b.isFeatured) '1' else '0').append('\n')
-                }
-            }
-            val raw = runCatching { nativeRankCatalog(tsv) }.getOrNull()
-            if (!raw.isNullOrEmpty()) {
-                val map = books.associateBy { it.id }
-                val ordered = raw.split('\n').mapNotNull { map[it] }
-                if (ordered.size == books.size) return ordered
-            }
-        }
-
         return books.sortedByDescending { computeTrendingScore(it) }
     }
 
     /**
-     * Single-pass native author directory aggregation (Rust JNI when loaded, single-pass accumulator on ART).
+     * Single-pass author directory aggregation on ART.
      */
     fun aggregateAuthors(books: List<Book>): List<AuthorSummary> {
         if (books.isEmpty()) return emptyList()
@@ -501,45 +413,6 @@ object BoooqdNativeCore {
             }
             if (m.previewCovers.size < 3) {
                 m.previewCovers.add(b.coverUrl)
-            }
-        }
-
-        if (isRustNativeLoaded) {
-            val tsv = buildString(books.size * 48) {
-                for (b in books) {
-                    val name = sanitizeTsvField(b.author.trim())
-                    if (name.isEmpty()) continue
-                    append(name).append('\t')
-                        .append(b.downloadCount).append('\t')
-                        .append(b.viewCount).append('\t')
-                        .append(b.ratingAvg).append('\t')
-                        .append(sanitizeTsvField(b.authorAvatarUrl.orEmpty())).append('\n')
-                }
-            }
-            val raw = runCatching { nativeAggregateAuthors(tsv) }.getOrNull()
-            if (!raw.isNullOrEmpty()) {
-                val out = ArrayList<AuthorSummary>(accMap.size)
-                for (line in raw.lineSequence()) {
-                    if (line.isEmpty()) continue
-                    val parts = line.split('\t')
-                    if (parts.size >= 5) {
-                        val name = parts[0]
-                        val meta = accMap[name]
-                        out.add(
-                            AuthorSummary(
-                                name = name,
-                                avatarUrl = parts.getOrNull(5)?.ifBlank { null } ?: meta?.avatarUrl,
-                                bookCount = parts[1].toIntOrNull() ?: (meta?.bookCount ?: 1),
-                                totalDownloads = parts[2].toIntOrNull() ?: (meta?.totalDownloads ?: 0),
-                                totalViews = parts[3].toIntOrNull() ?: (meta?.totalViews ?: 0),
-                                avgRating = parts[4].toDoubleOrNull() ?: 0.0,
-                                categories = meta?.categories?.toList().orEmpty(),
-                                previewCovers = meta?.previewCovers.orEmpty(),
-                            )
-                        )
-                    }
-                }
-                if (out.isNotEmpty()) return out
             }
         }
 
@@ -780,29 +653,6 @@ object BoooqdNativeCore {
         return String(out)
     }
 
-    private fun buildSearchTsv(books: List<Book>): String = buildString(books.size * 64) {
-        for (b in books) {
-            appendSanitizedTsv(this, b.id).append('\t')
-            appendSanitizedTsv(this, b.title).append('\t')
-            appendSanitizedTsv(this, b.author).append('\t')
-            appendSanitizedTsv(this, b.category).append('\t')
-                .append(b.downloadCount).append('\t')
-                .append(b.viewCount).append('\t')
-                .append((b.ratingAvg * 10).toInt()).append('\n')
-        }
-    }
-
-    private fun appendSanitizedTsv(sb: StringBuilder, s: String): StringBuilder {
-        for (i in 0 until s.length) {
-            val ch = s[i]
-            sb.append(if (ch == '\t' || ch == '\n' || ch == '\r') ' ' else ch)
-        }
-        return sb
-    }
-
-    private fun sanitizeTsvField(s: String): String =
-        buildString(s.length) { appendSanitizedTsv(this, s) }
-
     internal fun normalizeText(input: String): String {
         val sb = StringBuilder(input.length)
         var lastSpace = true
@@ -915,23 +765,5 @@ object BoooqdNativeCore {
             i++
         }
         return count
-    }
-
-    private fun parseProbeWire(wire: String): PdfProbeReport? {
-        val parts = wire.split('|')
-        if (parts.size != 7 && parts.size != 9) return null
-        return runCatching {
-            PdfProbeReport(
-                isValidHeader = parts[0] == "1",
-                hasEofMarker = parts[1] == "1",
-                isEncrypted = parts[2] == "1",
-                versionMajor = parts[3].toInt(),
-                versionMinor = parts[4].toInt(),
-                estimatedPages = parts[5].toInt(),
-                fileSizeBytes = parts[6].toLong(),
-                sha256Hex = parts.getOrNull(7).orEmpty(),
-                headHex = parts.getOrNull(8).orEmpty(),
-            )
-        }.getOrNull()
     }
 }

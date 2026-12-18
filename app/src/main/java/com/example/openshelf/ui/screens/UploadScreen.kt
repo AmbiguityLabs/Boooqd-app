@@ -78,11 +78,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.example.engine.rust.NativeRustPdfBridge
-import com.example.engine.rust.RustCompressionConfig
-import com.example.engine.rust.RustCompressionMode
-import com.example.engine.rust.RustCompressionProgress
-import com.example.engine.rust.RustCompressionResult
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.core.PdfUploadStaging
 import com.example.openshelf.core.StagedUploadPdf
@@ -199,13 +194,6 @@ fun UploadScreen(
     var customCoverFile by remember { mutableStateOf<File?>(null) }
     var customCoverUri by remember { mutableStateOf<Uri?>(null) }
 
-    // Smart PDF Optimization state (tucked inside More Options)
-    var optimizationMode by remember { mutableStateOf(RustCompressionMode.ZERO_LOSS_STRICT) }
-    var isOptimizingPdf by remember { mutableStateOf(false) }
-    var optimizeProgress by remember { mutableStateOf<RustCompressionProgress?>(null) }
-    var optimizedResult by remember { mutableStateOf<RustCompressionResult?>(null) }
-    var optimizedFile by remember { mutableStateOf<File?>(null) }
-
     // Simple, zero-hardcode form fields
     var title by remember { mutableStateOf("") }
     var author by remember { mutableStateOf("") }
@@ -276,9 +264,6 @@ fun UploadScreen(
     fun clearDraft() {
         attemptedSubmit = false
         stagedPdf = null
-        optimizedResult = null
-        optimizedFile = null
-        optimizeProgress = null
         customCoverFile = null
         customCoverUri = null
         pdfError = null
@@ -477,10 +462,6 @@ fun UploadScreen(
     fun applyStagedResult(info: StagedUploadPdf, replaceTitleAuthor: Boolean) {
         stagedPdf = info
         pdfError = null
-        val t = info.rustTriage
-        if (t != null && (t.colorScanPages > 0 || t.hybridPages > 0) && t.vectorPages == 0) {
-            optimizationMode = RustCompressionMode.MRC_VISUALLY_LOSSLESS
-        }
         if (replaceTitleAuthor || title.isBlank()) {
             title = info.autoFill.title
         }
@@ -499,9 +480,6 @@ fun UploadScreen(
         pdfError = null
         onClearUploadError()
         onClearExistingDuplicateBook()
-        optimizedResult = null
-        optimizedFile = null
-        optimizeProgress = null
         customCoverFile = null
         customCoverUri = null
 
@@ -535,9 +513,6 @@ fun UploadScreen(
         pdfError = null
         onClearUploadError()
         onClearExistingDuplicateBook()
-        optimizedResult = null
-        optimizedFile = null
-        optimizeProgress = null
         customCoverFile = null
         customCoverUri = null
 
@@ -676,8 +651,7 @@ fun UploadScreen(
         if (cleanNiche.isBlank()) null
         else categories.firstOrNull { it.name.equals(cleanNiche, ignoreCase = true) }
     }
-    val effectivePdfFile = optimizedFile?.takeIf { it.exists() && it.length() > 100L }
-        ?: stagedPdf?.file?.takeIf { it.exists() && it.length() > 16L }
+    val effectivePdfFile = stagedPdf?.file?.takeIf { it.exists() && it.length() > 16L }
 
     val missingUploadReason = when {
         isStagingPdf -> if (isBn) "বই ফাইল প্রস্তুত হচ্ছে, একটু অপেক্ষা করুন..." else "Preparing your book file, please wait..."
@@ -687,7 +661,7 @@ fun UploadScreen(
         !rightsConfirmed -> if (isBn) "উপরে শেয়ার করার অনুমতি বক্সটি টিক দিন।" else "Confirm the sharing permission checkbox above."
         else -> null
     }
-    val canSubmit = !isUploading && !isStagingPdf && !isOptimizingPdf && missingUploadReason == null
+    val canSubmit = !isUploading && !isStagingPdf && missingUploadReason == null
 
     val uploadListState = rememberLazyListState()
     val collapseFraction by remember {
@@ -860,7 +834,7 @@ fun UploadScreen(
             }
             BoooqdGlassSurface(
                 onClick = { pdfPicker.launch(com.example.openshelf.core.BookFormatSupport.UPLOAD_ACCEPT_MIME_TYPES) },
-                enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
+                enabled = !isUploading && !isStagingPdf,
                 shape = stripShape,
                 tone = BoooqdGlassTone.SUBTLE,
                 borderColor = when {
@@ -879,13 +853,10 @@ fun UploadScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 20.dp),
                 ) {
-                    if (stagedPdf != null && !isUploading && !isStagingPdf && !isOptimizingPdf) {
+                    if (stagedPdf != null && !isUploading && !isStagingPdf) {
                         IconButton(
                             onClick = {
                                 stagedPdf = null
-                                optimizedResult = null
-                                optimizedFile = null
-                                optimizeProgress = null
                                 customCoverFile = null
                                 customCoverUri = null
                                 pdfError = null
@@ -958,7 +929,7 @@ fun UploadScreen(
                             stagedPdf != null -> {
                                 val info = stagedPdf!!
                                 val sizeStr = Formatters.fileSize(effectivePdfFile?.length() ?: info.probe.fileSizeBytes, useBnDigits)
-                                val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
+                                val pages = info.probe.estimatedPages
                                 val pagesStr = if (pages > 0) " • ${Formatters.digits(pages.toString(), useBnDigits)}p" else ""
 
                                 Box(
@@ -1257,11 +1228,11 @@ fun UploadScreen(
             }
         }
 
-        // Collapsed More Options (Language, Privacy, Year/Edition, Smart PDF Optimization)
+        // Collapsed More Options (Language, Privacy, Year/Edition)
         item(key = "upload_more_options") {
             LearnMoreAccordionCard(
-                title = if (isBn) "আরও অপশন • ভাষা, প্রাইভেসি ও PDF অপটিমাইজেশন"
-                else "More Options • Language, Privacy & PDF Optimization",
+                title = if (isBn) "আরও অপশন • ভাষা, প্রাইভেসি ও সংস্করণ"
+                else "More Options • Language, Privacy & Edition",
                 expanded = moreOptionsExpanded,
                 onToggle = { moreOptionsExpanded = !moreOptionsExpanded },
                 modifier = Modifier.testTag("upload_more_options_accordion"),
@@ -1279,37 +1250,6 @@ fun UploadScreen(
                     onPublishedDateChange = { publishedDateText = it },
                     editionNumberText = editionNumberText,
                     onEditionNumberChange = { editionNumberText = it },
-                    triage = stagedPdf?.rustTriage,
-                    optimizationMode = optimizationMode,
-                    onOptimizationModeChange = { optimizationMode = it },
-                    isOptimizingPdf = isOptimizingPdf,
-                    optimizeProgress = optimizeProgress,
-                    optimizedResult = optimizedResult,
-                    onRunOptimization = {
-                        val info = stagedPdf ?: return@UploadMoreOptionsContent
-                        isOptimizingPdf = true
-                        scope.launch {
-                            val outFile = File(info.file.parentFile, "opt_${info.file.name}")
-                            val runRes = withContext(Dispatchers.IO) {
-                                NativeRustPdfBridge.compressPdf(
-                                    inputFile = info.file,
-                                    displayName = info.displayName,
-                                    outputFile = outFile,
-                                    config = RustCompressionConfig(mode = optimizationMode),
-                                    onProgress = { p -> optimizeProgress = p },
-                                )
-                            }
-                            isOptimizingPdf = false
-                            runRes.onSuccess { res ->
-                                optimizedResult = res
-                                if (!res.alreadyOptimal && outFile.exists() && outFile.length() > 100L) {
-                                    optimizedFile = outFile
-                                }
-                            }.onFailure { err ->
-                                pdfError = err.message
-                            }
-                        }
-                    },
                     lang = lang,
                     useBnDigits = useBnDigits,
                     enabled = !isUploading,
@@ -1448,11 +1388,10 @@ fun UploadScreen(
                         attemptedSubmit = false
                         onClearUploadError()
                         val info = stagedPdf ?: return@Button
-                        val isOptimized = optimizedFile != null && optimizedFile == effectivePdfFile
                         val submitFile = effectivePdfFile ?: info.file
                         val coverToUse = customCoverFile ?: info.autoCoverFile
                         val year = publishedYearText.toIntOrNull()?.takeIf { it in 1000..2100 }
-                        val pages = info.rustTriage?.pageCount ?: info.probe.estimatedPages
+                        val pages = info.probe.estimatedPages
 
                         val resolvedAvatar = selectedAuthorAvatarUrl
                             ?: authors.firstOrNull { it.name.trim().equals(author.trim(), ignoreCase = true) }?.avatarUrl
@@ -1479,9 +1418,9 @@ fun UploadScreen(
                                 year,
                                 editionLabel.trim().ifBlank { null },
                                 isPrivate,
-                                if (!isOptimized) info.probe.sha256Hex else null,
-                                if (!isOptimized) info.probe.headHex else null,
-                                if (isOptimized) true else info.ownedByStaging,
+                                info.probe.sha256Hex,
+                                info.probe.headHex,
+                                info.ownedByStaging,
                                 pages,
                                 resolvedAvatar,
                                 publishedDateText.trim().ifBlank { null },
@@ -1502,7 +1441,7 @@ fun UploadScreen(
                             dispatchUpload()
                         }
                     },
-                    enabled = !isUploading && !isStagingPdf && !isOptimizingPdf,
+                    enabled = !isUploading && !isStagingPdf,
                     interactionSource = submitInteraction,
                     shape = RoundedCornerShape(22.dp),
                     modifier = Modifier

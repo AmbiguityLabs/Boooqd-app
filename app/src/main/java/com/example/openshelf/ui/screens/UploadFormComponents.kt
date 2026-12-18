@@ -1,7 +1,6 @@
 package com.example.openshelf.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -27,16 +25,13 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,10 +55,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.engine.rust.RustCompressionMode
-import com.example.engine.rust.RustCompressionProgress
-import com.example.engine.rust.RustCompressionResult
-import com.example.engine.rust.RustPdfTriageReport
 import com.example.openshelf.core.HashtagUtils
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
@@ -72,14 +63,10 @@ import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.AnimatedStretchSwitch
-import com.example.openshelf.ui.components.AnimatedSuccessCheck
 import com.example.openshelf.ui.components.BookCoverVisual
-import com.example.openshelf.ui.components.M3ExpressiveLinearProgress
-import com.example.openshelf.ui.components.ShimmerSweepText
 import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
-import com.example.openshelf.ui.theme.BoooqdPill
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 
 internal val UploadEditorialFieldShape = RoundedCornerShape(20.dp)
@@ -621,13 +608,6 @@ internal fun UploadMoreOptionsContent(
     onPublishedYearChange: (String) -> Unit,
     editionLabel: String,
     onEditionLabelChange: (String) -> Unit,
-    triage: RustPdfTriageReport?,
-    optimizationMode: RustCompressionMode,
-    onOptimizationModeChange: (RustCompressionMode) -> Unit,
-    isOptimizingPdf: Boolean,
-    optimizeProgress: RustCompressionProgress?,
-    optimizedResult: RustCompressionResult?,
-    onRunOptimization: () -> Unit,
     lang: AppLang,
     useBnDigits: Boolean,
     enabled: Boolean,
@@ -745,152 +725,7 @@ internal fun UploadMoreOptionsContent(
                     .testTag("upload_published_date_input"),
             )
         }
-
-        if (triage != null) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    Icons.Outlined.Memory,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isBn) "স্মার্ট PDF অপটিমাইজেশন" else "Smart PDF Optimization",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = if (isBn) "মান অক্ষুণ্ণ রেখে ফাইলের আকার ছোট করুন"
-                        else "Reduce file size without losing reading clarity",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                TriageBadgePill(
-                    label = "${Formatters.number(triage.objectCount, useBnDigits)} ${if (isBn) "অবজেক্ট" else "objs"}",
-                )
-                if (triage.vectorPages > 0) {
-                    TriageBadgePill("${Formatters.number(triage.vectorPages, useBnDigits)} Vector")
-                }
-                if (triage.bwScanPages > 0) {
-                    TriageBadgePill("${Formatters.number(triage.bwScanPages, useBnDigits)} B&W Scan")
-                }
-                if (triage.colorScanPages > 0) {
-                    TriageBadgePill("${Formatters.number(triage.colorScanPages, useBnDigits)} Color")
-                }
-                if (triage.duplicateStreamsFound > 0) {
-                    TriageBadgePill("${Formatters.number(triage.duplicateStreamsFound, useBnDigits)} Dup")
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                BoooqdFilterChip(
-                    selected = optimizationMode == RustCompressionMode.MRC_VISUALLY_LOSSLESS,
-                    onClick = { onOptimizationModeChange(RustCompressionMode.MRC_VISUALLY_LOSSLESS) },
-                    enabled = enabled && !isOptimizingPdf,
-                    label = { Text(if (isBn) "ভিজ্যুয়াল লসলেস (MRC)" else "Visually Lossless") },
-                )
-                BoooqdFilterChip(
-                    selected = optimizationMode == RustCompressionMode.ZERO_LOSS_STRICT,
-                    onClick = { onOptimizationModeChange(RustCompressionMode.ZERO_LOSS_STRICT) },
-                    enabled = enabled && !isOptimizingPdf,
-                    label = { Text(if (isBn) "১০০% লসলেস" else "Zero-Loss") },
-                )
-                BoooqdFilterChip(
-                    selected = optimizationMode == RustCompressionMode.HYBRID_SMART,
-                    onClick = { onOptimizationModeChange(RustCompressionMode.HYBRID_SMART) },
-                    enabled = enabled && !isOptimizingPdf,
-                    label = { Text(if (isBn) "হাইব্রিড স্মার্ট" else "Hybrid Smart") },
-                )
-            }
-
-            if (isOptimizingPdf) {
-                M3ExpressiveLinearProgress(
-                    progress = { (optimizeProgress?.progressFraction ?: 0.1f).coerceIn(0.05f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ShimmerSweepText(
-                    text = optimizeProgress?.currentDetail
-                        ?: if (isBn) "PDF অপটিমাইজ হচ্ছে..." else "Optimizing your PDF...",
-                    style = MaterialTheme.typography.labelSmall,
-                    baseColor = MaterialTheme.colorScheme.primary,
-                    highlightColor = MaterialTheme.colorScheme.tertiary,
-                )
-            } else if (optimizedResult != null) {
-                val saved = (optimizedResult.originalBytes - optimizedResult.compressedBytes).coerceAtLeast(0L)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AnimatedSuccessCheck(
-                            visible = true,
-                            size = 24.dp,
-                            accentColor = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = if (saved > 0L) {
-                                if (isBn) "অপটিমাইজ সম্পন্ন • সাশ্রয় ${Formatters.fileSize(saved, useBnDigits)}"
-                                else "Optimized • Saved ${Formatters.fileSize(saved, useBnDigits)}"
-                            } else {
-                                if (isBn) "ফাইলটি আগে থেকেই অপটিমাল"
-                                else "File is already optimal"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onRunOptimization,
-                    enabled = enabled,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("upload_optimize_pdf_button"),
-                ) {
-                    Icon(
-                        Icons.Outlined.AutoFixHigh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isBn) "PDF অপটিমাইজ করুন" else "Optimize PDF")
-                }
-            }
-        }
     }
-}
-
-@Composable
-internal fun TriageBadgePill(label: String) {
-    BoooqdPill(label = label)
 }
 
 @Composable

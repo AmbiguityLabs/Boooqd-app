@@ -166,5 +166,3 @@ fun buildBoooqdTypography(isBengali: Boolean): Typography {
         ),
     )
 }
-
-val AppTypography = buildBoooqdTypography(isBengali = false)

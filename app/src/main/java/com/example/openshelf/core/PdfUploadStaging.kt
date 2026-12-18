@@ -8,8 +8,6 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import com.example.engine.rust.NativeRustPdfBridge
-import com.example.engine.rust.RustPdfTriageReport
 import com.example.openshelf.data.OpenShelfConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -36,7 +34,6 @@ data class StagedUploadPdf(
     val file: File,
     val displayName: String,
     val probe: PdfProbeReport,
-    val rustTriage: RustPdfTriageReport?,
     val autoCoverFile: File?,
     val autoCoverBitmap: Bitmap?,
     val autoFill: PdfAutoFillGuess,
@@ -431,36 +428,9 @@ object PdfUploadStaging {
         detectedFormat: String = "pdf",
     ): StagedUploadPdf {
         val isPdf = detectedFormat == "pdf"
-        val triage = if (!isPdf) {
-            null
-        } else if (probe.fileSizeBytes > 36L * 1024L * 1024L && !NativeRustPdfBridge.isRustLoaded) {
-            val pages = probe.estimatedPages.coerceAtLeast(1)
-            RustPdfTriageReport(
-                fileName = displayName,
-                fileSizeBytes = probe.fileSizeBytes,
-                pdfVersion = "${probe.versionMajor}.${probe.versionMinor}",
-                pageCount = pages,
-                objectCount = pages * 6,
-                vectorPages = pages,
-                bwScanPages = 0,
-                colorScanPages = 0,
-                hybridPages = 0,
-                totalImages = 0,
-                jpegImages = 0,
-                flateOrRawImages = 0,
-                ccittOrJbig2Images = 0,
-                duplicateStreamsFound = 0,
-                metadataBloatBytes = 0L,
-                isEncrypted = false,
-                analysisTimeMs = 1L,
-            )
-        } else {
-            runCatching { NativeRustPdfBridge.analyzePdf(file, displayName).getOrNull() }.getOrNull()
-        }
-
         var coverFile: File? = null
         var coverBitmap: Bitmap? = null
-        var exactPageCount = triage?.pageCount ?: probe.estimatedPages
+        var exactPageCount = probe.estimatedPages
         var ebookMeta = EbookAutoMetadata()
 
         if (isPdf) {
@@ -511,9 +481,6 @@ object PdfUploadStaging {
         } else {
             probe
         }
-        val refinedTriage = triage?.let {
-            if (exactPageCount > 0 && exactPageCount != it.pageCount) it.copy(pageCount = exactPageCount) else it
-        }
 
         val baseGuess = extractTitleAndAuthor(file, displayName, isPdf = isPdf)
         val mergedTitle = ebookMeta.title?.takeIf { isUsefulMetadataText(it) } ?: baseGuess.title
@@ -525,7 +492,6 @@ object PdfUploadStaging {
             file = file,
             displayName = displayName,
             probe = refinedProbe,
-            rustTriage = refinedTriage,
             autoCoverFile = coverFile,
             autoCoverBitmap = coverBitmap,
             autoFill = PdfAutoFillGuess(
