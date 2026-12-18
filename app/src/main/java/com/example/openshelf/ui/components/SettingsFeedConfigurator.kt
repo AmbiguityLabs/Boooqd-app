@@ -857,7 +857,7 @@ fun MenuShortcutId.localizedLabel(isBn: Boolean): String = when (this) {
     MenuShortcutId.UPLOAD -> if (isBn) "বই আপলোড" else "Upload Book"
     MenuShortcutId.LIBRARY -> if (isBn) "আমার লাইব্রেরি" else "Library"
     MenuShortcutId.SEARCH -> if (isBn) "বই খুঁজুন" else "Search Books"
-    MenuShortcutId.EXPLORE_ALL -> if (isBn) "সব এক্সপ্লোর করুন" else "Explore All"
+    MenuShortcutId.EXPLORE_ALL -> if (isBn) "কমিউনিটি" else "Community"
     MenuShortcutId.BOOKLISTS -> if (isBn) "বুকলিস্ট" else "Booklists"
     MenuShortcutId.REQUESTS -> if (isBn) "বইয়ের চাহিদা" else "Requests"
     MenuShortcutId.AUTHORS -> if (isBn) "লেখক ও অবদানকারী" else "Authors"

@@ -162,30 +162,33 @@ fun QuickAddBookToBooklistSheet(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.42f))
+                .background(Color.Black.copy(alpha = 0.46f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss,
                 )
-                .padding(horizontal = 12.dp, vertical = 14.dp)
                 .navigationBarsPadding()
-                .imePadding(),
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             BoooqdGlassSurface(
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(26.dp),
                 tone = BoooqdGlassTone.SHEET,
-                shadowElevation = 14.dp,
+                shadowElevation = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp)
-                    .heightIn(max = 680.dp)
+                    .widthIn(max = 500.dp)
+                    .heightIn(max = 620.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -264,40 +267,12 @@ fun QuickAddBookToBooklistSheet(
 
                     HorizontalDivider(color = glass.borderSubtle)
 
-                    // Quick Create Toggle / Inline Creator
-                    if (!showCreateInline) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilledTonalButton(
-                                onClick = { showCreateInline = true },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("quick_new_booklist_toggle"),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isBn) "নতুন বুকলিস্ট তৈরি করুন" else "Create New Booklist")
-                            }
-                            if (onOpenFullWorkspace != null) {
-                                TextButton(
-                                    onClick = onOpenFullWorkspace,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("quick_open_full_workspace"),
-                                ) {
-                                    Text(if (isBn) "ম্যানেজ" else "Manage All")
-                                }
-                            }
-                        }
-                    } else {
-                        BoooqdGlassSurface(
-                            shape = RoundedCornerShape(18.dp),
-                            tone = BoooqdGlassTone.CARD,
+                    // Inline creator only shown when expanded or when user has zero booklists
+                    AnimatedVisibility(visible = showCreateInline) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = glass.cardBg,
+                            border = androidx.compose.foundation.BorderStroke(0.75.dp, glass.border),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -310,10 +285,10 @@ fun QuickAddBookToBooklistSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        text = if (isBn) "নতুন বুকলিস্ট তৈরি করে যোগ করুন" else "Create & Add to New List",
-                                        style = MaterialTheme.typography.labelMedium,
+                                        text = if (isBn) "নতুন বুকলিস্ট তৈরি করুন" else "New booklist",
+                                        style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     if (localCollections.isNotEmpty()) {
                                         IconButton(
@@ -321,6 +296,7 @@ fun QuickAddBookToBooklistSheet(
                                                 showCreateInline = false
                                                 newListName = ""
                                             },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
@@ -342,7 +318,7 @@ fun QuickAddBookToBooklistSheet(
                                             Text(if (isBn) "বুকলিস্টের নাম..." else "Booklist name...")
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = OutlinedTextFieldDefaults.colors(
                                             focusedContainerColor = glass.orbBg,
                                             unfocusedContainerColor = glass.orbBg,
@@ -368,12 +344,44 @@ fun QuickAddBookToBooklistSheet(
                                             .heightIn(min = 48.dp)
                                             .testTag("quick_create_booklist_confirm"),
                                     ) {
-                                        Text(if (isBn) "তৈরি ও যোগ" else "Create")
+                                        Text(if (isBn) "তৈরি" else "Create")
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Section header row with subtle Manage All link
+                    if (localCollections.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = if (isBn) "আপনার বুকলিস্ট" else "YOUR BOOKLISTS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (onOpenFullWorkspace != null) {
+                                TextButton(
+                                    onClick = onOpenFullWorkspace,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("quick_open_full_workspace"),
+                                ) {
+                                    Text(
+                                        text = if (isBn) "সব ম্যানেজ" else "Manage all",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
 
                     // Filter box if user has more than 5 lists
                     if (localCollections.size > 5) {
@@ -450,12 +458,19 @@ fun QuickAddBookToBooklistSheet(
                                 val listCount = maxOf(col.bookCount, col.bookIds.size)
                                 val accent = remember(col.accentTone) { booklistAccentColor(col.accentTone) }
 
-                                BoooqdGlassSurface(
+                                val coverThumb = topCovers.firstOrNull()
+                                Surface(
                                     onClick = { onToggleBookInCollection(col.id, book) },
-                                    shape = RoundedCornerShape(18.dp),
-                                    tone = if (isAdded) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
-                                    borderColor = if (isAdded) MaterialTheme.colorScheme.primary else glass.border,
-                                    borderWidth = if (isAdded) 1.5.dp else 0.75.dp,
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isAdded) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (glass.isDark) 0.42f else 0.55f)
+                                    } else {
+                                        glass.cardSubtleBg
+                                    },
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        width = if (isAdded) 1.25.dp else 0.75.dp,
+                                        color = if (isAdded) MaterialTheme.colorScheme.primary else glass.border,
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("quick_booklist_row_${col.id}"),
@@ -465,30 +480,28 @@ fun QuickAddBookToBooklistSheet(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
                                     ) {
-                                        if (topCovers.isNotEmpty()) {
-                                            OverlappingTopBookCircles(
-                                                books = topCovers,
-                                                totalCount = listCount,
-                                                ringColor = glass.cardBg,
-                                                useBnDigits = useBnDigits,
-                                                contentDesc = col.name,
-                                                onClick = { onToggleBookInCollection(col.id, book) },
+                                        // Clean single rounded-square thumbnail so the booklist title stays readable
+                                        if (coverThumb != null) {
+                                            BookCoverVisual(
+                                                book = coverThumb,
+                                                modifier = Modifier.width(38.dp),
+                                                cornerRadius = 7.dp,
                                             )
                                         } else {
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape)
+                                                    .size(38.dp, 48.dp)
+                                                    .clip(RoundedCornerShape(7.dp))
                                                     .background(accent.copy(alpha = 0.16f)),
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.CollectionsBookmark,
                                                     contentDescription = null,
                                                     tint = accent,
-                                                    modifier = Modifier.size(20.dp),
+                                                    modifier = Modifier.size(19.dp),
                                                 )
                                             }
                                         }
@@ -501,7 +514,8 @@ fun QuickAddBookToBooklistSheet(
                                                 text = col.name,
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = if (isAdded) FontWeight.Bold else FontWeight.SemiBold,
-                                                maxLines = 1,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                             Text(
@@ -515,33 +529,31 @@ fun QuickAddBookToBooklistSheet(
                                             )
                                         }
 
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = if (isAdded) MaterialTheme.colorScheme.primary else glass.orbBg,
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isAdded) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                                )
+                                                .border(
+                                                    width = if (isAdded) 0.dp else 1.25.dp,
+                                                    color = if (isAdded) Color.Transparent else MaterialTheme.colorScheme.outline,
+                                                    shape = CircleShape,
+                                                ),
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isAdded) Icons.Rounded.Check else Icons.Rounded.Add,
-                                                    contentDescription = null,
-                                                    tint = if (isAdded) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                                Text(
-                                                    text = if (isAdded) {
-                                                        if (isBn) "যুক্ত" else "Added"
-                                                    } else {
-                                                        if (isBn) "যোগ" else "Add"
-                                                    },
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = if (isAdded) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                                )
-                                            }
+                                            Icon(
+                                                imageVector = if (isAdded) Icons.Rounded.Check else Icons.Rounded.Add,
+                                                contentDescription = if (isAdded) {
+                                                    if (isBn) "যুক্ত আছে" else "Added"
+                                                } else {
+                                                    if (isBn) "যোগ করুন" else "Add"
+                                                },
+                                                tint = if (isAdded) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
                                         }
                                     }
                                 }
@@ -549,15 +561,47 @@ fun QuickAddBookToBooklistSheet(
                         }
                     }
 
-                    Button(
-                        onClick = onDismiss,
-                        shape = CircleShape,
+                    HorizontalDivider(color = glass.borderSubtle)
+
+                    // Balanced footer: secondary New List action + primary Done button safely above gesture bar
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("quick_booklist_done"),
+                            .padding(bottom = 4.dp),
                     ) {
-                        Text(if (isBn) "সম্পন্ন" else "Done")
+                        if (!showCreateInline) {
+                            FilledTonalButton(
+                                onClick = { showCreateInline = true },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("quick_new_booklist_toggle"),
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isBn) "নতুন লিস্ট" else "New list",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onDismiss,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("quick_booklist_done"),
+                        ) {
+                            Text(
+                                text = if (isBn) "সম্পন্ন" else "Done",
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }
@@ -765,7 +809,10 @@ fun BooklistDatabaseWorkspaceSheet(
             onBooklistSearchQueryChange("")
             onDismiss()
         },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         BoooqdAtmosphericBackdrop(modifier = Modifier.fillMaxSize()) {
             Box(

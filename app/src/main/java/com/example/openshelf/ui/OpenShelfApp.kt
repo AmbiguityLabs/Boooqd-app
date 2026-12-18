@@ -268,11 +268,10 @@ private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
 )
 
 private fun hubPopoverItemsFor(isSignedIn: Boolean, isAdminOrMod: Boolean): List<HubMenuItemSpec> = buildList {
-    add(HubMenuItemSpec(HubDestinationAction.Section(3), "Explore All", "সব এক্সপ্লোর", Icons.Rounded.Explore, "hub_menu_explore"))
     add(HubMenuItemSpec(HubDestinationAction.Section(1), "Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, "hub_menu_collections"))
-    add(HubMenuItemSpec(HubDestinationAction.Section(0), "Requests", "চাহিদা", Icons.Rounded.LocalFireDepartment, "hub_menu_demand"))
     add(HubMenuItemSpec(HubDestinationAction.Section(2), "Authors", "লেখক", Icons.Rounded.Group, "hub_menu_authors"))
-    add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.PROFILE), "Profile", "প্রোফাইল", Icons.Rounded.Person, "hub_menu_profile"))
+    add(HubMenuItemSpec(HubDestinationAction.Section(0), "Requests", "চাহিদা", Icons.Rounded.LocalFireDepartment, "hub_menu_demand"))
+    add(HubMenuItemSpec(HubDestinationAction.Section(3), "Community", "কমিউনিটি", Icons.Rounded.Explore, "hub_menu_explore"))
     add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.SETTINGS), "Settings", "সেটিংস", Icons.Rounded.Settings, "hub_menu_settings"))
     if (isSignedIn && isAdminOrMod) {
         add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.ADMIN), "Admin", "অ্যাডমিন", Icons.Rounded.AdminPanelSettings, "hub_menu_admin"))

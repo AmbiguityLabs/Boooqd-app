@@ -279,7 +279,8 @@ fun BrowseScreen(
                 BoooqdGlassSurface(
                     shape = CircleShape,
                     tone = BoooqdGlassTone.BAR,
-                    borderWidth = 0.dp,
+                    borderColor = glass.borderSubtle,
+                    borderWidth = 0.75.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(3.dp),
@@ -292,6 +293,7 @@ fun BrowseScreen(
                             interactionSource = exploreInteraction,
                             shape = CircleShape,
                             color = if (exploreActive) glass.lensBg else Color.Transparent,
+                            border = if (exploreActive) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .boooqdPressScale(exploreInteraction)
                                 .testTag("browse_mode_explore"),
@@ -325,6 +327,7 @@ fun BrowseScreen(
                             interactionSource = booksInteraction,
                             shape = CircleShape,
                             color = if (booksActive) glass.lensBg else Color.Transparent,
+                            border = if (booksActive) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .boooqdPressScale(booksInteraction)
                                 .testTag("browse_mode_books"),
@@ -358,6 +361,7 @@ fun BrowseScreen(
                             interactionSource = authorsInteraction,
                             shape = CircleShape,
                             color = if (authorsActive) glass.lensBg else Color.Transparent,
+                            border = if (authorsActive) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .boooqdPressScale(authorsInteraction)
                                 .testTag("browse_mode_authors"),
@@ -562,6 +566,9 @@ fun BrowseScreen(
                 val surpriseBook = remember(surprisePool, surpriseSeed) {
                     if (surprisePool.isEmpty()) null else surprisePool[surpriseSeed % surprisePool.size]
                 }
+                val nextSurpriseBook = remember(surprisePool, surpriseSeed) {
+                    if (surprisePool.size < 2) null else surprisePool[(surpriseSeed + 1) % surprisePool.size]
+                }
                 val activeQuickLang = quickLangFilter ?: state.prefs.feedPrefs.feedLangFilter
 
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -578,6 +585,8 @@ fun BrowseScreen(
                                 bnDigits = bnDigits,
                                 surpriseBook = surpriseBook,
                                 surpriseSeed = surpriseSeed,
+                                nextSurpriseBook = nextSurpriseBook,
+                                surprisePoolSize = surprisePool.size,
                                 onShuffleSurprise = { surpriseSeed++ },
                                 onSelectBook = onSelectBook,
                                 onExploreAllBooks = { entityMode = BrowseEntityMode.BOOKS },

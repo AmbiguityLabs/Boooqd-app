@@ -1235,18 +1235,35 @@ internal fun ExploreSegmentedChip(
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    BoooqdFilterChip(
-        selected = selected,
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalBoooqdGlass.current
+    Surface(
         onClick = onClick,
-        label = {
+        shape = CircleShape,
+        color = if (selected) scheme.primary else Color.Transparent,
+        contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
+        border = BorderStroke(
+            width = 0.85.dp,
+            color = if (selected) scheme.primary else glass.border,
+        ),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(34.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp),
+        ) {
             Text(
                 text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        },
-        modifier = modifier,
-    )
+        }
+    }
 }
 
 @Composable

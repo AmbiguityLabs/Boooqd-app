@@ -108,7 +108,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -130,6 +133,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -168,10 +172,12 @@ import com.example.openshelf.ui.theme.boooqdPrismLensEffect
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.sin
 
 /**
@@ -1094,32 +1100,9 @@ fun BoooqdSlideOverDrawer(
                         }
                     }
 
-                    Spacer(Modifier.height(2.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        DrawerMenuSectionLabel(if (isBn) "কনফিগার করা শর্টকাট" else "Menu Shortcuts")
-                        TextButton(
-                            onClick = {
-                                onDismiss()
-                                onCustomizeMenu()
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("drawer_customize_menu_button"),
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (isBn) "সাজান" else "Edit",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-
-                    shortcutsToShow.forEach { shortcutId ->
+                    // Helper to render one drawer row cleanly
+                    @Composable
+                    fun renderShortcut(shortcutId: MenuShortcutId) {
                         val baseLabel = shortcutId.localizedLabel(isBn)
                         val displayLabel = if (shortcutId == MenuShortcutId.NOTIFICATIONS && unreadNotificationCount > 0) {
                             "$baseLabel ($unreadNotificationCount)"
@@ -1140,7 +1123,69 @@ fun BoooqdSlideOverDrawer(
                         )
                     }
 
-                    HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+                    val discoverIds = setOf(
+                        MenuShortcutId.CONTINUE_READING,
+                        MenuShortcutId.BOOKLISTS,
+                        MenuShortcutId.AUTHORS,
+                        MenuShortcutId.REQUESTS,
+                        MenuShortcutId.EXPLORE_ALL,
+                    )
+                    val toolsIds = setOf(
+                        MenuShortcutId.NOTIFICATIONS,
+                        MenuShortcutId.MOOD,
+                        MenuShortcutId.TOGGLE_THEME,
+                        MenuShortcutId.APPEARANCE_THEMES,
+                        MenuShortcutId.SETTINGS,
+                    )
+                    val discoverShortcuts = shortcutsToShow.filter { it in discoverIds }
+                    val toolShortcuts = shortcutsToShow.filter { it in toolsIds }
+                    val pinnedTabShortcuts = shortcutsToShow.filter { it !in discoverIds && it !in toolsIds }
+
+                    if (discoverShortcuts.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        DrawerMenuSectionLabel(if (isBn) "অন্বেষণ ও কমিউনিটি" else "Discover")
+                        discoverShortcuts.forEach { renderShortcut(it) }
+                    }
+
+                    if (toolShortcuts.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            DrawerMenuSectionLabel(if (isBn) "টুলস ও সেটিংস" else "Tools & Preferences")
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onCustomizeMenu()
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("drawer_customize_menu_button"),
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isBn) "সাজান" else "Edit",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        toolShortcuts.forEach { renderShortcut(it) }
+                    }
+
+                    if (pinnedTabShortcuts.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                        DrawerMenuSectionLabel(if (isBn) "পিন করা ট্যাব" else "Quick Tabs")
+                        pinnedTabShortcuts.forEach { renderShortcut(it) }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    HorizontalDivider(color = glass.borderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                    DrawerMenuSectionLabel(if (isBn) "অ্যাপ" else "App")
                     DrawerMenuItem(
                         icon = Icons.Rounded.Public,
                         label = if (isBn) "ওয়েবসাইট · boooqd.com" else "Web · boooqd.com",
@@ -1150,21 +1195,23 @@ fun BoooqdSlideOverDrawer(
                             OpenShelfConfig.openExternalWebsite(drawerContext, OpenShelfConfig.WEB_BASE_URL)
                         },
                     )
-                    DrawerMenuItem(
-                        icon = Icons.Rounded.BugReport,
-                        label = when {
-                            crashLogCount > 0 && isBn -> "ক্র্যাশ লগ ($crashLogCount)"
-                            crashLogCount > 0 -> "Crash Logs ($crashLogCount)"
-                            isBn -> "ক্র্যাশ লগ"
-                            else -> "Crash Logs"
-                        },
-                        selected = false,
-                        onClick = {
-                            onDismiss()
-                            onOpenCrashLogs()
-                        },
-                        modifier = Modifier.testTag("drawer_crash_logs_button"),
-                    )
+                    if (crashLogCount > 0 || isAdminOrMod) {
+                        DrawerMenuItem(
+                            icon = Icons.Rounded.BugReport,
+                            label = when {
+                                crashLogCount > 0 && isBn -> "ক্র্যাশ লগ ($crashLogCount)"
+                                crashLogCount > 0 -> "Crash Logs ($crashLogCount)"
+                                isBn -> "ক্র্যাশ লগ"
+                                else -> "Crash Logs"
+                            },
+                            selected = false,
+                            onClick = {
+                                onDismiss()
+                                onOpenCrashLogs()
+                            },
+                            modifier = Modifier.testTag("drawer_crash_logs_button"),
+                        )
+                    }
                     if (isAdminOrMod) {
                         DrawerMenuItem(
                             icon = Icons.Rounded.AdminPanelSettings,
@@ -1297,30 +1344,12 @@ fun BoooqdUpgradedBottomBar(
     }
 
     var isScrubbing by remember { mutableStateOf(false) }
-    var scrubSlot by remember { mutableIntStateOf(0) }
-    var scrubFloat by remember { mutableFloatStateOf(0f) }
+    var scrubSlot by remember { mutableIntStateOf(activeMainIdx.coerceAtLeast(0)) }
     var isPointerDown by remember { mutableStateOf(false) }
-    var pointerDownAtMs by remember { mutableStateOf(0L) }
-    var tapPopActive by remember { mutableStateOf(false) }
-    var tapPopToken by remember { mutableIntStateOf(0) }
-    var clickBurstActive by remember { mutableStateOf(false) }
-    var warpBurstToken by remember { mutableIntStateOf(0) }
     var longPressedTabIdx by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(tapPopToken) {
-        if (tapPopToken > 0) {
-            tapPopActive = true
-            delay(110L)
-            tapPopActive = false
-        }
-    }
-
-    LaunchedEffect(warpBurstToken) {
-        if (warpBurstToken > 0) {
-            clickBurstActive = true
-            delay(260L)
-            clickBurstActive = false
-        }
+    val physics = remember {
+        CapsuleHoverPhysicsState(initialSlot = activeMainIdx.coerceAtLeast(0).toFloat())
     }
 
     val isScrollingHidden by remember(isScrollingHiddenProvider) {
@@ -1330,7 +1359,6 @@ fun BoooqdUpgradedBottomBar(
         hubMenuOpen ||
         isScrubbing ||
         isPointerDown ||
-        tapPopActive ||
         longPressedTabIdx != null
 
     val navVisibilityState = animateFloatAsState(
@@ -1346,12 +1374,147 @@ fun BoooqdUpgradedBottomBar(
         derivedStateOf { shouldShowBar || navVisibilityState.value > 0.01f }
     }
 
-    val visualSlot = if (isScrubbing) scrubSlot else activeMainIdx
+    val currentActiveMainIdx by rememberUpdatedState(activeMainIdx)
+    val currentPagerProvider by rememberUpdatedState(pagerSlotFractionProvider)
     val tabCount = mainTabs.size.coerceAtLeast(1)
     val maxIdx = (tabCount - 1).coerceAtLeast(0)
     val maxFloatIdx = maxIdx.toFloat()
-    val isLensPopped = isPointerDown || isScrubbing || tapPopActive
-    val isWarpActive = isLensPopped || clickBurstActive
+    val isLensPopped = isPointerDown || isScrubbing
+
+    // Sync target slot when active tab changes outside gestures (tap, back press, etc.)
+    LaunchedEffect(activeMainIdx, isPointerDown, isScrubbing) {
+        if (!isPointerDown && !isScrubbing) {
+            if (activeMainIdx >= 0) {
+                val target = activeMainIdx.toFloat().coerceIn(0f, maxFloatIdx)
+                if (!physics.wasPillVisible) {
+                    physics.visualSlot = target
+                    physics.velocitySlotsPerSec = 0f
+                }
+                physics.targetSlot = target
+                physics.wasPillVisible = true
+                physics.bump()
+            } else {
+                physics.wasPillVisible = false
+                physics.bump()
+            }
+        }
+    }
+
+    // Also wake the physics loop whenever press/scrub/hover flags toggle
+    LaunchedEffect(isLensPopped, isScrubbing, physics.isHovering) {
+        physics.isPopped = isLensPopped
+        physics.isScrubbing = isScrubbing
+        physics.bump()
+    }
+
+    // Single frame-synced physics loop: runs ONLY while moving/settling, 0% CPU at rest
+    LaunchedEffect(physics, maxFloatIdx) {
+        var lastNanos = 0L
+        while (true) {
+            val frameToken = physics.wakeToken
+            var active = true
+            lastNanos = 0L
+            while (active) {
+                withFrameNanos { frameNanos ->
+                    val rawDt = if (lastNanos == 0L) 1f / 60f else (frameNanos - lastNanos) / 1_000_000_000f
+                    lastNanos = frameNanos
+                    val dt = rawDt.coerceIn(0.001f, 0.032f)
+
+                    // 1. Check live pager swipe fraction without forcing parent recomposition
+                    val liveActiveIdx = currentActiveMainIdx
+                    val pagerFrac = currentPagerProvider()?.coerceIn(0f, maxFloatIdx)
+                    val pagerDragging = !physics.isScrubbing &&
+                        !physics.isPopped &&
+                        pagerFrac != null &&
+                        liveActiveIdx >= 0 &&
+                        abs(pagerFrac - physics.targetSlot) > 0.002f
+
+                    val prevSlot = physics.visualSlot
+                    if (pagerDragging && pagerFrac != null) {
+                        val nextSlot = pagerFrac
+                        physics.velocitySlotsPerSec = ((nextSlot - prevSlot) / dt).coerceIn(-14f, 14f)
+                        physics.visualSlot = nextSlot
+                        physics.targetSlot = nextSlot
+                    } else {
+                        // Critically-damped / velvety spring (2 substeps for frame-drop stability)
+                        val omega = if (physics.isScrubbing) 30f else 19.5f
+                        val zeta = if (physics.isScrubbing) 0.96f else 0.89f
+                        var x = physics.visualSlot
+                        var v = physics.velocitySlotsPerSec
+                        val target = physics.targetSlot.coerceIn(0f, maxFloatIdx)
+                        val subDt = dt * 0.5f
+                        repeat(2) {
+                            val accel = -omega * omega * (x - target) - 2f * zeta * omega * v
+                            v += accel * subDt
+                            x += v * subDt
+                        }
+                        if (abs(target - x) < 0.0008f && abs(v) < 0.004f) {
+                            physics.visualSlot = target
+                            physics.velocitySlotsPerSec = 0f
+                        } else {
+                            physics.visualSlot = x
+                            physics.velocitySlotsPerSec = v.coerceIn(-18f, 18f)
+                        }
+                    }
+
+                    // 2. Smooth press/scrub pop progress
+                    val popTarget = if (physics.isPopped) 1f else 0f
+                    val popRate = if (popTarget > physics.popProgress) 26f else 15f
+                    val popStep = 1f - exp(-popRate * dt)
+                    physics.popProgress = if (abs(popTarget - physics.popProgress) < 0.002f) {
+                        popTarget
+                    } else {
+                        physics.popProgress + (popTarget - physics.popProgress) * popStep
+                    }
+
+                    // 3. Smooth pill visibility alpha (handles switching to/from Hub orb)
+                    val alphaTarget = if (liveActiveIdx >= 0 || physics.isPopped || physics.isScrubbing) 1f else 0f
+                    val alphaStep = 1f - exp(-18f * dt)
+                    physics.pillAlpha = if (abs(alphaTarget - physics.pillAlpha) < 0.003f) {
+                        alphaTarget
+                    } else {
+                        physics.pillAlpha + (alphaTarget - physics.pillAlpha) * alphaStep
+                    }
+
+                    // 4. Smooth desktop/trackpad hover spotlight
+                    val hoverTargetAlpha = if (physics.isHovering && !physics.isPopped) 1f else 0f
+                    val hoverAlphaRate = if (hoverTargetAlpha > physics.hoverAlpha) 18f else 12f
+                    val hoverAlphaStep = 1f - exp(-hoverAlphaRate * dt)
+                    physics.hoverAlpha = if (abs(hoverTargetAlpha - physics.hoverAlpha) < 0.003f) {
+                        hoverTargetAlpha
+                    } else {
+                        physics.hoverAlpha + (hoverTargetAlpha - physics.hoverAlpha) * hoverAlphaStep
+                    }
+                    val hoverGlideStep = 1f - exp(-22f * dt)
+                    val hoverDelta = physics.hoverTargetSlot - physics.hoverVisualSlot
+                    physics.hoverVisualSlot = if (abs(hoverDelta) < 0.001f) {
+                        physics.hoverTargetSlot
+                    } else {
+                        physics.hoverVisualSlot + hoverDelta * hoverGlideStep
+                    }
+
+                    val moving = abs(physics.targetSlot - physics.visualSlot) >= 0.0008f ||
+                        abs(physics.velocitySlotsPerSec) >= 0.004f ||
+                        abs(popTarget - physics.popProgress) >= 0.002f ||
+                        abs(alphaTarget - physics.pillAlpha) >= 0.003f ||
+                        abs(hoverTargetAlpha - physics.hoverAlpha) >= 0.003f ||
+                        abs(physics.hoverTargetSlot - physics.hoverVisualSlot) >= 0.001f ||
+                        pagerDragging
+                    active = moving || physics.isPopped || physics.isScrubbing || physics.isHovering
+                }
+            }
+            // Zero-CPU idle wait until the next wake signal or live pager swipe
+            snapshotFlow {
+                val pf = currentPagerProvider()
+                val pagerMoved = !physics.isScrubbing &&
+                    !physics.isPopped &&
+                    pf != null &&
+                    currentActiveMainIdx >= 0 &&
+                    abs(pf.coerceIn(0f, maxFloatIdx) - physics.targetSlot) > 0.002f
+                pagerMoved || physics.wakeToken != frameToken
+            }.first { it }
+        }
+    }
 
     Box(
         contentAlignment = Alignment.BottomCenter,
@@ -1518,26 +1681,78 @@ fun BoooqdUpgradedBottomBar(
                                 val totalW = size.width.toFloat().coerceAtLeast(1f)
                                 val padPx = with(density) { 4.dp.toPx() }
                                 val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
-                                val maxRel = tabCount.toFloat() - 0.01f
+                                val maxRel = tabCount.toFloat() - 0.001f
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        val pressedChange = event.changes.firstOrNull { it.pressed }
-                                        if (pressedChange != null) {
-                                            val rel = ((pressedChange.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
-                                            if (!isPointerDown) {
-                                                pointerDownAtMs = System.currentTimeMillis()
+                                        val firstChange = event.changes.firstOrNull()
+                                        when (event.type) {
+                                            PointerEventType.Enter, PointerEventType.Move -> {
+                                                val pressed = event.changes.firstOrNull { it.pressed }
+                                                if (pressed != null) {
+                                                    val rel = ((pressed.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                                    val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
+                                                    if (!isPointerDown) {
+                                                        isPointerDown = true
+                                                        physics.isPopped = true
+                                                        scrubSlot = nearestIdx
+                                                        if (!physics.wasPillVisible) {
+                                                            physics.visualSlot = nearestIdx.toFloat()
+                                                            physics.wasPillVisible = true
+                                                        }
+                                                        physics.targetSlot = nearestIdx.toFloat()
+                                                        physics.bump()
+                                                    } else if (isScrubbing) {
+                                                        if (nearestIdx != scrubSlot) {
+                                                            scrubSlot = nearestIdx
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        }
+                                                        physics.targetSlot = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                                        physics.bump()
+                                                    }
+                                                } else if (firstChange != null) {
+                                                    val rel = ((firstChange.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                                    val hoverTarget = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                                    if (!physics.isHovering) {
+                                                        physics.hoverVisualSlot = hoverTarget
+                                                        physics.isHovering = true
+                                                    }
+                                                    physics.hoverTargetSlot = hoverTarget
+                                                    physics.bump()
+                                                }
                                             }
-                                            isPointerDown = true
-                                            scrubSlot = rel.toInt().coerceIn(0, maxIdx)
-                                            scrubFloat = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
-                                        } else if (isPointerDown) {
-                                            val heldMs = System.currentTimeMillis() - pointerDownAtMs
-                                            isPointerDown = false
-                                            if (heldMs < 130L && !isScrubbing) {
-                                                tapPopToken++
+                                            PointerEventType.Exit -> {
+                                                if (physics.isHovering) {
+                                                    physics.isHovering = false
+                                                    physics.bump()
+                                                }
                                             }
-                                            warpBurstToken++
+                                            PointerEventType.Press -> {
+                                                val pressed = event.changes.firstOrNull { it.pressed }
+                                                if (pressed != null) {
+                                                    val rel = ((pressed.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                                    val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
+                                                    isPointerDown = true
+                                                    physics.isPopped = true
+                                                    scrubSlot = nearestIdx
+                                                    if (!physics.wasPillVisible) {
+                                                        physics.visualSlot = nearestIdx.toFloat()
+                                                        physics.wasPillVisible = true
+                                                    }
+                                                    // Anchor cleanly to the tapped slot center (never jump off-center)
+                                                    physics.targetSlot = nearestIdx.toFloat()
+                                                    physics.bump()
+                                                }
+                                            }
+                                            PointerEventType.Release -> {
+                                                if (isPointerDown) {
+                                                    isPointerDown = false
+                                                    physics.isPopped = false
+                                                    physics.targetSlot = scrubSlot.toFloat().coerceIn(0f, maxFloatIdx)
+                                                    physics.bump()
+                                                }
+                                            }
+                                            else -> Unit
                                         }
                                     }
                                 }
@@ -1546,30 +1761,52 @@ fun BoooqdUpgradedBottomBar(
                                 val totalW = size.width.toFloat().coerceAtLeast(1f)
                                 val padPx = with(density) { 4.dp.toPx() }
                                 val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
-                                val maxRel = tabCount.toFloat() - 0.01f
+                                val maxRel = tabCount.toFloat() - 0.001f
                                 detectHorizontalDragGestures(
                                     onDragStart = { offset ->
                                         longPressedTabIdx = null
                                         val rel = ((offset.x - padPx) / slotPx).coerceIn(0f, maxRel)
+                                        val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
                                         isScrubbing = true
-                                        scrubFloat = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
-                                        scrubSlot = rel.toInt().coerceIn(0, maxIdx)
+                                        physics.isScrubbing = true
+                                        physics.isPopped = true
+                                        scrubSlot = nearestIdx
+                                        if (!physics.wasPillVisible) {
+                                            physics.visualSlot = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                            physics.wasPillVisible = true
+                                        }
+                                        physics.targetSlot = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                        physics.bump()
                                     },
                                     onHorizontalDrag = { change, _ ->
                                         change.consume()
                                         val rel = ((change.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
-                                        scrubFloat = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
-                                        scrubSlot = rel.toInt().coerceIn(0, maxIdx)
+                                        val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
+                                        if (nearestIdx != scrubSlot) {
+                                            scrubSlot = nearestIdx
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        physics.targetSlot = (rel - 0.5f).coerceIn(0f, maxFloatIdx)
+                                        physics.bump()
                                     },
                                     onDragEnd = {
-                                        val targetTab = mainTabs[scrubSlot.coerceIn(0, maxIdx)].tab
+                                        val finalSlot = scrubSlot.coerceIn(0, maxIdx)
+                                        val targetTab = mainTabs[finalSlot].tab
                                         isScrubbing = false
-                                        warpBurstToken++
+                                        isPointerDown = false
+                                        physics.isScrubbing = false
+                                        physics.isPopped = false
+                                        physics.targetSlot = finalSlot.toFloat()
+                                        physics.bump()
                                         onSelectMainTab(targetTab)
                                     },
                                     onDragCancel = {
                                         isScrubbing = false
-                                        warpBurstToken++
+                                        isPointerDown = false
+                                        physics.isScrubbing = false
+                                        physics.isPopped = false
+                                        physics.targetSlot = currentActiveMainIdx.coerceIn(0, maxIdx).toFloat()
+                                        physics.bump()
                                     },
                                 )
                             },
@@ -1578,99 +1815,60 @@ fun BoooqdUpgradedBottomBar(
                         val slotWidth = ((capsuleMaxW - 8.dp) / tabCount.toFloat()).coerceAtLeast(1.dp)
                         val showTabLabels = slotWidth >= 46.dp
 
-                        // Layer 1: Upgraded multi-layer liquid-glass capsule shell with caustic rim & depth sheen
-                        val shellPrimaryGlow = MaterialTheme.colorScheme.primary
+                        // Layer 1: Balanced mid-level frosted glass capsule shell
                         BoooqdGlassSurface(
                             shape = CircleShape,
                             tone = BoooqdGlassTone.BAR,
-                            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else glass.border.copy(alpha = 0.9f),
-                            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.92f),
-                            prismStrength = if (isWarpActive) 0.38f else 0f,
-                            prismAnimated = isWarpActive,
-                            borderWidth = 1.15.dp,
+                            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else glass.border.copy(alpha = 0.78f),
+                            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f),
+                            prismStrength = 0f,
+                            prismAnimated = false,
+                            borderWidth = 0.9.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(64.dp)
+                                .height(62.dp)
                                 .shadow(
-                                    elevation = if (glass.isDark) 18.dp else 14.dp,
+                                    elevation = 10.dp,
                                     shape = CircleShape,
                                     clip = false,
-                                    ambientColor = shellPrimaryGlow.copy(alpha = if (glass.isDark) 0.22f else 0.14f),
-                                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.52f else 0.18f),
+                                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.38f else 0.14f),
                                 ),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .drawBehind {
-                                        val r = CornerRadius(size.height / 2f, size.height / 2f)
-                                        // Top specular meniscus band simulating curved optical glass
                                         drawRoundRect(
                                             brush = Brush.verticalGradient(
                                                 colors = if (glass.isDark) {
                                                     listOf(
-                                                        Color.White.copy(alpha = 0.15f),
-                                                        Color.White.copy(alpha = 0.04f),
+                                                        Color.White.copy(alpha = 0.08f),
                                                         Color.Transparent,
-                                                        shellPrimaryGlow.copy(alpha = 0.05f),
                                                     )
                                                 } else {
                                                     listOf(
-                                                        Color.White.copy(alpha = 0.68f),
-                                                        Color.White.copy(alpha = 0.12f),
+                                                        Color.White.copy(alpha = 0.34f),
                                                         Color.Transparent,
-                                                        shellPrimaryGlow.copy(alpha = 0.05f),
                                                     )
                                                 },
                                             ),
-                                            cornerRadius = r,
-                                        )
-                                        // Delicate inner hairline refraction rim
-                                        drawRoundRect(
-                                            brush = Brush.verticalGradient(
-                                                colors = if (glass.isDark) {
-                                                    listOf(
-                                                        Color.White.copy(alpha = 0.28f),
-                                                        Color.White.copy(alpha = 0.06f),
-                                                        shellPrimaryGlow.copy(alpha = 0.18f),
-                                                    )
-                                                } else {
-                                                    listOf(
-                                                        Color.White.copy(alpha = 0.85f),
-                                                        Color.Black.copy(alpha = 0.05f),
-                                                        shellPrimaryGlow.copy(alpha = 0.14f),
-                                                    )
-                                                },
-                                            ),
-                                            topLeft = Offset(1.5f, 1.5f),
-                                            size = Size(size.width - 3f, size.height - 3f),
-                                            cornerRadius = r,
-                                            style = Stroke(width = 1.dp.toPx()),
+                                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
                                         )
                                     },
                             )
                         }
 
-                        // Layer 2: Isolated Optical Liquid Glass Bubble (reads pager offset locally so swipe
-                        // gestures never recompose OpenShelfApp or the icon bar)
+                        // Layer 2: Zero-recomposition frame-synced Optical Pill + Hover Spotlight
                         CapsuleOpticalLensOverlay(
                             slotWidth = slotWidth,
-                            activeMainIdx = activeMainIdx,
-                            visualSlot = visualSlot,
-                            maxFloatIdx = maxFloatIdx,
-                            isPointerDown = isPointerDown,
-                            isScrubbing = isScrubbing,
-                            scrubFloat = scrubFloat,
-                            isLensPopped = isLensPopped,
-                            isWarpActive = isWarpActive,
-                            pagerSlotFractionProvider = pagerSlotFractionProvider,
+                            physics = physics,
                         )
 
                         // Layer 3: Crisp Interactive Tab Icons + Compact Labels sitting over the lens
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(64.dp)
+                                .height(62.dp)
                                 .padding(4.dp)
                                 .zIndex(4f),
                         ) {
@@ -1686,18 +1884,8 @@ fun BoooqdUpgradedBottomBar(
                                 }
                                 val animatedLabelTint by animateColorAsState(
                                     targetValue = targetTint,
-                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
                                     label = "nav_label_tint_$idx",
-                                )
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (selected) 1.12f else 0.94f,
-                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
-                                    label = "nav_icon_scale_$idx",
-                                )
-                                val iconLiftDp by animateDpAsState(
-                                    targetValue = if (selected) (-1.5).dp else 0.5.dp,
-                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
-                                    label = "nav_icon_lift_$idx",
                                 )
                                 val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
                                 val slotInteraction = remember { MutableInteractionSource() }
@@ -1716,8 +1904,8 @@ fun BoooqdUpgradedBottomBar(
                                             onClick = {
                                                 longPressedTabIdx = null
                                                 scrubSlot = idx
-                                                scrubFloat = idx.toFloat().coerceIn(0f, maxFloatIdx)
-                                                warpBurstToken++
+                                                physics.targetSlot = idx.toFloat().coerceIn(0f, maxFloatIdx)
+                                                physics.bump()
                                                 onSelectMainTab(item.tab)
                                             },
                                             onLongClick = {
@@ -1730,9 +1918,12 @@ fun BoooqdUpgradedBottomBar(
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier.graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                            translationY = iconLiftDp.toPx()
+                                            // Continuous proximity breathing tied directly to the gliding pill (zero recomposition)
+                                            val proximity = (1f - abs(physics.visualSlot - idx.toFloat())).coerceIn(0f, 1f)
+                                            val pillWeight = proximity * physics.pillAlpha
+                                            val s = 0.97f + 0.10f * pillWeight
+                                            scaleX = s
+                                            scaleY = s
                                         },
                                     ) {
                                         if (isProfileWithAvatar) {
@@ -1828,14 +2019,10 @@ fun BoooqdUpgradedBottomBar(
                         }
                     }
                     val hubWarpActive = hubPressed || hubMenuOpen || hubBurstActive
-                    val hubPopScaleState = animateFloatAsState(
-                        targetValue = when {
-                            hubPressed -> 1.12f
-                            hubMenuOpen -> 1.06f
-                            else -> 1f
-                        },
+                    val hubOpenScaleState = animateFloatAsState(
+                        targetValue = if (hubMenuOpen) 1.03f else 1f,
                         animationSpec = BoooqdMotion.spatialSpring(),
-                        label = "hub_orb_pop",
+                        label = "hub_orb_open_scale",
                     )
                     val hubPrismStrength by animateFloatAsState(
                         targetValue = if (hubWarpActive) 1.0f else 0f,
@@ -1853,70 +2040,35 @@ fun BoooqdUpgradedBottomBar(
                         shape = CircleShape,
                         tone = if (isHubActive) BoooqdGlassTone.SHEET else BoooqdGlassTone.BAR,
                         borderColor = if (isHubActive) {
-                            orbAccent.copy(alpha = 0.58f)
+                            orbAccent.copy(alpha = 0.42f)
                         } else if (glass.isDark) {
-                            Color.White.copy(alpha = 0.22f)
+                            Color.White.copy(alpha = 0.14f)
                         } else {
-                            glass.border.copy(alpha = 0.9f)
+                            glass.border.copy(alpha = 0.78f)
                         },
-                        topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.92f),
-                        borderWidth = if (hubWarpActive) 1.35.dp else 1.15.dp,
-                        prismStrength = hubPrismStrength,
+                        topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f),
+                        borderWidth = 0.9.dp,
+                        prismStrength = hubPrismStrength * 0.45f,
                         prismAnimated = hubWarpActive,
                         modifier = Modifier
                             .boooqdPressScale(hubInteraction)
                             .graphicsLayer {
-                                val s = hubPopScaleState.value
+                                val s = hubOpenScaleState.value
                                 scaleX = s
                                 scaleY = s
                             }
-                            .size(64.dp)
+                            .size(62.dp)
                             .shadow(
-                                elevation = if (glass.isDark) 18.dp else 14.dp,
+                                elevation = 10.dp,
                                 shape = CircleShape,
                                 clip = false,
-                                ambientColor = orbAccent.copy(alpha = if (isHubActive) 0.34f else 0.14f),
-                                spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.52f else 0.18f),
+                                spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.38f else 0.14f),
                             )
                             .testTag("nav_tab_hub"),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .drawBehind {
-                                    // Curved specular meniscus + subtle active radial aura
-                                    drawCircle(
-                                        brush = Brush.verticalGradient(
-                                            colors = if (glass.isDark) {
-                                                listOf(
-                                                    Color.White.copy(alpha = 0.18f),
-                                                    Color.Transparent,
-                                                    orbAccent.copy(alpha = if (isHubActive) 0.20f else 0.06f),
-                                                )
-                                            } else {
-                                                listOf(
-                                                    Color.White.copy(alpha = 0.72f),
-                                                    Color.Transparent,
-                                                    orbAccent.copy(alpha = if (isHubActive) 0.16f else 0.06f),
-                                                )
-                                            },
-                                        ),
-                                    )
-                                    drawCircle(
-                                        brush = Brush.verticalGradient(
-                                            colors = if (isHubActive) {
-                                                listOf(orbAccent.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
-                                            } else if (glass.isDark) {
-                                                listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f))
-                                            } else {
-                                                listOf(Color.White.copy(alpha = 0.88f), Color.Black.copy(alpha = 0.05f))
-                                            },
-                                        ),
-                                        radius = (size.minDimension / 2f) - 1.5f,
-                                        style = Stroke(width = 1.dp.toPx()),
-                                    )
-                                },
+                            modifier = Modifier.fillMaxSize(),
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -2147,140 +2299,118 @@ fun AnimatedBottomNavUploadIcon(
     }
 }
 
+@Stable
+private class CapsuleHoverPhysicsState(initialSlot: Float) {
+    var targetSlot by mutableFloatStateOf(initialSlot)
+    var visualSlot by mutableFloatStateOf(initialSlot)
+    var velocitySlotsPerSec by mutableFloatStateOf(0f)
+    var popProgress by mutableFloatStateOf(0f)
+    var pillAlpha by mutableFloatStateOf(1f)
+    var isHovering by mutableStateOf(false)
+    var hoverTargetSlot by mutableFloatStateOf(initialSlot)
+    var hoverVisualSlot by mutableFloatStateOf(initialSlot)
+    var hoverAlpha by mutableFloatStateOf(0f)
+    var isPopped by mutableStateOf(false)
+    var isScrubbing by mutableStateOf(false)
+    var wasPillVisible by mutableStateOf(true)
+    var wakeToken by mutableIntStateOf(0)
+        private set
+
+    fun bump() {
+        wakeToken++
+    }
+}
+
 @Composable
 private fun CapsuleOpticalLensOverlay(
     slotWidth: Dp,
-    activeMainIdx: Int,
-    visualSlot: Int,
-    maxFloatIdx: Float,
-    isPointerDown: Boolean,
-    isScrubbing: Boolean,
-    scrubFloat: Float,
-    isLensPopped: Boolean,
-    isWarpActive: Boolean,
-    pagerSlotFractionProvider: () -> Float?,
+    physics: CapsuleHoverPhysicsState,
 ) {
     val glass = LocalBoooqdGlass.current
-    val pagerSlotFraction = pagerSlotFractionProvider()
-    val effectiveFloatSlot = when {
-        isPointerDown || isScrubbing -> scrubFloat
-        pagerSlotFraction != null && activeMainIdx >= 0 -> pagerSlotFraction.coerceIn(0f, maxFloatIdx)
-        visualSlot >= 0 -> visualSlot.toFloat()
-        else -> -1f
-    }
-    if (effectiveFloatSlot < 0f) return
-
-    val targetOffset = slotWidth * effectiveFloatSlot
-    val directTracking = isScrubbing || (pagerSlotFraction != null && abs(pagerSlotFraction - activeMainIdx) > 0.01f)
-    val lensOffsetState = animateDpAsState(
-        targetValue = targetOffset,
-        animationSpec = if (directTracking) tween(16) else BoooqdMotion.spatialSpring(),
-        label = "capsule_lens_offset",
-    )
-    val motionEnergy = if (isLensPopped || directTracking) 1f else 0f
-    val lensPop by animateFloatAsState(
-        targetValue = if (isLensPopped) 1f else 0f,
-        animationSpec = BoooqdMotion.spatialSpring(),
-        label = "capsule_lens_pop",
-    )
-    val lensStrength by animateFloatAsState(
-        targetValue = if (isLensPopped) 1.05f else 0f,
-        animationSpec = BoooqdMotion.effectsSpring(),
-        label = "capsule_lens_strength",
-    )
-    val lensStretchXState = animateFloatAsState(
-        targetValue = 1f + (0.24f * lensPop) + (BoooqdMotion.KnobMovingStretchX - 1f) * motionEnergy * 0.35f,
-        animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
-        label = "capsule_lens_stretch_x",
-    )
-    val lensStretchYState = animateFloatAsState(
-        targetValue = 1f + (0.28f * lensPop) - (1f - BoooqdMotion.KnobMovingSquishY) * (1f - lensPop) * motionEnergy,
-        animationSpec = if (isScrubbing) tween(36) else BoooqdMotion.spatialSpring(),
-        label = "capsule_lens_stretch_y",
-    )
-
     val accent = MaterialTheme.colorScheme.primary
-    val restPillBg = if (glass.isDark) accent.copy(alpha = 0.16f) else accent.copy(alpha = 0.10f)
-    val poppedGlassBg = if (glass.isDark) Color(0x7A0B0D12) else Color(0x94FFFFFF)
-    val lensFillColor = lerp(restPillBg, poppedGlassBg, lensPop.coerceIn(0f, 1f))
-    val safeLensPop = lensPop.coerceAtLeast(0f)
-    val safeLensStrength = lensStrength.coerceAtLeast(0f)
+    val restPillBg = if (glass.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val poppedGlassBg = if (glass.isDark) Color(0x520E1118) else Color(0x70FFFFFF)
+    val hoverSpotlightBg = if (glass.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+    val restBorder = if (glass.isDark) Color.White.copy(alpha = 0.14f) else accent.copy(alpha = 0.14f)
+    val poppedBorder = if (glass.isDark) Color.White.copy(alpha = 0.28f) else accent.copy(alpha = 0.26f)
+    val shadowSpot = Color.Black.copy(alpha = if (glass.isDark) 0.42f else 0.16f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(62.dp)
             .padding(4.dp)
             .zIndex(2f),
     ) {
-        Surface(
-            shape = CircleShape,
-            color = lensFillColor,
-            shadowElevation = (16f * safeLensPop + 2f).dp,
+        // Subtle cursor/trackpad hover spotlight pill (fades & glides independently of active tab)
+        Box(
             modifier = Modifier
                 .width(slotWidth)
                 .fillMaxHeight()
                 .graphicsLayer {
-                    translationX = lensOffsetState.value.toPx()
-                    scaleX = lensStretchXState.value.coerceAtLeast(0.5f)
-                    scaleY = lensStretchYState.value.coerceAtLeast(0.5f)
+                    val slotPx = slotWidth.toPx()
+                    translationX = physics.hoverVisualSlot * slotPx
+                    alpha = physics.hoverAlpha
                 }
                 .drawBehind {
                     val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                    // Liquid-glass inner meniscus sheen visible both at rest and when stretched
                     drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = if (glass.isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.22f + 0.16f * safeLensPop),
-                                    Color.Transparent,
-                                    accent.copy(alpha = 0.22f),
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = 0.80f),
-                                    Color.White.copy(alpha = 0.12f),
-                                    accent.copy(alpha = 0.14f),
-                                )
-                            },
-                        ),
+                        color = hoverSpotlightBg,
                         cornerRadius = corner,
                     )
-                    // Crisp dual-stop Fresnel rim border around the active glass bubble
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = if (glass.isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.42f),
-                                    accent.copy(alpha = 0.34f),
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = 0.95f),
-                                    accent.copy(alpha = 0.28f),
-                                )
-                            },
-                        ),
-                        topLeft = Offset(0.75f, 0.75f),
-                        size = Size(size.width - 1.5f, size.height - 1.5f),
-                        cornerRadius = corner,
-                        style = Stroke(width = (1.0f + 0.45f * safeLensPop).dp.toPx()),
-                    )
-                    // Subtle optical bottom highlight dot centered beneath the active tab
-                    drawRoundRect(
-                        color = accent.copy(alpha = 0.72f),
-                        topLeft = Offset((size.width - 18.dp.toPx()) / 2f, size.height - 5.dp.toPx()),
-                        size = Size(18.dp.toPx(), 2.5.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                    )
+                },
+        )
+
+        // Primary gliding frosted-glass pill — all updates run inside graphicsLayer/drawBehind (zero recomposition)
+        Box(
+            modifier = Modifier
+                .width(slotWidth)
+                .fillMaxHeight()
+                .graphicsLayer {
+                    val slotPx = slotWidth.toPx()
+                    val pop = physics.popProgress.coerceIn(0f, 1f)
+                    val speed = abs(physics.velocitySlotsPerSec)
+                    val stretch = (speed * 0.016f).coerceIn(0f, 0.14f)
+                    translationX = physics.visualSlot * slotPx
+                    scaleX = 1f + (0.06f * pop) + stretch
+                    scaleY = 1f + (0.05f * pop) - (stretch * 0.40f)
+                    alpha = physics.pillAlpha.coerceIn(0f, 1f)
+                    shadowElevation = (7f * pop).dp.toPx()
+                    shape = CircleShape
+                    clip = false
+                    spotShadowColor = shadowSpot
                 }
-                .boooqdPrismLensEffect(
-                    cornerRadiusDp = 34f,
-                    animated = isWarpActive,
-                    prismStrength = safeLensStrength,
-                    borderWidthDp = 1.45f * safeLensPop,
-                ),
-        ) {}
+                .drawBehind {
+                    val pop = physics.popProgress.coerceIn(0f, 1f)
+                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                    val fillColor = lerp(restPillBg, poppedGlassBg, pop)
+                    val rimColor = lerp(restBorder, poppedBorder, pop)
+                    drawRoundRect(
+                        color = fillColor,
+                        cornerRadius = corner,
+                    )
+                    // Subtle top specular sheen while gliding/pressed
+                    if (pop > 0.02f) {
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = (if (glass.isDark) 0.12f else 0.30f) * pop),
+                                    Color.Transparent,
+                                ),
+                            ),
+                            cornerRadius = corner,
+                        )
+                    }
+                    // Single-pass balanced frosted rim
+                    drawRoundRect(
+                        color = rimColor,
+                        topLeft = Offset(0.5f, 0.5f),
+                        size = Size(size.width - 1f, size.height - 1f),
+                        cornerRadius = corner,
+                        style = Stroke(width = 0.85.dp.toPx()),
+                    )
+                },
+        )
     }
 }
 

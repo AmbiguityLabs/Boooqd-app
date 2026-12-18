@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +33,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
@@ -73,7 +76,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -84,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AuthorSummary
@@ -98,8 +104,14 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import com.example.ui.theme.BengaliBodyFontFamily
+import com.example.ui.theme.BengaliDisplayFontFamily
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.MonoFontFamily
 import java.util.Locale
 
 @Stable
@@ -201,32 +213,36 @@ fun LazyListScope.exploreDirectoryItems(
                             if (!foldState.newlyAddedExpanded) {
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 ) {
                                     items(newestList.size, key = { idx -> "new_rail_${idx}_${newestList[idx].id}" }) { idx ->
                                         val book = newestList[idx]
-                                        BookCardItem(
+                                        EditorialArrivalCard(
                                             book = book,
+                                            rankNumber = idx + 1,
+                                            isBn = isBn,
                                             isBookmarked = state.bookmarkedIds.contains(book.id),
                                             useBnDigits = bnDigits,
                                             onClick = { onSelectBook(book) },
                                             onBookmarkClick = { onToggleBookmark(book) },
-                                            modifier = Modifier.width(146.dp),
+                                            modifier = Modifier.width(154.dp),
                                         )
                                     }
                                 }
                             } else {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(18.dp),
                                 ) {
-                                    newestList.take(8).chunked(2).forEach { pair ->
+                                    newestList.take(8).chunked(2).forEachIndexed { rowIdx, pair ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
-                                            BookCardItem(
+                                            EditorialArrivalCard(
                                                 book = pair[0],
+                                                rankNumber = rowIdx * 2 + 1,
+                                                isBn = isBn,
                                                 isBookmarked = state.bookmarkedIds.contains(pair[0].id),
                                                 useBnDigits = bnDigits,
                                                 onClick = { onSelectBook(pair[0]) },
@@ -234,8 +250,10 @@ fun LazyListScope.exploreDirectoryItems(
                                                 modifier = Modifier.weight(1f),
                                             )
                                             if (pair.size > 1) {
-                                                BookCardItem(
+                                                EditorialArrivalCard(
                                                     book = pair[1],
+                                                    rankNumber = rowIdx * 2 + 2,
+                                                    isBn = isBn,
                                                     isBookmarked = state.bookmarkedIds.contains(pair[1].id),
                                                     useBnDigits = bnDigits,
                                                     onClick = { onSelectBook(pair[1]) },
@@ -850,6 +868,175 @@ fun LazyListScope.exploreDirectoryItems(
 }
 
 @Composable
+private fun EditorialArrivalCard(
+    book: Book,
+    rankNumber: Int,
+    isBn: Boolean,
+    isBookmarked: Boolean,
+    useBnDigits: Boolean,
+    onClick: () -> Unit,
+    onBookmarkClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalBoooqdGlass.current
+    val isDark = glass.isDark
+    val displayFont = if (isBn) BengaliDisplayFontFamily else DisplayFontFamily
+    val bodyFont = if (isBn) BengaliBodyFontFamily else BodyFontFamily
+    val cardInteraction = remember { MutableInteractionSource() }
+    val indexLabel = Formatters.number(rankNumber, useBnDigits).let {
+        if (!useBnDigits && rankNumber < 10) "0$it" else it
+    }
+    val metaLine = listOfNotNull(
+        book.category.takeIf { it.isNotBlank() }?.uppercase(Locale.US),
+        Formatters.fileSize(book.sizeBytes, useBnDigits).takeIf { it.isNotEmpty() },
+    ).joinToString(" · ")
+
+    Column(
+        modifier = modifier
+            .boooqdPressScale(cardInteraction)
+            .clickable(interactionSource = cardInteraction, indication = null, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Frameless gallery cover with realistic spine fold, subtle index badge & bookmark orb
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (isDark) 14.dp else 10.dp,
+                    shape = RoundedCornerShape(9.dp),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.24f),
+                )
+                .clip(RoundedCornerShape(9.dp)),
+        ) {
+            BookCoverVisual(
+                book = book,
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 9.dp,
+            )
+
+            // Realistic book spine crease & soft top scrim so overlays stay legible on any cover
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0f to Color.Black.copy(alpha = 0.24f),
+                                0.045f to Color.White.copy(alpha = 0.14f),
+                                0.10f to Color.Transparent,
+                            ),
+                        )
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.30f),
+                                0.28f to Color.Transparent,
+                            ),
+                        )
+                    },
+            )
+
+            // Crisp numbered edition stamp
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.58f),
+                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.22f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp),
+            ) {
+                Text(
+                    text = indexLabel,
+                    fontFamily = if (isBn) bodyFont else MonoFontFamily,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = if (isBn) 0.sp else 0.8.sp,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
+                )
+            }
+
+            // Accessible frosted bookmark toggle (48.dp touch target)
+            val bmInteraction = remember { MutableInteractionSource() }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .minimumInteractiveComponentSize()
+                    .size(48.dp)
+                    .clickable(interactionSource = bmInteraction, indication = null, onClick = onBookmarkClick),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isBookmarked) scheme.primary else Color.Black.copy(alpha = 0.52f),
+                    border = BorderStroke(
+                        0.6.dp,
+                        if (isBookmarked) scheme.primary else Color.White.copy(alpha = 0.22f),
+                    ),
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                            contentDescription = if (isBookmarked) {
+                                if (isBn) "সংরক্ষিত সরান" else "Remove bookmark"
+                            } else {
+                                if (isBn) "সংরক্ষণ করুন" else "Bookmark"
+                            },
+                            tint = if (isBookmarked) scheme.onPrimary else Color.White,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Open editorial metadata directly on canvas — zero puffy card frame
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = book.title,
+                fontFamily = displayFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (isBn) 15.sp else 14.5.sp,
+                lineHeight = if (isBn) 21.sp else 19.sp,
+                letterSpacing = if (isBn) 0.sp else (-0.15).sp,
+                color = scheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (book.author.isNotBlank()) {
+                Text(
+                    text = book.author,
+                    fontFamily = bodyFont,
+                    fontSize = 12.sp,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (metaLine.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                HorizontalDivider(thickness = 0.6.dp, color = scheme.outlineVariant)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = metaLine,
+                    fontFamily = if (isBn) bodyFont else MonoFontFamily,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = if (isBn) 0.sp else 0.9.sp,
+                    color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExploreEditorialSectionHeader(
     title: String,
     subtitle: String,
@@ -862,113 +1049,122 @@ private fun ExploreEditorialSectionHeader(
     secondaryToggleText: String? = null,
     onSecondaryToggle: (() -> Unit)? = null,
 ) {
-    Row(
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalBoooqdGlass.current
+    val isBn = subtitle.any { it in '\u0980'..'\u09FF' } || title.any { it in '\u0980'..'\u09FF' }
+    val displayFont = if (isBn) BengaliDisplayFontFamily else DisplayFontFamily
+    val bodyFont = if (isBn) BengaliBodyFontFamily else BodyFontFamily
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        HorizontalDivider(thickness = 0.75.dp, color = scheme.outlineVariant)
+
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Surface(
-                shape = CircleShape,
-                color = iconContainerColor,
-                modifier = Modifier.size(36.dp),
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                    )
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
+                        text = buildString {
+                            append(subtitle.uppercase(Locale.US))
+                            if (!countText.isNullOrBlank()) {
+                                append("  ·  ")
+                                append(countText)
+                            }
+                        },
+                        fontFamily = if (isBn) bodyFont else MonoFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = if (isBn) 0.sp else 1.2.sp,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (!countText.isNullOrBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        ) {
-                            Text(
-                                text = countText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
                 }
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = title,
+                    fontFamily = displayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isBn) 21.sp else 23.sp,
+                    lineHeight = if (isBn) 28.sp else 27.sp,
+                    letterSpacing = if (isBn) 0.sp else (-0.4).sp,
+                    color = scheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (secondaryToggleText != null && onSecondaryToggle != null) {
-                Surface(
-                    onClick = onSecondaryToggle,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                ) {
-                    Text(
-                        text = secondaryToggleText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-            Surface(
-                onClick = onAction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                modifier = Modifier.minimumInteractiveComponentSize(),
+            Spacer(Modifier.width(8.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (secondaryToggleText != null && onSecondaryToggle != null) {
+                    Surface(
+                        onClick = onSecondaryToggle,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(0.8.dp, glass.border),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(32.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        ) {
+                            Text(
+                                text = secondaryToggleText,
+                                fontFamily = if (isBn) bodyFont else MonoFontFamily,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = if (isBn) 0.sp else 0.7.sp,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                val actionInteraction = remember { MutableInteractionSource() }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .boooqdPressScale(actionInteraction)
+                        .clip(CircleShape)
+                        .clickable(interactionSource = actionInteraction, indication = null, onClick = onAction)
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = actionText,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = scheme.primary,
                     )
-                    Spacer(Modifier.width(3.dp))
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp),
+                        tint = scheme.primary,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }
@@ -986,6 +1182,7 @@ internal fun FoldedTopicsTopNavTrigger(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val glass = LocalBoooqdGlass.current
     val hasSelection = !activeCategory.isNullOrBlank()
     val chevronRotation by animateFloatAsState(
@@ -998,12 +1195,16 @@ internal fun FoldedTopicsTopNavTrigger(
         onClick = onToggle,
         shape = CircleShape,
         color = when {
-            expanded || hasSelection -> MaterialTheme.colorScheme.primaryContainer
+            expanded || hasSelection -> scheme.primaryContainer
             else -> glass.barBg
         },
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = if (expanded || hasSelection) scheme.primary.copy(alpha = 0.55f) else glass.border,
+        ),
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .height(40.dp)
+            .height(36.dp)
             .testTag("top_nav_topics_toggle"),
     ) {
         Row(
@@ -1014,15 +1215,15 @@ internal fun FoldedTopicsTopNavTrigger(
             Icon(
                 imageVector = Icons.Outlined.Category,
                 contentDescription = null,
-                tint = if (expanded || hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(15.dp),
+                tint = if (expanded || hasSelection) scheme.primary else scheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
             )
             Text(
                 text = activeCategory?.takeIf { it.isNotBlank() }
                     ?: if (isBn) "বিষয়" else "Topics",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (expanded || hasSelection) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (expanded || hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                color = if (expanded || hasSelection) scheme.primary else scheme.onSurface,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -1030,8 +1231,9 @@ internal fun FoldedTopicsTopNavTrigger(
             if (topicCount > 0 && !hasSelection) {
                 Text(
                     text = Formatters.number(topicCount, useBnDigits),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (expanded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = if (isBn) BengaliBodyFontFamily else MonoFontFamily,
+                    fontSize = 10.sp,
+                    color = if (expanded) scheme.primary else scheme.onSurfaceVariant,
                 )
             }
             Icon(
@@ -1041,9 +1243,9 @@ internal fun FoldedTopicsTopNavTrigger(
                 } else {
                     if (isBn) "বিষয় তালিকা খুলুন" else "Expand topics"
                 },
-                tint = if (expanded || hasSelection) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (expanded || hasSelection) scheme.primary else scheme.onSurfaceVariant,
                 modifier = Modifier
-                    .size(16.dp)
+                    .size(15.dp)
                     .rotate(chevronRotation),
             )
         }
