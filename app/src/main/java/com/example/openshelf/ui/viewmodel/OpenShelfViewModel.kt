@@ -5620,7 +5620,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                             }
                         }
-                    }
                 }
             }
         }
