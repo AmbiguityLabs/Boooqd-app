@@ -4,8 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.RandomAccessFile
@@ -199,12 +201,15 @@ object EbookDocumentEngine {
         entryName: String,
         targetWidthPx: Int = 1080,
     ): Bitmap? {
-        return runCatching {
+        return try {
             ZipFile(zipFile).use { zip ->
                 val entry = zip.getEntry(entryName) ?: return@use null
-                val rawBytes = zip.getInputStream(entry).use { it.readBytes() }
+                if (entry.size > 32L * 1024L * 1024L) return@use null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                zip.getInputStream(entry).buffered().use { input ->
+                    BitmapFactory.decodeStream(input, null, bounds)
+                }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
                 var sample = 1
                 if (bounds.outWidth > targetWidthPx && targetWidthPx > 0) {
                     while (bounds.outWidth / (sample * 2) >= targetWidthPx) {
@@ -215,9 +220,15 @@ object EbookDocumentEngine {
                     inSampleSize = sample.coerceAtLeast(1)
                     inPreferredConfig = Bitmap.Config.RGB_565
                 }
-                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+                zip.getInputStream(entry).buffered().use { input ->
+                    BitmapFactory.decodeStream(input, null, opts)
+                }
             }
-        }.getOrNull()
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun extractStagingMetadataAndCover(
@@ -312,9 +323,8 @@ object EbookDocumentEngine {
                 if (!coverHref.isNullOrBlank()) {
                     val resolvedCover = resolveZipRelativePath(opfDir, coverHref)
                     val coverEntry = findZipEntryCaseInsensitive(zip, resolvedCover)
-                    if (coverEntry != null) {
-                        val bytes = zip.getInputStream(coverEntry).use { it.readBytes() }
-                        val bmp = decodeScaledBitmap(bytes, 480)
+                    if (coverEntry != null && coverEntry.size <= 16L * 1024L * 1024L) {
+                        val bmp = decodeScaledBitmapFromZipEntry(zip, coverEntry, 480)
                         if (bmp != null) {
                             FileOutputStream(coverTargetFile).use { fos ->
                                 bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
@@ -519,13 +529,18 @@ object EbookDocumentEngine {
     // --- FB2 Parser ---
 
     private fun parseFb2(file: File, fallbackTitle: String): ParsedEbookSource? {
+        if (!file.exists() || file.length() <= 0L || file.length() > 24L * 1024L * 1024L) {
+            return null
+        }
         return runCatching {
-            val rawBytes = file.readBytes()
-            val charset = detectXmlCharset(rawBytes)
-            val parser = Xml.newPullParser().apply {
-                setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-                setInput(InputStreamReader(ByteArrayInputStream(rawBytes), charset))
-            }
+            val headBytes = ByteArray(256)
+            val headRead = FileInputStream(file).use { fis -> fis.read(headBytes) }.coerceAtLeast(0)
+            val charset = detectXmlCharset(if (headRead == headBytes.size) headBytes else headBytes.copyOf(headRead))
+            BufferedInputStream(FileInputStream(file), 32 * 1024).use { bis ->
+                val parser = Xml.newPullParser().apply {
+                    setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
+                    setInput(InputStreamReader(bis, charset))
+                }
             var bookTitle: String? = null
             var firstName = ""
             var lastName = ""
@@ -624,14 +639,15 @@ object EbookDocumentEngine {
                 event = parser.next()
             }
             flushChapter()
-            if (chapters.isEmpty()) return@runCatching null
-            val resolvedAuthor = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ")
-            ParsedEbookSource(
-                format = "fb2",
-                title = bookTitle?.takeIf { it.isNotBlank() } ?: fallbackTitle,
-                author = resolvedAuthor,
-                chapters = chapters,
-            )
+                if (chapters.isEmpty()) return@use null
+                val resolvedAuthor = listOf(firstName, lastName).filter { it.isNotBlank() }.joinToString(" ")
+                ParsedEbookSource(
+                    format = "fb2",
+                    title = bookTitle?.takeIf { it.isNotBlank() } ?: fallbackTitle,
+                    author = resolvedAuthor,
+                    chapters = chapters,
+                )
+            }
         }.getOrNull()
     }
 
@@ -901,19 +917,35 @@ object EbookDocumentEngine {
         }
     }
 
-    private fun decodeScaledBitmap(bytes: ByteArray, targetWidthPx: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        if (bounds.outWidth > targetWidthPx && targetWidthPx > 0) {
-            while (bounds.outWidth / (sample * 2) >= targetWidthPx) {
-                sample *= 2
+    private fun decodeScaledBitmapFromZipEntry(
+        zip: ZipFile,
+        entry: ZipEntry,
+        targetWidthPx: Int,
+    ): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            zip.getInputStream(entry).buffered().use { input ->
+                BitmapFactory.decodeStream(input, null, bounds)
             }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            if (bounds.outWidth > targetWidthPx && targetWidthPx > 0) {
+                while (bounds.outWidth / (sample * 2) >= targetWidthPx) {
+                    sample *= 2
+                }
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample.coerceAtLeast(1)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            zip.getInputStream(entry).buffered().use { input ->
+                BitmapFactory.decodeStream(input, null, opts)
+            }
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
         }
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample.coerceAtLeast(1)
-        }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     }
 
     private fun findZipEntryCaseInsensitive(zip: ZipFile, path: String): ZipEntry? {

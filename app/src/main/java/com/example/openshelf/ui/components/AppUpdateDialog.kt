@@ -31,12 +31,10 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -156,6 +154,11 @@ fun AppUpdateAvailableDialog(
         else -> null
     }
 
+    val errorKind = if (installState.stage == InstallStage.FAILED && downloadError.isNullOrBlank()) {
+        BoooqdWarningKind.UPDATE_INSTALL_ERROR
+    } else {
+        BoooqdWarningKind.UPDATE_DOWNLOAD_ERROR
+    }
     val stage = when {
         isDownloading -> UpdateDialogStage.DOWNLOADING
         installState.stage == InstallStage.SUCCEEDED -> UpdateDialogStage.INSTALLED
@@ -210,11 +213,9 @@ fun AppUpdateAvailableDialog(
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(26.dp),
                         )
-                        UpdateDialogStage.ERROR -> Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(26.dp),
+                        UpdateDialogStage.ERROR -> BoooqdWarningIcon(
+                            kind = errorKind,
+                            size = 26.dp,
                         )
                         UpdateDialogStage.READY_TO_DOWNLOAD -> Icon(
                             imageVector = Icons.Rounded.SystemUpdate,
@@ -504,11 +505,9 @@ fun AppUpdateAvailableDialog(
                                     .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f))
                                     .padding(12.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp),
+                                BoooqdWarningIcon(
+                                    kind = errorKind,
+                                    size = 18.dp,
                                 )
                                 Text(
                                     text = combinedError.orEmpty(),
@@ -561,11 +560,9 @@ fun AppUpdateAvailableDialog(
                                             .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f))
                                             .padding(horizontal = 12.dp, vertical = 10.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.WarningAmber,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp),
+                                        BoooqdWarningIcon(
+                                            kind = BoooqdWarningKind.UPDATE_SIGNATURE_MISMATCH,
+                                            size = 18.dp,
                                         )
                                         Text(
                                             text = if (isBn) {

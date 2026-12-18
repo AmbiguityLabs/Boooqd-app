@@ -80,6 +80,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -341,20 +345,43 @@ fun BookDetailScreen(
             }
 
             // Hero Header: 2:3 Spine Book Cover + Editorial Metadata & Inline Stats
-            item(key = "hero") {
+            item(key = "hero", contentType = "book_hero") {
+                val heroPrimary = MaterialTheme.colorScheme.primary
+                val coverGlowAlpha = if (glass.isDark) 0.16f else 0.08f
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .drawBehind {
+                            val center = Offset(78.dp.toPx(), size.height * 0.45f)
+                            val radius = (size.width * 0.72f).coerceAtLeast(1f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        heroPrimary.copy(alpha = coverGlowAlpha),
+                                        Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = radius,
+                                ),
+                                center = center,
+                                radius = radius,
+                            )
+                        }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
                 ) {
                     Row(verticalAlignment = Alignment.Top) {
                         BookCoverVisual(
                             book = book,
                             modifier = Modifier
-                                .width(122.dp)
+                                .width(126.dp)
+                                .shadow(
+                                    elevation = if (glass.isDark) 0.dp else 14.dp,
+                                    shape = RoundedCornerShape(12.dp),
+                                    clip = false,
+                                )
                                 .boooqdSharedElement(BoooqdSharedKeys.bookCover(book.id))
                                 .boooqd3DTilt(maxAngleDeg = 8f),
-                            cornerRadius = 11.dp,
+                            cornerRadius = 12.dp,
                         )
                         Spacer(Modifier.width(16.dp))
                         Column(

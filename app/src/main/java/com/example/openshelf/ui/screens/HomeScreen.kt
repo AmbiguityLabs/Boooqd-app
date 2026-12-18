@@ -64,6 +64,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -316,41 +320,61 @@ fun HomeScreen(
                 // 0. Live Site Announcement Banner (configurable in Settings)
                 val announcement = state.activeAnnouncement
                 if (feedPrefs.showHomeAnnouncements && announcement != null && !state.announcementDismissed) {
-                    item(key = "live_announcement") {
+                    item(key = "live_announcement", contentType = "announcement") {
+                        val accentColor = MaterialTheme.colorScheme.primary
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(18.dp),
                             tone = BoooqdGlassTone.BAR,
-                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                            borderColor = accentColor.copy(alpha = 0.22f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp)
                                 .testTag("home_announcement_banner"),
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .drawBehind {
+                                        drawRect(
+                                            color = accentColor.copy(alpha = 0.85f),
+                                            size = androidx.compose.ui.geometry.Size(3.5.dp.toPx(), size.height),
+                                        )
+                                    }
+                                    .padding(start = 15.dp, end = 4.dp, top = 11.dp, bottom = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(
-                                    Icons.Rounded.Notifications,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accentColor.copy(alpha = 0.12f),
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.Notifications,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(11.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
                                     if (announcement.title.isNotBlank()) {
                                         Text(
                                             text = announcement.title,
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                     if (announcement.message.isNotBlank()) {
                                         Text(
                                             text = announcement.message,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -361,7 +385,7 @@ fun HomeScreen(
                                     Icon(
                                         Icons.Outlined.Close,
                                         contentDescription = "Dismiss",
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -375,7 +399,7 @@ fun HomeScreen(
                         HomeFeedSectionId.HERO_POSTER -> {
                             // 1. Centered Poster Deck Hero + Waiting Period Dots Underneath
                             if (heroPosters.isNotEmpty()) {
-                                item(key = "hero_poster_deck") {
+                                item(key = "hero_poster_deck", contentType = "hero") {
                                     CenteredPosterDeckHero(
                                         posters = heroPosters,
                                         activeIndex = safeHeroIdx,
@@ -393,7 +417,7 @@ fun HomeScreen(
                         HomeFeedSectionId.TOP_TEN -> {
                             // 2. Top 10 Podium + Angled Bookshelf (Ranks 4..10)
                             if (topTen.isNotEmpty()) {
-                                item(key = "top_ten_chart") {
+                                item(key = "top_ten_chart", contentType = "top_ten") {
                                     TopTenShelfShowcase(
                                         topTen = topTen,
                                         activeHeroBookId = activeHeroBookId,
@@ -409,9 +433,18 @@ fun HomeScreen(
                         HomeFeedSectionId.CONTINUE_READING -> {
                             // 3. Folded: Finish My Reading (`অসমাপ্ত পড়া`)
                             if (state.readingProgress.isNotEmpty()) {
-                                item(key = "continue_reading") {
+                                item(key = "continue_reading", contentType = "continue_reading") {
                                     val first = state.readingProgress.first()
                                     val firstPct = (first.fraction * 100f).toInt().coerceIn(4, 100)
+                                    val firstBookStub = remember(first.bookId, first.bookTitle, first.bookAuthor, first.coverUrl) {
+                                        Book(
+                                            id = first.bookId,
+                                            title = first.bookTitle,
+                                            author = first.bookAuthor,
+                                            category = "",
+                                            coverUrl = first.coverUrl,
+                                        )
+                                    }
                                     FoldedSectionPanel(
                                         title = if (isBn) "অসমাপ্ত পড়া" else "Finish Reading",
                                         countText = Formatters.number(state.readingProgress.size, bnDigits),
@@ -434,28 +467,41 @@ fun HomeScreen(
                                                     .padding(vertical = 2.dp),
                                             ) {
                                                 BookCoverVisual(
-                                                    book = Book(
-                                                        id = first.bookId,
-                                                        title = first.bookTitle,
-                                                        author = first.bookAuthor,
-                                                        category = "",
-                                                        coverUrl = first.coverUrl,
-                                                    ),
-                                                    modifier = Modifier.width(26.dp),
-                                                    cornerRadius = 3.dp,
+                                                    book = firstBookStub,
+                                                    modifier = Modifier.width(30.dp),
+                                                    cornerRadius = 4.dp,
                                                 )
-                                                Text(
-                                                    text = first.bookTitle,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.Medium,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
+                                                Column(
                                                     modifier = Modifier.weight(1f),
-                                                )
+                                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Text(
+                                                        text = first.bookTitle,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(3.5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxHeight()
+                                                                .fillMaxWidth(first.fraction.coerceIn(0.04f, 1f))
+                                                                .clip(CircleShape)
+                                                                .background(MaterialTheme.colorScheme.primary),
+                                                        )
+                                                    }
+                                                }
                                                 Text(
-                                                    text = "${Formatters.digits("${first.lastPage + 1}/${first.totalPages}", bnDigits)} (${Formatters.digits("$firstPct%", bnDigits)})",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
+                                                    text = "${Formatters.digits("$firstPct%", bnDigits)}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
                                                     color = MaterialTheme.colorScheme.primary,
                                                 )
                                             }
@@ -536,10 +582,29 @@ private fun CenteredPosterDeckHero(
         }
     }
 
+    val primaryHalo = MaterialTheme.colorScheme.primary
+    val glass = LocalBoooqdGlass.current
+    val haloAlpha = if (glass.isDark) 0.14f else 0.08f
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clipToBounds(),
+            .clipToBounds()
+            .drawBehind {
+                val center = Offset(size.width * 0.5f, size.height * 0.44f)
+                val radius = (size.minDimension * 0.88f).coerceAtLeast(1f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryHalo.copy(alpha = haloAlpha),
+                            Color.Transparent,
+                        ),
+                        center = center,
+                        radius = radius,
+                    ),
+                    center = center,
+                    radius = radius,
+                )
+            },
     ) {
         InteractiveBookCardStack(
             books = posters,
@@ -551,46 +616,58 @@ private fun CenteredPosterDeckHero(
         )
 
         if (posters.size > 1) {
-            BoooqdGlassSurface(
-                onClick = { onChangeIndex(activeIndex - 1) },
-                shape = CircleShape,
-                tone = BoooqdGlassTone.ORB,
-                shadowElevation = 4.dp,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .padding(start = 10.dp)
-                    .minimumInteractiveComponentSize()
-                    .size(42.dp)
-                    .zIndex(40f)
-                    .testTag("hero_prev_button"),
+                    .padding(start = 6.dp)
+                    .size(48.dp)
+                    .zIndex(40f),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                        contentDescription = "Previous",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                BoooqdGlassSurface(
+                    onClick = { onChangeIndex(activeIndex - 1) },
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.ORB,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("hero_prev_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                            contentDescription = "Previous",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
-            BoooqdGlassSurface(
-                onClick = { onChangeIndex(activeIndex + 1) },
-                shape = CircleShape,
-                tone = BoooqdGlassTone.ORB,
-                shadowElevation = 4.dp,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .minimumInteractiveComponentSize()
-                    .size(42.dp)
-                    .zIndex(40f)
-                    .testTag("hero_next_button"),
+                    .padding(end = 6.dp)
+                    .size(48.dp)
+                    .zIndex(40f),
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = "Next",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                BoooqdGlassSurface(
+                    onClick = { onChangeIndex(activeIndex + 1) },
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.ORB,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("hero_next_button"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Next",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
 

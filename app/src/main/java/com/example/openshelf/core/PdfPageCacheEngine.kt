@@ -9,8 +9,10 @@ import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,6 +56,22 @@ class PdfPageCacheEngine(
                 }.getOrNull()
             } else {
                 null
+            }
+        }
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private val cleanupScope = CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
+
+        fun closeResourcesAsync(
+            pfd: ParcelFileDescriptor? = null,
+            renderer: PdfRenderer? = null,
+            extraCloser: Closeable? = null,
+        ) {
+            if (pfd == null && renderer == null && extraCloser == null) return
+            cleanupScope.launch(NonCancellable) {
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
+                runCatching { extraCloser?.close() }
             }
         }
 
@@ -122,7 +140,7 @@ class PdfPageCacheEngine(
             renderMutex.withLock {
                 aspectRatios[pageIndex]?.let { return@withLock it }
                 if (isClosed) return@withLock 1.414f
-                runCatching {
+                try {
                     renderer.openPage(pageIndex).use { page ->
                         val w = page.width.coerceAtLeast(1)
                         val h = page.height.coerceAtLeast(1)
@@ -131,7 +149,12 @@ class PdfPageCacheEngine(
                         aspectRatios[pageIndex] = ratio
                         ratio
                     }
-                }.getOrDefault(1.414f)
+                } catch (_: OutOfMemoryError) {
+                    pageCache.trimToSize(0)
+                    1.414f
+                } catch (_: Throwable) {
+                    1.414f
+                }
             }
         }
     }
@@ -172,8 +195,9 @@ class PdfPageCacheEngine(
             aspectRatios[pageIndex] = ratio
 
             val clampedWidth = widthPx.coerceIn(360, hardwareCaps.pdfMaxRenderWidthPx)
+            val maxHeightCap = (hardwareCaps.pdfMaxRenderWidthPx * 1.85f).roundToInt().coerceIn(1920, 3600)
             val scale = clampedWidth.toFloat() / pw.toFloat()
-            val targetHeight = (ph * scale).roundToInt().coerceIn(180, 3840)
+            val targetHeight = (ph * scale).roundToInt().coerceIn(180, maxHeightCap)
             val bmp = Bitmap.createBitmap(clampedWidth, targetHeight, RENDER_BITMAP_CONFIG)
             bmp.eraseColor(Color.WHITE)
             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -263,7 +287,7 @@ class PdfPageCacheEngine(
             activeEngines.remove(this)
         }
         clear()
-        CoroutineScope(Dispatchers.IO + NonCancellable).launch {
+        cleanupScope.launch(NonCancellable) {
             renderMutex.withLock {
                 runCatching { renderer.close() }
                 if (pfd != null) {

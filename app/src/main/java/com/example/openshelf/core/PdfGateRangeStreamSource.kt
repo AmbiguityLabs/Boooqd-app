@@ -15,6 +15,7 @@ import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.data.OpenShelfApiException
 import com.example.openshelf.model.PdfTicket
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -172,6 +173,16 @@ class PdfGateRangeStreamSource(
     private var totalSizeBytes: Long = initialTicket?.sizeBytes?.takeIf { it > 0L } ?: -1L
 
     val blockSize: Int = chooseBlockSize(initialTicket?.maxChunkBytes)
+    private val closeSignal = Object()
+
+    private fun waitRetryOrClosed(delayMs: Long) {
+        if (closed.get() || delayMs <= 0L) return
+        synchronized(closeSignal) {
+            if (!closed.get()) {
+                runCatching { closeSignal.wait(delayMs) }
+            }
+        }
+    }
 
     private val closed = AtomicBoolean(false)
     private val networkBytesCounter = AtomicLong(0L)
@@ -403,12 +414,16 @@ class PdfGateRangeStreamSource(
             getCachedBlock(blockIndex)?.let { return@synchronized it }
 
             val diskFile = File(bookBlockDir, "b_$blockIndex.bin")
-            if (diskFile.exists() && diskFile.length() > 0L) {
+            val diskLen = if (diskFile.exists()) diskFile.length() else 0L
+            val maxValidBlockBytes = (blockSize.toLong() * 2L).coerceAtLeast(4L * 1024L * 1024L)
+            if (diskLen in 1L..maxValidBlockBytes) {
                 val cachedBytes = runCatching { diskFile.readBytes() }.getOrNull()
                 if (cachedBytes != null && cachedBytes.isNotEmpty()) {
                     putCachedBlock(blockIndex, cachedBytes)
                     return@synchronized cachedBytes
                 }
+            } else if (diskLen > maxValidBlockBytes) {
+                runCatching { diskFile.delete() }
             }
 
             val fetched = fetchBlockWithRetry(blockIndex)
@@ -477,20 +492,22 @@ class PdfGateRangeStreamSource(
                 val isAuthOrExpired = e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 410
                 val isRetryableHttp = isTransientRetryStatus(e.statusCode)
                 if (isRetryableHttp && transientRetries < 2) {
-                    val delayMs = if (transientRetries == 0) 250L else 650L
+                    val delayMs = if (transientRetries == 0) 220L else 550L
                     transientRetries++
-                    runCatching { Thread.sleep(delayMs) }
+                    waitRetryOrClosed(delayMs)
                     continue
                 }
                 val refresher = ticketRefresher
                 if ((isAuthOrExpired || isRetryableHttp || e.statusCode == 404) &&
-                    !didRefreshTicket && refresher != null
+                    !didRefreshTicket && refresher != null && !closed.get()
                 ) {
                     didRefreshTicket = true
                     val refreshedOk = runCatching {
                         synchronized(ticketRefreshLock) {
-                            if (activeTicket === ticketBeforeCall) {
-                                val refreshed = runBlocking { refresher.invoke() }
+                            if (activeTicket === ticketBeforeCall && !closed.get()) {
+                                val refreshed = runBlocking {
+                                    withTimeoutOrNull(12_000L) { refresher.invoke() }
+                                } ?: throw IOException("Timed out refreshing book access.")
                                 activeTicket = refreshed
                                 if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
                                     totalSizeBytes = refreshed.sizeBytes!!
@@ -507,9 +524,9 @@ class PdfGateRangeStreamSource(
             } catch (io: IOException) {
                 lastError = io
                 if (transientRetries < 2 && !closed.get()) {
-                    val delayMs = if (transientRetries == 0) 250L else 650L
+                    val delayMs = if (transientRetries == 0) 220L else 550L
                     transientRetries++
-                    runCatching { Thread.sleep(delayMs) }
+                    waitRetryOrClosed(delayMs)
                     continue
                 }
                 break
@@ -658,6 +675,9 @@ class PdfGateRangeStreamSource(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        synchronized(closeSignal) {
+            closeSignal.notifyAll()
+        }
         synchronized(registryLock) {
             activeSources.remove(this)
         }

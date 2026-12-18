@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -193,7 +194,7 @@ private fun copyFor(context: UnsavedWarningContext): UnsavedCopy = when (context
     )
 
     UnsavedWarningContext.INLINE_NOTE_EDIT -> UnsavedCopy(
-        icon = Icons.Outlined.EditNote,
+        icon = Icons.Outlined.StickyNote2,
         titleEn = "Save your note edits?",
         titleBn = "নোটের পরিবর্তনগুলো সেভ করবেন?",
         bodyEn = "You made changes to this note card that haven't been saved yet.",

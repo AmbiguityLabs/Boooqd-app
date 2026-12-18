@@ -374,13 +374,11 @@ fun PdfReaderScreen(
             val holderToClose = openedHolder
             val closerToClose = openedCloser
             if (holderToClose != null || closerToClose != null) {
-                CoroutineScope(Dispatchers.IO + NonCancellable).launch {
-                    holderToClose?.let { (pfd, r) ->
-                        runCatching { r.close() }
-                        runCatching { pfd.close() }
-                    }
-                    runCatching { closerToClose?.close() }
-                }
+                PdfPageCacheEngine.closeResourcesAsync(
+                    pfd = holderToClose?.first,
+                    renderer = holderToClose?.second,
+                    extraCloser = closerToClose,
+                )
             }
             if (t is kotlinx.coroutines.CancellationException) throw t
             openError = HumanMessages.pdfOpenError(t, lang)
@@ -398,13 +396,11 @@ fun PdfReaderScreen(
             if (eng != null) {
                 eng.closeAsync(holder?.first, closer)
             } else if (holder != null || closer != null) {
-                CoroutineScope(Dispatchers.IO + NonCancellable).launch {
-                    holder?.let { (pfd, r) ->
-                        runCatching { r.close() }
-                        runCatching { pfd.close() }
-                    }
-                    runCatching { closer?.close() }
-                }
+                PdfPageCacheEngine.closeResourcesAsync(
+                    pfd = holder?.first,
+                    renderer = holder?.second,
+                    extraCloser = closer,
+                )
             }
         }
     }

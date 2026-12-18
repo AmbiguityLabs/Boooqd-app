@@ -255,7 +255,6 @@ data class OpenShelfUiState(
     val activeAnnouncement: Announcement? = null,
     val announcementDismissed: Boolean = false,
     val showMoodModal: Boolean = false,
-    val showThemeDialog: Boolean = false,
     val showNotificationsDialog: Boolean = false,
     val activeLegalDoc: LegalDocKind? = null,
     val publicProfile: UserProfile? = null,
@@ -464,6 +463,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     private var booklistSearchJob: Job? = null
     private var browseJob: Job? = null
     private var homeFeedJob: Job? = null
+    private var refreshHomeJob: Job? = null
+    private var lastHomeRefreshAtMs: Long = 0L
     private var updateDownloadJob: Job? = null
     private var lastLoadedAccountUserId: String? = null
     private var hasInitializedUserScope: Boolean = false
@@ -1347,16 +1348,30 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun refreshHome(isUserPull: Boolean = false) {
-        viewModelScope.launch {
+    fun refreshHome(isUserPull: Boolean = false, fromHub: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val hasCachedContent = _uiState.value.trendingBooks.isNotEmpty()
+        if (refreshHomeJob?.isActive == true) {
+            if (fromHub) {
+                _uiState.update { it.copy(isRefreshingHub = true) }
+            }
+            return
+        }
+        if (!isUserPull && hasCachedContent && (now - lastHomeRefreshAtMs) < 30_000L) {
+            if (fromHub) {
+                _uiState.update { it.copy(isRefreshingHub = false) }
+            }
+            return
+        }
+        refreshHomeJob = viewModelScope.launch {
             if (isUserPull) {
                 authorMiniAppCache.clear()
             }
-            val hasCachedContent = _uiState.value.trendingBooks.isNotEmpty()
             _uiState.update {
                 it.copy(
                     isLoadingHome = !hasCachedContent,
-                    isRefreshingHome = isUserPull,
+                    isRefreshingHome = isUserPull && !fromHub,
+                    isRefreshingHub = fromHub || it.isRefreshingHub,
                     homeError = null,
                 )
             }
@@ -1366,9 +1381,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val newestDef = async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrDefault(emptyList()) }
                     val catsDef = async { runCatching { api.fetchCategories(forceRefresh = isUserPull) }.getOrDefault(emptyList()) }
                     val tagsDef = async { runCatching { api.fetchTags(80, forceRefresh = isUserPull) }.getOrDefault(emptyList()) }
-                    val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrDefault(emptyList()) }
-                    val announcementDef = async { runCatching { api.fetchActiveAnnouncement() }.getOrNull() }
-                    val topUsersDef = async { runCatching { api.fetchTopUsers(20) }.getOrDefault(_uiState.value.topUsers) }
+                    val reqsDef = async { runCatching { api.fetchBookRequests(40, forceRefresh = isUserPull) }.getOrDefault(emptyList()) }
+                    val announcementDef = async { runCatching { api.fetchActiveAnnouncement(forceRefresh = isUserPull) }.getOrNull() }
+                    val topUsersDef = async { runCatching { api.fetchTopUsers(20, forceRefresh = isUserPull) }.getOrDefault(_uiState.value.topUsers) }
                     val remoteAuthorsDef = async { runCatching { api.fetchPublicAuthors(forceRefresh = isUserPull) }.getOrDefault(_uiState.value.remoteAuthors) }
 
                     val trending = trendingDef.await()
@@ -1413,10 +1428,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
                     val initialFeedChunk = newest.take(HOME_FEED_PAGE_SIZE)
                     homeFeedJob?.cancel()
+                    lastHomeRefreshAtMs = System.currentTimeMillis()
                     _uiState.update { state ->
                         state.copy(
                             isLoadingHome = false,
                             isRefreshingHome = false,
+                            isRefreshingHub = false,
                             homeError = null,
                             trendingBooks = trending,
                             newestBooks = newest,
@@ -1444,6 +1461,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         isLoadingHome = false,
                         isRefreshingHome = false,
+                        isRefreshingHub = false,
                         homeError = if (it.trendingBooks.isEmpty()) {
                             HumanMessages.fromThrowable(
                                 throwable = e,
@@ -1458,62 +1476,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /**
+     * Reuses the single-flight refreshHome pipeline so Explore Hub pull-to-refresh
+     * never fires duplicate book_requests/top_users/collections calls or index rebuilds.
+     */
     fun refreshHub() {
-        if (_uiState.value.isRefreshingHub) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshingHub = true) }
-            try {
-                supervisorScope {
-                    val snapshot = _uiState.value
-                    val trendingDef = if (snapshot.trendingBooks.isEmpty()) {
-                        async { runCatching { api.fetchBooks(sort = BookSort.POPULAR, limit = 10) }.getOrNull() }
-                    } else null
-                    val newestDef = if (snapshot.newestBooks.isEmpty()) {
-                        async { runCatching { api.fetchBooks(sort = BookSort.NEWEST, limit = HOME_FEED_PAGE_SIZE) }.getOrNull() }
-                    } else null
-                    val catsDef = if (snapshot.categories.isEmpty()) {
-                        async { runCatching { api.fetchCategories() }.getOrNull() }
-                    } else null
-                    val reqsDef = async { runCatching { api.fetchBookRequests(40) }.getOrNull() }
-                    val topUsersDef = async { runCatching { api.fetchTopUsers(20) }.getOrNull() }
-
-                    val trending = trendingDef?.await() ?: _uiState.value.trendingBooks
-                    val newest = newestDef?.await() ?: _uiState.value.newestBooks
-                    val reqs = reqsDef.await() ?: _uiState.value.bookRequests
-                    val cats = catsDef?.await() ?: _uiState.value.categories
-                    val topUsers = topUsersDef.await() ?: _uiState.value.topUsers
-
-                    val curSnap = _uiState.value
-                    val (mergedMap, mergedList, authors) = withContext(Dispatchers.Default) {
-                        val mMap = LinkedHashMap<String, Book>()
-                        for (b in trending) mMap[b.id] = b
-                        for (b in newest) mMap[b.id] = b
-                        for (b in curSnap.allCachedBooks) mMap[b.id] = b
-                        for (b in curSnap.bookmarks) mMap[b.id] = b
-                        val mList = mMap.values.take(MAX_CACHED_CATALOG_BOOKS)
-                        BoooqdNativeCore.rebuildSearchIndex(mList)
-                        Triple(mMap, mList, BoooqdNativeCore.aggregateAuthors(mList))
-                    }
-                    val cols = runCatching { api.fetchPublicCollections(mergedMap) }.getOrNull() ?: _uiState.value.publicCollections
-
-                    _uiState.update { cur ->
-                        cur.copy(
-                            isRefreshingHub = false,
-                            trendingBooks = trending,
-                            newestBooks = newest,
-                            allCachedBooks = mergedList,
-                            categories = cats,
-                            publicCollections = cols,
-                            authors = authors,
-                            topUsers = topUsers,
-                            bookRequests = reqs,
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                _uiState.update { it.copy(isRefreshingHub = false) }
-            }
-        }
+        refreshHome(isUserPull = true, fromHub = true)
     }
 
     fun loadMoreHomeFeed() {
@@ -6963,10 +6931,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setMoodModalOpen(open: Boolean) {
         _uiState.update { it.copy(showMoodModal = open) }
-    }
-
-    fun setThemeDialogOpen(open: Boolean) {
-        _uiState.update { it.copy(showThemeDialog = open) }
     }
 
     fun setNotificationsOpen(open: Boolean) {

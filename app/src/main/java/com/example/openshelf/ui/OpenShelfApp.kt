@@ -181,7 +181,6 @@ import com.example.openshelf.ui.components.OfflineStatusBanner
 import com.example.openshelf.ui.components.PaginationControlsBar
 import com.example.openshelf.ui.components.SlickAnimatedNavIcon
 import com.example.openshelf.ui.components.TabLongPressShortcut
-import com.example.openshelf.ui.components.ThemeCustomizationDialog
 import com.example.openshelf.ui.components.LocalUnsavedGuardController
 import com.example.openshelf.ui.components.TopSearchResultsOverlay
 import com.example.openshelf.ui.components.UnreadCrashPromptDialog
@@ -459,7 +458,6 @@ fun OpenShelfApp(
             !state.showSpotlightSearch &&
             !state.showAuthDialog &&
             !state.showMoodModal &&
-            !state.showThemeDialog &&
             !state.showNotificationsDialog &&
             !state.showUpdateDialog,
     ) {
@@ -1534,7 +1532,7 @@ fun OpenShelfApp(
                         onOpenAuth = { viewModel.setAuthDialogOpen(true) },
                         onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
-                        onOpenThemes = { viewModel.setThemeDialogOpen(true) },
+                        onOpenThemes = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                         onCustomizeMenu = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                     )
 
@@ -1549,22 +1547,6 @@ fun OpenShelfApp(
                                 viewModel.applyMoodPreset(preset)
                             },
                             onDismiss = { viewModel.setMoodModalOpen(false) },
-                        )
-                    }
-
-                    if (state.showThemeDialog) {
-                        ThemeCustomizationDialog(
-                            themeSetting = state.prefs.themeSetting,
-                            palette = state.prefs.palette,
-                            colorTone = state.prefs.colorTone,
-                            langSetting = state.prefs.langSetting,
-                            lang = state.prefs.lang,
-                            isDark = glass.isDark,
-                            onSelectTheme = { viewModel.setTheme(it) },
-                            onSelectPalette = { viewModel.setPalette(it) },
-                            onSelectColorTone = { viewModel.setColorTone(it) },
-                            onSelectLangSetting = { viewModel.setLangSetting(it) },
-                            onDismiss = { viewModel.setThemeDialogOpen(false) },
                         )
                     }
 

@@ -36,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -72,6 +71,8 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.resolveAppLang
 import com.example.openshelf.ui.components.BoooqdBrandLogo
+import com.example.openshelf.ui.components.BoooqdWarningIcon
+import com.example.openshelf.ui.components.BoooqdWarningKind
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
@@ -359,11 +360,15 @@ private fun ShareChooserOverlay(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ErrorOutline,
-                                    contentDescription = null,
+                                val shareWarningKind = if (invalidHeader) {
+                                    BoooqdWarningKind.INVALID_PDF_FORMAT
+                                } else {
+                                    BoooqdWarningKind.FILE_TOO_LARGE
+                                }
+                                BoooqdWarningIcon(
+                                    kind = shareWarningKind,
+                                    size = 18.dp,
                                     tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp),
                                 )
                                 Text(
                                     text = when {

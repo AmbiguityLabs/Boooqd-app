@@ -174,10 +174,15 @@ fun rememberPrismWarpPhase(animated: Boolean): State<Float> {
         while (isActive) {
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
-                    val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
-                    phase.floatValue = (phase.floatValue + dtSec * 2.1f) % (2.0 * PI).toFloat()
+                    val dtNs = frameNs - lastNs
+                    if (dtNs >= 32_000_000L) {
+                        val dtSec = dtNs.coerceIn(0L, 64_000_000L) / 1_000_000_000f
+                        phase.floatValue = (phase.floatValue + dtSec * 2.0f) % (2.0 * PI).toFloat()
+                        lastNs = frameNs
+                    }
+                } else {
+                    lastNs = frameNs
                 }
-                lastNs = frameNs
             }
         }
     }
@@ -486,11 +491,18 @@ private class BoooqdPrismLensNode(
                 while (isActive) {
                     withFrameNanos { frameNanos ->
                         if (lastNanos != 0L) {
-                            val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                            phaseRad = (phaseRad + dtSec * 0.85f) % (PI.toFloat() * 2f)
-                            if (isAttached) invalidateDraw()
+                            val dtNs = frameNanos - lastNanos
+                            val activeInteraction = wasPressed || touchState.pressEnergy.value > 0.01f
+                            val minIntervalNs = if (activeInteraction) 0L else 33_000_000L
+                            if (dtNs >= minIntervalNs) {
+                                val dtSec = (dtNs / 1_000_000_000f).coerceIn(0f, 0.05f)
+                                phaseRad = (phaseRad + dtSec * 0.85f) % (PI.toFloat() * 2f)
+                                if (isAttached) invalidateDraw()
+                                lastNanos = frameNanos
+                            }
+                        } else {
+                            lastNanos = frameNanos
                         }
-                        lastNanos = frameNanos
                     }
                 }
             } catch (e: CancellationException) {

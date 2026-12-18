@@ -34,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.Formatters
@@ -102,7 +105,9 @@ fun TopTenShelfShowcase(
             ) {
                 Text(
                     text = if (isBn) "শীর্ষ ১০" else "Top 10",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        letterSpacing = if (isBn) 0.sp else (-0.35).sp,
+                    ),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -148,7 +153,24 @@ fun TopTenShelfShowcase(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .clipToBounds(),
+                .clipToBounds()
+                .drawBehind {
+                    val center = Offset(size.width * 0.5f, size.height * 0.38f)
+                    val radius = (size.width * 0.42f).coerceAtLeast(1f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFD4AF37).copy(alpha = if (glass.isDark) 0.14f else 0.10f),
+                                primary.copy(alpha = if (glass.isDark) 0.06f else 0.04f),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = radius,
+                        ),
+                        center = center,
+                        radius = radius,
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             val stageWidth = maxWidth.coerceAtMost(540.dp)
@@ -521,17 +543,23 @@ private fun PodiumBookColumn(
             .testTag("top10_podium_$rank"),
     ) {
         if (isElevatedCenter) {
+            val goldBg = if (glass.isDark) Color(0xFF2B220A) else Color(0xFFFBF3D5)
+            val goldInk = if (glass.isDark) Color(0xFFF2CF66) else Color(0xFF7A5600)
             Surface(
                 shape = CircleShape,
-                color = primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shadowElevation = 4.dp,
-                modifier = Modifier.padding(bottom = 6.dp),
+                color = goldBg,
+                contentColor = goldInk,
+                shadowElevation = if (glass.isDark) 0.dp else 2.dp,
+                border = androidx.compose.foundation.BorderStroke(
+                    width = 0.75.dp,
+                    color = goldInk.copy(alpha = if (glass.isDark) 0.45f else 0.28f),
+                ),
+                modifier = Modifier.padding(bottom = 7.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.5.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.WorkspacePremium,
@@ -541,21 +569,38 @@ private fun PodiumBookColumn(
                     RollingNumberText(
                         text = "#$rankLabel",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = goldInk,
                     )
                 }
             }
         } else {
+            val isSilver = rank == 2
+            val medalBg = when {
+                glass.isDark && isSilver -> Color(0xFF1F2329)
+                glass.isDark -> Color(0xFF271B13)
+                isSilver -> Color(0xFFF0F2F5)
+                else -> Color(0xFFF7ECE3)
+            }
+            val medalInk = when {
+                glass.isDark && isSilver -> Color(0xFFD0D7DE)
+                glass.isDark -> Color(0xFFE1A57A)
+                isSilver -> Color(0xFF4B5563)
+                else -> Color(0xFF8C4F24)
+            }
             Surface(
                 shape = CircleShape,
-                color = glass.orbBg,
-                modifier = Modifier.padding(bottom = 6.dp),
+                color = medalBg,
+                border = androidx.compose.foundation.BorderStroke(
+                    width = 0.75.dp,
+                    color = medalInk.copy(alpha = 0.24f),
+                ),
+                modifier = Modifier.padding(bottom = 7.dp),
             ) {
                 RollingNumberText(
                     text = "#$rankLabel",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = medalInk,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.5.dp),
                 )
             }
         }

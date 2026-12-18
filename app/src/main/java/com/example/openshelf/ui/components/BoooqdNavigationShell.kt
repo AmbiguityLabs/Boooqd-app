@@ -102,7 +102,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,9 +113,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -1576,20 +1578,78 @@ fun BoooqdUpgradedBottomBar(
                         val slotWidth = ((capsuleMaxW - 8.dp) / tabCount.toFloat()).coerceAtLeast(1.dp)
                         val showTabLabels = slotWidth >= 46.dp
 
-                        // Layer 1: Clean frosted dark/light capsule shell (matching reference neutral optical glass)
+                        // Layer 1: Upgraded multi-layer liquid-glass capsule shell with caustic rim & depth sheen
+                        val shellPrimaryGlow = MaterialTheme.colorScheme.primary
                         BoooqdGlassSurface(
                             shape = CircleShape,
                             tone = BoooqdGlassTone.BAR,
-                            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.16f) else glass.border,
-                            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.28f) else glass.topHighlight,
-                            prismStrength = 0f,
-                            prismAnimated = false,
-                            borderWidth = 1.dp,
+                            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else glass.border.copy(alpha = 0.9f),
+                            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.92f),
+                            prismStrength = if (isWarpActive) 0.38f else 0f,
+                            prismAnimated = isWarpActive,
+                            borderWidth = 1.15.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(62.dp)
-                                .shadow(elevation = 12.dp, shape = CircleShape, clip = false),
-                        ) {}
+                                .height(64.dp)
+                                .shadow(
+                                    elevation = if (glass.isDark) 18.dp else 14.dp,
+                                    shape = CircleShape,
+                                    clip = false,
+                                    ambientColor = shellPrimaryGlow.copy(alpha = if (glass.isDark) 0.22f else 0.14f),
+                                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.52f else 0.18f),
+                                ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .drawBehind {
+                                        val r = CornerRadius(size.height / 2f, size.height / 2f)
+                                        // Top specular meniscus band simulating curved optical glass
+                                        drawRoundRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = if (glass.isDark) {
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.15f),
+                                                        Color.White.copy(alpha = 0.04f),
+                                                        Color.Transparent,
+                                                        shellPrimaryGlow.copy(alpha = 0.05f),
+                                                    )
+                                                } else {
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.68f),
+                                                        Color.White.copy(alpha = 0.12f),
+                                                        Color.Transparent,
+                                                        shellPrimaryGlow.copy(alpha = 0.05f),
+                                                    )
+                                                },
+                                            ),
+                                            cornerRadius = r,
+                                        )
+                                        // Delicate inner hairline refraction rim
+                                        drawRoundRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = if (glass.isDark) {
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.28f),
+                                                        Color.White.copy(alpha = 0.06f),
+                                                        shellPrimaryGlow.copy(alpha = 0.18f),
+                                                    )
+                                                } else {
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.85f),
+                                                        Color.Black.copy(alpha = 0.05f),
+                                                        shellPrimaryGlow.copy(alpha = 0.14f),
+                                                    )
+                                                },
+                                            ),
+                                            topLeft = Offset(1.5f, 1.5f),
+                                            size = Size(size.width - 3f, size.height - 3f),
+                                            cornerRadius = r,
+                                            style = Stroke(width = 1.dp.toPx()),
+                                        )
+                                    },
+                            )
+                        }
 
                         // Layer 2: Isolated Optical Liquid Glass Bubble (reads pager offset locally so swipe
                         // gestures never recompose OpenShelfApp or the icon bar)
@@ -1610,7 +1670,7 @@ fun BoooqdUpgradedBottomBar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(62.dp)
+                                .height(64.dp)
                                 .padding(4.dp)
                                 .zIndex(4f),
                         ) {
@@ -1620,14 +1680,24 @@ fun BoooqdUpgradedBottomBar(
                                 val targetTint = if (selected) {
                                     MaterialTheme.colorScheme.primary
                                 } else if (glass.isDark) {
-                                    Color.White.copy(alpha = 0.88f)
+                                    Color.White.copy(alpha = 0.84f)
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
                                 val animatedLabelTint by animateColorAsState(
                                     targetValue = targetTint,
-                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                                     label = "nav_label_tint_$idx",
+                                )
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (selected) 1.12f else 0.94f,
+                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+                                    label = "nav_icon_scale_$idx",
+                                )
+                                val iconLiftDp by animateDpAsState(
+                                    targetValue = if (selected) (-1.5).dp else 0.5.dp,
+                                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f),
+                                    label = "nav_icon_lift_$idx",
                                 )
                                 val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
                                 val slotInteraction = remember { MutableInteractionSource() }
@@ -1657,62 +1727,71 @@ fun BoooqdUpgradedBottomBar(
                                         )
                                         .testTag(item.tag),
                                 ) {
-                                    if (isProfileWithAvatar) {
-                                        val context = LocalContext.current
-                                        val avatarReq = remember(avatarUrl, context) {
-                                            ImageRequest.Builder(context)
-                                                .data(avatarUrl)
-                                                .size(96, 96)
-                                                .precision(Precision.INEXACT)
-                                                .crossfade(false)
-                                                .build()
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            border = if (selected) {
-                                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                                            } else {
-                                                BorderStroke(0.75.dp, glass.border)
-                                            },
-                                            modifier = Modifier.size(if (showTabLabels) 23.dp else 26.dp),
-                                        ) {
-                                            AsyncImage(
-                                                model = avatarReq,
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                            translationY = iconLiftDp.toPx()
+                                        },
+                                    ) {
+                                        if (isProfileWithAvatar) {
+                                            val context = LocalContext.current
+                                            val avatarReq = remember(avatarUrl, context) {
+                                                ImageRequest.Builder(context)
+                                                    .data(avatarUrl)
+                                                    .size(96, 96)
+                                                    .precision(Precision.INEXACT)
+                                                    .crossfade(false)
+                                                    .build()
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                border = if (selected) {
+                                                    BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
+                                                } else {
+                                                    BorderStroke(0.75.dp, glass.border)
+                                                },
+                                                modifier = Modifier.size(if (showTabLabels) 23.dp else 26.dp),
+                                            ) {
+                                                AsyncImage(
+                                                    model = avatarReq,
+                                                    contentDescription = label,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        } else if (item.tab == OpenShelfTab.UPLOAD) {
+                                            AnimatedBottomNavUploadIcon(
+                                                isUploading = isUploadingBook,
+                                                uploadProgressFlow = uploadProgressFlow,
+                                                selected = selected,
+                                                selectedIcon = item.selectedIcon,
+                                                unselectedIcon = item.unselectedIcon,
                                                 contentDescription = label,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize(),
+                                                tint = animatedLabelTint,
+                                                size = if (showTabLabels) 21.dp else 24.dp,
+                                                lang = lang,
+                                            )
+                                        } else {
+                                            SlickAnimatedNavIcon(
+                                                selected = selected,
+                                                selectedIcon = item.selectedIcon,
+                                                unselectedIcon = item.unselectedIcon,
+                                                contentDescription = label,
+                                                tint = animatedLabelTint,
+                                                size = if (showTabLabels) 21.dp else 24.dp,
+                                                showActivePill = false,
                                             )
                                         }
-                                    } else if (item.tab == OpenShelfTab.UPLOAD) {
-                                        AnimatedBottomNavUploadIcon(
-                                            isUploading = isUploadingBook,
-                                            uploadProgressFlow = uploadProgressFlow,
-                                            selected = selected,
-                                            selectedIcon = item.selectedIcon,
-                                            unselectedIcon = item.unselectedIcon,
-                                            contentDescription = label,
-                                            tint = targetTint,
-                                            size = if (showTabLabels) 21.dp else 24.dp,
-                                            lang = lang,
-                                        )
-                                    } else {
-                                        SlickAnimatedNavIcon(
-                                            selected = selected,
-                                            selectedIcon = item.selectedIcon,
-                                            unselectedIcon = item.unselectedIcon,
-                                            contentDescription = label,
-                                            tint = targetTint,
-                                            size = if (showTabLabels) 21.dp else 24.dp,
-                                            showActivePill = false,
-                                        )
                                     }
                                     if (showTabLabels) {
-                                        Spacer(Modifier.height(2.dp))
+                                        Spacer(Modifier.height(1.5.dp))
                                         Text(
                                             text = label,
                                             fontSize = 9.5.sp,
                                             lineHeight = 11.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                             color = animatedLabelTint,
                                             maxLines = 1,
                                             softWrap = false,
@@ -1764,6 +1843,7 @@ fun BoooqdUpgradedBottomBar(
                         label = "hub_prism_strength",
                     )
 
+                    val orbAccent = MaterialTheme.colorScheme.primary
                     BoooqdGlassSurface(
                         onClick = {
                             longPressedTabIdx = null
@@ -1773,14 +1853,14 @@ fun BoooqdUpgradedBottomBar(
                         shape = CircleShape,
                         tone = if (isHubActive) BoooqdGlassTone.SHEET else BoooqdGlassTone.BAR,
                         borderColor = if (isHubActive) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+                            orbAccent.copy(alpha = 0.58f)
                         } else if (glass.isDark) {
-                            Color.White.copy(alpha = 0.16f)
+                            Color.White.copy(alpha = 0.22f)
                         } else {
-                            glass.border
+                            glass.border.copy(alpha = 0.9f)
                         },
-                        topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.28f) else glass.topHighlight,
-                        borderWidth = if (hubWarpActive) 1.25.dp else 1.0.dp,
+                        topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.92f),
+                        borderWidth = if (hubWarpActive) 1.35.dp else 1.15.dp,
                         prismStrength = hubPrismStrength,
                         prismAnimated = hubWarpActive,
                         modifier = Modifier
@@ -1790,14 +1870,58 @@ fun BoooqdUpgradedBottomBar(
                                 scaleX = s
                                 scaleY = s
                             }
-                            .size(62.dp)
-                            .shadow(elevation = 12.dp, shape = CircleShape, clip = false)
+                            .size(64.dp)
+                            .shadow(
+                                elevation = if (glass.isDark) 18.dp else 14.dp,
+                                shape = CircleShape,
+                                clip = false,
+                                ambientColor = orbAccent.copy(alpha = if (isHubActive) 0.34f else 0.14f),
+                                spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.52f else 0.18f),
+                            )
                             .testTag("nav_tab_hub"),
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    // Curved specular meniscus + subtle active radial aura
+                                    drawCircle(
+                                        brush = Brush.verticalGradient(
+                                            colors = if (glass.isDark) {
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.18f),
+                                                    Color.Transparent,
+                                                    orbAccent.copy(alpha = if (isHubActive) 0.20f else 0.06f),
+                                                )
+                                            } else {
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.72f),
+                                                    Color.Transparent,
+                                                    orbAccent.copy(alpha = if (isHubActive) 0.16f else 0.06f),
+                                                )
+                                            },
+                                        ),
+                                    )
+                                    drawCircle(
+                                        brush = Brush.verticalGradient(
+                                            colors = if (isHubActive) {
+                                                listOf(orbAccent.copy(alpha = 0.55f), Color.White.copy(alpha = 0.16f))
+                                            } else if (glass.isDark) {
+                                                listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f))
+                                            } else {
+                                                listOf(Color.White.copy(alpha = 0.88f), Color.Black.copy(alpha = 0.05f))
+                                            },
+                                        ),
+                                        radius = (size.minDimension / 2f) - 1.5f,
+                                        style = Stroke(width = 1.dp.toPx()),
+                                    )
+                                },
                         ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
                             SlickAnimatedNavIcon(
                                 selected = isHubActive,
                                 selectedIcon = activeHubSpec?.icon ?: Icons.Filled.Apps,
@@ -1818,6 +1942,7 @@ fun BoooqdUpgradedBottomBar(
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
                             )
+                            }
                         }
                     }
                 }
@@ -2074,8 +2199,9 @@ private fun CapsuleOpticalLensOverlay(
         label = "capsule_lens_stretch_y",
     )
 
-    val restPillBg = if (glass.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
-    val poppedGlassBg = if (glass.isDark) Color(0x660B0D12) else Color(0x78FFFFFF)
+    val accent = MaterialTheme.colorScheme.primary
+    val restPillBg = if (glass.isDark) accent.copy(alpha = 0.16f) else accent.copy(alpha = 0.10f)
+    val poppedGlassBg = if (glass.isDark) Color(0x7A0B0D12) else Color(0x94FFFFFF)
     val lensFillColor = lerp(restPillBg, poppedGlassBg, lensPop.coerceIn(0f, 1f))
     val safeLensPop = lensPop.coerceAtLeast(0f)
     val safeLensStrength = lensStrength.coerceAtLeast(0f)
@@ -2083,14 +2209,14 @@ private fun CapsuleOpticalLensOverlay(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(64.dp)
             .padding(4.dp)
             .zIndex(2f),
     ) {
         Surface(
             shape = CircleShape,
             color = lensFillColor,
-            shadowElevation = (14f * safeLensPop).dp,
+            shadowElevation = (16f * safeLensPop + 2f).dp,
             modifier = Modifier
                 .width(slotWidth)
                 .fillMaxHeight()
@@ -2098,6 +2224,55 @@ private fun CapsuleOpticalLensOverlay(
                     translationX = lensOffsetState.value.toPx()
                     scaleX = lensStretchXState.value.coerceAtLeast(0.5f)
                     scaleY = lensStretchYState.value.coerceAtLeast(0.5f)
+                }
+                .drawBehind {
+                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                    // Liquid-glass inner meniscus sheen visible both at rest and when stretched
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = if (glass.isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.22f + 0.16f * safeLensPop),
+                                    Color.Transparent,
+                                    accent.copy(alpha = 0.22f),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.80f),
+                                    Color.White.copy(alpha = 0.12f),
+                                    accent.copy(alpha = 0.14f),
+                                )
+                            },
+                        ),
+                        cornerRadius = corner,
+                    )
+                    // Crisp dual-stop Fresnel rim border around the active glass bubble
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = if (glass.isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.42f),
+                                    accent.copy(alpha = 0.34f),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 0.95f),
+                                    accent.copy(alpha = 0.28f),
+                                )
+                            },
+                        ),
+                        topLeft = Offset(0.75f, 0.75f),
+                        size = Size(size.width - 1.5f, size.height - 1.5f),
+                        cornerRadius = corner,
+                        style = Stroke(width = (1.0f + 0.45f * safeLensPop).dp.toPx()),
+                    )
+                    // Subtle optical bottom highlight dot centered beneath the active tab
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.72f),
+                        topLeft = Offset((size.width - 18.dp.toPx()) / 2f, size.height - 5.dp.toPx()),
+                        size = Size(18.dp.toPx(), 2.5.dp.toPx()),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
                 }
                 .boooqdPrismLensEffect(
                     cornerRadiusDp = 34f,

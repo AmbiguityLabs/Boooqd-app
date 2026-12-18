@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -93,6 +92,7 @@ import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.AnimatedCheckToggle
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
+import com.example.openshelf.ui.components.BoooqdWarningIcon
 import com.example.openshelf.ui.components.CloudHeartBookUploadStage
 import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
@@ -105,6 +105,8 @@ import com.example.openshelf.ui.components.RegisterUnsavedGuard
 import com.example.openshelf.ui.components.UnsavedWarningContext
 import com.example.openshelf.ui.components.UploadChoreographyPhase
 import com.example.openshelf.ui.components.boooqdErrorShake
+import com.example.openshelf.ui.components.classifyUploadWarning
+import com.example.openshelf.ui.components.tintColor
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
@@ -1327,21 +1329,28 @@ fun UploadScreen(
                             .fillMaxWidth()
                             .testTag("upload_error_banner"),
                     ) {
+                        val warningKind = classifyUploadWarning(
+                            uploadError = uploadError,
+                            hasPdfFile = effectivePdfFile != null,
+                            hasRequiredMeta = title.trim().length >= 2 && cleanNiche.length >= 2,
+                            rightsConfirmed = rightsConfirmed,
+                            hasDuplicate = existingDuplicateBook != null && !uploadError.isNullOrBlank(),
+                        )
+                        val warningTint = warningKind.tintColor()
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ErrorOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(18.dp),
+                            BoooqdWarningIcon(
+                                kind = warningKind,
+                                size = 18.dp,
+                                tint = warningTint,
                             )
                             Text(
                                 text = activeBannerError.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                color = warningTint,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
