@@ -1543,6 +1543,9 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                         fulfilledBookId = o.optNullableString("fulfilled_book_id"),
                         voteCount = o.optInt("vote_count", 0),
                         createdAt = o.optString("created_at"),
+                        resourceLink = stripped.resourceLink,
+                        customNiche = stripped.customNiche,
+                        referenceImageUrls = stripped.referenceImageUrls,
                     )
                 )
             }
@@ -1725,19 +1728,152 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
     }
 
+    data class LinkMetadataResult(
+        val url: String,
+        val title: String? = null,
+        val author: String? = null,
+        val description: String? = null,
+        val imageUrl: String? = null,
+        val siteName: String? = null,
+    )
+
+    suspend fun fetchLinkMetadata(rawUrl: String): LinkMetadataResult = withContext(Dispatchers.IO) {
+        val trimmed = rawUrl.trim()
+        val normalized = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val parsedUrl = normalized.toHttpUrlOrNull()
+            ?: throw OpenShelfApiException(400, "Please enter a valid website URL.")
+        val req = Request.Builder()
+            .url(parsedUrl)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val finalUrl = resp.request.url
+            val contentType = resp.header("Content-Type").orEmpty().lowercase(java.util.Locale.US)
+            if (!resp.isSuccessful) {
+                return@withContext LinkMetadataResult(
+                    url = finalUrl.toString(),
+                    title = finalUrl.pathSegments.lastOrNull()?.takeIf { it.isNotBlank() }
+                        ?.substringBeforeLast('.')
+                        ?.replace(Regex("[-_]+"), " ")
+                        ?.trim(),
+                    siteName = finalUrl.host.removePrefix("www."),
+                )
+            }
+            if (!contentType.contains("html") && !contentType.contains("xml")) {
+                val guessedTitle = finalUrl.pathSegments.lastOrNull()?.takeIf { it.isNotBlank() }
+                    ?.substringBeforeLast('.')
+                    ?.replace(Regex("[-_]+"), " ")
+                    ?.trim()
+                return@withContext LinkMetadataResult(
+                    url = finalUrl.toString(),
+                    title = guessedTitle,
+                    siteName = finalUrl.host.removePrefix("www."),
+                )
+            }
+            val rawBytes = resp.body?.bytes() ?: ByteArray(0)
+            val slice = if (rawBytes.size > 262_144) rawBytes.copyOf(262_144) else rawBytes
+            val html = String(slice, Charsets.UTF_8)
+
+            fun findMeta(attr: String, key: String): String? {
+                val p1 = Regex(
+                    """<meta[^>]*$attr\s*=\s*["']${Regex.escape(key)}["'][^>]*content\s*=\s*["']([^"']+)["']""",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+                )
+                val p2 = Regex(
+                    """<meta[^>]*content\s*=\s*["']([^"']+)["'][^>]*$attr\s*=\s*["']${Regex.escape(key)}["']""",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+                )
+                val raw = p1.find(html)?.groupValues?.getOrNull(1)
+                    ?: p2.find(html)?.groupValues?.getOrNull(1)
+                    ?: return null
+                return decodeHtmlEntities(raw).trim().takeIf { it.isNotEmpty() }
+            }
+
+            val htmlTitle = Regex(
+                """<title[^>]*>([\s\S]*?)</title>""",
+                RegexOption.IGNORE_CASE,
+            ).find(html)?.groupValues?.getOrNull(1)?.let { decodeHtmlEntities(it).replace(Regex("""\s+"""), " ").trim() }
+                ?.takeIf { it.isNotEmpty() }
+
+            val title = findMeta("property", "og:title")
+                ?: findMeta("name", "twitter:title")
+                ?: findMeta("name", "citation_title")
+                ?: htmlTitle
+            val author = findMeta("name", "author")
+                ?: findMeta("property", "article:author")
+                ?: findMeta("property", "book:author")
+                ?: findMeta("name", "citation_author")
+            val desc = findMeta("property", "og:description")
+                ?: findMeta("name", "twitter:description")
+                ?: findMeta("name", "description")
+            val rawImage = findMeta("property", "og:image")
+                ?: findMeta("name", "twitter:image")
+                ?: findMeta("property", "og:image:url")
+            val resolvedImage = rawImage?.let { img ->
+                runCatching { finalUrl.resolve(img)?.toString() }.getOrNull() ?: img
+            }?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            val siteName = findMeta("property", "og:site_name")
+                ?: finalUrl.host.removePrefix("www.")
+
+            LinkMetadataResult(
+                url = finalUrl.toString(),
+                title = title?.take(180),
+                author = author?.take(120),
+                description = desc?.take(500),
+                imageUrl = resolvedImage,
+                siteName = siteName?.take(60),
+            )
+        }
+    }
+
+    private fun decodeHtmlEntities(src: String): String {
+        var out = src
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+        out = Regex("""&#(\d+);""").replace(out) { m ->
+            m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+        }
+        out = Regex("""&#x([0-9a-fA-F]+);""").replace(out) { m ->
+            m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+        }
+        return out
+    }
+
     suspend fun submitBookRequest(
         session: UserSession,
         title: String,
         author: String,
         categoryId: Int?,
         note: String?,
+        resourceLink: String? = null,
+        customNiche: String? = null,
+        coverUrl: String? = null,
+        referenceImageUrls: List<String> = emptyList(),
     ) = withContext(Dispatchers.IO) {
+        val encodedNote = BookArchiveMetaCodec.encodeRequestNote(
+            baseNote = note,
+            resourceLink = resourceLink,
+            customNiche = customNiche,
+            coverUrl = coverUrl,
+            referenceImageUrls = referenceImageUrls,
+        )
         val payload = JSONObject().apply {
             put("requester_id", session.userId)
             put("title", title.trim())
             put("author", author.trim())
             if (categoryId != null) put("category_id", categoryId)
-            if (!note.isNullOrBlank()) put("note", note.trim())
+            if (!encodedNote.isNullOrBlank()) put("note", encodedNote)
         }
         val req = Request.Builder()
             .url("${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_requests")

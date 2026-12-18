@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,8 +35,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.HorizontalDivider
@@ -94,6 +95,7 @@ import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
 private enum class SettingsBranch {
     ACCOUNT,
+    APPEARANCE,
     READER,
     FEEDS,
     LANGUAGE,
@@ -218,25 +220,40 @@ fun SettingsScreen(
         "v${BuildConfig.VERSION_NAME}"
     }
 
-    val personalizationBranches = remember(isBn, langSummary) {
+    val personalizationBranches = remember(isBn, langSummary, state.prefs.themeSetting, state.prefs.palette) {
+        val themeLabel = when (state.prefs.themeSetting) {
+            AppThemeSetting.SYSTEM -> if (isBn) "সিস্টেম" else "System"
+            AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "Light"
+            AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "Dark"
+        }
+        val paletteLabel = state.prefs.palette.name.lowercase().replaceFirstChar { it.uppercase() }
         listOf(
             SettingsBranchSpec(
+                branch = SettingsBranch.APPEARANCE,
+                titleEn = "Appearance",
+                titleBn = "থিম",
+                subtitle = "$themeLabel · $paletteLabel",
+                icon = Icons.Rounded.Palette,
+                iconBg = Color(0xFF7C3AED),
+                keywords = listOf("theme", "appearance", "dark", "light", "palette", "color", "mood"),
+            ),
+            SettingsBranchSpec(
                 branch = SettingsBranch.FEEDS,
-                titleEn = "Feeds & Navigation",
-                titleBn = "ফিড ও মেনু শর্টকাট",
-                subtitle = if (isBn) "হোম, এক্সপ্লোর, লাইব্রেরি ও শর্টকাট" else "Home, Explore, Library & Shortcuts",
+                titleEn = "Feeds",
+                titleBn = "ফিড",
+                subtitle = if (isBn) "হোম ও এক্সপ্লোর" else "Layout & shortcuts",
                 icon = Icons.Rounded.DashboardCustomize,
                 iconBg = Color(0xFF0284C7),
-                keywords = listOf("feed", "home", "explore", "library", "shortcut", "menu", "hero", "announcement", "category", "sort", "ফিড", "হোম", "শর্টকাট", "মেনু"),
+                keywords = listOf("feed", "home", "explore", "library", "shortcut", "menu"),
             ),
             SettingsBranchSpec(
                 branch = SettingsBranch.LANGUAGE,
-                titleEn = "Language & Region",
-                titleBn = "ভাষা ও সংখ্যা",
+                titleEn = "Language",
+                titleBn = "ভাষা",
                 subtitle = langSummary,
                 icon = Icons.Rounded.Translate,
                 iconBg = Color(0xFF0D9488),
-                keywords = listOf("language", "english", "bengali", "bangla", "numerals", "digits", "ভাষা", "বাংলা", "সংখ্যা"),
+                keywords = listOf("language", "english", "bengali", "bangla", "numerals", "digits"),
             ),
         )
     }
@@ -245,8 +262,8 @@ fun SettingsScreen(
         listOf(
             SettingsBranchSpec(
                 branch = SettingsBranch.READER,
-                titleEn = "PDF Reader & Controls",
-                titleBn = "পিডিএফ রিডার ও কন্ট্রোল",
+                titleEn = "Reader",
+                titleBn = "রিডার",
                 subtitle = "$invertSummary · $viewModeSummary",
                 icon = Icons.Rounded.AutoStories,
                 iconBg = Color(0xFFD97706),
@@ -254,8 +271,8 @@ fun SettingsScreen(
             ),
             SettingsBranchSpec(
                 branch = SettingsBranch.STORAGE,
-                titleEn = "Storage & Offline Cache",
-                titleBn = "স্টোরেজ ও অফলাইন ক্যাশ",
+                titleEn = "Storage",
+                titleBn = "স্টোরেজ",
                 subtitle = cacheSummary,
                 icon = Icons.Rounded.Storage,
                 iconBg = Color(0xFF059669),
@@ -268,8 +285,8 @@ fun SettingsScreen(
         listOf(
             SettingsBranchSpec(
                 branch = SettingsBranch.ACCOUNT,
-                titleEn = "Account & Profile",
-                titleBn = "অ্যাকাউন্ট ও প্রোফাইল",
+                titleEn = "Account",
+                titleBn = "অ্যাকাউন্ট",
                 subtitle = accountSummary,
                 icon = Icons.Rounded.Person,
                 iconBg = Color(0xFF2563EB),
@@ -382,211 +399,126 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(key = "settings_root_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = if (isBn) "সেটিংস" else "Settings",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
                         )
-                        OutlinedTextField(
-                            value = settingsQuery,
-                            onValueChange = { settingsQuery = it },
-                            placeholder = {
-                                Text(if (isBn) "সেটিংস খুঁজুন (থিম, ইনভার্ট, ভাষা...)" else "Search settings (theme, invert, cache...)")
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.Search, contentDescription = null)
-                            },
-                            trailingIcon = {
-                                if (settingsQuery.isNotEmpty()) {
-                                    IconButton(onClick = { settingsQuery = "" }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = if (isBn) "মুছুন" else "Clear search")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_search_input"),
+                        Text(
+                            text = if (isBn) "থিম, রিডার, স্টোরেজ ও অ্যাপ পছন্দ" else "Customize your reading, theme & app experience",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                if (qNorm.isNotEmpty()) {
-                    item(key = "settings_search_results") {
-                        if (!matchesInlineTheme && !matchesUploadAnimation && !matchesCrashLogs && filteredMatches.isEmpty()) {
-                            BoooqdGlassSurface(
-                                shape = RoundedCornerShape(20.dp),
-                                tone = BoooqdGlassTone.CARD,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = if (isBn) "এই নামে কোনো সেটিং পাওয়া যায়নি।" else "No matching settings found.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(20.dp),
-                                )
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (matchesInlineTheme) {
-                                    AppearanceSettingsBranch(
-                                        state = state,
-                                        isBn = isBn,
-                                        onOpenMoodModal = onOpenMoodModal,
-                                        onSelectTheme = onSelectTheme,
-                                        onSelectPalette = onSelectPalette,
-                                        onSelectColorTone = onSelectColorTone,
-                                    )
-                                }
-                                if (matchesUploadAnimation) {
-                                    UploadAnimationPreferenceCard(
-                                        enabled = state.prefs.uploadCloudAnimationEnabled,
-                                        isBn = isBn,
-                                        onToggle = onToggleUploadCloudAnimation,
-                                    )
-                                }
-                                if (matchesCrashLogs) {
-                                    SettingsCrashLogsCard(
-                                        crashLogCount = crashLogCount,
-                                        isBn = isBn,
-                                        useBnDigits = bnDigits,
-                                        onOpenCrashLogs = onOpenCrashLogs,
-                                    )
-                                }
-                                if (filteredMatches.isNotEmpty()) {
-                                    SettingsBranchGroupCard(
-                                        specs = filteredMatches,
-                                        isBn = isBn,
-                                        onSelectBranch = { activeBranch = it },
-                                    )
-                                }
-                            }
-                        }
+                // Compact Account Banner Card
+                item(key = "settings_account_hero") {
+                    val displayName = profile?.displayName ?: session?.displayName ?: if (isBn) "boooqd অ্যাকাউন্ট" else "boooqd Account"
+                    val sub = if (session == null) {
+                        if (isBn) "সাইন ইন করুন ও লাইব্রেরি সিঙ্ক করুন" else "Sign in to sync your shelf & handle"
+                    } else {
+                        "$accountSummary · ${if (isBn) "প্রোফাইল পরিচালনা করুন" else "Manage profile"}"
                     }
-                } else {
-                    // Compact Account Banner Card at the top
-                    item(key = "settings_account_hero") {
-                        val displayName = profile?.displayName ?: session?.displayName ?: if (isBn) "boooqd অ্যাকাউন্ট" else "boooqd Account"
-                        val sub = if (session == null) {
-                            if (isBn) "সাইন ইন করুন ও আপনার লাইব্রেরি সিঙ্ক করুন" else "Sign in to sync your shelf & handle"
-                        } else {
-                            "$accountSummary · ${if (isBn) "প্রোফাইল পরিচালনা করুন" else "Manage profile"}"
-                        }
-                        BoooqdGlassSurface(
-                            onClick = {
-                                if (session == null) onOpenAuth() else activeBranch = SettingsBranch.ACCOUNT
-                            },
-                            shape = RoundedCornerShape(22.dp),
-                            tone = BoooqdGlassTone.CARD,
+                    Surface(
+                        onClick = {
+                            if (session == null) onOpenAuth() else activeBranch = SettingsBranch.ACCOUNT
+                        },
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_account_hero_card"),
+                    ) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("settings_account_hero_card"),
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(48.dp),
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(48.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        if (session == null) {
-                                            Icon(
-                                                Icons.Rounded.Person,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                            )
-                                        } else {
-                                            Text(
-                                                text = displayName.take(1).uppercase(),
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (session == null) {
+                                        Icon(
+                                            Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else {
+                                        Text(
+                                            text = displayName.take(1).uppercase(),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-                    }
-
-                    // Group 1: Direct Theme & Palette + Personalization
-                    item(key = "settings_group_personalization") {
-                        SettingsGroupSectionLabel(if (isBn) "রূপ ও থিম স্টুডিও" else "APPEARANCE & STUDIO THEMES")
-                        Spacer(Modifier.height(6.dp))
-                        Box(modifier = Modifier.testTag("settings_inline_theme")) {
-                            AppearanceSettingsBranch(
-                                state = state,
-                                isBn = isBn,
-                                onOpenMoodModal = onOpenMoodModal,
-                                onSelectTheme = onSelectTheme,
-                                onSelectPalette = onSelectPalette,
-                                onSelectColorTone = onSelectColorTone,
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Spacer(Modifier.height(12.dp))
-                        UploadAnimationPreferenceCard(
-                            enabled = state.prefs.uploadCloudAnimationEnabled,
-                            isBn = isBn,
-                            onToggle = onToggleUploadCloudAnimation,
-                        )
-                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+
+                // Group 1: Preferences (Appearance, Feeds, Language)
+                item(key = "settings_group_preferences") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsGroupSectionLabel(if (isBn) "পছন্দসমূহ" else "PREFERENCES")
                         SettingsBranchGroupCard(
                             specs = personalizationBranches,
                             isBn = isBn,
                             onSelectBranch = { activeBranch = it },
                         )
                     }
+                }
 
-                    // Group 2: Reading & Storage
-                    item(key = "settings_group_reading") {
+                // Group 2: Reading & Storage
+                item(key = "settings_group_reading") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsGroupSectionLabel(if (isBn) "রিডিং ও স্টোরেজ" else "READING & STORAGE")
-                        Spacer(Modifier.height(6.dp))
                         SettingsBranchGroupCard(
                             specs = readingAndStorageBranches,
                             isBn = isBn,
                             onSelectBranch = { activeBranch = it },
                         )
                     }
+                }
 
-                    // Group 3: Account & App Info
-                    item(key = "settings_group_account_info") {
-                        SettingsGroupSectionLabel(if (isBn) "অ্যাকাউন্ট ও অ্যাপ" else "ACCOUNT & APP")
-                        Spacer(Modifier.height(6.dp))
+                // Group 3: App & Support
+                item(key = "settings_group_account_info") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsGroupSectionLabel(if (isBn) "অ্যাপ ও সহায়তা" else "APP & SUPPORT")
                         SettingsBranchGroupCard(
                             specs = accountAndAppBranches,
                             isBn = isBn,
                             onSelectBranch = { activeBranch = it },
                         )
-                        Spacer(Modifier.height(12.dp))
                         SettingsCrashLogsCard(
                             crashLogCount = crashLogCount,
                             isBn = isBn,
@@ -594,26 +526,27 @@ fun SettingsScreen(
                             onOpenCrashLogs = onOpenCrashLogs,
                         )
                     }
+                }
 
-                    // Optional Admin Console shortcut for moderators
-                    if (session != null && profile?.isAdminOrMod == true) {
-                        item(key = "settings_admin_shortcut") {
-                            BoooqdGlassSurface(
+                // Optional Admin Console shortcut for moderators
+                if (session != null && profile?.isAdminOrMod == true) {
+                    item(key = "settings_admin_shortcut") {
+                        Surface(
+                            onClick = onOpenAdmin,
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_branch_admin"),
+                        ) {
+                            SettingsCategoryRow(
+                                title = if (isBn) "মডারেশন কনসোল" else "Moderation Console",
+                                subtitle = if (isBn) "পেন্ডিং বই ও রিপোর্ট" else "Pending uploads & reports",
+                                icon = Icons.Rounded.AdminPanelSettings,
+                                iconBg = Color(0xFFDC2626),
                                 onClick = onOpenAdmin,
-                                shape = RoundedCornerShape(20.dp),
-                                tone = BoooqdGlassTone.CARD,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_branch_admin"),
-                            ) {
-                                SettingsCategoryRow(
-                                    title = if (isBn) "মডারেশন কনসোল" else "Moderation Console",
-                                    subtitle = if (isBn) "পেন্ডিং বই ও রিপোর্ট" else "Pending uploads & reports",
-                                    icon = Icons.Rounded.AdminPanelSettings,
-                                    iconBg = Color(0xFFDC2626),
-                                    onClick = onOpenAdmin,
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -694,6 +627,23 @@ fun SettingsScreen(
                                 onUpdateProfile = onUpdateProfile,
                                 onOpenAdmin = onOpenAdmin,
                             )
+                            SettingsBranch.APPEARANCE -> Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                AppearanceSettingsBranch(
+                                    state = state,
+                                    isBn = isBn,
+                                    onOpenMoodModal = onOpenMoodModal,
+                                    onSelectTheme = onSelectTheme,
+                                    onSelectPalette = onSelectPalette,
+                                    onSelectColorTone = onSelectColorTone,
+                                )
+                                UploadAnimationPreferenceCard(
+                                    enabled = state.prefs.uploadCloudAnimationEnabled,
+                                    isBn = isBn,
+                                    onToggle = onToggleUploadCloudAnimation,
+                                )
+                            }
                             SettingsBranch.READER -> ReaderSettingsBranch(
                                 state = state,
                                 isBn = isBn,
@@ -781,10 +731,10 @@ private fun SettingsBranchGroupCard(
     isBn: Boolean,
     onSelectBranch: (SettingsBranch) -> Unit,
 ) {
-    val glass = LocalBoooqdGlass.current
-    BoooqdGlassSurface(
+    Surface(
         shape = RoundedCornerShape(22.dp),
-        tone = BoooqdGlassTone.CARD,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
@@ -799,7 +749,7 @@ private fun SettingsBranchGroupCard(
                 )
                 if (idx < specs.lastIndex) {
                     HorizontalDivider(
-                        color = glass.borderSubtle,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                         modifier = Modifier.padding(start = 66.dp, end = 16.dp),
                     )
                 }

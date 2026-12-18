@@ -495,41 +495,7 @@ fun BrowseScreen(
             onDismiss = { topicsDrawerExpanded = false },
         )
 
-        // Catalog filter input only shown inside Books / Authors mode (Explore uses top bar search)
-        if (entityMode != BrowseEntityMode.EXPLORE) {
-            BoooqdGlassSurface(
-                shape = CircleShape,
-                tone = BoooqdGlassTone.BAR,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(48.dp),
-            ) {
-                DissolvingSearchInput(
-                    query = state.browseQuery,
-                    onQueryChange = onQueryChange,
-                    placeholder = if (entityMode == BrowseEntityMode.AUTHORS) {
-                        if (isBn) "লেখকের নাম খুঁজুন..." else "Search authors..."
-                    } else {
-                        if (isBn) "বই বা লেখকের নাম লিখুন..." else "Search catalog by title, author..."
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .padding(start = 12.dp, end = 6.dp)
-                                .size(19.dp),
-                        )
-                    },
-                    testTagName = "browse_search_input",
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp),
-                )
-            }
-        }
+        // Global search lives exclusively in the main top header.
 
         val pullState = rememberPullToRefreshState()
         PullToRefreshBox(

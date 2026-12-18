@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +67,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -344,32 +347,40 @@ fun BookDetailScreen(
                 }
             }
 
-            // Hero Header: 2:3 Spine Book Cover + Editorial Metadata & Inline Stats
+            // Hero Header: Elevated rounded surface framing 2:3 cover + metadata
             item(key = "hero", contentType = "book_hero") {
                 val heroPrimary = MaterialTheme.colorScheme.primary
                 val coverGlowAlpha = if (glass.isDark) 0.16f else 0.08f
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .drawBehind {
-                            val center = Offset(78.dp.toPx(), size.height * 0.45f)
-                            val radius = (size.width * 0.72f).coerceAtLeast(1f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        heroPrimary.copy(alpha = coverGlowAlpha),
-                                        Color.Transparent,
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val center = Offset(78.dp.toPx(), size.height * 0.45f)
+                                val radius = (size.width * 0.72f).coerceAtLeast(1f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            heroPrimary.copy(alpha = coverGlowAlpha),
+                                            Color.Transparent,
+                                        ),
+                                        center = center,
+                                        radius = radius,
                                     ),
                                     center = center,
                                     radius = radius,
-                                ),
-                                center = center,
-                                radius = radius,
-                            )
-                        }
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.Top) {
+                                )
+                            }
+                            .padding(16.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.Top) {
                         BookCoverVisual(
                             book = book,
                             modifier = Modifier
@@ -501,6 +512,7 @@ fun BookDetailScreen(
                         }
                     }
                 }
+                }
             }
 
             // #Tags Strip (user-defined #hashtags + niche/language badges)
@@ -542,9 +554,21 @@ fun BookDetailScreen(
                             val isClickable = target != null
                             BoooqdPill(
                                 label = label,
-                                containerColor = glass.pillBg,
+                                containerColor = if (isUserHashtag) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
                                 contentColor = if (isUserHashtag) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Normal,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isUserHashtag) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    },
+                                ),
+                                fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Medium,
                                 onClick = if (isClickable) {
                                     {
                                         if (isUserHashtag) onSelectHashtag(target!!)
@@ -572,50 +596,6 @@ fun BookDetailScreen(
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (isOffline) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isCachedOffline) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.errorContainer
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("detail_offline_status_pill"),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (isCachedOffline) Icons.Rounded.OfflinePin else Icons.Rounded.WifiOff,
-                                    contentDescription = null,
-                                    tint = if (isCachedOffline) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    },
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = if (isCachedOffline) {
-                                        if (isBn) "অফলাইনে পড়া যাবে — ডিভাইসে সংরক্ষিত" else "Available Offline — Saved on this device"
-                                    } else {
-                                        if (isBn) "অফলাইন মোড — ডাউনলোড বা পড়তে ইন্টারনেট প্রয়োজন" else "Offline Mode — Internet needed to stream or download"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isCachedOffline) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    },
-                                )
-                            }
-                        }
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -672,6 +652,11 @@ fun BookDetailScreen(
                             enabled = !isPreparingPdf,
                             interactionSource = dlInteraction,
                             shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
                             modifier = Modifier
                                 .boooqdPressScale(dlInteraction)
                                 .weight(0.85f)
@@ -733,14 +718,21 @@ fun BookDetailScreen(
                         }
                     }
 
-                    // Secondary Icon-First Pill Row (Bookmark, Add to List, AnimatedLikePill, Share, Web)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Unified Rounded Utility Action Bar
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                         DetailActionPill(
                             icon = if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                             label = if (isBookmarked) {
@@ -828,6 +820,7 @@ fun BookDetailScreen(
                                 modifier = Modifier.testTag("detail_delete_book_button"),
                             )
                         }
+                    }
                     }
                 }
             }
@@ -940,16 +933,20 @@ fun BookDetailScreen(
             }
 
             item(key = "tech_details") {
-                Box(
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                 ) {
-                    LearnMoreAccordionCard(
-                        title = if (isBn) "ফাইল ও আর্কাইভ তথ্য" else "Learn more • Edition & PDF Details",
-                        expanded = detailsExpanded,
-                        onToggle = { detailsExpanded = !detailsExpanded },
-                    ) {
+                    Box(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+                        LearnMoreAccordionCard(
+                            title = if (isBn) "ফাইল ও আর্কাইভ তথ্য" else "Edition & PDF Details",
+                            expanded = detailsExpanded,
+                            onToggle = { detailsExpanded = !detailsExpanded },
+                        ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = "${if (isBn) "ভাষা" else "Language"}: ${Formatters.langLabel(book.language, lang)}",
@@ -980,6 +977,7 @@ fun BookDetailScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
+                    }
                     }
                 }
             }
@@ -1026,94 +1024,128 @@ fun BookDetailScreen(
                 }
             }
 
-            // Reviews Section + Write Review (Editorial divider layout)
+            // Reviews Section + Cohesive Framed Review Composer Card
             item(key = "reviews_header") {
-                Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        text = if (isBn) "পাঠক রিভিউ (${Formatters.number(reviews.size, useBnDigits)})" else "Reader Reviews (${reviews.size})",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val savedReview = restorableReviewDraft
-                    if (savedReview != null) {
-                        DraftRestoredBanner(
-                            titleEn = "Unfinished review draft",
-                            titleBn = "অসমাপ্ত রিভিউ খসড়া আছে",
-                            subtitleEn = "Restore what you started writing for this book?",
-                            subtitleBn = "এই বই নিয়ে আপনার আগের লেখাটি ফিরিয়ে আনবেন?",
-                            lang = lang,
-                            testTagPrefix = "review_draft_restore",
-                            onRestore = {
-                                reviewRating = savedReview.rating
-                                reviewBody = savedReview.body
-                                restorableReviewDraft = null
-                            },
-                            onDismiss = {
-                                restorableReviewDraft = null
-                                scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
-                            },
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        for (s in 1..5) {
-                            IconButton(onClick = { reviewRating = s }) {
-                                Icon(
-                                    imageVector = if (s <= reviewRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                    contentDescription = "$s stars",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = reviewBody,
-                        onValueChange = { reviewBody = it },
-                        placeholder = {
-                            Text(if (isBn) "এই বই সম্পর্কে আপনার মতামত লিখুন..." else "Write your thoughts on this book...")
-                        },
-                        isError = reviewErrorShake > 0 && reviewBody.isBlank(),
-                        minLines = 2,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .boooqdErrorShake(reviewErrorShake),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        val postInteraction = remember { MutableInteractionSource() }
-                        Button(
-                            onClick = {
-                                if (reviewBody.isNotBlank()) {
-                                    onSubmitReview(reviewRating, reviewBody)
-                                    reviewBody = ""
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (isBn) "পাঠক রিভিউ (${Formatters.number(reviews.size, useBnDigits)})" else "Reader Reviews (${reviews.size})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (isBn) "মতামত দিন" else "Leave a rating",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val savedReview = restorableReviewDraft
+                        if (savedReview != null) {
+                            DraftRestoredBanner(
+                                titleEn = "Unfinished review draft",
+                                titleBn = "অসমাপ্ত রিভিউ খসড়া আছে",
+                                subtitleEn = "Restore what you started writing for this book?",
+                                subtitleBn = "এই বই নিয়ে আপনার আগের লেখাটি ফিরিয়ে আনবেন?",
+                                lang = lang,
+                                testTagPrefix = "review_draft_restore",
+                                onRestore = {
+                                    reviewRating = savedReview.rating
+                                    reviewBody = savedReview.body
+                                    restorableReviewDraft = null
+                                },
+                                onDismiss = {
                                     restorableReviewDraft = null
                                     scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
-                                    reviewSubmittedCheck = true
-                                    celebration?.fireConfetti()
-                                } else {
-                                    reviewErrorShake++
-                                }
-                            },
-                            interactionSource = postInteraction,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .boooqdPressScale(postInteraction)
-                                .testTag("detail_post_review_button"),
-                        ) {
-                            Text(if (isBn) "রিভিউ পোস্ট করুন" else "Post Review")
+                                },
+                            )
                         }
-                        AnimatedSuccessCheck(
-                            visible = reviewSubmittedCheck,
-                            size = 32.dp,
-                            accentColor = MaterialTheme.colorScheme.primary,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            for (s in 1..5) {
+                                IconButton(onClick = { reviewRating = s }) {
+                                    Icon(
+                                        imageVector = if (s <= reviewRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                        contentDescription = "$s stars",
+                                        tint = if (s <= reviewRating) {
+                                            MaterialTheme.colorScheme.tertiary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        modifier = Modifier.size(26.dp),
+                                    )
+                                }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = reviewBody,
+                            onValueChange = { reviewBody = it },
+                            placeholder = {
+                                Text(if (isBn) "এই বই সম্পর্কে আপনার মতামত লিখুন..." else "Write your thoughts on this book...")
+                            },
+                            isError = reviewErrorShake > 0 && reviewBody.isBlank(),
+                            minLines = 3,
+                            maxLines = 5,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .boooqdErrorShake(reviewErrorShake),
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            val postInteraction = remember { MutableInteractionSource() }
+                            Button(
+                                onClick = {
+                                    if (reviewBody.isNotBlank()) {
+                                        onSubmitReview(reviewRating, reviewBody)
+                                        reviewBody = ""
+                                        restorableReviewDraft = null
+                                        scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
+                                        reviewSubmittedCheck = true
+                                        celebration?.fireConfetti()
+                                    } else {
+                                        reviewErrorShake++
+                                    }
+                                },
+                                interactionSource = postInteraction,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .boooqdPressScale(postInteraction)
+                                    .height(48.dp)
+                                    .testTag("detail_post_review_button"),
+                            ) {
+                                Text(if (isBn) "রিভিউ পোস্ট করুন" else "Post Review", fontWeight = FontWeight.SemiBold)
+                            }
+                            AnimatedSuccessCheck(
+                                visible = reviewSubmittedCheck,
+                                size = 32.dp,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }

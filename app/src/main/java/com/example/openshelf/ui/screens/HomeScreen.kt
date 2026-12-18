@@ -28,15 +28,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ThumbUp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -78,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
+import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.HeroFeedMode
 import com.example.openshelf.model.HomeFeedSectionId
@@ -119,6 +132,8 @@ fun HomeScreen(
     onRetry: () -> Unit,
     onRefresh: () -> Unit,
     onOpenOfflineDownloads: () -> Unit = {},
+    onOpenRequests: () -> Unit = {},
+    onToggleRequestVote: (BookRequest) -> Unit = {},
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -167,7 +182,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 ShimmerSweepText(
-                    text = if (isBn) "boooqd লাইব্রেরি লোড হচ্ছে..." else "Loading boooqd library...",
+                    text = if (isBn) "লোড হচ্ছে..." else "Loading...",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     baseColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -210,58 +225,48 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            if (state.isOffline) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.errorContainer,
-                                    modifier = Modifier.size(44.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.WifiOff,
-                                            contentDescription = if (isBn) "অফলাইন" else "Offline",
-                                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
-                            }
+                            Icon(
+                                imageVector = if (state.isOffline) Icons.Rounded.WifiOff else Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(28.dp),
+                            )
                             Text(
-                                text = state.homeError.orEmpty(),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (state.isOffline) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                                text = if (state.isOffline) {
+                                    if (isBn) "সংযোগ নেই" else "Offline"
+                                } else {
+                                    state.homeError.orEmpty().ifBlank { if (isBn) "লোড হয়নি" else "Couldn't load" }
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.Center,
                             )
-                            Button(
-                                onClick = onRetry,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("home_retry_button"),
-                            ) {
-                                Text(if (isBn) "আবার চেষ্টা করুন" else "Try Again")
-                            }
-                            if (state.offlineReadyCount > 0) {
-                                FilledTonalButton(
-                                    onClick = onOpenOfflineDownloads,
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = onRetry,
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .height(48.dp)
-                                        .testTag("home_open_offline_button"),
+                                        .testTag("home_retry_button"),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (isBn) {
-                                            "অফলাইন বই দেখুন (${Formatters.number(state.offlineReadyCount, bnDigits)})"
-                                        } else {
-                                            "Open Offline Books (${state.offlineReadyCount})"
-                                        },
-                                    )
+                                    Text(if (isBn) "আবার" else "Retry")
+                                }
+                                if (state.offlineReadyCount > 0) {
+                                    FilledTonalButton(
+                                        onClick = onOpenOfflineDownloads,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("home_open_offline_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OfflinePin,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(Formatters.number(state.offlineReadyCount, bnDigits))
+                                    }
                                 }
                             }
                         }
@@ -515,6 +520,206 @@ fun HomeScreen(
                                                     useBnDigits = bnDigits,
                                                     onClick = { onResumeReading(prog) },
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Minimalist Requests strip on Home
+                item(key = "home_requests_strip", contentType = "requests_strip") {
+                    val context = LocalContext.current
+                    val activeReqs = remember(state.bookRequests) {
+                        state.bookRequests.filter {
+                            !it.status.equals("fulfilled", true) && !it.status.equals("rejected", true)
+                        }.ifEmpty { state.bookRequests }
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_requests_section"),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalFireDepartment,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = if (isBn) "অনুরোধ" else "Requests",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                if (activeReqs.isNotEmpty()) {
+                                    Text(
+                                        text = Formatters.number(activeReqs.size, bnDigits),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onOpenRequests,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_requests_all_button"),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = if (isBn) "সব" else "All",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (activeReqs.isEmpty()) {
+                            Surface(
+                                onClick = onOpenRequests,
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                                ) {
+                                    Text(
+                                        text = if (isBn) "লিংক বা অনুরোধ যোগ করুন" else "Add a link or request",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(activeReqs.take(8), key = { "home_req_${it.id}" }) { req ->
+                                    val isVoted = req.id in state.votedRequestIds
+                                    val thumb = req.coverUrl ?: req.referenceImageUrls.firstOrNull()
+                                    val link = req.resourceLink?.takeIf { it.isNotBlank() }
+                                    Surface(
+                                        onClick = onOpenRequests,
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.width(220.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.padding(10.dp),
+                                        ) {
+                                            if (!thumb.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = thumb,
+                                                    contentDescription = req.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(width = 40.dp, height = 52.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = req.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (req.author.isNotBlank()) {
+                                                    Text(
+                                                        text = req.author,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                ) {
+                                                    Surface(
+                                                        onClick = { onToggleRequestVote(req) },
+                                                        shape = CircleShape,
+                                                        color = if (isVoted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (isVoted) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp,
+                                                                contentDescription = null,
+                                                                tint = if (isVoted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(12.dp),
+                                                            )
+                                                            Text(
+                                                                text = Formatters.number(req.voteCount, bnDigits),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (isVoted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            )
+                                                        }
+                                                    }
+                                                    if (link != null) {
+                                                        IconButton(
+                                                            onClick = { openLinkInChrome(context, link) },
+                                                            modifier = Modifier.size(48.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                                                contentDescription = if (isBn) "ক্রোমে খুলুন" else "Open in Chrome",
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

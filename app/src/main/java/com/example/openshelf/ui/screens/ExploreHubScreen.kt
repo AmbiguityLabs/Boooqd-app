@@ -233,7 +233,6 @@ fun ExploreHubScreen(
     val tabs = remember {
         listOf(
             HubTabSpec(3, "Explore", "সব", Icons.Filled.Explore, Icons.Outlined.Explore),
-            HubTabSpec(0, "Requests", "চাহিদা", Icons.Filled.Whatshot, Icons.Outlined.Whatshot),
             HubTabSpec(1, "Booklists", "বুকলিস্ট", Icons.Filled.CollectionsBookmark, Icons.Outlined.CollectionsBookmark),
             HubTabSpec(2, "Authors", "লেখক", Icons.Filled.Group, Icons.Outlined.Group),
         )
@@ -617,42 +616,6 @@ internal fun ExploreDiscoveryHeroBento(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-
-                // Understated architectural Catalog action (keeps explore_quick_search_cta)
-                val searchInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = onExploreAllBooks,
-                    interactionSource = searchInteraction,
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    border = BorderStroke(0.85.dp, hairline),
-                    modifier = Modifier
-                        .boooqdPressScale(searchInteraction)
-                        .minimumInteractiveComponentSize()
-                        .testTag("explore_quick_search_cta"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                            tint = ink,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = if (isBn) "ক্যাটালগ" else "CATALOG",
-                            fontFamily = if (isBn) bodyFont else MonoFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = if (isBn) 0.sp else 1.1.sp,
-                            color = ink,
-                            maxLines = 1,
-                        )
-                    }
                 }
             }
 

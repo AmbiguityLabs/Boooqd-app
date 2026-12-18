@@ -479,16 +479,20 @@ fun ExploreFeedConfiguratorCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val visibleOrder = feedPrefs.exploreOrder.filterNot { it == ExploreFeedSectionId.TOPICS }
+                val visibleOrder = feedPrefs.exploreOrder.filterNot {
+                    it == ExploreFeedSectionId.TOPICS ||
+                        it == ExploreFeedSectionId.AUTHORS ||
+                        it == ExploreFeedSectionId.REQUESTS
+                }
                 visibleOrder.forEachIndexed { idx, sectionId ->
                     val label = when (sectionId) {
                         ExploreFeedSectionId.NEWLY_ADDED -> if (isBn) "নতুন যুক্ত হওয়া বই" else "Newly Added"
                         ExploreFeedSectionId.REQUESTS -> if (isBn) "বইয়ের চাহিদা" else "Book Requests"
                         ExploreFeedSectionId.TOPICS -> if (isBn) "বিষয়ভিত্তিক তালিকা" else "Explore Topics"
                         ExploreFeedSectionId.BOOKLISTS -> if (isBn) "বুকলিস্ট ও সমগ্র" else "Booklists"
-                        ExploreFeedSectionId.AUTHORS -> if (isBn) "জনপ্রিয় লেখকবৃন্দ" else "Featured Authors"
+                        ExploreFeedSectionId.AUTHORS -> if (isBn) "জনপ্রিয় লেখকবৃন্দ" else "Authors"
                         ExploreFeedSectionId.TOP_USERS -> if (isBn) "শীর্ষ অবদানকারী" else "Top Contributors"
-                        ExploreFeedSectionId.BOOKSHELF_FEED -> if (isBn) "আরও বইয়ের শেল্ফ" else "Bookshelf Feed"
+                        ExploreFeedSectionId.BOOKSHELF_FEED -> if (isBn) "বইসমূহ" else "Books"
                     }
                     SettingsOrderRow(
                         position = idx,

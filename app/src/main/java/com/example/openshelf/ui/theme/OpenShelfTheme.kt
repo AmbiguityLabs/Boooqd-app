@@ -72,18 +72,18 @@ object OpenShelfColors {
     val LightSurfaceSubtle = Color(0xFFF1F3F7)
     val LightInk = Color(0xFF09090B)
     val LightMuted = Color(0xFF52525B)
-    val LightLine = Color(0xFFE2E5EC)
-    val LightLineSubtle = Color(0xFFEDF0F5)
+    val LightLine = Color(0xFFC2C9D6)
+    val LightLineSubtle = Color(0xFFD6DCE6)
 
     // Pure OLED Black Dark Tokens
     val DarkBg = Color(0xFF000000)
     val DarkSurface = Color(0xFF000000)
-    val DarkSurfaceElevated = Color(0xFF070709)
-    val DarkSurfaceSubtle = Color(0xFF050507)
+    val DarkSurfaceElevated = Color(0xFF0E1015)
+    val DarkSurfaceSubtle = Color(0xFF0A0B0F)
     val DarkInk = Color(0xFFFFFFFF)
     val DarkMuted = Color(0xFFA8ABB8)
-    val DarkLine = Color(0xFF24262E)
-    val DarkLineSubtle = Color(0xFF17181F)
+    val DarkLine = Color(0xFF343844)
+    val DarkLineSubtle = Color(0xFF252833)
 
     // Vote & Status Accents
     val VoteRustLight = Color(0xFF9A3412)
@@ -616,7 +616,11 @@ internal fun resolveBoooqdColorScheme(
             onSurface = OpenShelfColors.LightInk,
             surfaceVariant = surfaceSubtle,
             onSurfaceVariant = OpenShelfColors.LightMuted,
-            surfaceContainerHigh = surfaceSubtle,
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = lerp(surface, surfaceSubtle, 0.55f),
+            surfaceContainer = surfaceSubtle,
+            surfaceContainerHigh = lerp(surfaceSubtle, lineSubtle, 0.40f),
+            surfaceContainerHighest = lerp(surfaceSubtle, lineSubtle, 0.72f),
             outline = line,
             outlineVariant = lineSubtle,
             error = OpenShelfColors.DangerLight,
@@ -712,10 +716,10 @@ internal fun resolveBoooqdGlassTokens(
             cardSubtleBg = subtleBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.56f else 0.66f),
             sheetBg = barBase.copy(alpha = 0.95f),
             pillBg = subtleBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.64f else 0.74f),
-            border = colorScheme.primary.copy(alpha = if (colorTone == ColorTone.TINTED) 0.12f else 0.14f).let { tintBorder ->
-                lerp(Color(0x1809090B), tintBorder, 0.45f)
+            border = colorScheme.primary.copy(alpha = if (colorTone == ColorTone.TINTED) 0.18f else 0.22f).let { tintBorder ->
+                lerp(Color(0x2809090B), tintBorder, 0.35f)
             },
-            borderSubtle = Color(0x0F09090B),
+            borderSubtle = Color(0x1A09090B),
             topHighlight = if (colorTone == ColorTone.TINTED) Color(0xD8FFFFFF) else Color(0xFCFFFFFF),
             lensBg = colorScheme.primary.copy(alpha = 0.11f),
             lensBorder = colorScheme.primary.copy(alpha = 0.28f),

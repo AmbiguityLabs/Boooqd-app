@@ -177,7 +177,6 @@ import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
 import com.example.openshelf.ui.components.NotificationsDialog
-import com.example.openshelf.ui.components.OfflineStatusBanner
 import com.example.openshelf.ui.components.PaginationControlsBar
 import com.example.openshelf.ui.components.SlickAnimatedNavIcon
 import com.example.openshelf.ui.components.TabLongPressShortcut
@@ -196,6 +195,7 @@ import com.example.openshelf.ui.screens.LibraryScreen
 import com.example.openshelf.ui.screens.PdfReaderScreen
 import com.example.openshelf.ui.screens.ProfileScreen
 import com.example.openshelf.ui.screens.PublicProfileScreen
+import com.example.openshelf.ui.screens.RequestsScreen
 import com.example.openshelf.ui.screens.SettingsScreen
 import com.example.openshelf.ui.screens.UploadScreen
 import com.example.openshelf.ui.theme.BoooqdAtmosphericBackdrop
@@ -270,9 +270,7 @@ private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
 private fun hubPopoverItemsFor(isSignedIn: Boolean, isAdminOrMod: Boolean): List<HubMenuItemSpec> = buildList {
     add(HubMenuItemSpec(HubDestinationAction.Section(1), "Booklists", "বুকলিস্ট", Icons.Rounded.CollectionsBookmark, "hub_menu_collections"))
     add(HubMenuItemSpec(HubDestinationAction.Section(2), "Authors", "লেখক", Icons.Rounded.Group, "hub_menu_authors"))
-    add(HubMenuItemSpec(HubDestinationAction.Section(0), "Requests", "চাহিদা", Icons.Rounded.LocalFireDepartment, "hub_menu_demand"))
     add(HubMenuItemSpec(HubDestinationAction.Section(3), "Community", "কমিউনিটি", Icons.Rounded.Explore, "hub_menu_explore"))
-    add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.SETTINGS), "Settings", "সেটিংস", Icons.Rounded.Settings, "hub_menu_settings"))
     if (isSignedIn && isAdminOrMod) {
         add(HubMenuItemSpec(HubDestinationAction.Tab(OpenShelfTab.ADMIN), "Admin", "অ্যাডমিন", Icons.Rounded.AdminPanelSettings, "hub_menu_admin"))
     }
@@ -656,24 +654,6 @@ fun OpenShelfApp(
                                             modifier = Modifier.testTag(item.tag),
                                         )
                                     }
-                                    val settingsSel = state.activeTab == OpenShelfTab.SETTINGS
-                                    NavigationRailItem(
-                                        selected = settingsSel,
-                                        onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
-                                        icon = {
-                                            SlickAnimatedNavIcon(
-                                                selected = settingsSel,
-                                                selectedIcon = Icons.Filled.Settings,
-                                                unselectedIcon = Icons.Outlined.Settings,
-                                                contentDescription = if (isBn) "সেটিংস" else "Settings",
-                                                tint = if (settingsSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                size = 22.dp,
-                                                showActivePill = false,
-                                            )
-                                        },
-                                        label = null,
-                                        modifier = Modifier.testTag("nav_tab_settings"),
-                                    )
                                     val hubSel = state.activeTab == OpenShelfTab.HUB
                                     NavigationRailItem(
                                         selected = hubSel,
@@ -712,14 +692,6 @@ fun OpenShelfApp(
                                         )
                                     }
                                     Spacer(Modifier.weight(1f))
-                                    NavigationRailItem(
-                                        selected = state.showSpotlightSearch,
-                                        onClick = { viewModel.setSpotlightOpen(!state.showSpotlightSearch) },
-                                        icon = {
-                                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.action_search), modifier = Modifier.size(22.dp))
-                                        },
-                                        label = null,
-                                    )
                                     Spacer(Modifier.height(8.dp))
                                 }
                                 VerticalDivider(color = glass.borderSubtle)
@@ -741,14 +713,7 @@ fun OpenShelfApp(
                                             viewModel.setSpotlightOpen(true)
                                             viewModel.submitDatabaseSearch(q)
                                         },
-                                    )
-                                    OfflineStatusBanner(
-                                        visible = state.isOffline,
-                                        offlineBookCount = state.offlineReadyCount,
-                                        lang = state.prefs.lang,
-                                        useBnDigits = state.useBnDigits,
-                                        showAction = state.activeTab != OpenShelfTab.LIBRARY,
-                                        onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
+                                        onOpenRequests = { viewModel.openRequestsScreen() },
                                     )
                                     Box(
                                         modifier = Modifier
@@ -840,16 +805,9 @@ fun OpenShelfApp(
                                             viewModel.setSpotlightOpen(true)
                                             viewModel.submitDatabaseSearch(q)
                                         },
-                                    )
-                                    OfflineStatusBanner(
-                                        visible = state.isOffline,
-                                        offlineBookCount = state.offlineReadyCount,
-                                        lang = state.prefs.lang,
-                                        useBnDigits = state.useBnDigits,
-                                        showAction = state.activeTab != OpenShelfTab.LIBRARY,
-                                        onOpenOfflineDownloads = {
+                                        onOpenRequests = {
                                             hubMenuOpen = false
-                                            viewModel.openOfflineDownloads()
+                                            viewModel.openRequestsScreen()
                                         },
                                     )
                                     Box(
@@ -1001,7 +959,7 @@ fun OpenShelfApp(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "বইয়ের চাহিদা" else "Requests",
                                                     icon = Icons.Rounded.LocalFireDepartment,
-                                                    onClick = { viewModel.selectHubSection(0) },
+                                                    onClick = { viewModel.openRequestsScreen() },
                                                 ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "লেখক" else "Authors",
@@ -1016,9 +974,9 @@ fun OpenShelfApp(
                                                     onClick = { guardedLeaveUpload(OpenShelfTab.BROWSE) { viewModel.openCatalogBrowse() } },
                                                 ),
                                                 TabLongPressShortcut(
-                                                    label = if (isBn) "সেটিংস" else "Settings",
-                                                    icon = Icons.Rounded.Settings,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                                                    label = if (isBn) "বইয়ের অনুরোধ" else "Requests",
+                                                    icon = Icons.Rounded.LocalFireDepartment,
+                                                    onClick = { guardedLeaveUpload(state.activeTab) { viewModel.openRequestsScreen() } },
                                                 ),
                                             )
                                             OpenShelfTab.LIBRARY -> listOf(
@@ -1034,11 +992,6 @@ fun OpenShelfApp(
                                                 ),
                                             )
                                             OpenShelfTab.PROFILE -> listOf(
-                                                TabLongPressShortcut(
-                                                    label = if (isBn) "সেটিংস" else "Settings",
-                                                    icon = Icons.Rounded.Settings,
-                                                    onClick = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
-                                                ),
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "নোটিফিকেশন" else "Notifications",
                                                     icon = Icons.Rounded.Notifications,
@@ -1235,6 +1188,39 @@ fun OpenShelfApp(
                                     },
                                 )
                             }
+                        }
+                    }
+
+                    // Dedicated full-screen Requests overlay (entry in top-right header)
+                    AnimatedVisibility(
+                        visible = state.showRequestsScreen,
+                        enter = BoooqdMotion.overlayEnter(),
+                        exit = BoooqdMotion.overlayExit(),
+                    ) {
+                        EdgeSwipeBackWrapper(onBack = { viewModel.closeRequestsScreen() }) {
+                            RequestsScreen(
+                                state = state,
+                                onBack = { viewModel.closeRequestsScreen() },
+                                onToggleVote = { viewModel.toggleRequestVote(it) },
+                                onFetchLinkMetadata = { url -> viewModel.fetchRequestLinkMetadata(url) },
+                                onCreateRequest = { title, author, catId, note, link, niche, cover, refs ->
+                                    viewModel.createBookRequest(
+                                        title = title,
+                                        author = author,
+                                        categoryId = catId,
+                                        note = note,
+                                        resourceLink = link,
+                                        customNiche = niche,
+                                        coverUrl = cover,
+                                        referenceImageUrls = refs,
+                                    )
+                                },
+                                onOpenFulfilledBook = { bookId ->
+                                    viewModel.closeRequestsScreen()
+                                    viewModel.openFulfilledBook(bookId)
+                                },
+                                onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+                            )
                         }
                     }
 
@@ -1768,6 +1754,8 @@ private fun SingleTabContent(
             onRetry = { viewModel.refreshHome(isUserPull = false) },
             onRefresh = { viewModel.refreshHome(isUserPull = true) },
             onOpenOfflineDownloads = { viewModel.openOfflineDownloads() },
+            onOpenRequests = { viewModel.openRequestsScreen() },
+            onToggleRequestVote = { viewModel.toggleRequestVote(it) },
         )
 
         OpenShelfTab.BROWSE -> BrowseScreen(

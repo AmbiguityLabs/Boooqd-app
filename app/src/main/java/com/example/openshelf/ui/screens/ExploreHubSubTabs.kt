@@ -199,9 +199,9 @@ internal fun ExploreRequestsTab(
                                 )
                                 Text(
                                     text = if (isBn) {
-                                        "চাহিদা জানান ও পছন্দের বইয়ে ভোট দিন"
+                                        "সবার জন্য সহজে রিসোর্স আপলোড করুন বা ভোট দিন"
                                     } else {
-                                        "Request missing editions or upvote community picks"
+                                        "Request missing editions — easy upload resources to all"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -260,7 +260,7 @@ internal fun ExploreRequestsTab(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isBn) "বই আপলোড" else "Contribute", maxLines = 1)
+                            Text(if (isBn) "বই আপলোড" else "Upload", maxLines = 1)
                         }
                     }
                 }
@@ -269,33 +269,6 @@ internal fun ExploreRequestsTab(
 
         item(key = "req_filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BoooqdGlassSurface(
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.BAR,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    DissolvingSearchInput(
-                        query = demandQuery,
-                        onQueryChange = { demandQuery = it },
-                        placeholder = if (isBn) "অনুরোধ বা লেখক খুঁজুন..." else "Filter requested titles or authors...",
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(start = 12.dp, end = 6.dp)
-                                    .size(18.dp),
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 4.dp),
-                    )
-                }
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -409,33 +382,6 @@ internal fun ExploreBooklistsTab(
     ) {
         item(key = "col_search_and_filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                BoooqdGlassSurface(
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.BAR,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    DissolvingSearchInput(
-                        query = collectionQuery,
-                        onQueryChange = { collectionQuery = it },
-                        placeholder = if (isBn) "সমগ্র, সিরিজ বা লেখক খুঁজুন..." else "Search booklists, series or authors...",
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(start = 12.dp, end = 6.dp)
-                                    .size(18.dp),
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 4.dp),
-                    )
-                }
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -532,33 +478,6 @@ internal fun ExploreAuthorsTab(
     ) {
         item(key = "auth_search") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                BoooqdGlassSurface(
-                    shape = CircleShape,
-                    tone = BoooqdGlassTone.BAR,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                ) {
-                    DissolvingSearchInput(
-                        query = authorQuery,
-                        onQueryChange = { authorQuery = it },
-                        placeholder = if (isBn) "লেখকের নাম বা বিষয় খুঁজুন..." else "Search authors or genres...",
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(start = 12.dp, end = 6.dp)
-                                    .size(18.dp),
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 4.dp),
-                    )
-                }
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

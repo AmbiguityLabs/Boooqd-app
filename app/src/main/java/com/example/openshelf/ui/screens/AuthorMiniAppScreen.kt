@@ -239,16 +239,6 @@ fun AuthorMiniAppScreen(
                     )
                 }
                 IconButton(
-                    onClick = { showCustomizer = true },
-                    modifier = Modifier.testTag("author_miniapp_customize"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = if (isBn) "সাজান" else "Customize showcase",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(
                     onClick = {
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -438,24 +428,10 @@ fun AuthorMiniAppScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = if (isBn) "সেরা ১০ বাছাই" else "Top 10 Showcase",
+                                        text = if (isBn) "শীর্ষ ১০ বই" else "Top 10 Books",
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                     )
-                                    Surface(
-                                        onClick = { showCustomizer = true },
-                                        shape = CircleShape,
-                                        color = glass.orbBg,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        ) {
-                                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Text(if (isBn) "র‍্যাংক সাজান" else "Rank", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
                                 }
                             }
                             if (isLoading && top10Books.isEmpty()) {
@@ -581,19 +557,7 @@ fun AuthorMiniAppScreen(
         }
     }
 
-    if (showCustomizer) {
-        AuthorMiniAppCustomizerDialog(
-            authorName = authorName,
-            availableBooks = distinctBooks,
-            initialPrefs = showcasePrefs,
-            lang = lang,
-            onSave = { updated ->
-                onSaveShowcasePrefs(updated)
-                showCustomizer = false
-            },
-            onDismiss = { showCustomizer = false },
-        )
-    }
+    // Customize Showcase removed per UX simplification.
 
     if (showEditMetaDialog) {
         var avatarDraft by remember(authorName, avatarUrl) { mutableStateOf(avatarUrl.orEmpty()) }
@@ -869,36 +833,6 @@ private fun AuthorMiniAppHeroCard(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (isBn) "শুরু থেকে পড়ুন" else "Read Top Pick",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onCustomize,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isBn) "লেআউট সাজান" else "Layout Order",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1213,7 +1147,7 @@ fun AuthorMiniAppCustomizerDialog(
 
                     itemsIndexed(sectionOrder, key = { _, s -> "ord_${s.name}" }) { idx, sec ->
                         val label = when (sec) {
-                            ShowcaseSection.TOP_TEN -> if (isBn) "সেরা ১০ বাছাই" else "Top 10 Showcase"
+                            ShowcaseSection.TOP_TEN -> if (isBn) "শীর্ষ ১০ বই" else "Top 10 Books"
                             ShowcaseSection.BOOKS -> if (isBn) "প্রকাশিত বইসমূহ" else "Published Books"
                             ShowcaseSection.BOOKLISTS -> if (isBn) "বুকলিস্ট ও সংকলন" else "Booklists & Series"
                         }

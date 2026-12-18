@@ -432,6 +432,7 @@ fun CollapsingLiquidHeader(
     onSetSearchOpen: (Boolean) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
+    onOpenRequests: (() -> Unit)? = null,
 ) {
     val isBn = lang == AppLang.BN
     val isCollapsed by remember(collapseFractionProvider) {
@@ -550,25 +551,53 @@ fun CollapsingLiquidHeader(
                             .height(46.dp),
                     )
                 } else {
-                    val searchInteraction = remember { MutableInteractionSource() }
-                    BoooqdGlassSurface(
-                        onClick = { onSetSearchOpen(true) },
-                        shape = CircleShape,
-                        tone = BoooqdGlassTone.ORB,
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .boooqdPressScale(searchInteraction)
-                            .minimumInteractiveComponentSize()
-                            .size(orbSize)
-                            .testTag("header_search_button"),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = stringResource(R.string.action_search),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(if (isCollapsed) 18.dp else 20.dp),
-                            )
+                        if (onOpenRequests != null) {
+                            val reqInteraction = remember { MutableInteractionSource() }
+                            BoooqdGlassSurface(
+                                onClick = onOpenRequests,
+                                shape = CircleShape,
+                                tone = BoooqdGlassTone.ORB,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .boooqdPressScale(reqInteraction)
+                                    .minimumInteractiveComponentSize()
+                                    .size(orbSize)
+                                    .testTag("header_requests_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalFireDepartment,
+                                        contentDescription = if (isBn) "বইয়ের অনুরোধ" else "Requests",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(if (isCollapsed) 18.dp else 20.dp),
+                                    )
+                                }
+                            }
+                        }
+                        val searchInteraction = remember { MutableInteractionSource() }
+                        BoooqdGlassSurface(
+                            onClick = { onSetSearchOpen(true) },
+                            shape = CircleShape,
+                            tone = BoooqdGlassTone.ORB,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .boooqdPressScale(searchInteraction)
+                                .minimumInteractiveComponentSize()
+                                .size(orbSize)
+                                .testTag("header_search_button"),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = stringResource(R.string.action_search),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(if (isCollapsed) 18.dp else 20.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1135,7 +1164,6 @@ fun BoooqdSlideOverDrawer(
                         MenuShortcutId.MOOD,
                         MenuShortcutId.TOGGLE_THEME,
                         MenuShortcutId.APPEARANCE_THEMES,
-                        MenuShortcutId.SETTINGS,
                     )
                     val discoverShortcuts = shortcutsToShow.filter { it in discoverIds }
                     val toolShortcuts = shortcutsToShow.filter { it in toolsIds }

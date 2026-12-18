@@ -82,47 +82,47 @@ object HumanMessages {
         val root = unwrapCause(throwable)
         return when (root) {
             is UnknownHostException, is ConnectException -> if (isBn) {
-                "ইন্টারনেট সংযোগ পাওয়া যাচ্ছে না। নেটওয়ার্ক যাচাই করে আবার চেষ্টা করুন।"
+                "ইন্টারনেট নেই।"
             } else {
-                "No internet connection. Please check your network and try again."
+                "No connection."
             }
 
             is SocketTimeoutException -> if (isBn) {
-                "সার্ভার থেকে সাড়া পেতে বেশি সময় লাগছে। একটু পরে আবার চেষ্টা করুন।"
+                "সময় শেষ হয়েছে। আবার চেষ্টা করুন।"
             } else {
-                "The connection took too long. Please try again in a moment."
+                "Timed out. Try again."
             }
 
             is SSLException -> if (isBn) {
-                "নিরাপদ সংযোগ স্থাপন করা যায়নি। আপনার ফোনের তারিখ ও নেটওয়ার্ক যাচাই করুন।"
+                "নিরাপদ সংযোগ হয়নি।"
             } else {
-                "Couldn't establish a secure connection. Check your network or device clock."
+                "Connection error. Check your network."
             }
 
             is SocketException, is EOFException -> if (isBn) {
-                "নেটওয়ার্ক সংযোগ বিচ্ছিন্ন হয়ে গেছে। অনুগ্রহ করে আবার চেষ্টা করুন।"
+                "সংযোগ বিচ্ছিন্ন হয়েছে।"
             } else {
-                "Connection was interrupted. Please try again."
+                "Connection lost. Try again."
             }
 
             is FileNotFoundException -> if (isBn) {
-                "ফাইলটি আর খুঁজে পাওয়া যাচ্ছে না।"
+                "ফাইলটি পাওয়া যায়নি।"
             } else {
-                "We couldn't find that file anymore."
+                "File not found."
             }
 
             is SecurityException -> if (isBn) {
-                "ফাইলটি পড়ার অনুমতি পাওয়া যায়নি। আবার নির্বাচন করে চেষ্টা করুন।"
+                "ফাইল খোলার অনুমতি নেই।"
             } else {
-                "Permission to read this file was denied. Please select it again."
+                "File access denied."
             }
 
             is IOException -> {
                 val safe = sanitizeUserMessage(root.message)
                 safe ?: if (isBn) {
-                    "নেটওয়ার্ক বা ফাইল লোড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+                    "লোড হয়নি। আবার চেষ্টা করুন।"
                 } else {
-                    "Couldn't load the file right now. Please check your connection and try again."
+                    "Couldn't load. Try again."
                 }
             }
 

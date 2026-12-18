@@ -77,6 +77,7 @@ data class FeedPreferences(
         MenuShortcutId.PROFILE,
         MenuShortcutId.SEARCH,
         MenuShortcutId.APPEARANCE_THEMES,
+        MenuShortcutId.SETTINGS,
     ),
     val feedLangFilter: FeedLangFilter = FeedLangFilter.ALL,
     val defaultBrowseSort: BookSort = BookSort.POPULAR,
@@ -95,7 +96,7 @@ data class FeedPreferences(
         get() = visibleLibraryFeeds.firstOrNull() ?: LibraryFeedId.BOOKLISTS
 
     val visibleMenuShortcuts: List<MenuShortcutId>
-        get() = menuOrder.filterNot { it in menuHidden }.ifEmpty { listOf(MenuShortcutId.SETTINGS) }
+        get() = menuOrder.filterNot { it in menuHidden }.ifEmpty { listOf(MenuShortcutId.EXPLORE_ALL) }
 
     companion object {
         fun <T : Enum<T>> normalizeOrder(raw: List<T>, all: List<T>): List<T> {
@@ -753,6 +754,9 @@ data class BookRequest(
     val rejectReason: String? = null,
     val voteCount: Int = 0,
     val createdAt: String = "",
+    val resourceLink: String? = null,
+    val customNiche: String? = null,
+    val referenceImageUrls: List<String> = emptyList(),
 )
 
 @Immutable
@@ -951,11 +955,15 @@ data class StrippedBookDescription(
 data class StrippedRequestNote(
     val cleanNote: String?,
     val coverUrl: String?,
+    val resourceLink: String? = null,
+    val customNiche: String? = null,
+    val referenceImageUrls: List<String> = emptyList(),
 )
 
 object BookArchiveMetaCodec {
     private val HEX_LOWER = "0123456789abcdef".toCharArray()
     private val ARCHIVE_META_RE = Regex("""\n?<!--ebookbd-meta:([\s\S]*?)-->\s*$""")
+    private val REQUEST_META_RE = Regex("""\n?<!--req-meta:([\s\S]*?)-->\s*$""", RegexOption.IGNORE_CASE)
     private val REQUEST_COVER_TAG_RE = Regex("""\n?<!--req-cover:(https?://[^\s>]+|data:image/[^\s>]+)-->\s*$""", RegexOption.IGNORE_CASE)
     private val EDITION_SUFFIX_RE = Regex("""\s*\((?:[^)]*(?:সংস্করণ|edition|ed\.|ভলিউম|খণ্ড)[^)]*)\)\s*$""", RegexOption.IGNORE_CASE)
     private val MULTI_SPACE_RE = Regex("""\s+""")
@@ -972,12 +980,71 @@ object BookArchiveMetaCodec {
             .lowercase(Locale.US)
 
     fun stripRequestCoverTag(rawNote: String?): StrippedRequestNote {
-        if (rawNote.isNullOrBlank()) return StrippedRequestNote(cleanNote = rawNote?.trim()?.ifBlank { null }, coverUrl = null)
-        val match = REQUEST_COVER_TAG_RE.find(rawNote)
-            ?: return StrippedRequestNote(cleanNote = rawNote.trim().ifBlank { null }, coverUrl = null)
-        val cover = match.groupValues.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
-        val clean = rawNote.replace(REQUEST_COVER_TAG_RE, "").trim().ifBlank { null }
-        return StrippedRequestNote(cleanNote = clean, coverUrl = cover)
+        if (rawNote.isNullOrBlank()) {
+            return StrippedRequestNote(cleanNote = rawNote?.trim()?.ifBlank { null }, coverUrl = null)
+        }
+        var working = rawNote
+        var metaLink: String? = null
+        var metaNiche: String? = null
+        var metaCover: String? = null
+        var metaRefs: List<String> = emptyList()
+
+        val metaMatch = REQUEST_META_RE.find(working)
+        if (metaMatch != null) {
+            val jsonText = metaMatch.groupValues.getOrNull(1)?.trim().orEmpty()
+            runCatching {
+                val map = parseFlatJsonObject(jsonText)
+                metaLink = (map["l"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                metaNiche = (map["n"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                metaCover = (map["c"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                metaRefs = (map["r"] as? List<*>)
+                    ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                    ?.distinct()
+                    ?.take(4)
+                    ?: emptyList()
+            }
+            working = working.replace(REQUEST_META_RE, "").trimEnd()
+        }
+
+        val coverMatch = REQUEST_COVER_TAG_RE.find(working)
+        val legacyCover = coverMatch?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+        if (coverMatch != null) {
+            working = working.replace(REQUEST_COVER_TAG_RE, "").trimEnd()
+        }
+
+        return StrippedRequestNote(
+            cleanNote = working.trim().ifBlank { null },
+            coverUrl = metaCover ?: legacyCover,
+            resourceLink = metaLink,
+            customNiche = metaNiche,
+            referenceImageUrls = metaRefs,
+        )
+    }
+
+    fun encodeRequestNote(
+        baseNote: String?,
+        resourceLink: String? = null,
+        customNiche: String? = null,
+        coverUrl: String? = null,
+        referenceImageUrls: List<String> = emptyList(),
+    ): String? {
+        val clean = stripRequestCoverTag(baseNote).cleanNote
+        val entries = ArrayList<Pair<String, String>>()
+        resourceLink?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "l" to encodeJsonString(it.take(500)) }
+        customNiche?.trim()?.takeIf { it.isNotEmpty() }?.let { entries += "n" to encodeJsonString(it.take(80)) }
+        coverUrl?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("data:") }?.let { entries += "c" to encodeJsonString(it.take(500)) }
+        val cleanRefs = referenceImageUrls
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.length <= 500 }
+            .distinct()
+            .take(4)
+        if (cleanRefs.isNotEmpty()) {
+            entries += "r" to cleanRefs.joinToString(prefix = "[", postfix = "]", separator = ",") { encodeJsonString(it) }
+        }
+        if (entries.isEmpty()) return clean
+        val tag = "<!--req-meta:{${entries.joinToString(",") { (k, v) -> "\"$k\":$v" }}}-->"
+        val body = clean.orEmpty().take(1200).trimEnd()
+        return if (body.isNotEmpty()) "$body\n$tag" else tag
     }
 
     fun stripBookArchiveMetaTag(description: String?): StrippedBookDescription {

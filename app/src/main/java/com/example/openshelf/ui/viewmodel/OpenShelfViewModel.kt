@@ -198,11 +198,12 @@ data class OpenShelfUiState(
     val isLoadingBrowse: Boolean = false,
     val hasMoreBrowse: Boolean = true,
     val preferBrowseCatalogToken: Int = 0,
-    // Spotlight instant search
+    // Spotlight instant search & dedicated Requests screen
     val showSpotlightSearch: Boolean = false,
     val spotlightQuery: String = "",
     val spotlightResults: List<Book> = emptyList(),
     val isSpotlightSearching: Boolean = false,
+    val showRequestsScreen: Boolean = false,
     // Detail screen
     val selectedBook: Book? = null,
     val relatedBooks: List<Book> = emptyList(),
@@ -1552,11 +1553,28 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun openRequestsScreen() {
+        _uiState.update {
+            it.copy(
+                showRequestsScreen = true,
+                showSpotlightSearch = false,
+            )
+        }
+    }
+
+    fun closeRequestsScreen() {
+        _uiState.update { it.copy(showRequestsScreen = false) }
+    }
+
     fun selectHubSection(sectionIndex: Int) {
+        if (sectionIndex == 0) {
+            openRequestsScreen()
+            return
+        }
         _uiState.update {
             it.copy(
                 activeTab = OpenShelfTab.HUB,
-                activeHubSection = sectionIndex.coerceIn(0, 3),
+                activeHubSection = sectionIndex.coerceIn(1, 3),
                 selectedBook = null,
                 selectedCollection = null,
             )
@@ -5126,15 +5144,39 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun createBookRequest(title: String, author: String, categoryId: Int?, note: String?) {
+    suspend fun fetchRequestLinkMetadata(url: String): Result<OpenShelfApiClient.LinkMetadataResult> =
+        runCatching { api.fetchLinkMetadata(url) }
+
+    fun createBookRequest(
+        title: String,
+        author: String,
+        categoryId: Int?,
+        note: String?,
+        resourceLink: String? = null,
+        customNiche: String? = null,
+        coverUrl: String? = null,
+        referenceImageUrls: List<String> = emptyList(),
+    ) {
         if (_uiState.value.prefs.session == null) {
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
         viewModelScope.launch {
             try {
-                withFreshAuth { fresh -> api.submitBookRequest(fresh, title, author, categoryId, note) }
-                val fresh = api.fetchBookRequests(40)
+                withFreshAuth { fresh ->
+                    api.submitBookRequest(
+                        session = fresh,
+                        title = title,
+                        author = author,
+                        categoryId = categoryId,
+                        note = note,
+                        resourceLink = resourceLink,
+                        customNiche = customNiche,
+                        coverUrl = coverUrl,
+                        referenceImageUrls = referenceImageUrls,
+                    )
+                }
+                val fresh = api.fetchBookRequests(40, forceRefresh = true)
                 val isBn = _uiState.value.prefs.lang == AppLang.BN
                 _uiState.update {
                     it.copy(

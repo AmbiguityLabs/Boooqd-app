@@ -104,7 +104,7 @@ fun TopTenShelfShowcase(
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
-                    text = if (isBn) "শীর্ষ ১০" else "Top 10",
+                    text = if (isBn) "শীর্ষ ১০ বই" else "Top 10 Books",
                     style = MaterialTheme.typography.titleLarge.copy(
                         letterSpacing = if (isBn) 0.sp else (-0.35).sp,
                     ),

@@ -3,6 +3,7 @@ package com.example.openshelf.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -67,9 +68,11 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -347,128 +350,172 @@ fun LibraryScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal, Borderless Icon-Only Top Bar (No text labels under/beside icons)
-            Row(
+            // Clean Library Hero Header + Live Summary + Primary Action
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = glass.barBg,
-                    modifier = Modifier.weight(1f),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBn) "আমার লাইব্রেরি" else "Your Library",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        val summaryParts = buildList {
+                            add(
+                                if (isBn) "${Formatters.number(allCols.size, bnDigits)} বুকলিস্ট"
+                                else "${allCols.size} lists",
+                            )
+                            if (state.readingProgress.isNotEmpty()) {
+                                add(
+                                    if (isBn) "${Formatters.number(state.readingProgress.size, bnDigits)} চলমান"
+                                    else "${state.readingProgress.size} reading",
+                                )
+                            }
+                            if (state.bookmarks.isNotEmpty()) {
+                                add(
+                                    if (isBn) "${Formatters.number(state.bookmarks.size, bnDigits)} সংরক্ষিত"
+                                    else "${state.bookmarks.size} saved",
+                                )
+                            }
+                        }.joinToString(" · ")
+                        Text(
+                            text = summaryParts,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Button(
+                        onClick = {
+                            builderCollection = null
+                            onBooklistSearchQueryChange("")
+                            showBuilderDialog = true
+                        },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .height(48.dp)
+                            .testTag("library_new_collection"),
                     ) {
-                        iconTabs.forEachIndexed { idx, spec ->
-                            val active = selectedFeedId == spec.feedId
-                            val interaction = remember { MutableInteractionSource() }
-                            val pillColor by animateColorAsState(
-                                targetValue = if (active) glass.lensBg else Color.Transparent,
-                                animationSpec = BoooqdMotion.moveTween(180),
-                                label = "lib_icon_bg_$idx",
-                            )
-                            val scale by animateFloatAsState(
-                                targetValue = if (active) 1.06f else 1f,
-                                animationSpec = BoooqdMotion.moveTween(160),
-                                label = "lib_icon_scale_$idx",
-                            )
-                            val cd = if (isBn) spec.cdBn else spec.cdEn
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .scale(scale)
-                                    .clip(CircleShape)
-                                    .background(pillColor)
-                                    .boooqdPressScale(interaction)
-                                    .clickable(
-                                        interactionSource = interaction,
-                                        indication = null,
-                                        role = Role.Tab,
-                                    ) { selectedFeedId = spec.feedId }
-                                    .semantics { contentDescription = cd }
-                                    .testTag("library_tab_${spec.id}"),
+                        Icon(
+                            imageVector = Icons.Rounded.PlaylistAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isBn) "নতুন লিস্ট" else "New List",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                // Clear, Readable Labeled Section Pills (no cryptic icon-only tabs)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    iconTabs.forEachIndexed { idx, spec ->
+                        val active = selectedFeedId == spec.feedId
+                        val interaction = remember { MutableInteractionSource() }
+                        val containerColor by animateColorAsState(
+                            targetValue = if (active) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            animationSpec = BoooqdMotion.moveTween(180),
+                            label = "lib_pill_bg_$idx",
+                        )
+                        val contentColor by animateColorAsState(
+                            targetValue = if (active) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = BoooqdMotion.moveTween(180),
+                            label = "lib_pill_fg_$idx",
+                        )
+                        val labelText = when (spec.feedId) {
+                            LibraryFeedId.BOOKLISTS -> if (isBn) "বুকলিস্ট" else "Lists"
+                            LibraryFeedId.READING -> if (isBn) "চলমান" else "Reading"
+                            LibraryFeedId.BOOKMARKS -> if (isBn) "বুকমার্ক" else "Saved"
+                            LibraryFeedId.HISTORY -> if (isBn) "ইতিহাস" else "History"
+                            LibraryFeedId.UPLOADS -> if (isBn) "আপলোড" else "Uploads"
+                            LibraryFeedId.DOWNLOADS -> if (isBn) "অফলাইন" else "Offline"
+                        }
+                        Surface(
+                            onClick = { selectedFeedId = spec.feedId },
+                            interactionSource = interaction,
+                            shape = CircleShape,
+                            color = containerColor,
+                            border = if (active) null else BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .boooqdPressScale(interaction)
+                                .semantics { contentDescription = if (isBn) spec.cdBn else spec.cdEn }
+                                .testTag("library_tab_${spec.id}"),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp),
                             ) {
-                                Box {
-                                    BoooqdIconSwap(
-                                        icon = if (active) spec.selectedIcon else spec.unselectedIcon,
-                                        contentDescription = cd,
-                                        tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        size = 22.dp,
-                                    )
-                                    if (spec.count > 0 && !active) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)),
+                                Icon(
+                                    imageVector = if (active) spec.selectedIcon else spec.unselectedIcon,
+                                    contentDescription = null,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = labelText,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = contentColor,
+                                    maxLines = 1,
+                                )
+                                if (spec.count > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (active) {
+                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        },
+                                    ) {
+                                        Text(
+                                            text = Formatters.number(spec.count, bnDigits),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (active) {
+                                                MaterialTheme.colorScheme.onPrimary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                         )
                                     }
                                 }
                             }
                         }
-                    }
-                }
-
-                // New Personal Booklist icon action
-                Surface(
-                    onClick = {
-                        builderCollection = null
-                        onBooklistSearchQueryChange("")
-                        showBuilderDialog = true
-                    },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("library_new_collection"),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.PlaylistAdd,
-                            contentDescription = if (isBn) "নতুন বুকলিস্ট" else "Create Personal Booklist",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
-
-            // Clean Contextual Section Title + Live Count
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (isBn) activeSpec.cdBn else activeSpec.cdEn,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                if (activeSpec.count > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = glass.orbBg,
-                    ) {
-                        Text(
-                            text = Formatters.number(activeSpec.count, bnDigits),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
                     }
                 }
             }
@@ -502,70 +549,61 @@ fun LibraryScreen(
                             }
                         }
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Direct Database Search & Multi-Select Launcher right on the Main Booklists tab
-                            BoooqdGlassSurface(
-                                onClick = {
-                                    quickAssignBook = null
-                                    workspaceTargetCollectionId = null
-                                    workspaceInitialTab = 0
-                                    onBooklistSearchQueryChange("")
-                                    showMultiAssignDialog = true
-                                },
-                                shape = CircleShape,
-                                tone = BoooqdGlassTone.CARD,
+                            // Clean Quick Actions + Filter Row (no duplicate global search bar)
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("booklist_main_db_search_bar"),
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                FilledTonalButton(
+                                    onClick = {
+                                        quickAssignBook = null
+                                        workspaceTargetCollectionId = null
+                                        workspaceInitialTab = 0
+                                        onBooklistSearchQueryChange("")
+                                        showMultiAssignDialog = true
+                                    },
+                                    shape = CircleShape,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("booklist_main_db_search_bar"),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Search,
+                                        imageVector = Icons.Rounded.Add,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(18.dp),
                                     )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = if (isBn) {
-                                            "ডেটাবেস থেকে বই খুঁজে বুকলিস্টে যোগ করুন..."
-                                        } else {
-                                            "Search book database to add to lists..."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = if (isBn) "লিস্টে বই যোগ করুন" else "Add Books to Lists",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
                                     )
-                                    Surface(
+                                }
+                                if (state.localCollections.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            quickAssignBook = null
+                                            workspaceTargetCollectionId = state.localCollections.firstOrNull()?.id
+                                            workspaceInitialTab = 1
+                                            onBooklistSearchQueryChange("")
+                                            showMultiAssignDialog = true
+                                        },
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("library_batch_remove_booklist"),
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlaylistAdd,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            Text(
-                                                text = if (isBn) "মাল্টি-সিলেক্ট" else "Add Books",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
-                                        }
+                                        Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(17.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = if (isBn) "পরিচালনা" else "Manage",
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
@@ -578,29 +616,6 @@ fun LibraryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (state.localCollections.isNotEmpty()) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            quickAssignBook = null
-                                            workspaceTargetCollectionId = state.localCollections.firstOrNull()?.id
-                                            workspaceInitialTab = 1
-                                            onBooklistSearchQueryChange("")
-                                            showMultiAssignDialog = true
-                                        },
-                                        shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("library_batch_remove_booklist"),
-                                    ) {
-                                        Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = if (isBn) "একাধিক সরান" else "Batch Remove",
-                                            style = MaterialTheme.typography.labelMedium,
-                                        )
-                                    }
-                                }
                                 listOf(
                                     "all" to (if (isBn) "সব" else "All"),
                                     "mine" to (if (isBn) "আমার বুকলিস্ট" else "My Lists"),
@@ -1150,11 +1165,11 @@ private fun BooklistStudioDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding(),
             ) {
-                // Top Studio Header
+                // Polished Studio Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1169,19 +1184,19 @@ private fun BooklistStudioDialog(
                             text = if (editingCollection != null) {
                                 if (isBn) "বুকলিস্ট সম্পাদনা" else "Edit Booklist"
                             } else {
-                                if (isBn) "নতুন বুকলিস্ট স্টুডিও" else "Personal Booklist Studio"
+                                if (isBn) "নতুন বুকলিস্ট" else "New Booklist"
                             },
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = if (isBn) {
-                                "পড়ার ইতিহাস, অ্যাক্টিভিটি ও ক্যাটালগ থেকে বই বাছাই করুন"
-                            } else {
-                                "Pick from reading history, your activity & catalog"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
+                            text = if (isBn) "নাম, রঙ ও পছন্দের বই বাছাই করুন" else "Name it, pick a color & add books",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Button(
@@ -1199,13 +1214,16 @@ private fun BooklistStudioDialog(
                             }
                         },
                         shape = CircleShape,
-                        modifier = Modifier.testTag("booklist_studio_save"),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("booklist_studio_save"),
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isBn) "সেভ" else "Save")
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (isBn) "সেভ" else "Save", fontWeight = FontWeight.SemiBold)
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 
                 LazyColumn(
                     modifier = Modifier
@@ -1214,18 +1232,19 @@ private fun BooklistStudioDialog(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // Metadata Inputs
+                    // Metadata Inputs inside a crisp, clearly framed M3 card
                     item(key = "studio_meta") {
-                        BoooqdGlassSurface(
+                        Surface(
                             shape = RoundedCornerShape(20.dp),
-                            tone = BoooqdGlassTone.CARD,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .boooqdErrorShake(shakeTrigger),
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 OutlinedTextField(
                                     value = title,
@@ -1235,10 +1254,10 @@ private fun BooklistStudioDialog(
                                     isError = shakeTrigger > 0 && title.trim().isEmpty(),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = Color.Transparent,
-                                        unfocusedBorderColor = Color.Transparent,
-                                        focusedContainerColor = glass.orbBg,
-                                        unfocusedContainerColor = glass.orbBg,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1248,51 +1267,72 @@ private fun BooklistStudioDialog(
                                     value = description,
                                     onValueChange = { description = it },
                                     label = { Text(if (isBn) "বিবরণ (ঐচ্ছিক)" else "Notes / Description (optional)") },
-                                    maxLines = 2,
+                                    minLines = 2,
+                                    maxLines = 3,
                                     shape = RoundedCornerShape(14.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = Color.Transparent,
-                                        unfocusedBorderColor = Color.Transparent,
-                                        focusedContainerColor = glass.orbBg,
-                                        unfocusedContainerColor = glass.orbBg,
+                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                                     ),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    listOf(
-                                        "evergreen" to Color(0xFF0F5E54),
-                                        "cobalt" to Color(0xFF0369A1),
-                                        "indigo" to Color(0xFF364FC7),
-                                        "plum" to Color(0xFF6D28D9),
-                                        "crimson" to Color(0xFF9F1239),
-                                        "amber" to Color(0xFFB45309),
-                                    ).forEach { (toneKey, toneColor) ->
-                                        val isCur = accentTone == toneKey
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isCur) toneColor.copy(alpha = 0.25f) else Color.Transparent)
-                                                .clickable { accentTone = toneKey },
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = if (isBn) "লিস্টের রঙ" else "List Color",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth(),
                                         ) {
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(CircleShape)
-                                                    .background(toneColor),
-                                            ) {
-                                                if (isCur) {
-                                                    Icon(
-                                                        Icons.Rounded.Check,
-                                                        contentDescription = toneKey,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(14.dp),
-                                                    )
+                                            listOf(
+                                                "evergreen" to Color(0xFF0F5E54),
+                                                "cobalt" to Color(0xFF0369A1),
+                                                "indigo" to Color(0xFF364FC7),
+                                                "plum" to Color(0xFF6D28D9),
+                                                "crimson" to Color(0xFF9F1239),
+                                                "amber" to Color(0xFFB45309),
+                                            ).forEach { (toneKey, toneColor) ->
+                                                val isCur = accentTone == toneKey
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .size(44.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isCur) toneColor.copy(alpha = 0.18f) else Color.Transparent)
+                                                        .clickable { accentTone = toneKey },
+                                                ) {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(CircleShape)
+                                                            .background(toneColor),
+                                                    ) {
+                                                        if (isCur) {
+                                                            Icon(
+                                                                Icons.Rounded.Check,
+                                                                contentDescription = toneKey,
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(16.dp),
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1345,9 +1385,8 @@ private fun BooklistStudioDialog(
                                                 val item = selectedBooks.removeAt(index)
                                                 selectedBooks.add(index - 1, item)
                                             },
-                                            modifier = Modifier.size(34.dp),
                                         ) {
-                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     if (index < selectedBooks.lastIndex) {
@@ -1356,34 +1395,30 @@ private fun BooklistStudioDialog(
                                                 val item = selectedBooks.removeAt(index)
                                                 selectedBooks.add(index + 1, item)
                                             },
-                                            modifier = Modifier.size(34.dp),
                                         ) {
-                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     IconButton(
                                         onClick = { selectedBooks.removeAt(index) },
-                                        modifier = Modifier.size(34.dp),
                                     ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Dedicated Search Bar inside Booklist Studio
+                    // Crisp single-line book picker filter inside Personal Booklist Studio
                     item(key = "studio_search_bar") {
                         OutlinedTextField(
                             value = state.booklistSearchQuery,
                             onValueChange = onSearchQueryChange,
                             placeholder = {
                                 Text(
-                                    if (isBn) {
-                                        "ইতিহাস, অ্যাক্টিভিটি ও ক্যাটালগে বই খুঁজুন..."
-                                    } else {
-                                        "Search your history, activity & full catalog..."
-                                    },
+                                    text = if (isBn) "বই খুঁজুন বা ফিল্টার করুন..." else "Filter or search books...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             },
                             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
@@ -1395,12 +1430,12 @@ private fun BooklistStudioDialog(
                                 }
                             },
                             singleLine = true,
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(16.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color.Transparent,
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = glass.orbBg,
-                                unfocusedContainerColor = glass.orbBg,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
