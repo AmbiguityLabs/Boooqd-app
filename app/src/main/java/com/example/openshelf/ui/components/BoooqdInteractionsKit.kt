@@ -300,40 +300,13 @@ fun RollingNumberText(
     color: Color = MaterialTheme.colorScheme.onSurface,
     useMonoTabular: Boolean = true,
 ) {
-    val finalStyle = if (useMonoTabular) {
-        style.copy(
-            fontFamily = MonoFontFamily,
-            fontFeatureSettings = "tnum",
-        )
-    } else {
-        style.copy(fontFeatureSettings = "tnum")
-    }
-    AnimatedContent(
-        targetState = text,
-        transitionSpec = {
-            (slideInVertically(
-                initialOffsetY = { it / 2 },
-                animationSpec = BoooqdMotion.entranceTween(180),
-            ) + fadeIn(BoooqdMotion.entranceTween(180)) + scaleIn(
-                initialScale = 0.88f,
-                animationSpec = BoooqdMotion.entranceTween(180),
-            )).togetherWith(
-                slideOutVertically(
-                    targetOffsetY = { -it / 2 },
-                    animationSpec = BoooqdMotion.exitTween(180),
-                ) + fadeOut(BoooqdMotion.exitTween(180)),
-            )
-        },
-        label = "rolling_number_text",
+    NumberFlowText(
+        text = text,
         modifier = modifier,
-    ) { value ->
-        Text(
-            text = value,
-            style = finalStyle,
-            color = color,
-            maxLines = 1,
-        )
-    }
+        style = style,
+        color = color,
+        useMonoTabular = useMonoTabular,
+    )
 }
 
 /**

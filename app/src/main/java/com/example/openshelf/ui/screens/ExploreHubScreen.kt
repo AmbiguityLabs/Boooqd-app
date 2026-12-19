@@ -108,6 +108,7 @@ import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.BorderBeam
 import com.example.openshelf.ui.components.FoldedTopicsTopNavDrawer
 import com.example.openshelf.ui.components.FoldedTopicsTopNavTrigger
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
@@ -240,71 +241,67 @@ fun ExploreHubScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Unified Editorial Frosted Section Switcher
-        BoooqdGlassSurface(
-            shape = CircleShape,
-            tone = BoooqdGlassTone.BAR,
-            borderColor = glass.borderSubtle,
-            borderWidth = 0.75.dp,
+        // Single sleek top navigation row: section switcher + Topics card together
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            BoooqdGlassSurface(
+                shape = CircleShape,
+                tone = BoooqdGlassTone.BAR,
+                modifier = Modifier.weight(1f),
             ) {
-                tabs.forEach { tab ->
-                    val active = tabIdx == tab.index
-                    val tabInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        onClick = { onSelectSection(tab.index) },
-                        interactionSource = tabInteraction,
-                        shape = CircleShape,
-                        color = if (active) glass.lensBg else Color.Transparent,
-                        border = if (active) BorderStroke(0.75.dp, glass.lensBorder) else null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .boooqdPressScale(tabInteraction)
-                            .minimumInteractiveComponentSize()
-                            .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
+                Row(
+                    modifier = Modifier.padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEach { tab ->
+                        val active = tabIdx == tab.index
+                        val tabInteraction = remember { MutableInteractionSource() }
+                        Surface(
+                            onClick = { onSelectSection(tab.index) },
+                            interactionSource = tabInteraction,
+                            shape = CircleShape,
+                            color = if (active) glass.lensBg else Color.Transparent,
+                            border = if (active) BorderStroke(0.75.dp, glass.lensBorder) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .boooqdPressScale(tabInteraction)
+                                .minimumInteractiveComponentSize()
+                                .testTag("hub_tab_${tab.titleEn.lowercase(Locale.US)}"),
                         ) {
-                            BoooqdIconSwap(
-                                icon = if (active) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = null,
-                                tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 15.dp,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (isBn) tab.titleBn else tab.titleEn,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                BoooqdIconSwap(
+                                    icon = if (active) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = null,
+                                    tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    size = 14.dp,
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = if (isBn) tab.titleBn else tab.titleEn,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (state.categories.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
+            if (state.categories.isNotEmpty()) {
                 FoldedTopicsTopNavTrigger(
                     expanded = topicsDrawerExpanded,
                     activeCategory = state.browseCategory,
@@ -314,6 +311,9 @@ fun ExploreHubScreen(
                     onToggle = { topicsDrawerExpanded = !topicsDrawerExpanded },
                 )
             }
+        }
+
+        if (state.categories.isNotEmpty()) {
             FoldedTopicsTopNavDrawer(
                 expanded = topicsDrawerExpanded,
                 categories = state.categories,
@@ -375,8 +375,8 @@ fun ExploreHubScreen(
 
                             LazyColumn(
                                 state = listStates[3],
-                                contentPadding = PaddingValues(top = 6.dp, bottom = boooqdBottomNavClearance()),
-                                verticalArrangement = Arrangement.spacedBy(18.dp),
+                                contentPadding = PaddingValues(top = 2.dp, bottom = boooqdBottomNavClearance()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxSize(),
                             ) {
                                 item(key = "explore_hero_bento") {
@@ -579,80 +579,49 @@ internal fun ExploreDiscoveryHeroBento(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .padding(top = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+            .padding(top = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Monumental Editorial Masthead — directly on the canvas, zero puffy outer card
-        Column(
+        // 1. Compact Editorial Masthead — keeps books immediately visible without scrolling
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(accent),
-                    )
-                    Text(
-                        text = if (isBn) {
-                            "আর্কাইভ · ${Formatters.number(state.categories.size, bnDigits)} বিষয়"
-                        } else {
-                            "ARCHIVE · ${state.categories.size} TOPICS"
-                        },
-                        fontFamily = if (isBn) bodyFont else MonoFontFamily,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = if (isBn) 0.sp else 1.5.sp,
-                        color = mutedInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // Sculptural display headline with high typographic contrast
-            Column(verticalArrangement = Arrangement.spacedBy(if (isBn) 2.dp else (-2).dp)) {
+            Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isBn) "আর্কাইভ" else "Explore the",
+                    text = if (isBn) "আর্কাইভ ঘুরে দেখুন" else "Explore the Archive",
                     fontFamily = displayFont,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = if (isBn) 32.sp else 36.sp,
-                    lineHeight = if (isBn) 40.sp else 40.sp,
-                    letterSpacing = if (isBn) 0.sp else (-0.8).sp,
-                    color = ink.copy(alpha = 0.68f),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isBn) 21.sp else 23.sp,
+                    lineHeight = if (isBn) 27.sp else 27.sp,
+                    letterSpacing = if (isBn) 0.sp else (-0.5).sp,
+                    color = ink,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = if (isBn) "ঘুরে দেখুন" else "Archive",
-                        fontFamily = displayFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = if (isBn) 36.sp else 44.sp,
-                        lineHeight = if (isBn) 44.sp else 46.sp,
-                        letterSpacing = if (isBn) 0.sp else (-1.4).sp,
-                        color = ink,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = if (isBn) "।" else ".",
-                        fontFamily = displayFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = if (isBn) 36.sp else 44.sp,
-                        lineHeight = if (isBn) 44.sp else 46.sp,
-                        color = accent,
-                    )
-                }
+                Text(
+                    text = if (isBn) "।" else ".",
+                    fontFamily = displayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isBn) 21.sp else 23.sp,
+                    lineHeight = if (isBn) 27.sp else 27.sp,
+                    color = accent,
+                )
             }
+            Text(
+                text = if (isBn) {
+                    "${Formatters.number(state.categories.size, bnDigits)} বিষয়"
+                } else {
+                    "${state.categories.size} TOPICS"
+                },
+                fontFamily = if (isBn) bodyFont else MonoFontFamily,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = if (isBn) 0.sp else 1.2.sp,
+                color = mutedInk,
+                maxLines = 1,
+            )
         }
 
         // 2. Hairline Archive Index Ledger (replaces generic pastel KPI boxes)
@@ -679,7 +648,7 @@ internal fun ExploreDiscoveryHeroBento(
                 Box(
                     modifier = Modifier
                         .width(0.75.dp)
-                        .height(44.dp)
+                        .height(34.dp)
                         .background(hairline),
                 )
                 ArchiveIndexCell(
@@ -697,7 +666,7 @@ internal fun ExploreDiscoveryHeroBento(
                 Box(
                     modifier = Modifier
                         .width(0.75.dp)
-                        .height(44.dp)
+                        .height(34.dp)
                         .background(hairline),
                 )
                 ArchiveIndexCell(
@@ -746,41 +715,51 @@ internal fun ExploreDiscoveryHeroBento(
                     .boooqdPressScale(cardInteraction)
                     .testTag("explore_surprise_pick_card"),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            // Subtle directional gallery spotlight behind the fanned book cover
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(folioAura, Color.Transparent),
-                                    center = Offset(size.width * 0.20f, size.height * 0.50f),
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    BorderBeam(
+                        size = 64.dp,
+                        durationMillis = 6500,
+                        colorFrom = accent,
+                        colorTo = lerp(accent, scheme.tertiary, 0.55f),
+                        borderWidth = 1.25.dp,
+                        cornerRadius = 22.dp,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                // Subtle directional gallery spotlight behind the fanned book cover
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(folioAura, Color.Transparent),
+                                        center = Offset(size.width * 0.20f, size.height * 0.50f),
+                                        radius = size.width * 0.56f,
+                                    ),
                                     radius = size.width * 0.56f,
-                                ),
-                                radius = size.width * 0.56f,
-                                center = Offset(size.width * 0.20f, size.height * 0.50f),
-                            )
-                            // Whisper-thin editorial corner registration lines (theme-linked)
-                            val markLen = 14.dp.toPx()
-                            val markColor = folioBorder.copy(alpha = if (isDark) 0.65f else 0.90f)
-                            val strokeW = 0.85.dp.toPx()
-                            val inset = 12.dp.toPx()
-                            drawLine(markColor, Offset(size.width - inset - markLen, inset), Offset(size.width - inset, inset), strokeW)
-                            drawLine(markColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + markLen), strokeW)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 18.dp),
-                ) {
+                                    center = Offset(size.width * 0.20f, size.height * 0.50f),
+                                )
+                                // Whisper-thin editorial corner registration lines (theme-linked)
+                                val markLen = 14.dp.toPx()
+                                val markColor = folioBorder.copy(alpha = if (isDark) 0.65f else 0.90f)
+                                val strokeW = 0.85.dp.toPx()
+                                val inset = 12.dp.toPx()
+                                drawLine(markColor, Offset(size.width - inset - markLen, inset), Offset(size.width - inset, inset), strokeW)
+                                drawLine(markColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + markLen), strokeW)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        // Left: Asymmetric 3D fanned cover stage
+                        // Left: Compact fanned cover stage
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .width(116.dp)
-                                .height(152.dp),
+                                .width(84.dp)
+                                .height(112.dp),
                         ) {
                             // Peeking next book behind for real archive depth
                             if (nextSurpriseBook != null && nextSurpriseBook.id != surpriseBook.id) {
@@ -798,7 +777,7 @@ internal fun ExploreDiscoveryHeroBento(
                                 ) {
                                     BookCoverVisual(
                                         book = nextSurpriseBook,
-                                        modifier = Modifier.width(92.dp),
+                                        modifier = Modifier.width(68.dp),
                                         cornerRadius = 6.dp,
                                     )
                                 }
@@ -834,7 +813,7 @@ internal fun ExploreDiscoveryHeroBento(
                                 ) {
                                     BookCoverVisual(
                                         book = activeBook,
-                                        modifier = Modifier.width(96.dp),
+                                        modifier = Modifier.width(74.dp),
                                         cornerRadius = 7.dp,
                                     )
                                     // Crisp subtle spine fold highlight along left edge
@@ -973,6 +952,7 @@ internal fun ExploreDiscoveryHeroBento(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -998,8 +978,8 @@ private fun ArchiveIndexCell(
             .minimumInteractiveComponentSize()
             .boooqdPressScale(cellInteraction)
             .clickable(interactionSource = cellInteraction, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1008,11 +988,11 @@ private fun ArchiveIndexCell(
         ) {
             RollingNumberText(
                 text = value,
-                style = MaterialTheme.typography.titleLarge.copy(
+                style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = displayFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                    letterSpacing = if (isBn) 0.sp else (-0.4).sp,
+                    fontSize = 18.sp,
+                    letterSpacing = if (isBn) 0.sp else (-0.3).sp,
                 ),
                 color = ink,
             )

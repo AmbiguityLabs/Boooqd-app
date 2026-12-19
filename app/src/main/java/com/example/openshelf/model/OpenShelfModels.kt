@@ -747,6 +747,7 @@ data class BookRequest(
     val id: String,
     val title: String,
     val author: String,
+    val requesterId: String? = null,
     val categoryId: Int? = null,
     val note: String? = null,
     val coverUrl: String? = null,

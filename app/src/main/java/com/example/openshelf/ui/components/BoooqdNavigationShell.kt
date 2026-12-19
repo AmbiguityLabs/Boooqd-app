@@ -1012,7 +1012,7 @@ fun BoooqdSlideOverDrawer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.24f else 0.14f))
+                    .background(Color.Black.copy(alpha = if (glass.isDark) 0.62f else 0.18f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1035,7 +1035,7 @@ fun BoooqdSlideOverDrawer(
             BoooqdGlassSurface(
                 shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
                 tone = BoooqdGlassTone.SHEET,
-                shadowElevation = 24.dp,
+                shadowElevation = if (glass.isDark) 0.dp else 18.dp,
                 modifier = Modifier
                     .fillMaxHeight()
                     .widthIn(min = 276.dp, max = 316.dp)
@@ -1354,90 +1354,12 @@ val LocalBoooqdBackdrop = compositionLocalOf<BoooqdBackdropState?> { null }
  */
 @Composable
 fun BoooqdBottomBackdropFade(
-    glassStyle: BottomNavGlassStyle,
-    isDark: Boolean,
-    backgroundColor: Color,
-    modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") glassStyle: BottomNavGlassStyle,
+    @Suppress("UNUSED_PARAMETER") isDark: Boolean,
+    @Suppress("UNUSED_PARAMETER") backgroundColor: Color,
+    @Suppress("UNUSED_PARAMETER") modifier: Modifier = Modifier,
 ) {
-    val backdrop = LocalBoooqdBackdrop.current
-    val density = LocalDensity.current
-    val isBlur = glassStyle == BottomNavGlassStyle.BLUR
-    val hasRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null
-    val blurPx = with(density) { (if (isBlur) 22.dp else 14.dp).toPx() }
-    var localOffset by remember { mutableStateOf(Offset.Zero) }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .onGloballyPositioned { localOffset = it.positionInRoot() },
-    ) {
-        if (hasRealBlur && backdrop != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.42f to Color.Black.copy(alpha = 0.72f),
-                                1f to Color.Black,
-                            ),
-                            blendMode = BlendMode.DstIn,
-                        )
-                    },
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            clip = true
-                            renderEffect = BlurEffect(
-                                radiusX = blurPx,
-                                radiusY = blurPx,
-                                edgeTreatment = TileMode.Clamp,
-                            )
-                        }
-                        .drawBehind {
-                            if (backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
-                                val dx = localOffset.x - backdrop.rootOffset.x
-                                val dy = localOffset.y - backdrop.rootOffset.y
-                                translate(left = -dx, top = -dy) {
-                                    drawLayer(backdrop.layer)
-                                }
-                            }
-                        },
-                )
-            }
-        }
-        // Soft vertical surface mist so the floating nav bar remains high-contrast on every API level
-        val midAlpha = when {
-            isBlur && isDark -> if (hasRealBlur) 0.46f else 0.68f
-            isBlur && !isDark -> if (hasRealBlur) 0.48f else 0.72f
-            !isBlur && isDark -> if (hasRealBlur) 0.34f else 0.56f
-            else -> if (hasRealBlur) 0.36f else 0.60f
-        }
-        val bottomAlpha = when {
-            isBlur && isDark -> if (hasRealBlur) 0.78f else 0.90f
-            isBlur && !isDark -> if (hasRealBlur) 0.80f else 0.92f
-            !isBlur && isDark -> if (hasRealBlur) 0.62f else 0.82f
-            else -> if (hasRealBlur) 0.66f else 0.85f
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        0.45f to backgroundColor.copy(alpha = midAlpha),
-                        1f to backgroundColor.copy(alpha = bottomAlpha),
-                    ),
-                ),
-        )
-    }
+    // Removed per user request and to eliminate heavy Offscreen + DstIn + BlurEffect GPU passes.
 }
 
 @Composable
@@ -1449,78 +1371,64 @@ private fun EdgelessGlassBackdrop(
     isPopover: Boolean = false,
 ) {
     val isBlur = glassStyle == BottomNavGlassStyle.BLUR
-    val backdrop = LocalBoooqdBackdrop.current
-    val density = LocalDensity.current
-    val hasRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null
-    val blurPx = with(density) { (if (isBlur) 28.dp else 12.dp).toPx() }
-    var localOffset by remember { mutableStateOf(Offset.Zero) }
+    val primaryTint = MaterialTheme.colorScheme.primary
     val fillTint = when {
-        isPopover && isDark -> Color(0xFF232326).copy(alpha = if (hasRealBlur) 0.90f else 0.96f)
-        isPopover && !isDark -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.94f else 0.98f)
-        isBlur && isDark -> Color(0xFF1F1F22).copy(alpha = if (hasRealBlur) 0.72f else 0.92f)
-        isBlur && !isDark -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.82f else 0.95f)
-        !isBlur && isDark -> Color(0xFF1C1C1E).copy(alpha = if (hasRealBlur) 0.48f else 0.78f)
-        else -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.58f else 0.84f)
+        // Pure solid pitch black chrome in Dark Mode with subtle elevation differentiation for popovers
+        isDark && isPopover -> Color(0xFF0A0A0C)
+        isDark && isBlur -> Color(0xFF000000).copy(alpha = 0.94f)
+        isDark -> Color(0xFF000000).copy(alpha = 0.78f)
+        // Sleek theme-synced translucent white chrome in Light Mode
+        isPopover -> Color(0xFFFFFFFF).copy(alpha = 0.96f)
+        isBlur -> Color(0xFFFFFFFF).copy(alpha = 0.90f)
+        else -> Color(0xFFFFFFFF).copy(alpha = 0.62f)
     }
     val borderBrush = Brush.verticalGradient(
         colors = if (isDark) {
             listOf(
-                Color.White.copy(alpha = if (isPopover) 0.24f else if (isBlur) 0.22f else 0.26f),
-                Color.White.copy(alpha = if (isPopover) 0.14f else 0.12f),
+                Color.White.copy(alpha = if (isPopover) 0.22f else 0.16f),
+                Color.White.copy(alpha = if (isPopover) 0.12f else 0.08f),
             )
         } else {
             listOf(
                 Color.Black.copy(alpha = if (isPopover) 0.08f else 0.06f),
-                Color.Black.copy(alpha = if (isPopover) 0.13f else 0.10f),
+                Color.Black.copy(alpha = if (isPopover) 0.13f else 0.09f),
             )
         },
     )
 
     Box(
         modifier = modifier
-            .onGloballyPositioned { localOffset = it.positionInRoot() }
             .shadow(
-                elevation = if (isPopover) 20.dp else if (isBlur) 14.dp else 10.dp,
+                elevation = if (isDark) {
+                    if (isPopover) 12.dp else 0.dp
+                } else {
+                    if (isPopover) 18.dp else if (isBlur) 10.dp else 6.dp
+                },
                 shape = shape,
                 clip = false,
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else if (isPopover) 0.24f else 0.18f),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else if (isPopover) 0.14f else 0.10f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.60f else if (isPopover) 0.20f else 0.14f),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.35f else if (isPopover) 0.12f else 0.08f),
             )
             .background(fillTint, shape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = if (isDark) {
+                        listOf(
+                            Color.White.copy(alpha = if (isBlur) 0.06f else 0.03f),
+                            Color.Transparent,
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = if (isBlur) 0.42f else 0.18f),
+                            primaryTint.copy(alpha = if (isBlur) 0.03f else 0.015f),
+                        )
+                    },
+                ),
+                shape = shape,
+            )
             .clip(shape)
             .border(width = 0.75.dp, brush = borderBrush, shape = shape),
-    ) {
-        // Real GPU-blurred snapshot of the scrolling content directly behind this capsule/orb/popover
-        if (hasRealBlur && backdrop != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        clip = true
-                        renderEffect = BlurEffect(
-                            radiusX = blurPx,
-                            radiusY = blurPx,
-                            edgeTreatment = TileMode.Clamp,
-                        )
-                    }
-                    .drawBehind {
-                        if (backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
-                            val dx = localOffset.x - backdrop.rootOffset.x
-                            val dy = localOffset.y - backdrop.rootOffset.y
-                            translate(left = -dx, top = -dy) {
-                                drawLayer(backdrop.layer)
-                            }
-                        }
-                    },
-            )
-            // Re-apply frosted tint over the blurred snapshot so icons and text stay razor-sharp
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(fillTint),
-            )
-        }
-    }
+    )
 }
 
 @Composable

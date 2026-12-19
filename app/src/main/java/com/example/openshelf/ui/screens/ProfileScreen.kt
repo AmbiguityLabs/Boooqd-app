@@ -77,6 +77,7 @@ import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.QuotaBucket
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BoooqdIconSwap
+import com.example.openshelf.ui.components.BorderBeam
 import com.example.openshelf.ui.components.CollectionCardItem
 import com.example.openshelf.ui.components.CreatorBadgeSpec
 import com.example.openshelf.ui.components.CreatorBadgeTone
@@ -233,10 +234,20 @@ fun ProfileScreen(
                     tone = BoooqdGlassTone.CARD,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        BorderBeam(
+                            size = 64.dp,
+                            durationMillis = 6800,
+                            colorFrom = MaterialTheme.colorScheme.primary,
+                            colorTo = MaterialTheme.colorScheme.tertiary,
+                            borderWidth = 1.dp,
+                            cornerRadius = 22.dp,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -294,6 +305,7 @@ fun ProfileScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(if (isBn) "সাইন ইন করুন" else "Sign In")
                         }
+                    }
                     }
                 }
             }

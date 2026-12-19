@@ -5201,6 +5201,62 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun updateBookRequest(
+        requestId: String,
+        title: String,
+        author: String,
+        categoryId: Int?,
+        note: String?,
+        resourceLink: String? = null,
+        customNiche: String? = null,
+        coverUrl: String? = null,
+        referenceImageUrls: List<String> = emptyList(),
+    ) {
+        if (_uiState.value.prefs.session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                withFreshAuth { fresh ->
+                    api.updateBookRequest(
+                        session = fresh,
+                        requestId = requestId,
+                        title = title,
+                        author = author,
+                        categoryId = categoryId,
+                        note = note,
+                        resourceLink = resourceLink,
+                        customNiche = customNiche,
+                        coverUrl = coverUrl,
+                        referenceImageUrls = referenceImageUrls,
+                    )
+                }
+                val fresh = api.fetchBookRequests(40, forceRefresh = true)
+                val isBn = _uiState.value.prefs.lang == AppLang.BN
+                _uiState.update {
+                    it.copy(
+                        bookRequests = fresh,
+                        snackbarMessage = if (isBn) "অনুরোধ আপডেট হয়েছে" else "Request updated",
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                val lang = _uiState.value.prefs.lang
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            e, lang,
+                            fallbackEn = "Couldn't update your request right now.",
+                            fallbackBn = "এই মুহূর্তে অনুরোধ আপডেট করা যায়নি।",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     // --- Native Google Sign-In & Clean One-Way Email/Password Auth ---
 
     fun setAuthDialogOpen(open: Boolean) {

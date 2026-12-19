@@ -265,7 +265,7 @@ fun BrowseScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -535,8 +535,8 @@ fun BrowseScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = exploreListState,
-                        contentPadding = PaddingValues(top = 6.dp, bottom = boooqdBottomNavClearance()),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        contentPadding = PaddingValues(top = 2.dp, bottom = boooqdBottomNavClearance()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         item(key = "browse_explore_hero_bento") {

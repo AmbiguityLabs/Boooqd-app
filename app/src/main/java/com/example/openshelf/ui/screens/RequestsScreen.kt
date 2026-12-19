@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Add
@@ -87,6 +88,8 @@ import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.components.BorderBeam
+import com.example.openshelf.ui.components.NumberFlowText
 import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -162,6 +165,17 @@ fun RequestsScreen(
         coverUrl: String?,
         referenceImageUrls: List<String>,
     ) -> Unit,
+    onUpdateRequest: (
+        requestId: String,
+        title: String,
+        author: String,
+        categoryId: Int?,
+        note: String?,
+        resourceLink: String?,
+        customNiche: String?,
+        coverUrl: String?,
+        referenceImageUrls: List<String>,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onOpenFulfilledBook: (String) -> Unit,
     onOpenUpload: () -> Unit,
     modifier: Modifier = Modifier,
@@ -169,10 +183,12 @@ fun RequestsScreen(
     val context = LocalContext.current
     val isBn = state.prefs.lang == AppLang.BN
     val bnDigits = state.useBnDigits
+    val currentUserId = state.prefs.session?.userId ?: state.userProfile?.id
     var filter by remember { mutableStateOf(RequestFilter.ACTIVE) }
     var showComposer by remember { mutableStateOf(false) }
+    var editingRequest by remember { mutableStateOf<BookRequest?>(null) }
 
-    BackHandler(enabled = !showComposer, onBack = onBack)
+    BackHandler(enabled = !showComposer && editingRequest == null, onBack = onBack)
 
     val openCount = remember(state.bookRequests) {
         state.bookRequests.count { !it.status.equals("fulfilled", true) && !it.status.equals("rejected", true) }
@@ -275,10 +291,20 @@ fun RequestsScreen(
                         color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            BorderBeam(
+                                size = 60.dp,
+                                durationMillis = 7000,
+                                colorFrom = MaterialTheme.colorScheme.primary,
+                                colorTo = MaterialTheme.colorScheme.tertiary,
+                                borderWidth = 1.dp,
+                                cornerRadius = 22.dp,
+                                modifier = Modifier.matchParentSize(),
+                            )
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -378,6 +404,7 @@ fun RequestsScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
@@ -443,14 +470,20 @@ fun RequestsScreen(
                     }
                 } else {
                     items(filteredRequests, key = { it.id }) { req ->
+                        val canEdit = currentUserId != null &&
+                            req.requesterId == currentUserId &&
+                            !req.status.equals("fulfilled", true) &&
+                            !req.status.equals("rejected", true)
                         RequestFeedCard(
                             request = req,
                             nicheLabel = req.customNiche?.takeIf { it.isNotBlank() }
                                 ?: req.categoryId?.let { categoryById[it] },
                             isVoted = req.id in state.votedRequestIds,
+                            canEdit = canEdit,
                             isBn = isBn,
                             bnDigits = bnDigits,
                             onVote = { onToggleVote(req) },
+                            onEdit = { editingRequest = req },
                             onOpenLink = { link -> openLinkInChrome(context, link) },
                             onOpenFulfilledBook = { bookId -> onOpenFulfilledBook(bookId) },
                         )
@@ -460,15 +493,35 @@ fun RequestsScreen(
         }
     }
 
-    if (showComposer) {
+    if (showComposer || editingRequest != null) {
+        val activeEdit = editingRequest
         RequestComposerDialog(
             isBn = isBn,
-            onDismiss = { showComposer = false },
+            editingRequest = activeEdit,
+            onDismiss = {
+                showComposer = false
+                editingRequest = null
+            },
             onFetchLinkMetadata = onFetchLinkMetadata,
             onOpenInChrome = { link -> openLinkInChrome(context, link) },
             onSubmit = { title, author, note, resourceLink, customNiche, coverUrl, refs ->
-                onCreateRequest(title, author, null, note, resourceLink, customNiche, coverUrl, refs)
+                if (activeEdit != null) {
+                    onUpdateRequest(
+                        activeEdit.id,
+                        title,
+                        author,
+                        activeEdit.categoryId,
+                        note,
+                        resourceLink,
+                        customNiche,
+                        coverUrl,
+                        refs,
+                    )
+                } else {
+                    onCreateRequest(title, author, null, note, resourceLink, customNiche, coverUrl, refs)
+                }
                 showComposer = false
+                editingRequest = null
             },
         )
     }
@@ -495,10 +548,9 @@ private fun RequestStatPill(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
+            NumberFlowText(
                 text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary,
             )
         }
@@ -510,9 +562,11 @@ private fun RequestFeedCard(
     request: BookRequest,
     nicheLabel: String?,
     isVoted: Boolean,
+    canEdit: Boolean,
     isBn: Boolean,
     bnDigits: Boolean,
     onVote: () -> Unit,
+    onEdit: () -> Unit,
     onOpenLink: (String) -> Unit,
     onOpenFulfilledBook: (String) -> Unit,
 ) {
@@ -653,10 +707,9 @@ private fun RequestFeedCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(Modifier.height(2.dp))
-                        Text(
+                        NumberFlowText(
                             text = Formatters.number(request.voteCount, bnDigits),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = if (isVoted) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
@@ -691,7 +744,7 @@ private fun RequestFeedCard(
 
             val link = request.resourceLink?.takeIf { it.isNotBlank() }
             val fulfilledId = request.fulfilledBookId?.takeIf { it.isNotBlank() }
-            if (link != null || fulfilledId != null) {
+            if (link != null || fulfilledId != null || canEdit) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -734,6 +787,8 @@ private fun RequestFeedCard(
                                 )
                             }
                         }
+                    } else if (canEdit) {
+                        Spacer(Modifier.weight(1f))
                     }
                     if (fulfilledId != null) {
                         FilledTonalButton(
@@ -746,6 +801,27 @@ private fun RequestFeedCard(
                             Text(if (isBn) "বই খুলুন" else "Open Book")
                         }
                     }
+                    if (canEdit) {
+                        FilledTonalButton(
+                            onClick = onEdit,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("request_edit_${request.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = if (isBn) "এডিট করুন" else "Edit request",
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBn) "এডিট" else "Edit")
+                        }
+                    }
                 }
             }
         }
@@ -755,6 +831,7 @@ private fun RequestFeedCard(
 @Composable
 private fun RequestComposerDialog(
     isBn: Boolean,
+    editingRequest: BookRequest? = null,
     onDismiss: () -> Unit,
     onFetchLinkMetadata: suspend (String) -> Result<OpenShelfApiClient.LinkMetadataResult>,
     onOpenInChrome: (String) -> Unit,
@@ -770,15 +847,20 @@ private fun RequestComposerDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isEditing = editingRequest != null
 
-    var resourceLink by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-    var author by remember { mutableStateOf("") }
-    var customNiche by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var previewCoverUrl by remember { mutableStateOf<String?>(null) }
-    var fetchedImageUrls by remember { mutableStateOf<List<String>>(emptyList()) }
-    var refImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var resourceLink by remember(editingRequest) { mutableStateOf(editingRequest?.resourceLink.orEmpty()) }
+    var title by remember(editingRequest) { mutableStateOf(editingRequest?.title.orEmpty()) }
+    var author by remember(editingRequest) { mutableStateOf(editingRequest?.author.orEmpty()) }
+    var customNiche by remember(editingRequest) { mutableStateOf(editingRequest?.customNiche.orEmpty()) }
+    var note by remember(editingRequest) { mutableStateOf(editingRequest?.note.orEmpty()) }
+    var previewCoverUrl by remember(editingRequest) { mutableStateOf(editingRequest?.coverUrl) }
+    var fetchedImageUrls by remember(editingRequest) { mutableStateOf<List<String>>(emptyList()) }
+    var refImageUris by remember(editingRequest) {
+        mutableStateOf(
+            editingRequest?.referenceImageUrls.orEmpty().mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+        )
+    }
 
     var isFetching by remember { mutableStateOf(false) }
     var fetchStatus by remember { mutableStateOf<String?>(null) }
@@ -840,7 +922,12 @@ private fun RequestComposerDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isBn) "লিংক বা অনুরোধ" else "New Request",
+                            text = when {
+                                isEditing && isBn -> "অনুরোধ এডিট"
+                                isEditing -> "Edit Request"
+                                isBn -> "লিংক বা অনুরোধ"
+                                else -> "New Request"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -857,7 +944,11 @@ private fun RequestComposerDialog(
                             }
                             if (cleanTitle.isBlank()) return@Button
                             val savedRefs = refImageUris.mapNotNull { uri ->
-                                persistReferenceImageLocally(context, uri)
+                                if (uri.scheme == "file" || uri.scheme == "http" || uri.scheme == "https") {
+                                    uri.toString()
+                                } else {
+                                    persistReferenceImageLocally(context, uri)
+                                }
                             }
                             val normalizedLink = normalizeExternalUrl(resourceLink).takeIf { it.isNotBlank() }
                             onSubmit(
@@ -877,7 +968,15 @@ private fun RequestComposerDialog(
                             .minimumInteractiveComponentSize()
                             .testTag("request_submit_button"),
                     ) {
-                        Text(if (isBn) "জমা দিন" else "Submit", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = when {
+                                isEditing && isBn -> "সংরক্ষণ"
+                                isEditing -> "Save"
+                                isBn -> "জমা দিন"
+                                else -> "Submit"
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
 

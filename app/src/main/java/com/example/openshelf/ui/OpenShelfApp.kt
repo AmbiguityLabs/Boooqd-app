@@ -123,12 +123,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -169,8 +166,6 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
 import com.example.openshelf.ui.components.BooklistMultiAssignDialog
-import com.example.openshelf.ui.components.BoooqdBackdropState
-import com.example.openshelf.ui.components.BoooqdBottomBackdropFade
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
 import com.example.openshelf.ui.components.BoooqdGlassToastHost
@@ -186,7 +181,6 @@ import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
-import com.example.openshelf.ui.components.LocalBoooqdBackdrop
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
@@ -795,22 +789,11 @@ fun OpenShelfApp(
                                 }
                             }
                         } else {
-                            // Compact Handheld: Collapsing Top Header + Top Search Bar + Pager Main Tabs + Blurred Capsule Bar
-                            val backdropLayer = rememberGraphicsLayer()
-                            val backdropState = remember(backdropLayer) { BoooqdBackdropState(backdropLayer) }
+                            // Compact Handheld: Collapsing Top Header + Pager Main Tabs + Lightweight Floating Capsule Bar
                             val navBackdropGlass = LocalBoooqdGlass.current
-                            CompositionLocalProvider(LocalBoooqdBackdrop provides backdropState) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .onGloballyPositioned { backdropState.rootOffset = it.positionInRoot() }
-                                        .drawWithContent {
-                                            backdropState.layer.record {
-                                                this@drawWithContent.drawContent()
-                                            }
-                                            drawLayer(backdropState.layer)
-                                        },
+                                    modifier = Modifier.fillMaxSize(),
                                 ) {
                                     CollapsingLiquidHeader(
                                         lang = state.prefs.lang,
@@ -950,21 +933,6 @@ fun OpenShelfApp(
                                     }
                                 }
 
-                                // Soft progressive blurred mist behind bottom nav extending seamlessly to the bottom edge
-                                val navDensity = androidx.compose.ui.platform.LocalDensity.current
-                                val navBottomInset = with(navDensity) {
-                                    androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(this).toDp()
-                                }
-                                BoooqdBottomBackdropFade(
-                                    glassStyle = state.prefs.bottomNavGlassStyle,
-                                    isDark = navBackdropGlass.isDark,
-                                    backgroundColor = MaterialTheme.colorScheme.background,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .zIndex(20f)
-                                        .height(96.dp + navBottomInset),
-                                )
-
                                 // Gentle full-screen dim scrim when the More popover is open
                                 AnimatedVisibility(
                                     visible = hubMenuOpen,
@@ -1095,7 +1063,6 @@ fun OpenShelfApp(
                                         .navigationBarsPadding()
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 )
-                            }
                             }
                         }
                     }
@@ -1275,6 +1242,19 @@ fun OpenShelfApp(
                                 onFetchLinkMetadata = { url -> viewModel.fetchRequestLinkMetadata(url) },
                                 onCreateRequest = { title, author, catId, note, link, niche, cover, refs ->
                                     viewModel.createBookRequest(
+                                        title = title,
+                                        author = author,
+                                        categoryId = catId,
+                                        note = note,
+                                        resourceLink = link,
+                                        customNiche = niche,
+                                        coverUrl = cover,
+                                        referenceImageUrls = refs,
+                                    )
+                                },
+                                onUpdateRequest = { reqId, title, author, catId, note, link, niche, cover, refs ->
+                                    viewModel.updateBookRequest(
+                                        requestId = reqId,
                                         title = title,
                                         author = author,
                                         categoryId = catId,

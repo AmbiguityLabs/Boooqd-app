@@ -1518,7 +1518,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 bookRequestsCache[limit].freshOrNull(REQUESTS_CACHE_TTL_MS)?.let { return@coalesceInFlight it }
             }
             val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_requests".toHttpUrl().newBuilder()
-                .addQueryParameter("select", "id,title,author,category_id,note,cover_url,status,reject_reason,fulfilled_book_id,vote_count,created_at")
+                .addQueryParameter("select", "id,requester_id,title,author,category_id,note,cover_url,status,reject_reason,fulfilled_book_id,vote_count,created_at")
                 .addQueryParameter("order", "vote_count.desc,created_at.desc")
                 .addQueryParameter("limit", limit.toString())
                 .build().toString()
@@ -1535,6 +1535,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                         id = o.optString("id"),
                         title = o.optString("title"),
                         author = o.optString("author"),
+                        requesterId = o.optNullableString("requester_id"),
                         categoryId = if (o.isNull("category_id")) null else o.optInt("category_id"),
                         note = stripped.cleanNote,
                         coverUrl = coverUrl,
@@ -1989,6 +1990,50 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not submit request"))
+            }
+        }
+        bookRequestsCache.clear()
+    }
+
+    suspend fun updateBookRequest(
+        session: UserSession,
+        requestId: String,
+        title: String,
+        author: String,
+        categoryId: Int?,
+        note: String?,
+        resourceLink: String? = null,
+        customNiche: String? = null,
+        coverUrl: String? = null,
+        referenceImageUrls: List<String> = emptyList(),
+    ) = withContext(Dispatchers.IO) {
+        val encodedNote = BookArchiveMetaCodec.encodeRequestNote(
+            baseNote = note,
+            resourceLink = resourceLink,
+            customNiche = customNiche,
+            coverUrl = coverUrl,
+            referenceImageUrls = referenceImageUrls,
+        )
+        val payload = JSONObject().apply {
+            put("title", title.trim())
+            put("author", author.trim())
+            if (categoryId != null) put("category_id", categoryId) else put("category_id", JSONObject.NULL)
+            put("note", if (!encodedNote.isNullOrBlank()) encodedNote else JSONObject.NULL)
+        }
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_requests".toHttpUrl().newBuilder()
+            .addQueryParameter("id", "eq.$requestId")
+            .addQueryParameter("requester_id", "eq.${session.userId}")
+            .build().toString()
+        val req = Request.Builder()
+            .url(url)
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .header("Prefer", "return=minimal")
+            .patch(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not update request"))
             }
         }
         bookRequestsCache.clear()
