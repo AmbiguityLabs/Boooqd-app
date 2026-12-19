@@ -131,18 +131,6 @@ fun openLinkInChrome(context: Context, rawUrl: String) {
     }
 }
 
-private fun persistReferenceImageLocally(context: Context, uri: Uri): String? {
-    return runCatching {
-        val dir = File(context.filesDir, "request_refs").apply { mkdirs() }
-        val ext = context.contentResolver.getType(uri)?.substringAfterLast('/')?.takeIf { it.length in 2..5 } ?: "jpg"
-        val dest = File(dir, "ref_${UUID.randomUUID()}.$ext")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        dest.toURI().toString()
-    }.getOrNull()
-}
-
 private fun displayHost(url: String): String {
     val normalized = normalizeExternalUrl(url)
     return runCatching { Uri.parse(normalized).host?.removePrefix("www.") ?: normalized }
@@ -275,6 +263,21 @@ fun RequestsScreen(
                     Spacer(Modifier.width(6.dp))
                     Text(if (isBn) "নতুন" else "New", fontWeight = FontWeight.SemiBold)
                 }
+            }
+
+            if (state.isSubmittingRequest) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = if (isBn) "ছবি আপলোড ও অনুরোধ জমা হচ্ছে..." else "Uploading photos & submitting request...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
             }
 
             LazyColumn(
@@ -945,13 +948,7 @@ private fun RequestComposerDialog(
                                 resourceLink.trim().takeIf { it.isNotEmpty() }?.let { displayHost(it) } ?: ""
                             }
                             if (cleanTitle.isBlank()) return@Button
-                            val savedRefs = refImageUris.mapNotNull { uri ->
-                                if (uri.scheme == "file" || uri.scheme == "http" || uri.scheme == "https") {
-                                    uri.toString()
-                                } else {
-                                    persistReferenceImageLocally(context, uri)
-                                }
-                            }
+                            val savedRefs = refImageUris.map { it.toString() }.distinct().take(4)
                             val normalizedLink = normalizeExternalUrl(resourceLink).takeIf { it.isNotBlank() }
                             onSubmit(
                                 cleanTitle,

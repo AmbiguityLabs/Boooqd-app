@@ -226,6 +226,15 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 host.endsWith(".workers.dev")
         }
 
+        fun extractWorkerPhotoId(rawUrl: String): String? {
+            val parsed = resolveWorkerUrl(rawUrl).toHttpUrlOrNull() ?: return null
+            if (!isWorkerDomainUrl(parsed.toString())) return null
+            val segs = parsed.pathSegments
+            if (segs.size < 2 || !segs[0].equals("photo", ignoreCase = true)) return null
+            val id = segs[1].trim()
+            return id.takeIf { it.isNotEmpty() && !it.equals("upload", true) && !it.equals("delete", true) }
+        }
+
         @Volatile
         var activeAccessToken: String? = null
 
@@ -3866,6 +3875,80 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 true
             }
         }
+
+    suspend fun uploadPublicPhoto(
+        imageFile: File,
+        accessToken: String,
+        purpose: String = "requests",
+        maxBytes: Long = OpenShelfConfig.MAX_COVER_BYTES,
+    ): String = withContext(Dispatchers.IO) {
+        val cleanToken = accessToken.trim()
+        if (cleanToken.isBlank() || cleanToken == OpenShelfConfig.SUPABASE_ANON_KEY) {
+            throw OpenShelfApiException(401, "Sign-in required to upload photos")
+        }
+        val lowerName = imageFile.name.lowercase(java.util.Locale.ROOT)
+        if (lowerName.endsWith(".svg") || lowerName.endsWith(".svgz")) {
+            throw OpenShelfApiException(415, "SVG images are not supported")
+        }
+        val limit = maxBytes.coerceAtLeast(256L * 1024L).coerceAtMost(5L * 1024L * 1024L)
+        if (!imageFile.exists() || imageFile.length() <= 0L) {
+            throw OpenShelfApiException(400, "Selected photo file is empty")
+        }
+        if (imageFile.length() > limit) {
+            throw OpenShelfApiException(413, "Photo exceeds 5 MB limit")
+        }
+        val mime = when {
+            lowerName.endsWith(".webp") -> "image/webp"
+            lowerName.endsWith(".png") -> "image/png"
+            lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") -> "image/jpeg"
+            else -> throw OpenShelfApiException(415, "Only JPG, PNG, and WebP photos are supported")
+        }
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", imageFile.name, imageFile.asRequestBody(mime.toMediaType()))
+            .apply {
+                purpose.trim().takeIf { it.isNotEmpty() }?.let {
+                    addFormDataPart("purpose", it)
+                }
+            }
+            .build()
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/photo/upload")
+            .header("Authorization", "Bearer $cleanToken")
+            .post(body)
+            .build()
+        uploadControlClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(raw, "Could not upload photo (${resp.code})"))
+            }
+            val url = JSONObject(raw).optNullableString("photo_url")
+            if (url.isNullOrBlank()) {
+                throw OpenShelfApiException(502, "Server did not return a photo URL")
+            }
+            url
+        }
+    }
+
+    suspend fun deletePublicPhoto(
+        photoId: String,
+        accessToken: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val cleanId = photoId.trim()
+        val cleanToken = accessToken.trim()
+        if (cleanId.isEmpty() || cleanToken.isBlank() || cleanToken == OpenShelfConfig.SUPABASE_ANON_KEY) {
+            return@withContext false
+        }
+        val payload = JSONObject().put("photo_id", cleanId)
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/photo/delete")
+            .header("Authorization", "Bearer $cleanToken")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            resp.isSuccessful
+        }
+    }
 
     private suspend fun patchUploadedBookMetadata(
         bookId: String,

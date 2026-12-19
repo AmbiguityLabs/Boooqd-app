@@ -209,6 +209,7 @@ data class OpenShelfUiState(
     val spotlightResults: List<Book> = emptyList(),
     val isSpotlightSearching: Boolean = false,
     val showRequestsScreen: Boolean = false,
+    val isSubmittingRequest: Boolean = false,
     // Detail screen
     val selectedBook: Book? = null,
     val relatedBooks: List<Book> = emptyList(),
@@ -5178,6 +5179,49 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     suspend fun fetchRequestLinkMetadata(url: String): Result<OpenShelfApiClient.LinkMetadataResult> =
         runCatching { api.fetchLinkMetadata(url) }
 
+    private suspend fun resolveRequestPhotoUrls(
+        rawRefs: List<String>,
+        accessToken: String,
+        newlyUploadedPhotoIds: MutableList<String>,
+    ): List<String> {
+        if (rawRefs.isEmpty()) return emptyList()
+        val out = ArrayList<String>(rawRefs.size.coerceAtMost(4))
+        for (raw in rawRefs.take(4)) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+            val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
+            val scheme = parsed?.scheme?.lowercase(Locale.US)
+            if (scheme == "http" || scheme == "https") {
+                out.add(trimmed)
+                continue
+            }
+            if (parsed == null || (scheme != "content" && scheme != "file")) continue
+            val tempFile = withContext(Dispatchers.IO) {
+                prepareCompressedPhotoFile(
+                    uri = parsed,
+                    prefix = "req_photo_",
+                    maxSide = 1280,
+                    maxTargetBytes = 420L * 1024L,
+                )
+            } ?: throw IllegalArgumentException("Unsupported or unreadable image format (use JPG, PNG, or WebP)")
+            try {
+                val uploadedUrl = api.uploadPublicPhoto(
+                    imageFile = tempFile,
+                    accessToken = accessToken,
+                    purpose = "requests",
+                    maxBytes = (_uiState.value.workerAppConfig?.maxCoverMb ?: 5)
+                        .coerceIn(1, 5)
+                        .toLong() * 1024L * 1024L,
+                )
+                OpenShelfApiClient.extractWorkerPhotoId(uploadedUrl)?.let { newlyUploadedPhotoIds.add(it) }
+                out.add(uploadedUrl)
+            } finally {
+                runCatching { tempFile.delete() }
+            }
+        }
+        return out
+    }
+
     fun createBookRequest(
         title: String,
         author: String,
@@ -5193,8 +5237,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
+            _uiState.update { it.copy(isSubmittingRequest = true) }
+            val uploadedPhotoIds = mutableListOf<String>()
+            var lastToken: String? = null
             try {
                 withFreshAuth { fresh ->
+                    lastToken = fresh.accessToken
+                    val resolvedRefs = resolveRequestPhotoUrls(referenceImageUrls, fresh.accessToken, uploadedPhotoIds)
                     api.submitBookRequest(
                         session = fresh,
                         title = title,
@@ -5204,7 +5253,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         resourceLink = resourceLink,
                         customNiche = customNiche,
                         coverUrl = coverUrl,
-                        referenceImageUrls = referenceImageUrls,
+                        referenceImageUrls = resolvedRefs,
                     )
                 }
                 val fresh = api.fetchBookRequests(40, forceRefresh = true)
@@ -5212,15 +5261,25 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         bookRequests = fresh,
+                        isSubmittingRequest = false,
                         snackbarMessage = if (isBn) "বইয়ের অনুরোধ জমা হয়েছে" else "Book request submitted",
                     )
                 }
             } catch (e: SessionExpiredException) {
-                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+                val tok = lastToken
+                if (!tok.isNullOrBlank()) {
+                    uploadedPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok) } }
+                }
+                _uiState.update { it.copy(isSubmittingRequest = false, showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                val tok = lastToken
+                if (!tok.isNullOrBlank()) {
+                    uploadedPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok) } }
+                }
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
+                        isSubmittingRequest = false,
                         snackbarMessage = HumanMessages.fromThrowable(
                             e, lang,
                             fallbackEn = "Couldn't submit your request right now.",
@@ -5247,9 +5306,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.update { it.copy(showAuthDialog = true) }
             return
         }
+        val previousPhotoIds = _uiState.value.bookRequests
+            .firstOrNull { it.id == requestId }
+            ?.referenceImageUrls
+            .orEmpty()
+            .mapNotNull { OpenShelfApiClient.extractWorkerPhotoId(it) }
+            .toSet()
         viewModelScope.launch {
+            _uiState.update { it.copy(isSubmittingRequest = true) }
+            val uploadedPhotoIds = mutableListOf<String>()
+            var lastToken: String? = null
             try {
+                var removedPhotoIds: Set<String> = emptySet()
                 withFreshAuth { fresh ->
+                    lastToken = fresh.accessToken
+                    val resolvedRefs = resolveRequestPhotoUrls(referenceImageUrls, fresh.accessToken, uploadedPhotoIds)
+                    val keptIds = resolvedRefs.mapNotNull { OpenShelfApiClient.extractWorkerPhotoId(it) }.toSet()
+                    removedPhotoIds = previousPhotoIds - keptIds
                     api.updateBookRequest(
                         session = fresh,
                         requestId = requestId,
@@ -5260,23 +5333,37 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         resourceLink = resourceLink,
                         customNiche = customNiche,
                         coverUrl = coverUrl,
-                        referenceImageUrls = referenceImageUrls,
+                        referenceImageUrls = resolvedRefs,
                     )
+                }
+                val tok = lastToken
+                if (!tok.isNullOrBlank() && removedPhotoIds.isNotEmpty()) {
+                    removedPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok) } }
                 }
                 val fresh = api.fetchBookRequests(40, forceRefresh = true)
                 val isBn = _uiState.value.prefs.lang == AppLang.BN
                 _uiState.update {
                     it.copy(
                         bookRequests = fresh,
+                        isSubmittingRequest = false,
                         snackbarMessage = if (isBn) "অনুরোধ আপডেট হয়েছে" else "Request updated",
                     )
                 }
             } catch (e: SessionExpiredException) {
-                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+                val tok = lastToken
+                if (!tok.isNullOrBlank()) {
+                    uploadedPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok) } }
+                }
+                _uiState.update { it.copy(isSubmittingRequest = false, showAuthDialog = true, snackbarMessage = e.message) }
             } catch (e: Exception) {
+                val tok = lastToken
+                if (!tok.isNullOrBlank()) {
+                    uploadedPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok) } }
+                }
                 val lang = _uiState.value.prefs.lang
                 _uiState.update {
                     it.copy(
+                        isSubmittingRequest = false,
                         snackbarMessage = HumanMessages.fromThrowable(
                             e, lang,
                             fallbackEn = "Couldn't update your request right now.",
@@ -7532,14 +7619,30 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun prepareCompressedCoverFile(uri: Uri): File? {
+    private fun prepareCompressedCoverFile(uri: Uri): File? =
+        prepareCompressedPhotoFile(
+            uri = uri,
+            prefix = "cover_edit_",
+            maxSide = 960,
+            maxTargetBytes = 220L * 1024L,
+        )
+
+    private fun prepareCompressedPhotoFile(
+        uri: Uri,
+        prefix: String,
+        maxSide: Int,
+        maxTargetBytes: Long,
+    ): File? {
         val resolver = getApplication<Application>().contentResolver
+        val mimeType = resolver.getType(uri)?.lowercase(Locale.US).orEmpty()
+        if (mimeType.contains("svg")) return null
+        val pathLower = uri.lastPathSegment?.lowercase(Locale.US).orEmpty()
+        if (pathLower.endsWith(".svg") || pathLower.endsWith(".svgz")) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         val srcW = bounds.outWidth
         val srcH = bounds.outHeight
         if (srcW <= 0 || srcH <= 0) return null
-        val maxSide = 960
         var sample = 1
         while (srcW / sample > maxSide * 2 || srcH / sample > maxSide * 2) sample *= 2
         val decoded = resolver.openInputStream(uri)?.use { input ->
@@ -7559,12 +7662,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         val useWebp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
         val ext = if (useWebp) "webp" else "jpg"
         val format = if (useWebp) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.JPEG
-        val outFile = File(getApplication<Application>().cacheDir, "cover_edit_${System.currentTimeMillis()}.$ext")
+        val outFile = File(getApplication<Application>().cacheDir, "${prefix}${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}.$ext")
         try {
             var quality = 86
             while (quality >= 52) {
                 outFile.outputStream().use { fos -> scaled.compress(format, quality, fos) }
-                if (outFile.length() <= 220L * 1024L) break
+                if (outFile.length() <= maxTargetBytes) break
                 quality -= 10
             }
             return outFile
