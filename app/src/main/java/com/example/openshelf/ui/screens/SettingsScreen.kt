@@ -71,6 +71,7 @@ import com.example.openshelf.model.BOOOQD_MOOD_PRESETS
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BottomNavGlassStyle
+import com.example.openshelf.model.BottomNavPrefs
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.ExploreFeedSectionId
@@ -88,6 +89,7 @@ import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.ui.components.AnimatedStretchSwitch
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
+import com.example.openshelf.ui.components.NavBarLivePreviewStage
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -132,6 +134,8 @@ fun SettingsScreen(
     onSelectColorTone: (ColorTone) -> Unit,
     onSelectBottomNavGlassStyle: (BottomNavGlassStyle) -> Unit = {},
     onChangeGlassFrostLevel: (Float) -> Unit = {},
+    onUpdateBottomNavPrefs: (BottomNavPrefs) -> Unit = {},
+    onResetBottomNavPrefs: () -> Unit = {},
     onToggleBengaliDigits: (Boolean) -> Unit,
     onToggleUploadCloudAnimation: (Boolean) -> Unit = {},
     onClearPdfCache: () -> Unit,
@@ -259,8 +263,8 @@ fun SettingsScreen(
         listOf(
             SettingsBranchSpec(
                 branch = SettingsBranch.APPEARANCE,
-                titleEn = "Mode, Check-In & Theme",
-                titleBn = "মোড, চেক-ইন ও থিম",
+                titleEn = "Theme",
+                titleBn = "থিম",
                 subtitle = "$themeLabel · $moodOrPalette · $glassLabel",
                 icon = Icons.Rounded.Palette,
                 iconBg = Color(0xFF7C3AED),
@@ -637,6 +641,17 @@ fun SettingsScreen(
                     }
                 }
 
+                if (branch == SettingsBranch.APPEARANCE) {
+                    val glass = LocalBoooqdGlass.current
+                    NavBarLivePreviewStage(
+                        navPrefs = state.prefs.bottomNavPrefs,
+                        isDark = glass.isDark,
+                        isBn = isBn,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+
                 LazyColumn(
                     state = subListState,
                     contentPadding = PaddingValues(
@@ -671,6 +686,8 @@ fun SettingsScreen(
                                     onSelectColorTone = onSelectColorTone,
                                     onSelectBottomNavGlassStyle = onSelectBottomNavGlassStyle,
                                     onChangeGlassFrostLevel = onChangeGlassFrostLevel,
+                                    onUpdateBottomNavPrefs = onUpdateBottomNavPrefs,
+                                    onResetBottomNavPrefs = onResetBottomNavPrefs,
                                 )
                                 UploadAnimationPreferenceCard(
                                     enabled = state.prefs.uploadCloudAnimationEnabled,

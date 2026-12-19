@@ -123,9 +123,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -167,6 +170,7 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
 import com.example.openshelf.ui.components.BooklistMultiAssignDialog
+import com.example.openshelf.ui.components.BoooqdBackdropState
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
 import com.example.openshelf.ui.components.BoooqdGlassToastHost
@@ -181,6 +185,7 @@ import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
+import com.example.openshelf.ui.components.LocalBoooqdBackdrop
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
@@ -497,7 +502,27 @@ fun OpenShelfApp(
                 val isSignedIn = state.prefs.session != null
                 val isAdminOrMod = state.userProfile?.isAdminOrMod == true
                 val mainTabs = remember { capsuleMainTabsFor() }
-                val hubItems = remember(isSignedIn, isAdminOrMod) { hubPopoverItemsFor(isSignedIn, isAdminOrMod) }
+                val navPrefs = state.prefs.bottomNavPrefs
+                val visibleMainTabs = remember(mainTabs, navPrefs.hiddenTabs) {
+                    val filtered = mainTabs.filter { it.tab.name !in navPrefs.hiddenTabs }
+                    if (filtered.size >= 2) filtered else mainTabs.take(2)
+                }
+                val hubItems = remember(isSignedIn, isAdminOrMod, mainTabs, visibleMainTabs) {
+                    val base = hubPopoverItemsFor(isSignedIn, isAdminOrMod)
+                    val visibleSet = visibleMainTabs.map { it.tab }.toSet()
+                    val hiddenMainEntries = mainTabs
+                        .filter { it.tab !in visibleSet }
+                        .map { spec ->
+                            HubMenuItemSpec(
+                                action = HubDestinationAction.Tab(spec.tab),
+                                labelEn = spec.labelEn,
+                                labelBn = spec.labelBn,
+                                icon = spec.selectedIcon,
+                                tag = "${spec.tag}_hub",
+                            )
+                        }
+                    hiddenMainEntries + base
+                }
                 val unreadNotifs = remember(state.notifications) { state.notifications.count { !it.isRead } }
                 val isBn = state.prefs.lang == AppLang.BN
 
@@ -561,12 +586,32 @@ fun OpenShelfApp(
                         }
                 }
 
-                val pagerSlotFractionProvider: () -> Float? = remember(pagerState, isOnMainCapsuleTab) {
+                val pagerSlotFractionProvider: () -> Float? = remember(pagerState, isOnMainCapsuleTab, mainTabs, visibleMainTabs) {
                     {
-                        if (isOnMainCapsuleTab) {
+                        if (!isOnMainCapsuleTab) {
+                            null
+                        } else if (visibleMainTabs.size == mainTabs.size) {
                             pagerState.currentPage + pagerState.currentPageOffsetFraction
                         } else {
-                            null
+                            val rawIdx = pagerState.currentPage.coerceIn(0, mainTabs.lastIndex)
+                            val rawTab = mainTabs[rawIdx].tab
+                            val curVis = visibleMainTabs.indexOfFirst { it.tab == rawTab }
+                            if (curVis < 0) {
+                                null
+                            } else {
+                                val off = pagerState.currentPageOffsetFraction
+                                val neighborRawIdx = if (off >= 0f) {
+                                    (rawIdx + 1).coerceAtMost(mainTabs.lastIndex)
+                                } else {
+                                    (rawIdx - 1).coerceAtLeast(0)
+                                }
+                                val neighborVis = visibleMainTabs.indexOfFirst { it.tab == mainTabs[neighborRawIdx].tab }
+                                if (neighborVis >= 0) {
+                                    curVis + (neighborVis - curVis) * kotlin.math.abs(off)
+                                } else {
+                                    curVis.toFloat()
+                                }
+                            }
                         }
                     }
                 }
@@ -778,10 +823,24 @@ fun OpenShelfApp(
                         } else {
                             // Compact Handheld: Collapsing Top Header + Pager Main Tabs + Lightweight Floating Capsule Bar
                             val navBackdropGlass = LocalBoooqdGlass.current
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize(),
-                                ) {
+                            val backdropLayer = rememberGraphicsLayer()
+                            val backdropState = remember(backdropLayer) { BoooqdBackdropState(backdropLayer) }
+                            CompositionLocalProvider(LocalBoooqdBackdrop provides backdropState) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .onGloballyPositioned { backdropState.rootOffset = it.positionInRoot() }
+                                            .drawWithContent {
+                                                backdropLayer.record {
+                                                    this@drawWithContent.drawContent()
+                                                }
+                                                drawLayer(backdropLayer)
+                                            },
+                                    ) {
+                                    // Prevent any child screen inside the recorded backdrop layer from
+                                    // recursively sampling backdropLayer (which causes a native RenderNode crash).
+                                    CompositionLocalProvider(LocalBoooqdBackdrop provides null) {
                                     CollapsingLiquidHeader(
                                         lang = state.prefs.lang,
                                         isWide = false,
@@ -919,6 +978,7 @@ fun OpenShelfApp(
                                                 .zIndex(30f),
                                         )
                                     }
+                                    }
                                 }
 
                                 // Gentle full-screen dim scrim when the More popover is open
@@ -948,7 +1008,7 @@ fun OpenShelfApp(
 
                                 // Sleek edgeless iPhone-style floating bottom bar with real backdrop blur
                                 BoooqdUpgradedBottomBar(
-                                    mainTabs = mainTabs,
+                                    mainTabs = visibleMainTabs,
                                     hubItems = hubItems,
                                     activeTab = state.activeTab,
                                     activeHubSection = state.activeHubSection,
@@ -966,6 +1026,7 @@ fun OpenShelfApp(
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
                                     glassStyle = state.prefs.bottomNavGlassStyle,
+                                    navPrefs = navPrefs,
                                     shortcutsForTab = { tab ->
                                         when (tab) {
                                             OpenShelfTab.HOME -> listOf(
@@ -975,9 +1036,14 @@ fun OpenShelfApp(
                                                     onClick = { viewModel.selectHubSection(1) },
                                                 ),
                                                 TabLongPressShortcut(
-                                                    label = if (isBn) "মুড চেক-ইন" else "Mood Check-In",
+                                                    label = if (isBn) "থিম" else "Theme",
                                                     icon = Icons.Rounded.Mood,
-                                                    onClick = { viewModel.setMoodModalOpen(true) },
+                                                    onClick = {
+                                                        guardedLeaveUpload(OpenShelfTab.SETTINGS) {
+                                                            openAppearanceToken++
+                                                            viewModel.selectTab(OpenShelfTab.SETTINGS)
+                                                        }
+                                                    },
                                                 ),
                                             )
                                             OpenShelfTab.BROWSE -> listOf(
@@ -1051,6 +1117,7 @@ fun OpenShelfApp(
                                         .navigationBarsPadding()
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 )
+                                }
                             }
                         }
                     }
@@ -1994,6 +2061,8 @@ private fun SingleTabContent(
             onSelectColorTone = { viewModel.setColorTone(it) },
             onSelectBottomNavGlassStyle = { viewModel.setBottomNavGlassStyle(it) },
             onChangeGlassFrostLevel = { viewModel.setGlassFrostLevel(it) },
+            onUpdateBottomNavPrefs = { viewModel.setBottomNavPrefs(it) },
+            onResetBottomNavPrefs = { viewModel.resetBottomNavPrefs() },
             onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
             onToggleUploadCloudAnimation = { viewModel.setUploadCloudAnimationEnabled(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },

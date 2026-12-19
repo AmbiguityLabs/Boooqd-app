@@ -5620,6 +5620,22 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { store.setGlassFrostLevel(clamped) }
     }
 
+    fun setBottomNavPrefs(prefs: com.example.openshelf.model.BottomNavPrefs) {
+        val safe = prefs.clamped()
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(bottomNavPrefs = safe))
+        }
+        viewModelScope.launch { store.setBottomNavPrefs(safe) }
+    }
+
+    fun resetBottomNavPrefs() {
+        val defaults = com.example.openshelf.model.BottomNavPrefs()
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(bottomNavPrefs = defaults))
+        }
+        viewModelScope.launch { store.setBottomNavPrefs(defaults) }
+    }
+
     fun setBengaliDigits(enabled: Boolean) {
         viewModelScope.launch { store.setBengaliDigits(enabled) }
     }

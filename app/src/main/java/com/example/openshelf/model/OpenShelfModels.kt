@@ -24,6 +24,345 @@ enum class AppThemeSetting { SYSTEM, LIGHT, DARK }
 enum class BrandPalette { EVERGREEN, COBALT, INDIGO, PLUM, CRIMSON, AMBER, ROSE, EMERALD }
 enum class ColorTone { NEUTRAL, TINTED, VIVID }
 enum class BottomNavGlassStyle { TRANSPARENT, BLUR }
+
+enum class NavSelectedBorderStyle(val labelEn: String, val labelBn: String) {
+    NONE("None", "নেই"),
+    SOLID("Solid", "সলিড"),
+    GRADIENT("Gradient", "গ্রেডিয়েন্ট"),
+    DASHED("Dashed", "ড্যাশড"),
+    DOUBLE("Double", "ডাবল"),
+    GLOW("Glow", "গ্লো"),
+    BOTTOM_BAR("Bottom Bar", "নিচে বার"),
+    TOP_BAR("Top Bar", "উপরে বার"),
+    DOT("Dot", "ডট"),
+    FILL_PILL("Fill Pill", "ফিল পিল"),
+}
+
+enum class NavFontWeightMode(val labelEn: String, val labelBn: String, val level: Int) {
+    REGULAR("Regular", "সাধারণ", 400),
+    MEDIUM("Medium", "মিডিয়াম", 500),
+    SEMIBOLD("SemiBold", "সেমি-বোল্ড", 600),
+    BOLD("Bold", "বোল্ড", 700),
+    EXTRABOLD("Extra", "এক্সট্রা", 800),
+}
+
+@Immutable
+data class BottomNavPrefs(
+    val activePresetId: String = "liquid_focus",
+    val barHeightDp: Float = 60f,
+    val barWidthFraction: Float = 1.0f,
+    val barRoundnessDp: Float = 32f,
+    val barBgOpacity: Float = 0.42f,
+    val barBlurStrength: Float = 0.85f,
+    val barBorderWidthDp: Float = 0.65f,
+    val barBorderOpacity: Float = 0.08f,
+    val iconSizeDp: Float = 21f,
+    val labelSizeSp: Float = 9.5f,
+    val fontWeight: NavFontWeightMode = NavFontWeightMode.BOLD,
+    val showLabels: Boolean = true,
+    val activeLabelOnly: Boolean = false,
+    val showHubOrb: Boolean = true,
+    val hiddenTabs: Set<String> = emptySet(),
+    val selectedBorderStyle: NavSelectedBorderStyle = NavSelectedBorderStyle.GRADIENT,
+    val selectedRoundnessDp: Float = 28f,
+    val selectedBorderWidthDp: Float = 1.2f,
+    val selectedBorderOpacity: Float = 0.45f,
+    val indicatorAlwaysVisible: Boolean = false,
+    val deblurInsideLens: Boolean = true,
+) {
+    fun clamped(): BottomNavPrefs = copy(
+        barHeightDp = barHeightDp.coerceIn(48f, 74f),
+        barWidthFraction = barWidthFraction.coerceIn(0.76f, 1.0f),
+        barRoundnessDp = barRoundnessDp.coerceIn(0f, 38f),
+        barBgOpacity = barBgOpacity.coerceIn(0.05f, 0.96f),
+        barBlurStrength = barBlurStrength.coerceIn(0f, 1.0f),
+        barBorderWidthDp = barBorderWidthDp.coerceIn(0f, 3.0f),
+        barBorderOpacity = barBorderOpacity.coerceIn(0f, 0.85f),
+        iconSizeDp = iconSizeDp.coerceIn(16f, 28f),
+        labelSizeSp = labelSizeSp.coerceIn(8f, 12.5f),
+        selectedRoundnessDp = selectedRoundnessDp.coerceIn(0f, 34f),
+        selectedBorderWidthDp = selectedBorderWidthDp.coerceIn(0.5f, 4.0f),
+        selectedBorderOpacity = selectedBorderOpacity.coerceIn(0f, 1.0f),
+    )
+
+    companion object {
+        val ALL_TAB_KEYS = listOf("HOME", "BROWSE", "UPLOAD", "LIBRARY", "PROFILE")
+    }
+}
+
+@Immutable
+data class NavBarPreset(
+    val id: String,
+    val nameEn: String,
+    val nameBn: String,
+    val tagEn: String,
+    val tagBn: String,
+    val prefs: BottomNavPrefs,
+)
+
+val BOOOQD_NAV_PRESETS: List<NavBarPreset> = listOf(
+    NavBarPreset(
+        "liquid_focus", "Liquid Focus", "লিকুইড ফোকাস", "Default", "ডিফল্ট",
+        BottomNavPrefs(
+            activePresetId = "liquid_focus",
+            barHeightDp = 60f, barWidthFraction = 1f, barRoundnessDp = 32f,
+            barBgOpacity = 0.42f, barBlurStrength = 0.90f, barBorderWidthDp = 0.65f, barBorderOpacity = 0.08f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.GRADIENT, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 1.2f, selectedBorderOpacity = 0.45f,
+            indicatorAlwaysVisible = false, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "crystal_clear", "Crystal Clear", "ক্রিস্টাল ক্লিয়ার", "iOS", "আইওএস",
+        BottomNavPrefs(
+            activePresetId = "crystal_clear",
+            barHeightDp = 58f, barWidthFraction = 0.96f, barRoundnessDp = 30f,
+            barBgOpacity = 0.18f, barBlurStrength = 0.45f, barBorderWidthDp = 0.9f, barBorderOpacity = 0.22f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.SEMIBOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.SOLID, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 1.0f, selectedBorderOpacity = 0.35f,
+            indicatorAlwaysVisible = false, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "oneui_satin", "One UI Satin", "ওয়ান ইউআই", "Blur", "ব্লার",
+        BottomNavPrefs(
+            activePresetId = "oneui_satin",
+            barHeightDp = 64f, barWidthFraction = 0.98f, barRoundnessDp = 32f,
+            barBgOpacity = 0.60f, barBlurStrength = 1.0f, barBorderWidthDp = 0.6f, barBorderOpacity = 0.09f,
+            iconSizeDp = 22f, labelSizeSp = 10f, fontWeight = NavFontWeightMode.SEMIBOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.FILL_PILL, selectedRoundnessDp = 26f,
+            selectedBorderWidthDp = 0.8f, selectedBorderOpacity = 0.28f,
+            indicatorAlwaysVisible = true, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "oled_stealth", "OLED Stealth", "ওএলইডি স্টেলথ", "Dark", "ডার্ক",
+        BottomNavPrefs(
+            activePresetId = "oled_stealth",
+            barHeightDp = 56f, barWidthFraction = 0.94f, barRoundnessDp = 28f,
+            barBgOpacity = 0.88f, barBlurStrength = 0.20f, barBorderWidthDp = 0.5f, barBorderOpacity = 0.14f,
+            iconSizeDp = 20f, labelSizeSp = 9f, fontWeight = NavFontWeightMode.MEDIUM,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.NONE, selectedRoundnessDp = 26f,
+            selectedBorderWidthDp = 0.8f, selectedBorderOpacity = 0.30f,
+            indicatorAlwaysVisible = false, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "porcelain_silk", "Porcelain Silk", "পোরসেলিন সিল্ক", "Airy", "হালকা",
+        BottomNavPrefs(
+            activePresetId = "porcelain_silk",
+            barHeightDp = 62f, barWidthFraction = 0.96f, barRoundnessDp = 32f,
+            barBgOpacity = 0.52f, barBlurStrength = 0.95f, barBorderWidthDp = 1.0f, barBorderOpacity = 0.12f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.MEDIUM,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.SOLID, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 1.0f, selectedBorderOpacity = 0.25f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "neon_halo", "Halo Glow", "হ্যালো গ্লো", "Glow", "গ্লো",
+        BottomNavPrefs(
+            activePresetId = "neon_halo",
+            barHeightDp = 60f, barWidthFraction = 0.98f, barRoundnessDp = 30f,
+            barBgOpacity = 0.48f, barBlurStrength = 0.85f, barBorderWidthDp = 0.8f, barBorderOpacity = 0.16f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.GLOW, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 2.0f, selectedBorderOpacity = 0.72f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "editorial_ink", "Editorial Ink", "এডিটোরিয়াল", "Serif", "স্লিক",
+        BottomNavPrefs(
+            activePresetId = "editorial_ink",
+            barHeightDp = 56f, barWidthFraction = 1.0f, barRoundnessDp = 6f,
+            barBgOpacity = 0.78f, barBlurStrength = 0.60f, barBorderWidthDp = 1.0f, barBorderOpacity = 0.20f,
+            iconSizeDp = 20f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.EXTRABOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.BOTTOM_BAR, selectedRoundnessDp = 4f,
+            selectedBorderWidthDp = 2.6f, selectedBorderOpacity = 0.92f,
+            indicatorAlwaysVisible = true, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "architect_grid", "Architect", "আর্কিটেক্ট", "Sharp", "শার্প",
+        BottomNavPrefs(
+            activePresetId = "architect_grid",
+            barHeightDp = 58f, barWidthFraction = 0.98f, barRoundnessDp = 10f,
+            barBgOpacity = 0.54f, barBlurStrength = 0.75f, barBorderWidthDp = 1.2f, barBorderOpacity = 0.26f,
+            iconSizeDp = 20f, labelSizeSp = 9f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.SOLID, selectedRoundnessDp = 8f,
+            selectedBorderWidthDp = 1.6f, selectedBorderOpacity = 0.68f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "capsule_dot", "Minimal Dot", "মিনিমাল ডট", "Calm", "শান্ত",
+        BottomNavPrefs(
+            activePresetId = "capsule_dot",
+            barHeightDp = 56f, barWidthFraction = 0.94f, barRoundnessDp = 28f,
+            barBgOpacity = 0.44f, barBlurStrength = 0.92f, barBorderWidthDp = 0.5f, barBorderOpacity = 0.08f,
+            iconSizeDp = 22f, labelSizeSp = 9f, fontWeight = NavFontWeightMode.MEDIUM,
+            showLabels = false, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.DOT, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 2.0f, selectedBorderOpacity = 0.95f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "double_bevel", "Luxury Bevel", "লাক্সারি বেভেল", "Pro", "প্রো",
+        BottomNavPrefs(
+            activePresetId = "double_bevel",
+            barHeightDp = 64f, barWidthFraction = 0.98f, barRoundnessDp = 26f,
+            barBgOpacity = 0.56f, barBlurStrength = 0.85f, barBorderWidthDp = 1.1f, barBorderOpacity = 0.24f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.SEMIBOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.DOUBLE, selectedRoundnessDp = 22f,
+            selectedBorderWidthDp = 1.4f, selectedBorderOpacity = 0.65f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "dashed_studio", "Draft Studio", "ড্রাফট স্টুডিও", "Craft", "ক্রাফট",
+        BottomNavPrefs(
+            activePresetId = "dashed_studio",
+            barHeightDp = 60f, barWidthFraction = 0.96f, barRoundnessDp = 18f,
+            barBgOpacity = 0.46f, barBlurStrength = 0.75f, barBorderWidthDp = 0.9f, barBorderOpacity = 0.18f,
+            iconSizeDp = 20f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.SEMIBOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.DASHED, selectedRoundnessDp = 14f,
+            selectedBorderWidthDp = 1.5f, selectedBorderOpacity = 0.78f,
+            indicatorAlwaysVisible = true, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "gradient_prism", "Prism Rim", "প্রিজম রিম", "Color", "কালার",
+        BottomNavPrefs(
+            activePresetId = "gradient_prism",
+            barHeightDp = 62f, barWidthFraction = 0.98f, barRoundnessDp = 32f,
+            barBgOpacity = 0.36f, barBlurStrength = 0.82f, barBorderWidthDp = 1.0f, barBorderOpacity = 0.22f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.GRADIENT, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 2.0f, selectedBorderOpacity = 0.82f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "floating_mini", "Mini Dock", "মিনি ডক", "Compact", "ছোট",
+        BottomNavPrefs(
+            activePresetId = "floating_mini",
+            barHeightDp = 50f, barWidthFraction = 0.80f, barRoundnessDp = 26f,
+            barBgOpacity = 0.50f, barBlurStrength = 0.90f, barBorderWidthDp = 0.7f, barBorderOpacity = 0.14f,
+            iconSizeDp = 22f, labelSizeSp = 8.5f, fontWeight = NavFontWeightMode.MEDIUM,
+            showLabels = false, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.FILL_PILL, selectedRoundnessDp = 24f,
+            selectedBorderWidthDp = 1.0f, selectedBorderOpacity = 0.42f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "bold_topbar", "Top Notch", "টপ নচ", "Top", "টপ",
+        BottomNavPrefs(
+            activePresetId = "bold_topbar",
+            barHeightDp = 60f, barWidthFraction = 1.0f, barRoundnessDp = 16f,
+            barBgOpacity = 0.62f, barBlurStrength = 0.88f, barBorderWidthDp = 0.8f, barBorderOpacity = 0.14f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.TOP_BAR, selectedRoundnessDp = 12f,
+            selectedBorderWidthDp = 3.0f, selectedBorderOpacity = 0.95f,
+            indicatorAlwaysVisible = true, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "soft_cushion", "Cloud Cushion", "ক্লাউড কুশন", "Plush", "সফট",
+        BottomNavPrefs(
+            activePresetId = "soft_cushion",
+            barHeightDp = 70f, barWidthFraction = 0.96f, barRoundnessDp = 36f,
+            barBgOpacity = 0.56f, barBlurStrength = 1.0f, barBorderWidthDp = 0.6f, barBorderOpacity = 0.10f,
+            iconSizeDp = 24f, labelSizeSp = 10.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.FILL_PILL, selectedRoundnessDp = 32f,
+            selectedBorderWidthDp = 1.2f, selectedBorderOpacity = 0.34f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "edge_bar", "Edge Bar", "এজ বার", "Wide", "চওড়া",
+        BottomNavPrefs(
+            activePresetId = "edge_bar",
+            barHeightDp = 62f, barWidthFraction = 1.0f, barRoundnessDp = 0f,
+            barBgOpacity = 0.86f, barBlurStrength = 0.70f, barBorderWidthDp = 0.75f, barBorderOpacity = 0.18f,
+            iconSizeDp = 21f, labelSizeSp = 10f, fontWeight = NavFontWeightMode.MEDIUM,
+            showLabels = true, activeLabelOnly = false, showHubOrb = false,
+            selectedBorderStyle = NavSelectedBorderStyle.TOP_BAR, selectedRoundnessDp = 0f,
+            selectedBorderWidthDp = 2.5f, selectedBorderOpacity = 0.90f,
+            indicatorAlwaysVisible = true, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "expand_label", "Active Label", "অ্যাক্টিভ লেবেল", "Smart", "স্মার্ট",
+        BottomNavPrefs(
+            activePresetId = "expand_label",
+            barHeightDp = 58f, barWidthFraction = 0.96f, barRoundnessDp = 30f,
+            barBgOpacity = 0.44f, barBlurStrength = 0.90f, barBorderWidthDp = 0.7f, barBorderOpacity = 0.12f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = true, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.GRADIENT, selectedRoundnessDp = 26f,
+            selectedBorderWidthDp = 1.3f, selectedBorderOpacity = 0.50f,
+            indicatorAlwaysVisible = true, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "feather_glass", "Feather Glass", "ফেদার গ্লাস", "Ultra", "আল্ট্রা",
+        BottomNavPrefs(
+            activePresetId = "feather_glass",
+            barHeightDp = 54f, barWidthFraction = 0.90f, barRoundnessDp = 28f,
+            barBgOpacity = 0.24f, barBlurStrength = 0.85f, barBorderWidthDp = 0.4f, barBorderOpacity = 0.14f,
+            iconSizeDp = 19f, labelSizeSp = 8.5f, fontWeight = NavFontWeightMode.REGULAR,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.NONE, selectedRoundnessDp = 24f,
+            selectedBorderWidthDp = 0.6f, selectedBorderOpacity = 0.20f,
+            indicatorAlwaysVisible = false, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "monolith_solid", "Monolith", "মনোলিথ", "Solid", "সলিড",
+        BottomNavPrefs(
+            activePresetId = "monolith_solid",
+            barHeightDp = 60f, barWidthFraction = 0.96f, barRoundnessDp = 20f,
+            barBgOpacity = 0.96f, barBlurStrength = 0.0f, barBorderWidthDp = 1.4f, barBorderOpacity = 0.28f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.EXTRABOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.SOLID, selectedRoundnessDp = 16f,
+            selectedBorderWidthDp = 1.8f, selectedBorderOpacity = 0.85f,
+            indicatorAlwaysVisible = true, deblurInsideLens = false,
+        ),
+    ),
+    NavBarPreset(
+        "zen_icons", "Zen Icons", "জেন আইকন", "Pure", "পিওর",
+        BottomNavPrefs(
+            activePresetId = "zen_icons",
+            barHeightDp = 54f, barWidthFraction = 0.88f, barRoundnessDp = 28f,
+            barBgOpacity = 0.30f, barBlurStrength = 1.0f, barBorderWidthDp = 0f, barBorderOpacity = 0f,
+            iconSizeDp = 24f, labelSizeSp = 9f, fontWeight = NavFontWeightMode.REGULAR,
+            showLabels = false, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.NONE, selectedRoundnessDp = 28f,
+            selectedBorderWidthDp = 0.8f, selectedBorderOpacity = 0.25f,
+            indicatorAlwaysVisible = false, deblurInsideLens = true,
+        ),
+    ),
+)
+
 enum class ReaderTheme { PAPER, SEPIA, SLATE, DARK }
 enum class LegalDocKind { PRIVACY, DMCA, TERMS }
 

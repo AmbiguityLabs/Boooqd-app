@@ -137,6 +137,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
@@ -182,8 +183,11 @@ import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BottomNavGlassStyle
+import com.example.openshelf.model.BottomNavPrefs
 import com.example.openshelf.model.FeedPreferences
 import com.example.openshelf.model.MenuShortcutId
+import com.example.openshelf.model.NavFontWeightMode
+import com.example.openshelf.model.NavSelectedBorderStyle
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import androidx.compose.foundation.layout.defaultMinSize
@@ -1006,7 +1010,7 @@ fun BoooqdSlideOverDrawer(
             MenuShortcutId.AUTHORS -> onSelectHubSection(2)
             MenuShortcutId.PROFILE -> onSelectTab(OpenShelfTab.PROFILE)
             MenuShortcutId.SETTINGS -> onSelectTab(OpenShelfTab.SETTINGS)
-            MenuShortcutId.MOOD -> onOpenMood()
+            MenuShortcutId.MOOD -> onOpenThemes()
             MenuShortcutId.NOTIFICATIONS -> onOpenNotifications()
             MenuShortcutId.CONTINUE_READING -> onQuickContinueReading()
             MenuShortcutId.TOGGLE_THEME -> onToggleDarkLight()
@@ -1179,13 +1183,14 @@ fun BoooqdSlideOverDrawer(
                     )
                     val toolsIds = setOf(
                         MenuShortcutId.NOTIFICATIONS,
-                        MenuShortcutId.MOOD,
                         MenuShortcutId.TOGGLE_THEME,
                         MenuShortcutId.APPEARANCE_THEMES,
                     )
                     val discoverShortcuts = shortcutsToShow.filter { it in discoverIds }
                     val toolShortcuts = shortcutsToShow.filter { it in toolsIds }
-                    val pinnedTabShortcuts = shortcutsToShow.filter { it !in discoverIds && it !in toolsIds }
+                    val pinnedTabShortcuts = shortcutsToShow.filter {
+                        it !in discoverIds && it !in toolsIds && it != MenuShortcutId.MOOD
+                    }
 
                     if (discoverShortcuts.isNotEmpty()) {
                         Spacer(Modifier.height(4.dp))
@@ -1398,163 +1403,171 @@ private object BoooqdFrostGrainTile {
 }
 
 /**
- * Shared Frosted Glass Backdrop supporting two distinct aesthetic variants:
- * - [BottomNavGlassStyle.TRANSPARENT] -> **Clear (iOS)**: crystal-clear translucent optics with curved
- *   chromatic rim dispersion and sharp specular catchlights.
- * - [BottomNavGlassStyle.BLUR] -> **Blur (One UI)**: creamy satin frosted diffusion with subtle warm/cool
- *   atmospheric blend and lightweight tiled frosted micro-grain.
+ * Shared Frosted Glass Backdrop:
+ * - At rest (transparentProgress = 0f): true GPU-blurred backdrop (Android 12+) beneath a calm,
+ *   light translucent veil (NOT solid), with zero harsh white shine on dark mode.
+ * - On click, touch, hold, scrub, or hover (transparentProgress -> 1f): smoothly dials blur down
+ *   and drops tint opacity so the surface transitions into crystal-clear transparent glass alongside
+ *   the popping LiquidGlassSlidingLens.
  */
 @Composable
 fun BoooqdFrostedGlassBackdrop(
-    glassStyle: BottomNavGlassStyle,
+    @Suppress("UNUSED_PARAMETER") glassStyle: BottomNavGlassStyle,
     isDark: Boolean,
     shape: Shape,
     modifier: Modifier = Modifier,
     frostLevel: Float = LocalBoooqdGlassFrost.current,
     isPopover: Boolean = false,
     hovered: Boolean = false,
+    transparentProgress: Float = if (hovered) 1f else 0f,
+    useLiveBackdrop: Boolean = false,
+    bgOpacityOverride: Float? = null,
+    blurStrengthOverride: Float? = null,
+    borderWidthDp: Float? = null,
+    borderOpacityOverride: Float? = null,
 ) {
-    val isBlur = glassStyle == BottomNavGlassStyle.BLUR
-    val glass = LocalBoooqdGlass.current
-    val primaryTint = MaterialTheme.colorScheme.primary
-    val tertiaryTint = MaterialTheme.colorScheme.tertiary
     val clampedFrost = frostLevel.coerceIn(0.25f, 1.0f)
+    val p = transparentProgress.coerceIn(0f, 1f)
+    val backdrop = if (useLiveBackdrop) LocalBoooqdBackdrop.current else null
+    val density = LocalDensity.current
+    val baseSurfaceBg = MaterialTheme.colorScheme.background
+    val canHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null && !isPopover
+    var selfRootOffset by remember { mutableStateOf(Offset.Zero) }
 
-    val fillTint = when {
-        isDark && isPopover -> Color(0xFF0A0A0C).copy(alpha = if (isBlur) 0.96f else 0.90f)
-        isDark && isBlur -> Color(0xFF070709).copy(alpha = (0.80f + 0.16f * clampedFrost).coerceIn(0.76f, 0.96f))
-        isDark -> Color(0xFF000000).copy(alpha = (0.48f + 0.28f * clampedFrost).coerceIn(0.42f, 0.80f))
-        isPopover -> Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.96f else 0.86f)
-        isBlur -> Color(0xFFF6F7FB).copy(alpha = (0.68f + 0.26f * clampedFrost).coerceIn(0.64f, 0.95f))
-        else -> Color(0xFFFFFFFF).copy(alpha = (0.20f + 0.26f * clampedFrost).coerceIn(0.18f, 0.52f))
-    }
-
-    val borderBrush = if (isBlur) {
-        Brush.verticalGradient(
-            colors = if (isDark) {
-                listOf(
-                    Color.White.copy(alpha = if (hovered) 0.30f else if (isPopover) 0.22f else 0.17f),
-                    Color.White.copy(alpha = if (isPopover) 0.10f else 0.06f),
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = if (hovered) 0.96f else 0.86f),
-                    Color.Black.copy(alpha = if (isPopover) 0.11f else 0.08f),
-                )
-            },
-        )
+    // Full blur at rest (~22.5dp..30dp or user-configured blurStrength), clearing cleanly with p
+    val baseBlurFactor = blurStrengthOverride?.coerceIn(0f, 1f) ?: (0.65f + 0.35f * clampedFrost)
+    val fullBlurDp = 32f * baseBlurFactor
+    val activeBlurDp = fullBlurDp * (1f - p)
+    val activeBlurPx = with(density) { activeBlurDp.dp.toPx() }
+    val quantizedBlurPx = activeBlurPx.toInt().toFloat()
+    val blurEffect = if (canHardwareBlur && quantizedBlurPx >= 1f) {
+        remember(quantizedBlurPx) {
+            runCatching { BlurEffect(quantizedBlurPx, quantizedBlurPx, TileMode.Clamp) }.getOrNull()
+        }
     } else {
-        // Clear (iOS) chromatic dispersion specular bezel
-        Brush.linearGradient(
-            colors = if (isDark) {
-                listOf(
-                    glass.prismCyan.copy(alpha = if (hovered) 0.42f else 0.26f),
-                    Color.White.copy(alpha = if (hovered) 0.40f else 0.24f),
-                    glass.prismViolet.copy(alpha = if (hovered) 0.36f else 0.20f),
-                )
-            } else {
-                listOf(
-                    Color.White.copy(alpha = if (hovered) 0.98f else 0.88f),
-                    glass.prismCyan.copy(alpha = if (hovered) 0.32f else 0.18f),
-                    glass.prismAmber.copy(alpha = if (hovered) 0.22f else 0.12f),
-                )
-            },
-            start = Offset.Zero,
-            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-        )
+        null
     }
 
-    val grainBrush = if (isBlur) BoooqdFrostGrainTile.brush else null
-    val cornerApprox = if (shape == CircleShape) 30f else 22f
+    // Translucent tint veil — never flat solid when live blur is active, zero white shine on black
+    val fillTint = when {
+        isDark && isPopover -> Color(0xFF121216).copy(alpha = 0.90f)
+        isPopover -> Color(0xFFFBFBFD).copy(alpha = 0.92f)
+        bgOpacityOverride != null -> {
+            val restAlpha = bgOpacityOverride.coerceIn(0.05f, 0.96f)
+            val activeAlpha = (restAlpha * 0.28f).coerceAtLeast(0.05f)
+            val baseCol = if (isDark) Color(0xFF0A0A0D) else Color(0xFFF7F8FC)
+            baseCol.copy(alpha = restAlpha + (activeAlpha - restAlpha) * p)
+        }
+        isDark && canHardwareBlur -> {
+            val restAlpha = 0.36f + 0.12f * clampedFrost
+            val activeAlpha = 0.11f
+            Color(0xFF0A0A0D).copy(alpha = restAlpha + (activeAlpha - restAlpha) * p)
+        }
+        isDark -> {
+            val restAlpha = 0.56f + 0.14f * clampedFrost
+            val activeAlpha = 0.22f
+            Color(0xFF101014).copy(alpha = restAlpha + (activeAlpha - restAlpha) * p)
+        }
+        canHardwareBlur -> {
+            val restAlpha = 0.40f + 0.12f * clampedFrost
+            val activeAlpha = 0.14f
+            Color(0xFFF7F8FC).copy(alpha = restAlpha + (activeAlpha - restAlpha) * p)
+        }
+        else -> {
+            val restAlpha = 0.62f + 0.14f * clampedFrost
+            val activeAlpha = 0.26f
+            Color(0xFFF7F8FC).copy(alpha = restAlpha + (activeAlpha - restAlpha) * p)
+        }
+    }
+
+    // Delicate uniform hairline edge — zero loud white shine on dark mode
+    val resolvedBorderAlpha = borderOpacityOverride?.coerceIn(0f, 0.95f) ?: if (isDark) {
+        if (isPopover) 0.10f else (0.07f + 0.06f * p)
+    } else {
+        if (isPopover) 0.07f else (0.06f + 0.03f * p)
+    }
+    val resolvedBorderWidth = (borderWidthDp ?: if (isPopover) 0.75f else 0.65f).coerceAtLeast(0f)
+    val borderColor = if (isDark) {
+        Color.White.copy(alpha = resolvedBorderAlpha)
+    } else {
+        Color.Black.copy(alpha = resolvedBorderAlpha)
+    }
+
+    val grainBrush = BoooqdFrostGrainTile.brush
+    val grainAlpha = (0.020f + 0.015f * clampedFrost) * (1f - 0.75f * p) * baseBlurFactor.coerceIn(0.15f, 1f)
 
     Box(
         modifier = modifier
+            .then(
+                if (useLiveBackdrop) {
+                    Modifier.onGloballyPositioned { selfRootOffset = it.positionInRoot() }
+                } else {
+                    Modifier
+                },
+            )
             .shadow(
                 elevation = if (isDark) {
-                    if (isPopover) 12.dp else if (hovered) 6.dp else 0.dp
+                    if (isPopover) 10.dp else (0f + 5f * p).dp
                 } else {
-                    if (isPopover) 18.dp else if (hovered) 14.dp else if (isBlur) 10.dp else 6.dp
+                    if (isPopover) 14.dp else (4f + 5f * p).dp
                 },
                 shape = shape,
                 clip = false,
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.60f else if (isPopover) 0.20f else 0.14f),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.35f else if (isPopover) 0.12f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else if (isPopover) 0.16f else 0.10f),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else if (isPopover) 0.08f else 0.05f),
             )
-            .background(fillTint, shape)
-            .then(
-                if (isBlur) {
-                    Modifier.background(
-                        brush = Brush.linearGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = if (hovered) 0.14f else 0.08f),
-                                    primaryTint.copy(alpha = 0.05f),
-                                    tertiaryTint.copy(alpha = 0.04f),
-                                    Color.Transparent,
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = if (hovered) 0.62f else 0.44f),
-                                    primaryTint.copy(alpha = 0.05f),
-                                    tertiaryTint.copy(alpha = 0.04f),
-                                    Color.White.copy(alpha = 0.18f),
-                                )
-                            },
-                            start = Offset.Zero,
-                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-                        ),
-                        shape = shape,
-                    )
-                } else {
-                    // Clear (iOS): top meniscus catchlight + optical bottom bounce
-                    Modifier.background(
-                        brush = Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = if (hovered) 0.16f else 0.08f),
-                                    Color.Transparent,
-                                    glass.prismCyan.copy(alpha = if (hovered) 0.08f else 0.03f),
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = if (hovered) 0.56f else 0.34f),
-                                    Color.Transparent,
-                                    primaryTint.copy(alpha = 0.03f),
-                                )
-                            },
-                        ),
-                        shape = shape,
-                    )
-                },
-            )
-            .then(
-                if (!isBlur && !isPopover) {
-                    Modifier.boooqdPrismLensEffect(
-                        cornerRadiusDp = cornerApprox,
-                        animated = false,
-                        prismStrength = if (hovered) 0.56f else 0.36f,
-                        borderWidthDp = 0f,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .clip(shape)
-            .then(
-                if (grainBrush != null) {
-                    Modifier.drawBehind {
-                        drawRect(brush = grainBrush, alpha = 0.035f + 0.03f * clampedFrost)
+            .clip(shape),
+    ) {
+        // Real GPU-blurred backdrop sampled strictly when explicitly opted in (prevents recursion!)
+        if (useLiveBackdrop && backdrop != null && !isPopover) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        renderEffect = blurEffect
+                        clip = true
+                        this.shape = shape
                     }
-                } else {
-                    Modifier
-                },
+                    .drawBehind {
+                        drawRect(baseSurfaceBg)
+                        if (backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
+                            val dx = backdrop.rootOffset.x - selfRootOffset.x
+                            val dy = backdrop.rootOffset.y - selfRootOffset.y
+                            translate(left = dx, top = dy) {
+                                drawLayer(backdrop.layer)
+                            }
+                        }
+                    },
             )
-            .border(
-                width = if (isPopover) 0.85.dp else if (hovered) 0.9.dp else 0.7.dp,
-                brush = borderBrush,
-                shape = shape,
-            ),
-    )
+        }
+
+        // Clean translucent tint veil + whisper-subtle frost grain + hairline edge
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(fillTint, shape)
+                .then(
+                    if (grainBrush != null && grainAlpha > 0.004f) {
+                        Modifier.drawBehind {
+                            drawRect(brush = grainBrush, alpha = grainAlpha)
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (resolvedBorderWidth > 0.05f && resolvedBorderAlpha > 0.005f) {
+                        Modifier.border(
+                            width = resolvedBorderWidth.dp,
+                            color = borderColor,
+                            shape = shape,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+    }
 }
 
 @Composable
@@ -1565,6 +1578,12 @@ private fun EdgelessGlassBackdrop(
     modifier: Modifier = Modifier,
     isPopover: Boolean = false,
     hovered: Boolean = false,
+    transparentProgress: Float = if (hovered) 1f else 0f,
+    useLiveBackdrop: Boolean = false,
+    bgOpacityOverride: Float? = null,
+    blurStrengthOverride: Float? = null,
+    borderWidthDp: Float? = null,
+    borderOpacityOverride: Float? = null,
 ) {
     BoooqdFrostedGlassBackdrop(
         glassStyle = glassStyle,
@@ -1572,22 +1591,26 @@ private fun EdgelessGlassBackdrop(
         shape = shape,
         isPopover = isPopover,
         hovered = hovered,
+        transparentProgress = transparentProgress,
+        useLiveBackdrop = useLiveBackdrop,
+        bgOpacityOverride = bgOpacityOverride,
+        blurStrengthOverride = blurStrengthOverride,
+        borderWidthDp = borderWidthDp,
+        borderOpacityOverride = borderOpacityOverride,
         modifier = modifier,
     )
 }
 
 @Composable
 fun BoooqdFrostedInteractionPill(
-    glassStyle: BottomNavGlassStyle,
+    @Suppress("UNUSED_PARAMETER") glassStyle: BottomNavGlassStyle,
     isDark: Boolean,
     shape: Shape,
     modifier: Modifier = Modifier,
     frostLevel: Float = LocalBoooqdGlassFrost.current,
 ) {
-    val isBlur = glassStyle == BottomNavGlassStyle.BLUR
-    val glass = LocalBoooqdGlass.current
     val clampedFrost = frostLevel.coerceIn(0.25f, 1.0f)
-    val grainBrush = if (isBlur) BoooqdFrostGrainTile.brush else null
+    val grainBrush = BoooqdFrostGrainTile.brush
 
     Box(
         modifier = modifier.clip(shape),
@@ -1596,44 +1619,16 @@ fun BoooqdFrostedInteractionPill(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    brush = if (isBlur) {
-                        Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.24f + 0.08f * clampedFrost),
-                                    Color.White.copy(alpha = 0.10f + 0.05f * clampedFrost),
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = (0.72f + 0.20f * clampedFrost).coerceAtMost(0.96f)),
-                                    Color.White.copy(alpha = (0.48f + 0.18f * clampedFrost).coerceAtMost(0.76f)),
-                                )
-                            },
-                        )
+                    color = if (isDark) {
+                        Color.White.copy(alpha = 0.07f + 0.02f * clampedFrost)
                     } else {
-                        Brush.linearGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = 0.20f + 0.06f * clampedFrost),
-                                    glass.prismCyan.copy(alpha = 0.10f),
-                                    Color.White.copy(alpha = 0.07f),
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = 0.56f + 0.14f * clampedFrost),
-                                    glass.prismCyan.copy(alpha = 0.12f),
-                                    Color.White.copy(alpha = 0.22f),
-                                )
-                            },
-                            start = Offset.Zero,
-                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-                        )
+                        Color.White.copy(alpha = (0.48f + 0.14f * clampedFrost).coerceAtMost(0.68f))
                     },
                 )
                 .then(
                     if (grainBrush != null) {
                         Modifier.drawBehind {
-                            drawRect(brush = grainBrush, alpha = 0.045f)
+                            drawRect(brush = grainBrush, alpha = 0.022f)
                         }
                     } else {
                         Modifier
@@ -1646,39 +1641,13 @@ fun BoooqdFrostedInteractionPill(
                 .drawBehind {
                     val corner = CornerRadius(size.height / 2f, size.height / 2f)
                     drawRoundRect(
-                        brush = if (isBlur) {
-                            Brush.verticalGradient(
-                                colors = if (isDark) {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.34f),
-                                        Color.White.copy(alpha = 0.08f),
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.92f),
-                                        Color.Black.copy(alpha = 0.08f),
-                                    )
-                                },
-                            )
+                        color = if (isDark) {
+                            Color.White.copy(alpha = 0.12f)
                         } else {
-                            Brush.linearGradient(
-                                colors = if (isDark) {
-                                    listOf(
-                                        glass.prismCyan.copy(alpha = 0.52f),
-                                        Color.White.copy(alpha = 0.44f),
-                                        glass.prismViolet.copy(alpha = 0.36f),
-                                    )
-                                } else {
-                                    listOf(
-                                        Color.White.copy(alpha = 0.92f),
-                                        glass.prismCyan.copy(alpha = 0.38f),
-                                        Color.White.copy(alpha = 0.45f),
-                                    )
-                                },
-                            )
+                            Color.Black.copy(alpha = 0.06f)
                         },
                         cornerRadius = corner,
-                        style = Stroke(width = 0.75.dp.toPx()),
+                        style = Stroke(width = 0.6.dp.toPx()),
                     )
                 },
         )
@@ -1701,198 +1670,277 @@ private fun LiquidGlassInteractionPill(
 }
 
 /**
- * Refined raised clear Liquid Glass loupe lens inspired by iOS 26 / concept glass tab bars,
- * intentionally restrained so the edges stay crisp and clean (no extreme chromatic warping)
- * and the vertical lift stays subtle (~2.dp at rest, ~3.5.dp when actively pressed/scrubbed).
+ * Shared renderer for all 10 customizable selected-item border & indicator styles.
+ * Used identically by both the real bottom navigation bar and the live Settings preview.
+ */
+@Composable
+fun BoooqdSelectedBorderOverlay(
+    style: NavSelectedBorderStyle,
+    roundnessDp: Float,
+    borderWidthDp: Float,
+    borderOpacity: Float,
+    accentTint: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val glass = LocalBoooqdGlass.current
+    val alpha = borderOpacity.coerceIn(0f, 1f)
+    if (style == NavSelectedBorderStyle.NONE || alpha <= 0.005f) return
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val strokePx = borderWidthDp.coerceIn(0.5f, 4.0f).dp.toPx()
+        val half = strokePx * 0.5f
+        val maxR = minOf(w, h) * 0.5f
+        val r = roundnessDp.dp.toPx().coerceIn(0f, maxR)
+        val innerR = (r - half).coerceAtLeast(0f)
+        val cr = CornerRadius(innerR, innerR)
+
+        when (style) {
+            NavSelectedBorderStyle.NONE -> Unit
+            NavSelectedBorderStyle.SOLID -> {
+                drawRoundRect(
+                    color = accentTint.copy(alpha = alpha),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = strokePx),
+                )
+            }
+            NavSelectedBorderStyle.GRADIENT -> {
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            accentTint.copy(alpha = alpha),
+                            Color.White.copy(alpha = (if (isDark) 0.25f else 0.45f) * alpha),
+                            glass.prismCyan.copy(alpha = (alpha * 0.85f).coerceIn(0f, 1f)),
+                            accentTint.copy(alpha = (alpha * 0.90f).coerceIn(0f, 1f)),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(w, h),
+                    ),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = strokePx),
+                )
+            }
+            NavSelectedBorderStyle.DASHED -> {
+                val dashLen = 6.dp.toPx()
+                val gapLen = 4.dp.toPx()
+                drawRoundRect(
+                    color = accentTint.copy(alpha = alpha),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(
+                        width = strokePx,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashLen, gapLen), 0f),
+                    ),
+                )
+            }
+            NavSelectedBorderStyle.DOUBLE -> {
+                drawRoundRect(
+                    color = accentTint.copy(alpha = alpha),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = (strokePx * 0.72f).coerceAtLeast(0.6.dp.toPx())),
+                )
+                val inset = strokePx + 2.2.dp.toPx()
+                val secondR = (r - inset).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = accentTint.copy(alpha = (alpha * 0.55f).coerceIn(0f, 1f)),
+                    topLeft = Offset(inset, inset),
+                    size = Size((w - inset * 2f).coerceAtLeast(1f), (h - inset * 2f).coerceAtLeast(1f)),
+                    cornerRadius = CornerRadius(secondR, secondR),
+                    style = Stroke(width = (strokePx * 0.55f).coerceAtLeast(0.5.dp.toPx())),
+                )
+            }
+            NavSelectedBorderStyle.GLOW -> {
+                drawRoundRect(
+                    color = accentTint.copy(alpha = (alpha * 0.28f).coerceIn(0f, 1f)),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = strokePx * 2.6f),
+                )
+                drawRoundRect(
+                    color = accentTint.copy(alpha = alpha),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = strokePx),
+                )
+            }
+            NavSelectedBorderStyle.BOTTOM_BAR -> {
+                val barW = (w * 0.48f).coerceAtLeast(14.dp.toPx())
+                val barH = strokePx.coerceIn(1.5.dp.toPx(), 4.5.dp.toPx())
+                val barX = (w - barW) * 0.5f
+                val barY = h - barH - 2.dp.toPx()
+                val barR = (barH * 0.5f).coerceAtMost(roundnessDp.dp.toPx())
+                drawRoundRect(
+                    color = accentTint.copy(alpha = alpha),
+                    topLeft = Offset(barX, barY),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(barR, barR),
+                )
+            }
+            NavSelectedBorderStyle.TOP_BAR -> {
+                val barW = (w * 0.48f).coerceAtLeast(14.dp.toPx())
+                val barH = strokePx.coerceIn(1.5.dp.toPx(), 4.5.dp.toPx())
+                val barX = (w - barW) * 0.5f
+                val barY = 2.dp.toPx()
+                val barR = (barH * 0.5f).coerceAtMost(roundnessDp.dp.toPx())
+                drawRoundRect(
+                    color = accentTint.copy(alpha = alpha),
+                    topLeft = Offset(barX, barY),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(barR, barR),
+                )
+            }
+            NavSelectedBorderStyle.DOT -> {
+                val dotRadius = (strokePx * 0.95f + 1.2.dp.toPx()).coerceIn(2.2.dp.toPx(), 4.2.dp.toPx())
+                drawCircle(
+                    color = accentTint.copy(alpha = alpha),
+                    radius = dotRadius,
+                    center = Offset(w * 0.5f, h - dotRadius - 2.5.dp.toPx()),
+                )
+            }
+            NavSelectedBorderStyle.FILL_PILL -> {
+                drawRoundRect(
+                    color = accentTint.copy(alpha = (alpha * 0.24f).coerceIn(0f, 0.45f)),
+                    topLeft = Offset.Zero,
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    color = accentTint.copy(alpha = (alpha * 0.48f).coerceIn(0f, 0.7f)),
+                    topLeft = Offset(half, half),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = (strokePx * 0.7f).coerceAtLeast(0.6.dp.toPx())),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Touch/hover-only optical Liquid Glass pop lens:
+ * - Deblurs the live scrolling background STRICTLY inside this smooth rounded contour
+ *   while the rest of the capsule around it remains fully blurred.
  */
 @Composable
 private fun LiquidGlassSlidingLens(
-    glassStyle: BottomNavGlassStyle,
+    @Suppress("UNUSED_PARAMETER") glassStyle: BottomNavGlassStyle,
     isDark: Boolean,
     shape: Shape,
     activeMotion: Boolean,
     modifier: Modifier = Modifier,
-    cornerRadiusFraction: Float = 0.44f,
+    cornerRadiusFraction: Float = 0.50f,
+    cornerRadiusDp: Float? = null,
     frostLevel: Float = LocalBoooqdGlassFrost.current,
+    accentTint: Color = MaterialTheme.colorScheme.primary,
+    selectedBorderStyle: NavSelectedBorderStyle = NavSelectedBorderStyle.GRADIENT,
+    selectedBorderWidthDp: Float = 1.2f,
+    selectedBorderOpacity: Float = 0.45f,
+    deblurInsideLens: Boolean = true,
+    useLiveBackdrop: Boolean = false,
+    originInRootProvider: (() -> Offset)? = null,
 ) {
-    val isBlur = glassStyle == BottomNavGlassStyle.BLUR
-    val clampedFrost = frostLevel.coerceIn(0.25f, 1.0f)
-    val grainBrush = if (isBlur) BoooqdFrostGrainTile.brush else null
+    val backdrop = if (useLiveBackdrop && deblurInsideLens) LocalBoooqdBackdrop.current else null
+    val baseSurfaceBg = MaterialTheme.colorScheme.background
+    val grainBrush = BoooqdFrostGrainTile.brush
 
     Box(
         modifier = modifier
             .shadow(
                 elevation = if (isDark) {
-                    if (activeMotion) 8.dp else 4.dp
+                    if (activeMotion) 6.dp else 3.dp
                 } else {
-                    if (activeMotion) 10.dp else 6.dp
+                    if (activeMotion) 9.dp else 5.dp
                 },
                 shape = shape,
                 clip = false,
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.56f else 0.16f),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.15f),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.07f),
             )
-            .clip(shape)
+            .graphicsLayer {
+                clip = true
+                this.shape = shape
+            }
             .drawBehind {
                 val w = size.width
                 val h = size.height
-                val cr = CornerRadius(minOf(w, h) * cornerRadiusFraction, minOf(w, h) * cornerRadiusFraction)
+                val maxR = minOf(w, h) * 0.5f
+                val r = cornerRadiusDp?.dp?.toPx()?.coerceIn(0f, maxR) ?: (minOf(w, h) * cornerRadiusFraction)
+                val cr = CornerRadius(r, r)
 
-                // 1. Clean translucent optical lens body
-                val bodyBrush = if (isBlur) {
-                    Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = 0.18f + 0.06f * clampedFrost),
-                                Color(0xFFFFFFFF).copy(alpha = 0.08f + 0.03f * clampedFrost),
-                                Color(0xFFFFFFFF).copy(alpha = 0.12f + 0.04f * clampedFrost),
-                            )
-                        } else {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = (0.68f + 0.16f * clampedFrost).coerceAtMost(0.90f)),
-                                Color(0xFFF6F8FC).copy(alpha = (0.44f + 0.16f * clampedFrost).coerceAtMost(0.72f)),
-                                Color(0xFFFFFFFF).copy(alpha = (0.58f + 0.14f * clampedFrost).coerceAtMost(0.82f)),
-                            )
-                        },
-                    )
-                } else {
-                    // Crystal-clear optical glass center (minimal tint, crisp depth)
-                    Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = 0.16f),
-                                Color(0xFFFFFFFF).copy(alpha = 0.03f),
-                                Color(0xFF0A0A0D).copy(alpha = 0.08f),
-                                Color(0xFFEAF2FF).copy(alpha = 0.12f),
-                            )
-                        } else {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = 0.48f),
-                                Color(0xFFFFFFFF).copy(alpha = 0.14f),
-                                Color(0xFFF4F7FC).copy(alpha = 0.10f),
-                                Color(0xFFFFFFFF).copy(alpha = 0.34f),
-                            )
-                        },
-                    )
+                // 0. Live UNBLURRED (deblurred) background strictly inside this round glass area
+                if (backdrop != null && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
+                    val origin = originInRootProvider?.invoke()
+                    if (origin != null) {
+                        val dx = backdrop.rootOffset.x - origin.x
+                        val dy = backdrop.rootOffset.y - origin.y
+                        drawRect(baseSurfaceBg)
+                        translate(left = dx, top = dy) {
+                            drawLayer(backdrop.layer)
+                        }
+                    }
                 }
-                drawRoundRect(brush = bodyBrush, cornerRadius = cr)
 
-                // 2. Subtle frosted micro-grain for One UI Blur style only
+                // 1. Ultra-light crystal-clear glass tint
+                drawRoundRect(
+                    color = if (isDark) {
+                        Color(0xFF0A0A0D).copy(alpha = 0.08f)
+                    } else {
+                        Color.White.copy(alpha = 0.14f)
+                    },
+                    cornerRadius = cr,
+                )
+
+                // 2. Whisper-subtle frost grain
                 if (grainBrush != null) {
-                    drawRoundRect(brush = grainBrush, cornerRadius = cr, alpha = 0.035f)
+                    drawRoundRect(brush = grainBrush, cornerRadius = cr, alpha = 0.010f)
                 }
 
-                // 3. Soft curved top meniscus glass highlight (clipped to exact lens shape)
-                val topBandH = h * 0.24f
-                drawRect(
+                // 3. Smooth round upper meniscus catchlight
+                drawRoundRect(
                     brush = Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color(0xFFEFF5FF).copy(alpha = if (isBlur) 0.22f else 0.30f),
-                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.06f else 0.09f),
-                                Color.Transparent,
-                            )
-                        } else {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.70f else 0.78f),
-                                Color(0xFFEEF4FF).copy(alpha = if (isBlur) 0.22f else 0.26f),
-                                Color.Transparent,
-                            )
-                        },
-                        startY = 0f,
-                        endY = topBandH,
+                        0.0f to if (isDark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.46f),
+                        0.26f to Color.Transparent,
+                        0.76f to Color.Transparent,
+                        1.0f to if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.32f),
                     ),
-                    size = Size(w, topBandH),
+                    cornerRadius = cr,
                 )
 
-                // 4. Soft curved bottom bounce reflection (clipped to exact lens shape)
-                val bottomBandH = h * 0.20f
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color.Transparent,
-                                Color(0xFFE6F0FF).copy(alpha = if (isBlur) 0.10f else 0.15f),
-                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.18f else 0.24f),
-                            )
-                        } else {
-                            listOf(
-                                Color.Transparent,
-                                Color(0xFFDCE6F5).copy(alpha = if (isBlur) 0.14f else 0.18f),
-                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.48f else 0.56f),
-                            )
-                        },
-                        startY = h - bottomBandH,
-                        endY = h,
-                    ),
-                    topLeft = Offset(0f, h - bottomBandH),
-                    size = Size(w, bottomBandH),
-                )
-
-                // 5. Gentle optical side-wall shading so the lens feels convex without edge distortion
+                // 4. Gentle side depth shading for convex optical dome feel
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
-                        0.0f to (if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF101828).copy(alpha = 0.055f)),
-                        0.12f to Color.Transparent,
-                        0.88f to Color.Transparent,
-                        1.0f to (if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF101828).copy(alpha = 0.055f)),
+                        0.0f to (if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0F172A).copy(alpha = 0.045f)),
+                        0.18f to Color.Transparent,
+                        0.82f to Color.Transparent,
+                        1.0f to (if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0F172A).copy(alpha = 0.045f)),
                     ),
                     cornerRadius = cr,
-                )
-
-                // 6. Clean razor-fine inner bevel rim (crisp white/silver top & bottom, quiet sides)
-                val innerInset = 1.dp.toPx()
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color(0xFFF5F9FF).copy(alpha = 0.38f),
-                                Color.Transparent,
-                                Color(0xFFEAF2FF).copy(alpha = 0.22f),
-                            )
-                        } else {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = 0.72f),
-                                Color.Transparent,
-                                Color(0xFFFFFFFF).copy(alpha = 0.42f),
-                            )
-                        },
-                    ),
-                    topLeft = Offset(innerInset, innerInset),
-                    size = Size((w - innerInset * 2f).coerceAtLeast(1f), (h - innerInset * 2f).coerceAtLeast(1f)),
-                    cornerRadius = CornerRadius(
-                        (cr.x - innerInset).coerceAtLeast(1f),
-                        (cr.y - innerInset).coerceAtLeast(1f),
-                    ),
-                    style = Stroke(width = 0.85.dp.toPx()),
-                )
-
-                // 7. Crisp outer specular hairline edge (neutral crystal — no harsh rainbow/chromatic blobs)
-                val strokeW = 0.9.dp.toPx()
-                val halfStroke = strokeW * 0.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = if (isDark) {
-                            listOf(
-                                Color(0xFFF8FBFF).copy(alpha = if (activeMotion) 0.86f else 0.72f),
-                                Color(0xFFFFFFFF).copy(alpha = 0.16f),
-                                Color(0xFFDCEBFF).copy(alpha = if (activeMotion) 0.62f else 0.48f),
-                            )
-                        } else {
-                            listOf(
-                                Color(0xFFFFFFFF).copy(alpha = 0.96f),
-                                Color(0xFF0F172A).copy(alpha = 0.10f),
-                                Color(0xFFFFFFFF).copy(alpha = 0.78f),
-                            )
-                        },
-                    ),
-                    topLeft = Offset(halfStroke, halfStroke),
-                    size = Size((w - strokeW).coerceAtLeast(1f), (h - strokeW).coerceAtLeast(1f)),
-                    cornerRadius = cr,
-                    style = Stroke(width = strokeW),
                 )
             },
-    )
+    ) {
+        BoooqdSelectedBorderOverlay(
+            style = selectedBorderStyle,
+            roundnessDp = cornerRadiusDp ?: 28f,
+            borderWidthDp = selectedBorderWidthDp,
+            borderOpacity = selectedBorderOpacity,
+            accentTint = accentTint,
+            isDark = isDark,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }
 
 @Composable
@@ -1912,6 +1960,7 @@ fun BoooqdUpgradedBottomBar(
     onHubAction: (HubDestinationAction) -> Unit,
     modifier: Modifier = Modifier,
     glassStyle: BottomNavGlassStyle = BottomNavGlassStyle.TRANSPARENT,
+    navPrefs: BottomNavPrefs = BottomNavPrefs(),
     isScrollingHiddenProvider: () -> Boolean = { false },
     onHoldReveal: () -> Unit = {},
     isUploadingBook: Boolean = false,
@@ -1944,6 +1993,27 @@ fun BoooqdUpgradedBottomBar(
     var tabPopPulseSlot by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var tabPopCounter by remember { mutableIntStateOf(0) }
     var hubPopCounter by remember { mutableIntStateOf(0) }
+    var tapLensSlot by remember { mutableStateOf<Int?>(null) }
+    var tapLensActive by remember { mutableStateOf(false) }
+    var tapLensPulseToken by remember { mutableIntStateOf(0) }
+    var hubTapLensActive by remember { mutableStateOf(false) }
+    var hubTapLensToken by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(tapLensPulseToken) {
+        if (tapLensPulseToken > 0) {
+            tapLensActive = true
+            delay(260L)
+            tapLensActive = false
+        }
+    }
+
+    LaunchedEffect(hubTapLensToken) {
+        if (hubTapLensToken > 0) {
+            hubTapLensActive = true
+            delay(260L)
+            hubTapLensActive = false
+        }
+    }
 
     val activeInteractionSlot: Int? = when {
         isScrubbing -> scrubSlot
@@ -1959,6 +2029,8 @@ fun BoooqdUpgradedBottomBar(
         hubMenuOpen ||
         isScrubbing ||
         pressedSlot != null ||
+        tapLensActive ||
+        hubTapLensActive ||
         hoveredSlot != null ||
         isCapsuleHovered ||
         isHubHovered ||
@@ -1973,12 +2045,36 @@ fun BoooqdUpgradedBottomBar(
         derivedStateOf { shouldShowBar || navVisibilityState.value > 0.01f }
     }
 
+    val safeNav = remember(navPrefs) { navPrefs.clamped() }
     val tabCount = mainTabs.size.coerceAtLeast(1)
     val maxIdx = (tabCount - 1).coerceAtLeast(0)
-    val barHeight = 60.dp
+    val barHeight = safeNav.barHeightDp.dp
+    val barShape = RoundedCornerShape(safeNav.barRoundnessDp.dp)
+    val selectedShape = RoundedCornerShape(safeNav.selectedRoundnessDp.dp)
+    val resolvedActiveFontWeight = remember(safeNav.fontWeight) {
+        when (safeNav.fontWeight) {
+            NavFontWeightMode.REGULAR -> FontWeight.Normal
+            NavFontWeightMode.MEDIUM -> FontWeight.Medium
+            NavFontWeightMode.SEMIBOLD -> FontWeight.SemiBold
+            NavFontWeightMode.BOLD -> FontWeight.Bold
+            NavFontWeightMode.EXTRABOLD -> FontWeight.ExtraBold
+        }
+    }
+    val resolvedInactiveFontWeight = remember(safeNav.fontWeight) {
+        when (safeNav.fontWeight) {
+            NavFontWeightMode.REGULAR -> FontWeight.Normal
+            NavFontWeightMode.MEDIUM -> FontWeight.Normal
+            NavFontWeightMode.SEMIBOLD -> FontWeight.Medium
+            NavFontWeightMode.BOLD -> FontWeight.Medium
+            NavFontWeightMode.EXTRABOLD -> FontWeight.SemiBold
+        }
+    }
+    val resolvedIconSize = safeNav.iconSizeDp.dp
+    val resolvedLabelSp = safeNav.labelSizeSp.sp
 
-    // Pure neutral foreground colors (zero theme-shift flashing on press/hover)
-    val activeContentTint = if (glass.isDark) Color.White else Color(0xFF09090B)
+    // Selected tab uses bold theme accent color; unselected stays calm muted neutral
+    val activeContentTint = MaterialTheme.colorScheme.primary
+    val interactiveNeutralTint = if (glass.isDark) Color.White else Color(0xFF09090B)
     val inactiveContentTint = if (glass.isDark) {
         Color.White.copy(alpha = 0.62f)
     } else {
@@ -2234,22 +2330,19 @@ fun BoooqdUpgradedBottomBar(
                     }
                 }
 
-                // Main Row: [ Sleek Edgeless Floating Capsule ] + [ Detached Hub Orb ]
+                // Main Row: [ Customizable Floating Capsule ] + [ Optional Detached Hub Orb ]
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth(safeNav.barWidthFraction),
                 ) {
-                    val capsulePopActive = isCapsuleHovered || pressedSlot != null || isScrubbing
+                    val capsuleTouchActive = pressedSlot != null || isScrubbing || tapLensActive
+                    var capsuleRootOffset by remember { mutableStateOf(Offset.Zero) }
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .height(barHeight)
-                            .boooqdGlassHoverPop(
-                                active = capsulePopActive,
-                                popScale = 1.018f,
-                                velocityBoost = 1.45f,
-                            )
+                            .onGloballyPositioned { capsuleRootOffset = it.positionInRoot() }
                             .pointerInput(mainTabs) {
                                 val totalW = size.width.toFloat().coerceAtLeast(1f)
                                 val padPx = with(density) { 4.dp.toPx() }
@@ -2263,7 +2356,6 @@ fun BoooqdUpgradedBottomBar(
                                             PointerEventType.Enter, PointerEventType.Move -> {
                                                 val pressed = event.changes.firstOrNull { it.pressed }
                                                 if (pressed != null) {
-                                                    isCapsuleHovered = true
                                                     val rel = ((pressed.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
                                                     val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
                                                     pressedSlot = nearestIdx
@@ -2292,6 +2384,8 @@ fun BoooqdUpgradedBottomBar(
                                             }
                                             PointerEventType.Release -> {
                                                 pressedSlot = null
+                                                isCapsuleHovered = false
+                                                hoveredSlot = null
                                             }
                                             else -> Unit
                                         }
@@ -2327,6 +2421,8 @@ fun BoooqdUpgradedBottomBar(
                                         val targetTab = mainTabs[finalSlot].tab
                                         isScrubbing = false
                                         pressedSlot = null
+                                        tapLensSlot = finalSlot
+                                        tapLensPulseToken++
                                         tabPopCounter++
                                         tabPopPulseSlot = finalSlot to tabPopCounter
                                         onSelectMainTab(targetTab)
@@ -2341,14 +2437,17 @@ fun BoooqdUpgradedBottomBar(
                         val capsuleMaxW = maxWidth
                         val horizontalPad = 4.dp
                         val slotWidth = ((capsuleMaxW - horizontalPad * 2) / tabCount.toFloat()).coerceAtLeast(1.dp)
-                        val showTabLabels = slotWidth >= 46.dp
-                        val lensShape = RoundedCornerShape(percent = 44)
-                        val lensRestingOverhang = 2.dp
-                        val lensHeight = barHeight + lensRestingOverhang * 2
+                        val showTabLabels = safeNav.showLabels && slotWidth >= 42.dp
+                        val lensShape = selectedShape
+                        val lensHeight = (barHeight - horizontalPad * 2).coerceAtLeast(1.dp)
 
-                        // Smooth sliding target slot for the raised clear glass lens
+                        // Target slot tracks the finger/cursor while pressing, scrubbing, tapping, or hovering
+                        val capsuleGlassActive = capsuleTouchActive || isCapsuleHovered
                         val desiredSlot = when {
                             isScrubbing -> scrubSlot.toFloat()
+                            pressedSlot != null -> (pressedSlot ?: 0).toFloat()
+                            tapLensActive && tapLensSlot != null -> (tapLensSlot ?: 0).toFloat()
+                            isCapsuleHovered && hoveredSlot != null -> (hoveredSlot ?: 0).toFloat()
                             activeMainIdx >= 0 -> activeMainIdx.toFloat()
                             else -> scrubSlot.toFloat().coerceIn(0f, maxIdx.toFloat())
                         }.coerceIn(0f, maxIdx.toFloat())
@@ -2359,97 +2458,136 @@ fun BoooqdUpgradedBottomBar(
                                 snap()
                             } else {
                                 spring(
-                                    dampingRatio = if (isScrubbing) 0.86f else 0.80f,
-                                    stiffness = if (isScrubbing) 720f else 430f,
+                                    dampingRatio = if (isScrubbing) 0.90f else 0.86f,
+                                    stiffness = if (isScrubbing) 680f else 420f,
                                 )
                             },
                             label = "nav_lens_slot",
                         )
-                        val lensVisibility by animateFloatAsState(
-                            targetValue = if (isHubDestination && !isScrubbing) 0f else 1f,
-                            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                            label = "nav_lens_alpha",
-                        )
-                        val lensActiveLift by animateFloatAsState(
-                            targetValue = if (isScrubbing || pressedSlot != null) 1f else 0f,
+                        // Liquid lens pops on touch/hover (deblurs strictly inside the rounded contour!)
+                        val lensPopProgress by animateFloatAsState(
+                            targetValue = if (capsuleGlassActive) 1f else 0f,
                             animationSpec = if (reducedMotion) {
                                 snap()
+                            } else if (capsuleGlassActive) {
+                                spring(dampingRatio = 0.82f, stiffness = 420f)
                             } else {
-                                spring(dampingRatio = 0.82f, stiffness = 480f)
+                                tween(durationMillis = 220, easing = FastOutSlowInEasing)
                             },
-                            label = "nav_lens_lift",
+                            label = "nav_lens_pop",
                         )
 
-                        // Layer 1: Floating Frosted Glass Capsule (Clear iOS or Blur One UI)
+                        // Layer 1: Full-Blur Capsule honoring every user customization knob
                         EdgelessGlassBackdrop(
                             glassStyle = glassStyle,
                             isDark = glass.isDark,
-                            shape = CircleShape,
-                            hovered = capsulePopActive,
+                            shape = barShape,
+                            hovered = false,
+                            transparentProgress = 0f,
+                            useLiveBackdrop = true,
+                            bgOpacityOverride = safeNav.barBgOpacity,
+                            blurStrengthOverride = safeNav.barBlurStrength,
+                            borderWidthDp = safeNav.barBorderWidthDp,
+                            borderOpacityOverride = safeNav.barBorderOpacity,
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // Layer 2: Subtle raised sliding clear Liquid Glass loupe lens
-                        if (lensVisibility > 0.01f) {
+                        // Layer 1.5: Persistent Selected Border/Indicator (when user enables Always Visible)
+                        if (safeNav.indicatorAlwaysVisible && activeMainIdx >= 0) {
                             val padPx = with(density) { horizontalPad.toPx() }
                             val slotPx = with(density) { slotWidth.toPx() }
-                            val lensExtraW = 4.dp
-                            val lensExtraWPx = with(density) { lensExtraW.toPx() }
-                            val lensWidth = slotWidth + lensExtraW
+                            val persistentSlot = if (capsuleGlassActive) animatedSlot else activeMainIdx.toFloat()
+                            BoooqdSelectedBorderOverlay(
+                                style = safeNav.selectedBorderStyle,
+                                roundnessDp = safeNav.selectedRoundnessDp,
+                                borderWidthDp = safeNav.selectedBorderWidthDp,
+                                borderOpacity = safeNav.selectedBorderOpacity,
+                                accentTint = activeContentTint,
+                                isDark = glass.isDark,
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .size(width = slotWidth, height = lensHeight)
+                                    .graphicsLayer {
+                                        translationX = padPx + persistentSlot.coerceIn(0f, maxIdx.toFloat()) * slotPx
+                                        alpha = (1f - lensPopProgress * 0.85f).coerceIn(0f, 1f)
+                                    },
+                            )
+                        }
+
+                        // Layer 2: Round Liquid Glass Lens — deblurs ONLY this specific rounded area
+                        if (lensPopProgress > 0.01f) {
+                            val padPx = with(density) { horizontalPad.toPx() }
+                            val slotPx = with(density) { slotWidth.toPx() }
 
                             LiquidGlassSlidingLens(
                                 glassStyle = glassStyle,
                                 isDark = glass.isDark,
                                 shape = lensShape,
-                                activeMotion = isScrubbing || pressedSlot != null,
+                                activeMotion = pressedSlot != null || isScrubbing,
+                                cornerRadiusDp = safeNav.selectedRoundnessDp,
+                                accentTint = activeContentTint,
+                                selectedBorderStyle = safeNav.selectedBorderStyle,
+                                selectedBorderWidthDp = safeNav.selectedBorderWidthDp,
+                                selectedBorderOpacity = safeNav.selectedBorderOpacity,
+                                deblurInsideLens = safeNav.deblurInsideLens,
+                                useLiveBackdrop = true,
+                                originInRootProvider = {
+                                    val liveSlot = animatedSlot.coerceIn(0f, maxIdx.toFloat())
+                                    Offset(
+                                        x = capsuleRootOffset.x + padPx + liveSlot * slotPx,
+                                        y = capsuleRootOffset.y + padPx,
+                                    )
+                                },
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
-                                    .requiredSize(width = lensWidth, height = lensHeight)
+                                    .size(width = slotWidth, height = lensHeight)
                                     .graphicsLayer {
-                                        val pagerSlot = if (!isScrubbing) pagerSlotFractionProvider() else null
-                                        val liveSlot = (pagerSlot ?: animatedSlot).coerceIn(0f, maxIdx.toFloat())
+                                        val liveSlot = animatedSlot.coerceIn(0f, maxIdx.toFloat())
                                         val travel = abs(liveSlot - desiredSlot).coerceIn(0f, 1f)
-                                        val liquidStretch = if (reducedMotion) 0f else travel * 0.042f
-                                        val liftScaleX = 1f + 0.028f * lensActiveLift + liquidStretch
-                                        val liftScaleY = 1f + 0.042f * lensActiveLift
+                                        val liquidStretch = if (reducedMotion) 0f else travel * 0.022f
+                                        val p = lensPopProgress
+                                        val uniformPopScale = 0.90f + 0.26f * p
 
-                                        translationX = padPx + liveSlot * slotPx - lensExtraWPx * 0.5f
-                                        scaleX = liftScaleX
-                                        scaleY = liftScaleY
-                                        alpha = lensVisibility
+                                        translationX = padPx + liveSlot * slotPx
+                                        scaleX = uniformPopScale + liquidStretch
+                                        scaleY = uniformPopScale
+                                        alpha = p.coerceIn(0f, 1f)
                                     },
                             )
                         }
 
-                        // Layer 3: Crisp tabs — subtle optical magnification under the raised glass lens
+                        // Layer 3: Crisp tabs — selected is bold theme accent color; idle has zero pill behind it
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(4.dp),
+                                .padding(horizontalPad),
                         ) {
                             mainTabs.forEachIndexed { idx, item ->
                                 val selected = if (isScrubbing) scrubSlot == idx else activeTab == item.tab
-                                val isInteracting = activeInteractionSlot == idx
+                                val isInteracting = activeInteractionSlot == idx || (tapLensActive && tapLensSlot == idx)
                                 val popPulse = if (tabPopPulseSlot?.first == idx) tabPopPulseSlot?.second ?: 0 else 0
                                 val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
-                                val contentTint = if (selected || isInteracting) activeContentTint else inactiveContentTint
-                                val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
-                                val secondaryHoverAlpha by animateFloatAsState(
-                                    targetValue = if (!selected && isInteracting) 0.30f else 0f,
-                                    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-                                    label = "nav_slot_hover_alpha_$idx",
+                                val targetTint = when {
+                                    selected -> activeContentTint
+                                    isInteracting -> interactiveNeutralTint
+                                    else -> inactiveContentTint
+                                }
+                                val contentTint by animateColorAsState(
+                                    targetValue = targetTint,
+                                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                                    label = "nav_slot_tint_$idx",
                                 )
+                                val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
                                 val contentMagnify by animateFloatAsState(
                                     targetValue = when {
-                                        selected && (isScrubbing || pressedSlot == idx) -> 1.08f
-                                        selected -> 1.055f
-                                        isInteracting -> 1.03f
+                                        pressedSlot == idx || (isScrubbing && scrubSlot == idx) || (tapLensActive && tapLensSlot == idx) -> 1.055f
+                                        isCapsuleHovered && hoveredSlot == idx -> 1.045f
                                         else -> 1f
                                     },
                                     animationSpec = if (reducedMotion) {
                                         snap()
                                     } else {
-                                        spring(dampingRatio = 0.80f, stiffness = 460f)
+                                        spring(dampingRatio = 0.84f, stiffness = 400f)
                                     },
                                     label = "nav_slot_magnify_$idx",
                                 )
@@ -2459,12 +2597,6 @@ fun BoooqdUpgradedBottomBar(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .boooqdGlassHoverPop(
-                                            active = isInteracting && !selected,
-                                            popScale = 1.03f,
-                                            velocityBoost = 1.25f,
-                                            popTrigger = popPulse,
-                                        )
                                         .clip(CircleShape)
                                         .combinedClickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -2472,6 +2604,8 @@ fun BoooqdUpgradedBottomBar(
                                             onClick = {
                                                 longPressedTabIdx = null
                                                 scrubSlot = idx
+                                                tapLensSlot = idx
+                                                tapLensPulseToken++
                                                 tabPopCounter++
                                                 tabPopPulseSlot = idx to tabPopCounter
                                                 onSelectMainTab(item.tab)
@@ -2483,18 +2617,6 @@ fun BoooqdUpgradedBottomBar(
                                         )
                                         .testTag(item.tag),
                                 ) {
-                                    // Quiet hover/press cue on unselected slots while the main glass lens rests on the active tab
-                                    if (secondaryHoverAlpha > 0.01f) {
-                                        LiquidGlassInteractionPill(
-                                            glassStyle = glassStyle,
-                                            isDark = glass.isDark,
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .graphicsLayer { alpha = secondaryHoverAlpha },
-                                        )
-                                    }
-
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center,
@@ -2516,11 +2638,11 @@ fun BoooqdUpgradedBottomBar(
                                             Surface(
                                                 shape = CircleShape,
                                                 border = if (selected) {
-                                                    BorderStroke(1.5.dp, activeContentTint)
+                                                    BorderStroke(1.8.dp, activeContentTint)
                                                 } else {
                                                     null
                                                 },
-                                                modifier = Modifier.size(if (showTabLabels) 23.dp else 26.dp),
+                                                modifier = Modifier.size(resolvedIconSize + 1.dp),
                                             ) {
                                                 AsyncImage(
                                                     model = avatarReq,
@@ -2538,7 +2660,7 @@ fun BoooqdUpgradedBottomBar(
                                                 unselectedIcon = item.unselectedIcon,
                                                 contentDescription = label,
                                                 tint = contentTint,
-                                                size = if (showTabLabels) 21.dp else 24.dp,
+                                                size = resolvedIconSize,
                                                 lang = lang,
                                             )
                                         } else {
@@ -2546,16 +2668,17 @@ fun BoooqdUpgradedBottomBar(
                                                 imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                                                 contentDescription = label,
                                                 tint = contentTint,
-                                                modifier = Modifier.size(if (showTabLabels) 21.dp else 24.dp),
+                                                modifier = Modifier.size(resolvedIconSize),
                                             )
                                         }
-                                        if (showTabLabels) {
+                                        val renderThisLabel = showTabLabels && (!safeNav.activeLabelOnly || selected || isInteracting)
+                                        if (renderThisLabel) {
                                             Spacer(Modifier.height(1.5.dp))
                                             Text(
                                                 text = label,
-                                                fontSize = 9.5.sp,
-                                                lineHeight = 11.sp,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                fontSize = resolvedLabelSp,
+                                                lineHeight = (safeNav.labelSizeSp + 1.5f).sp,
+                                                fontWeight = if (selected) resolvedActiveFontWeight else resolvedInactiveFontWeight,
                                                 color = contentTint,
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -2568,7 +2691,8 @@ fun BoooqdUpgradedBottomBar(
                         }
                     }
 
-                    // Detached Right Hub ("More") Orb — matching clear glass lens lift when active/pressed
+                    // Optional Detached Right Hub ("More") Orb
+                    if (safeNav.showHubOrb) {
                     val hubLabel = when {
                         activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
                         lang == AppLang.BN -> "আরও"
@@ -2576,45 +2700,59 @@ fun BoooqdUpgradedBottomBar(
                     }
                     val hubInteraction = remember { MutableInteractionSource() }
                     val hubPressed by hubInteraction.collectIsPressedAsState()
-                    val showHubGlass = hubPressed || isHubHovered || hubMenuOpen
-                    val hubGlassAlpha by animateFloatAsState(
-                        targetValue = if (showHubGlass) 1f else if (isHubActive) 0.92f else 0f,
-                        animationSpec = tween(durationMillis = if (showHubGlass) 105 else 155, easing = FastOutSlowInEasing),
-                        label = "hub_orb_glass_alpha",
+                    val hubTouchActive = hubPressed || hubTapLensActive
+                    val hubGlassActive = hubTouchActive || isHubHovered
+                    val hubLensPopProgress by animateFloatAsState(
+                        targetValue = if (hubGlassActive) 1f else 0f,
+                        animationSpec = if (reducedMotion) {
+                            snap()
+                        } else if (hubGlassActive) {
+                            spring(dampingRatio = 0.82f, stiffness = 420f)
+                        } else {
+                            tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                        },
+                        label = "hub_orb_lens_pop",
                     )
                     val hubMagnify by animateFloatAsState(
-                        targetValue = when {
-                            hubPressed || hubMenuOpen -> 1.07f
-                            isHubActive -> 1.045f
-                            isHubHovered -> 1.03f
-                            else -> 1f
-                        },
+                        targetValue = if (hubGlassActive) 1.05f else 1f,
                         animationSpec = if (reducedMotion) {
                             snap()
                         } else {
-                            spring(dampingRatio = 0.80f, stiffness = 460f)
+                            spring(dampingRatio = 0.84f, stiffness = 400f)
                         },
                         label = "hub_orb_magnify",
                     )
-                    val hubTint = if (isHubActive || showHubGlass) activeContentTint else inactiveContentTint
+                    val hubTargetTint = when {
+                        isHubActive -> activeContentTint
+                        hubGlassActive -> interactiveNeutralTint
+                        else -> inactiveContentTint
+                    }
+                    val hubTint by animateColorAsState(
+                        targetValue = hubTargetTint,
+                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                        label = "hub_orb_tint",
+                    )
+                    var hubRootOffset by remember { mutableStateOf(Offset.Zero) }
+                    val hubPadPx = with(density) { 4.dp.toPx() }
+                    val hubShape = RoundedCornerShape(safeNav.barRoundnessDp.dp)
+                    val hubLensShape = RoundedCornerShape(safeNav.selectedRoundnessDp.dp)
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(barHeight)
-                            .boooqdGlassHoverPop(
-                                active = showHubGlass,
-                                popScale = 1.04f,
-                                velocityBoost = 1.35f,
-                                popTrigger = hubPopCounter,
-                            )
+                            .onGloballyPositioned { hubRootOffset = it.positionInRoot() }
                             .pointerInput(Unit) {
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
                                         when (event.type) {
-                                            PointerEventType.Enter, PointerEventType.Move -> isHubHovered = true
-                                            PointerEventType.Exit -> isHubHovered = false
+                                            PointerEventType.Enter, PointerEventType.Move -> {
+                                                if (event.changes.none { it.pressed }) {
+                                                    isHubHovered = true
+                                                }
+                                            }
+                                            PointerEventType.Exit, PointerEventType.Release -> isHubHovered = false
                                             else -> Unit
                                         }
                                     }
@@ -2626,30 +2764,66 @@ fun BoooqdUpgradedBottomBar(
                                 indication = null,
                                 onClick = {
                                     longPressedTabIdx = null
+                                    hubTapLensToken++
                                     hubPopCounter++
                                     onToggleHubMenu()
                                 },
                             ),
                     ) {
+                        // Outer orb rim stays full blur always; only the inner round glass lens deblurs
                         EdgelessGlassBackdrop(
                             glassStyle = glassStyle,
                             isDark = glass.isDark,
-                            shape = CircleShape,
-                            hovered = showHubGlass,
+                            shape = hubShape,
+                            hovered = false,
+                            transparentProgress = 0f,
+                            useLiveBackdrop = true,
+                            bgOpacityOverride = safeNav.barBgOpacity,
+                            blurStrengthOverride = safeNav.barBlurStrength,
+                            borderWidthDp = safeNav.barBorderWidthDp,
+                            borderOpacityOverride = safeNav.barBorderOpacity,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (hubGlassAlpha > 0.01f) {
+                        if (safeNav.indicatorAlwaysVisible && isHubActive) {
+                            BoooqdSelectedBorderOverlay(
+                                style = safeNav.selectedBorderStyle,
+                                roundnessDp = safeNav.selectedRoundnessDp,
+                                borderWidthDp = safeNav.selectedBorderWidthDp,
+                                borderOpacity = safeNav.selectedBorderOpacity,
+                                accentTint = activeContentTint,
+                                isDark = glass.isDark,
+                                modifier = Modifier
+                                    .size((barHeight - 8.dp).coerceAtLeast(1.dp))
+                                    .graphicsLayer {
+                                        alpha = (1f - hubLensPopProgress * 0.85f).coerceIn(0f, 1f)
+                                    },
+                            )
+                        }
+                        if (hubLensPopProgress > 0.01f) {
                             LiquidGlassSlidingLens(
                                 glassStyle = glassStyle,
                                 isDark = glass.isDark,
-                                shape = CircleShape,
-                                activeMotion = hubPressed || hubMenuOpen,
-                                cornerRadiusFraction = 0.50f,
+                                shape = hubLensShape,
+                                activeMotion = hubPressed,
+                                cornerRadiusDp = safeNav.selectedRoundnessDp,
+                                accentTint = activeContentTint,
+                                selectedBorderStyle = safeNav.selectedBorderStyle,
+                                selectedBorderWidthDp = safeNav.selectedBorderWidthDp,
+                                selectedBorderOpacity = safeNav.selectedBorderOpacity,
+                                deblurInsideLens = safeNav.deblurInsideLens,
+                                useLiveBackdrop = true,
+                                originInRootProvider = {
+                                    Offset(
+                                        x = hubRootOffset.x + hubPadPx,
+                                        y = hubRootOffset.y + hubPadPx,
+                                    )
+                                },
                                 modifier = Modifier
-                                    .requiredSize(barHeight + 4.dp)
+                                    .size((barHeight - 8.dp).coerceAtLeast(1.dp))
                                     .graphicsLayer {
-                                        alpha = hubGlassAlpha
-                                        val s = if (hubPressed || hubMenuOpen) 1.03f else 1f
+                                        val p = hubLensPopProgress
+                                        val s = 0.90f + 0.22f * p
+                                        alpha = p.coerceIn(0f, 1f)
                                         scaleX = s
                                         scaleY = s
                                     },
@@ -2668,20 +2842,24 @@ fun BoooqdUpgradedBottomBar(
                                     ?: if (isHubActive) BoooqdModernIcons.BentoFilled else BoooqdModernIcons.BentoOutline,
                                 contentDescription = hubLabel,
                                 tint = hubTint,
-                                modifier = Modifier.size(21.dp),
+                                modifier = Modifier.size(resolvedIconSize),
                             )
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = hubLabel,
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.sp,
-                                fontWeight = if (isHubActive) FontWeight.SemiBold else FontWeight.Medium,
-                                color = hubTint,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Clip,
-                            )
+                            val renderHubLabel = safeNav.showLabels && (!safeNav.activeLabelOnly || isHubActive)
+                            if (renderHubLabel) {
+                                Spacer(Modifier.height(1.dp))
+                                Text(
+                                    text = hubLabel,
+                                    fontSize = resolvedLabelSp,
+                                    lineHeight = (safeNav.labelSizeSp + 1.5f).sp,
+                                    fontWeight = if (isHubActive) resolvedActiveFontWeight else resolvedInactiveFontWeight,
+                                    color = hubTint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
+                                )
+                            }
                         }
+                    }
                     }
                 }
             }

@@ -867,11 +867,11 @@ fun MenuShortcutId.localizedLabel(isBn: Boolean): String = when (this) {
     MenuShortcutId.AUTHORS -> if (isBn) "লেখক ও অবদানকারী" else "Authors"
     MenuShortcutId.PROFILE -> if (isBn) "প্রোফাইল" else "Profile"
     MenuShortcutId.SETTINGS -> if (isBn) "সেটিংস ও থিম" else "Settings"
-    MenuShortcutId.MOOD -> if (isBn) "মুড চেক-ইন" else "Mood Check-In"
+    MenuShortcutId.MOOD -> if (isBn) "থিম" else "Theme"
     MenuShortcutId.NOTIFICATIONS -> if (isBn) "নোটিফিকেশন" else "Notifications"
     MenuShortcutId.CONTINUE_READING -> if (isBn) "সর্বশেষ বই পড়া চালান" else "Resume Last Book"
     MenuShortcutId.TOGGLE_THEME -> if (isBn) "হালকা / ডার্ক থিম বদলান" else "Switch Light / Dark"
-    MenuShortcutId.APPEARANCE_THEMES -> if (isBn) "মোড, চেক-ইন ও থিম" else "Mode, Check-In & Theme"
+    MenuShortcutId.APPEARANCE_THEMES -> if (isBn) "থিম" else "Theme"
 }
 
 @Composable
@@ -941,10 +941,11 @@ fun MenuShortcutsConfiguratorCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                feedPrefs.menuOrder.forEachIndexed { idx, shortcutId ->
+                val configurableOrder = feedPrefs.menuOrder.filterNot { it == MenuShortcutId.MOOD }
+                configurableOrder.forEachIndexed { idx, shortcutId ->
                     SettingsOrderRow(
                         position = idx,
-                        totalCount = feedPrefs.menuOrder.size,
+                        totalCount = configurableOrder.size,
                         title = shortcutId.localizedLabel(isBn),
                         isVisible = shortcutId !in feedPrefs.menuHidden,
                         canHide = canHide,

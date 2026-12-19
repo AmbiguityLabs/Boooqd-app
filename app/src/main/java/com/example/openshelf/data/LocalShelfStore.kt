@@ -24,7 +24,10 @@ import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BottomNavGlassStyle
+import com.example.openshelf.model.BottomNavPrefs
 import com.example.openshelf.model.BrandPalette
+import com.example.openshelf.model.NavFontWeightMode
+import com.example.openshelf.model.NavSelectedBorderStyle
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.ColorTone
@@ -80,6 +83,7 @@ data class ShelfPrefs(
     val colorTone: ColorTone = ColorTone.NEUTRAL,
     val bottomNavGlassStyle: BottomNavGlassStyle = BottomNavGlassStyle.BLUR,
     val glassFrostLevel: Float = 0.72f,
+    val bottomNavPrefs: BottomNavPrefs = BottomNavPrefs(),
     val bengaliDigits: Boolean = true,
     val uploadCloudAnimationEnabled: Boolean = true,
     val openWithFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
@@ -108,6 +112,7 @@ class LocalShelfStore(private val context: Context) {
         val COLOR_TONE = stringPreferencesKey("color_tone")
         val BOTTOM_NAV_GLASS_STYLE = stringPreferencesKey("bottom_nav_glass_style")
         val GLASS_FROST_LEVEL = floatPreferencesKey("glass_frost_level")
+        val BOTTOM_NAV_PREFS_JSON = stringPreferencesKey("bottom_nav_prefs_json")
         val BN_DIGITS = booleanPreferencesKey("bn_digits")
         val UPLOAD_CLOUD_ANIMATION = booleanPreferencesKey("upload_cloud_animation")
         val OPEN_WITH_FILE_PREF = stringPreferencesKey("open_with_file_pref")
@@ -234,6 +239,7 @@ class LocalShelfStore(private val context: Context) {
                 BottomNavGlassStyle.valueOf(p[Keys.BOTTOM_NAV_GLASS_STYLE] ?: BottomNavGlassStyle.BLUR.name)
             }.getOrDefault(BottomNavGlassStyle.BLUR),
             glassFrostLevel = (p[Keys.GLASS_FROST_LEVEL] ?: 0.72f).coerceIn(0.25f, 1.0f),
+            bottomNavPrefs = decodeBottomNavPrefs(p[Keys.BOTTOM_NAV_PREFS_JSON]),
             bengaliDigits = p[Keys.BN_DIGITS] ?: true,
             uploadCloudAnimationEnabled = p[Keys.UPLOAD_CLOUD_ANIMATION] ?: true,
             openWithFilePref = runCatching {
@@ -401,6 +407,81 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun setGlassFrostLevel(level: Float) {
         context.openShelfDataStore.edit { it[Keys.GLASS_FROST_LEVEL] = level.coerceIn(0.25f, 1.0f) }
+    }
+
+    suspend fun setBottomNavPrefs(prefs: BottomNavPrefs) {
+        val safe = prefs.clamped()
+        context.openShelfDataStore.edit { it[Keys.BOTTOM_NAV_PREFS_JSON] = encodeBottomNavPrefs(safe) }
+    }
+
+    private fun encodeBottomNavPrefs(prefs: BottomNavPrefs): String = JSONObject().apply {
+        put("activePresetId", prefs.activePresetId)
+        put("barHeightDp", prefs.barHeightDp.toDouble())
+        put("barWidthFraction", prefs.barWidthFraction.toDouble())
+        put("barRoundnessDp", prefs.barRoundnessDp.toDouble())
+        put("barBgOpacity", prefs.barBgOpacity.toDouble())
+        put("barBlurStrength", prefs.barBlurStrength.toDouble())
+        put("barBorderWidthDp", prefs.barBorderWidthDp.toDouble())
+        put("barBorderOpacity", prefs.barBorderOpacity.toDouble())
+        put("iconSizeDp", prefs.iconSizeDp.toDouble())
+        put("labelSizeSp", prefs.labelSizeSp.toDouble())
+        put("fontWeight", prefs.fontWeight.name)
+        put("showLabels", prefs.showLabels)
+        put("activeLabelOnly", prefs.activeLabelOnly)
+        put("showHubOrb", prefs.showHubOrb)
+        put("hiddenTabs", JSONArray(prefs.hiddenTabs.toList()))
+        put("selectedBorderStyle", prefs.selectedBorderStyle.name)
+        put("selectedRoundnessDp", prefs.selectedRoundnessDp.toDouble())
+        put("selectedBorderWidthDp", prefs.selectedBorderWidthDp.toDouble())
+        put("selectedBorderOpacity", prefs.selectedBorderOpacity.toDouble())
+        put("indicatorAlwaysVisible", prefs.indicatorAlwaysVisible)
+        put("deblurInsideLens", prefs.deblurInsideLens)
+    }.toString()
+
+    private fun decodeBottomNavPrefs(raw: String?): BottomNavPrefs {
+        if (raw.isNullOrBlank()) return BottomNavPrefs()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val d = BottomNavPrefs()
+            val hiddenArr = obj.optJSONArray("hiddenTabs")
+            val hidden = buildSet {
+                if (hiddenArr != null) {
+                    for (i in 0 until hiddenArr.length()) {
+                        val key = hiddenArr.optString(i)
+                        if (key in BottomNavPrefs.ALL_TAB_KEYS) add(key)
+                    }
+                }
+            }
+            // Safety: always keep at least 2 visible tabs on the capsule
+            val safeHidden = if (BottomNavPrefs.ALL_TAB_KEYS.size - hidden.size < 2) emptySet() else hidden
+            BottomNavPrefs(
+                activePresetId = obj.optString("activePresetId", d.activePresetId),
+                barHeightDp = obj.optDouble("barHeightDp", d.barHeightDp.toDouble()).toFloat(),
+                barWidthFraction = obj.optDouble("barWidthFraction", d.barWidthFraction.toDouble()).toFloat(),
+                barRoundnessDp = obj.optDouble("barRoundnessDp", d.barRoundnessDp.toDouble()).toFloat(),
+                barBgOpacity = obj.optDouble("barBgOpacity", d.barBgOpacity.toDouble()).toFloat(),
+                barBlurStrength = obj.optDouble("barBlurStrength", d.barBlurStrength.toDouble()).toFloat(),
+                barBorderWidthDp = obj.optDouble("barBorderWidthDp", d.barBorderWidthDp.toDouble()).toFloat(),
+                barBorderOpacity = obj.optDouble("barBorderOpacity", d.barBorderOpacity.toDouble()).toFloat(),
+                iconSizeDp = obj.optDouble("iconSizeDp", d.iconSizeDp.toDouble()).toFloat(),
+                labelSizeSp = obj.optDouble("labelSizeSp", d.labelSizeSp.toDouble()).toFloat(),
+                fontWeight = runCatching {
+                    NavFontWeightMode.valueOf(obj.optString("fontWeight", d.fontWeight.name))
+                }.getOrDefault(d.fontWeight),
+                showLabels = obj.optBoolean("showLabels", d.showLabels),
+                activeLabelOnly = obj.optBoolean("activeLabelOnly", d.activeLabelOnly),
+                showHubOrb = obj.optBoolean("showHubOrb", d.showHubOrb),
+                hiddenTabs = safeHidden,
+                selectedBorderStyle = runCatching {
+                    NavSelectedBorderStyle.valueOf(obj.optString("selectedBorderStyle", d.selectedBorderStyle.name))
+                }.getOrDefault(d.selectedBorderStyle),
+                selectedRoundnessDp = obj.optDouble("selectedRoundnessDp", d.selectedRoundnessDp.toDouble()).toFloat(),
+                selectedBorderWidthDp = obj.optDouble("selectedBorderWidthDp", d.selectedBorderWidthDp.toDouble()).toFloat(),
+                selectedBorderOpacity = obj.optDouble("selectedBorderOpacity", d.selectedBorderOpacity.toDouble()).toFloat(),
+                indicatorAlwaysVisible = obj.optBoolean("indicatorAlwaysVisible", d.indicatorAlwaysVisible),
+                deblurInsideLens = obj.optBoolean("deblurInsideLens", d.deblurInsideLens),
+            ).clamped()
+        }.getOrDefault(BottomNavPrefs())
     }
 
     suspend fun setBengaliDigits(enabled: Boolean) {

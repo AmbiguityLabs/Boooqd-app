@@ -538,11 +538,11 @@ private class BoooqdStaggeredEntranceNode(
  * `value + v * amp * sin(freq * t * 2 * PI) / exp(decay * t) * easeFactor`
  */
 object BoooqdBouncePhysics {
-    const val AMP: Float = 0.04f
-    const val FREQ: Float = 1.8f
-    const val DECAY: Float = 3.0f
-    const val TIME_MAX: Float = 3.0f
-    private const val RISE_TIME_SEC: Float = 0.085f
+    const val AMP: Float = 0.012f
+    const val FREQ: Float = 1.15f
+    const val DECAY: Float = 4.8f
+    const val TIME_MAX: Float = 0.85f
+    private const val RISE_TIME_SEC: Float = 0.11f
 
     fun easeOutFactor(t: Float, timeMax: Float = TIME_MAX): Float {
         if (t <= 0f) return 1f
@@ -567,7 +567,7 @@ object BoooqdBouncePhysics {
         fromScale: Float,
         targetScale: Float,
         elapsedSec: Float,
-        velocityBoost: Float = 1.65f,
+        velocityBoost: Float = 0.65f,
     ): Float {
         if (elapsedSec <= 0f) return fromScale
         if (elapsedSec <= RISE_TIME_SEC) {
@@ -577,7 +577,7 @@ object BoooqdBouncePhysics {
         }
         val t = elapsedSec - RISE_TIME_SEC
         val delta = targetScale - fromScale
-        val rawVelocity = (if (abs(delta) > 0.001f) delta / RISE_TIME_SEC else 0.7f) * velocityBoost
+        val rawVelocity = (if (abs(delta) > 0.001f) delta / RISE_TIME_SEC else 0.25f) * velocityBoost
         return targetScale + oscillation(t = t, velocityImpulse = rawVelocity)
     }
 }
@@ -589,8 +589,8 @@ object BoooqdBouncePhysics {
  */
 fun Modifier.boooqdGlassHoverPop(
     active: Boolean,
-    popScale: Float = 1.055f,
-    velocityBoost: Float = 1.7f,
+    popScale: Float = 1.022f,
+    velocityBoost: Float = 0.6f,
     popTrigger: Int = 0,
 ): Modifier = this then BoooqdGlassHoverPopElement(
     active = active,
@@ -777,7 +777,7 @@ private class BoooqdGlassHoverPopNode(
         animJob = coroutineScope.launch {
             try {
                 releaseAnim.snapTo(from)
-                val settleMs = policy.scaleDuration(180)
+                val settleMs = policy.scaleDuration(220)
                 releaseAnim.animateTo(
                     targetValue = target,
                     animationSpec = tween(durationMillis = settleMs, easing = BoooqdMotion.SilkyDecelCurve),
