@@ -480,12 +480,13 @@ fun BookCardItem(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (hasEdition) {
+                    val editionText = book.editionLabel
+                    if (hasEdition && editionText != null) {
                         if (hasRating || hasYear) {
                             Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(
-                            text = book.editionLabel!!,
+                            text = editionText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,

@@ -700,9 +700,9 @@ class OpenShelfUnitTest {
     @Test
     fun menuShortcuts_normalizesOrderAndRespectsVisibleShortcuts() {
         val defaultPrefs = com.example.openshelf.model.FeedPreferences()
-        assertFalse(com.example.openshelf.model.MenuShortcutId.TOGGLE_THEME in defaultPrefs.visibleMenuShortcuts)
-        assertFalse(com.example.openshelf.model.MenuShortcutId.CONTINUE_READING in defaultPrefs.visibleMenuShortcuts)
-        assertTrue(com.example.openshelf.model.MenuShortcutId.HOME in defaultPrefs.visibleMenuShortcuts)
+        assertTrue(com.example.openshelf.model.MenuShortcutId.TOGGLE_THEME in defaultPrefs.visibleMenuShortcuts)
+        assertTrue(com.example.openshelf.model.MenuShortcutId.CONTINUE_READING in defaultPrefs.visibleMenuShortcuts)
+        assertFalse(com.example.openshelf.model.MenuShortcutId.HOME in defaultPrefs.visibleMenuShortcuts)
 
         val customOrder = com.example.openshelf.model.FeedPreferences.normalizeOrder(
             raw = listOf(
@@ -835,7 +835,10 @@ class OpenShelfUnitTest {
             java.net.SocketTimeoutException("timeout"),
             AppLang.EN,
         )
-        assertTrue(timeoutMsg.contains("long", ignoreCase = true) || timeoutMsg.contains("retry", ignoreCase = true))
+        assertTrue(
+            timeoutMsg.contains("timed out", ignoreCase = true) ||
+                timeoutMsg.contains("try again", ignoreCase = true),
+        )
         assertFalse(timeoutMsg.contains("SocketTimeoutException"))
 
         val serverMsg = com.example.openshelf.data.HumanMessages.fromThrowable(
@@ -878,8 +881,14 @@ class OpenShelfUnitTest {
                 assertEquals(1.0f, neutral.background.alpha, 0.001f)
                 assertEquals(1.0f, tinted.background.alpha, 0.001f)
                 assertEquals(1.0f, vivid.background.alpha, 0.001f)
-                assertNotEquals(neutral.background, tinted.background)
-                assertNotEquals(tinted.background, vivid.background)
+                if (isDark) {
+                    assertEquals(neutral.background, tinted.background)
+                    assertNotEquals(neutral.surfaceVariant, tinted.surfaceVariant)
+                    assertNotEquals(tinted.surfaceVariant, vivid.surfaceVariant)
+                } else {
+                    assertNotEquals(neutral.background, tinted.background)
+                    assertNotEquals(tinted.background, vivid.background)
+                }
 
                 if (isDark) {
                     assertTrue(
@@ -903,9 +912,17 @@ class OpenShelfUnitTest {
                     colorScheme = neutral,
                     colorTone = com.example.openshelf.model.ColorTone.NEUTRAL,
                 )
-                assertTrue(
-                    "Tinted glass cards should use softer opacity than neutral to blend smoothly",
-                    tintedGlass.cardBg.alpha < neutralGlass.cardBg.alpha,
+                assertEquals(
+                    "Cards should stay crisp opaque surfaces for $palette (isDark=$isDark)",
+                    1.0f,
+                    tintedGlass.cardBg.alpha,
+                    0.001f,
+                )
+                assertEquals(1.0f, neutralGlass.cardBg.alpha, 0.001f)
+                assertNotEquals(
+                    "Tinted subtle card surface should subtly reflect palette accent for $palette (isDark=$isDark)",
+                    neutralGlass.cardSubtleBg,
+                    tintedGlass.cardSubtleBg,
                 )
             }
         }
@@ -1114,7 +1131,8 @@ class OpenShelfUnitTest {
         val prefs = com.example.openshelf.model.FeedPreferences()
         assertTrue(com.example.openshelf.model.ExploreFeedSectionId.TOP_USERS in prefs.visibleExploreSections)
         assertTrue(com.example.openshelf.model.LibraryFeedId.DOWNLOADS in prefs.visibleLibraryFeeds)
-        assertTrue(com.example.openshelf.model.MenuShortcutId.APPEARANCE_THEMES in prefs.visibleMenuShortcuts)
+        assertTrue(com.example.openshelf.model.MenuShortcutId.APPEARANCE_THEMES in prefs.menuOrder)
+        assertFalse(com.example.openshelf.model.MenuShortcutId.APPEARANCE_THEMES in prefs.visibleMenuShortcuts)
 
         val upgradedExplore = com.example.openshelf.model.FeedPreferences.normalizeOrder(
             listOf(com.example.openshelf.model.ExploreFeedSectionId.NEWLY_ADDED),
@@ -1958,5 +1976,39 @@ class OpenShelfUnitTest {
                 totalBytes = 3L * 1024L * 1024L,
             ),
         )
+    }
+
+    @Test
+    fun coreEngine_handlesLarge1000BookCatalogAndEdgeQueriesSafely() {
+        val books = (1..1000).map { idx ->
+            Book(
+                id = "large_$idx",
+                title = when {
+                    idx == 777 -> "অদ্ভুত জ্যোতির্বিজ্ঞান"
+                    idx % 2 == 0 -> "Algorithms Volume $idx"
+                    else -> "গল্প সংকলন $idx"
+                },
+                author = if (idx % 5 == 0) "হুমায়ূন আহমেদ" else "Author ${idx % 40}",
+                category = if (idx % 3 == 0) "Science" else "Fiction",
+                downloadCount = idx * 3,
+                viewCount = idx * 7,
+                ratingAvg = if (idx % 10 == 0) 0.0 else 4.2,
+            )
+        }
+        val indexed = BoooqdNativeCore.rebuildSearchIndex(books)
+        assertEquals(1000, indexed)
+        val map = books.associateBy { it.id }
+
+        assertTrue(BoooqdNativeCore.instantSearch("", map, limit = 20).isEmpty())
+        assertTrue(BoooqdNativeCore.instantSearch("   ", map, limit = 20).isEmpty())
+        assertEquals(listOf("large_777"), BoooqdNativeCore.instantSearch("জ্যোতির্বিজ্ঞান", map, limit = 5).map { it.id })
+        assertEquals(15, BoooqdNativeCore.instantSearch("Algorithms", map, limit = 15).size)
+
+        val authors = BoooqdNativeCore.aggregateAuthors(books)
+        assertEquals("হুমায়ূন আহমেদ", authors.first().name)
+        assertEquals(200, authors.first().bookCount)
+
+        val ranked = BoooqdNativeCore.rankTrending(books)
+        assertEquals(1000, ranked.size)
     }
 }

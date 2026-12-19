@@ -509,8 +509,9 @@ class PdfGateRangeStreamSource(
                                     withTimeoutOrNull(12_000L) { refresher.invoke() }
                                 } ?: throw IOException("Timed out refreshing book access.")
                                 activeTicket = refreshed
-                                if (totalSizeBytes <= 0L && (refreshed.sizeBytes ?: 0L) > 0L) {
-                                    totalSizeBytes = refreshed.sizeBytes!!
+                                val refreshedSize = refreshed.sizeBytes
+                                if (totalSizeBytes <= 0L && refreshedSize != null && refreshedSize > 0L) {
+                                    totalSizeBytes = refreshedSize
                                 }
                             }
                         }

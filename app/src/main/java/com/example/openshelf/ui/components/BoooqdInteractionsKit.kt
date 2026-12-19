@@ -867,14 +867,15 @@ private class BoooqdOrganicShimmerNode(
         val xEnd = w * phase + w * 0.35f
         drawRect(color = base.copy(alpha = base.alpha * breath))
         if (xEnd != xStart || h > 0f) {
+            val existingBrush = cachedBrush
             val brush = if (
-                cachedBrush != null &&
+                existingBrush != null &&
                 cachedHighlightArgb == highlight &&
                 abs(xStart - cachedXStart) < 2f &&
                 abs(xEnd - cachedXEnd) < 2f &&
                 abs(h - cachedH) < 2f
             ) {
-                cachedBrush!!
+                existingBrush
             } else {
                 Brush.linearGradient(
                     colors = listOf(Color.Transparent, highlight, Color.Transparent),

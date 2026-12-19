@@ -84,7 +84,7 @@ object HumanMessages {
             is UnknownHostException, is ConnectException -> if (isBn) {
                 "ইন্টারনেট নেই।"
             } else {
-                "No connection."
+                "No internet connection."
             }
 
             is SocketTimeoutException -> if (isBn) {
@@ -310,7 +310,8 @@ object HumanMessages {
             if (cur is UnknownHostException || cur is SocketTimeoutException || cur is ConnectException || cur is SSLException) {
                 return cur
             }
-            cur = cur.cause!!
+            val next = cur.cause ?: break
+            cur = next
             depth++
         }
         return cur

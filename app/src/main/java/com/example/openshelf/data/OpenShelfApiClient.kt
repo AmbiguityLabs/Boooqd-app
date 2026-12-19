@@ -719,7 +719,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
     }
 
-    private val client: OkHttpClient = sharedHttpClient(cacheDir)
+    private val client: OkHttpClient by lazy { sharedHttpClient(cacheDir) }
 
     internal val httpClient: OkHttpClient
         get() = client
@@ -2731,9 +2731,10 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
 
                 // Scope-aware concurrent sliding window (2 for download = FAIR_DL_CONCURRENCY, 3 for read = FAIR_READ_CONCURRENCY)
                 val concurrentWindow = concurrentWindowForScope(scope)
-                while (totalBytes == null || offset < totalBytes!!) {
+                while (true) {
                     currentCoroutineContext().ensureActive()
                     val knownTotal = totalBytes
+                    if (knownTotal != null && offset >= knownTotal) break
                     if (knownTotal != null) {
                         val batchRanges = mutableListOf<Pair<Long, Long>>()
                         var cursor = offset

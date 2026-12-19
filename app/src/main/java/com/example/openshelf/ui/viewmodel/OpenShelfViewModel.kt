@@ -5395,8 +5395,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     tok = fresh.accessToken
                     api.deleteBookRequest(request.id, fresh)
                 }
-                if (!tok.isNullOrBlank() && photoIds.isNotEmpty()) {
-                    photoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok!!) } }
+                val safeTok = tok
+                if (!safeTok.isNullOrBlank() && photoIds.isNotEmpty()) {
+                    photoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, safeTok) } }
                 }
                 _uiState.update { st ->
                     st.copy(
@@ -7114,8 +7115,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     tok = fresh.accessToken
                     api.adminRejectRequest(requestId, reason, fresh.accessToken)
                 }
-                if (!tok.isNullOrBlank() && targetPhotoIds.isNotEmpty()) {
-                    targetPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok!!) } }
+                val safeTok = tok
+                if (!safeTok.isNullOrBlank() && targetPhotoIds.isNotEmpty()) {
+                    targetPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, safeTok) } }
                 }
                 _uiState.update { st ->
                     st.copy(

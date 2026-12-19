@@ -598,8 +598,11 @@ fun BookDetailScreen(
                                 fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Medium,
                                 onClick = if (isClickable) {
                                     {
-                                        if (isUserHashtag) onSelectHashtag(target!!)
-                                        else onSelectCategory(target!!)
+                                        val safeTarget = target
+                                        if (safeTarget != null) {
+                                            if (isUserHashtag) onSelectHashtag(safeTarget)
+                                            else onSelectCategory(safeTarget)
+                                        }
                                     }
                                 } else {
                                     null

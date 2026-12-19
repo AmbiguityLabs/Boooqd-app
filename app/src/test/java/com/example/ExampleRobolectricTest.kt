@@ -48,7 +48,8 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("nav_tab_hub").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("hub_menu_explore").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("hub_menu_demand").performClick()
+        composeTestRule.onNodeWithTag("hub_menu_authors").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("hub_menu_collections").performClick()
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("header_search_button").performClick()
@@ -147,5 +148,49 @@ class ExampleRobolectricTest {
         assertEquals(5, quota.pending.limit)
         assertEquals(1048576L, quota.storageUsedBytes)
         org.junit.Assert.assertNull(quota.storageLimitBytes)
+    }
+
+    @Test
+    fun `crashLogStore recovers gracefully from corrupted JSON file`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = java.io.File(context.filesDir, "boooqd_crash_logs.json")
+        file.writeText("{not valid json [[[")
+        val loaded = com.example.openshelf.data.CrashLogStore.loadLogs(context)
+        org.junit.Assert.assertTrue(loaded.isEmpty())
+        com.example.openshelf.data.CrashLogStore.clearLogs(context)
+    }
+
+    @Test
+    fun `hardwareProfile keeps disk cache budgets bounded under mobile limits`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val caps = com.example.openshelf.core.HardwareProfile.init(context)
+        val totalDiskBytes = caps.coilDiskCacheBytes +
+            caps.httpDiskCacheBytes +
+            caps.streamDiskCacheMaxBytes +
+            caps.tempPdfCacheMaxBytes
+        org.junit.Assert.assertTrue(
+            "Expected total disk cache budget <= 400 MB, got ${totalDiskBytes / (1024L * 1024L)} MB",
+            totalDiskBytes <= 400L * 1024L * 1024L,
+        )
+        org.junit.Assert.assertTrue(caps.coilDiskCacheBytes in (16L * 1024L * 1024L)..(96L * 1024L * 1024L))
+        org.junit.Assert.assertTrue(caps.httpDiskCacheBytes in (8L * 1024L * 1024L)..(32L * 1024L * 1024L))
+    }
+
+    @Test
+    fun `apiClient construction does not eagerly create http cache directory on main thread`() {
+        val tempRoot = java.io.File(
+            ApplicationProvider.getApplicationContext<Context>().cacheDir,
+            "lazy_cache_probe_${System.nanoTime()}",
+        )
+        try {
+            com.example.openshelf.data.OpenShelfApiClient(tempRoot)
+            val cacheDir = java.io.File(tempRoot, "boooqd_http_cache")
+            org.junit.Assert.assertFalse(
+                "Expected boooqd_http_cache not to be created eagerly on constructor call",
+                cacheDir.exists(),
+            )
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 }

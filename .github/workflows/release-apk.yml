@@ -19,6 +19,16 @@ on:
         required: false
         default: false
         type: boolean
+      publish_release:
+        description: "Publish APK to GitHub Releases after all checks pass"
+        required: false
+        default: true
+        type: boolean
+      run_emulator_smoke:
+        description: "Run Android Emulator cold-launch & crash smoke test (requires KVM runner)"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -29,11 +39,13 @@ concurrency:
 
 jobs:
   build-release-apk:
-    name: Build & Release Android APK
+    name: Full Verify, Build & Release Android APK
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID || vars.GOOGLE_WEB_CLIENT_ID || '693976604874-mc1hpb6k87m0nilkdjufhllr8sri94tv.apps.googleusercontent.com' }}
+      NATIVE_APP_KEY: ${{ secrets.NATIVE_APP_KEY }}
+      UPDATE_FEED_URL: ${{ secrets.UPDATE_FEED_URL || vars.UPDATE_FEED_URL }}
 
     steps:
       - name: Checkout repository
@@ -48,8 +60,10 @@ jobs:
       - name: Accept Android SDK licenses (SDK is preinstalled on runner)
         shell: bash
         run: |
-          SDKM=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1)
-          yes | "${SDKM}" --licenses >/dev/null 2>&1 || true
+          SDKM=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n1 || true)
+          if [[ -n "${SDKM}" ]]; then
+            yes | "${SDKM}" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -66,26 +80,28 @@ jobs:
         id: signing
         shell: bash
         env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
           SECRET_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
           SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          KEYSTORE_FILE="${{ runner.temp }}/release-upload-key.jks"
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP_DIR}/release-upload-key.jks"
 
           if [[ -z "${SECRET_KEYSTORE_B64}" || -z "${SECRET_STORE_PASS}" ]]; then
             echo "ERROR: Secrets RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD are required. No fallback keystore is used." >&2
             exit 1
           fi
-          KEYSTORE_SOURCE="GitHub Secret Keystore"
+
           USED_STORE_PASS="${SECRET_STORE_PASS}"
           USED_KEY_PASS="${SECRET_KEY_PASS:-${SECRET_STORE_PASS}}"
           printf '%s' "${SECRET_KEYSTORE_B64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_FILE}"
 
-          # Auto-align alias to 'upload' on the temporary CI copy if keystore has a differently named alias
+          # Auto-align alias to 'upload' on the temporary CI copy if keystore uses a different alias
           ALIAS_LIST=$(keytool -list -keystore "${KEYSTORE_FILE}" -storepass "${USED_STORE_PASS}" 2>/dev/null \
             | awk -F',' '/PrivateKeyEntry|KeyEntry/ {print $1}' | xargs || true)
           if [[ -n "${ALIAS_LIST}" ]] && ! printf '%s\n' "${ALIAS_LIST}" | grep -qx "upload"; then
-            FIRST_ALIAS=$(printf '%s\n' "${ALIAS_LIST}" | head -n1)
+            FIRST_ALIAS=$(printf '%s\n' "${ALIAS_LIST}" | sed -n '1p')
             echo "Keystore alias '${FIRST_ALIAS}' detected; aligning temporary CI copy to 'upload'."
             keytool -changealias \
               -keystore "${KEYSTORE_FILE}" \
@@ -112,11 +128,13 @@ jobs:
           echo "cert_sha256=${CERT_SHA256}" >> "${GITHUB_OUTPUT}"
 
           {
-            echo "### Signing Identity Verified (${KEYSTORE_SOURCE})"
-            echo "- Package ID: \`com.boooqd.app\`"
-            echo "- Key Alias: \`upload\`"
-            echo "- SHA-1 (for Google Cloud Sign-In): \`${CERT_SHA1}\`"
-            echo "- SHA-256: \`${CERT_SHA256}\`"
+            echo "## boooqd Release Verification Report"
+            echo ""
+            echo "### Signing Identity Verified (GitHub Secret Keystore)"
+            echo "- **Package ID:** \`com.boooqd.app\`"
+            echo "- **Key Alias:** \`upload\`"
+            echo "- **SHA-1 (Google Sign-In):** \`${CERT_SHA1}\`"
+            echo "- **SHA-256:** \`${CERT_SHA256}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Resolve monotonic versionCode & protect update continuity
@@ -126,11 +144,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CURRENT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
           CAN_PUBLISH: ${{ steps.signing.outputs.can_publish_release }}
+          RUN_VC: ${{ github.run_number }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
         run: |
+          set -euo pipefail
           PREV_MAX_VC=0
           PREV_CERT_SHA256=""
 
-          # Read previous release metadata so versionCode never goes backwards and signing cert stays consistent
+          # Check previous releases so versionCode never regresses and signing identity stays consistent
           RELEASE_TAGS=$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName -q '.[].tagName' 2>/dev/null || true)
           for RTAG in ${RELEASE_TAGS}; do
             BODY=$(gh release view "${RTAG}" --repo "${GITHUB_REPOSITORY}" --json body -q '.body' 2>/dev/null || true)
@@ -155,7 +178,6 @@ jobs:
           fi
 
           NEXT_FROM_PREV=$((PREV_MAX_VC + 1))
-          RUN_VC="${{ github.run_number }}"
           if [[ "${RUN_VC}" -ge "${NEXT_FROM_PREV}" ]]; then
             APP_VERSION_CODE="${RUN_VC}"
           else
@@ -168,9 +190,12 @@ jobs:
             RELEASE_NAME="boooqd ${TAG_NAME}"
             APP_VERSION_NAME="${TAG_NAME#v}"
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            INPUT_TAG="${{ inputs.release_tag }}"
             TAG_NAME="${INPUT_TAG:-v1.0.${APP_VERSION_CODE}}"
-            IS_PRERELEASE="${{ inputs.prerelease }}"
+            if [[ "${INPUT_PRERELEASE}" == "true" ]]; then
+              IS_PRERELEASE="true"
+            else
+              IS_PRERELEASE="false"
+            fi
             RELEASE_NAME="boooqd ${TAG_NAME}"
             APP_VERSION_NAME="${TAG_NAME#v}"
           else
@@ -180,92 +205,385 @@ jobs:
             RELEASE_NAME="boooqd v${APP_VERSION_NAME}"
           fi
 
+          if [[ "${CAN_PUBLISH}" == "true" && "${INPUT_PUBLISH}" != "false" ]]; then
+            SHOULD_PUBLISH="true"
+          else
+            SHOULD_PUBLISH="false"
+          fi
+
           SAFE_TAG="${TAG_NAME//\//-}"
-          echo "version_code=${APP_VERSION_CODE}" >> "${GITHUB_OUTPUT}"
-          echo "version_name=${APP_VERSION_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "safe_tag=${SAFE_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "release_name=${RELEASE_NAME}" >> "${GITHUB_OUTPUT}"
-          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
-          echo "apk_filename=boooqd-${SAFE_TAG}-release.apk" >> "${GITHUB_OUTPUT}"
+          APK_FILENAME="boooqd-${SAFE_TAG}-release.apk"
 
           {
-            echo "- Release Version: \`${APP_VERSION_NAME}\` (monotonic \`versionCode=${APP_VERSION_CODE}\`)"
+            echo "version_code=${APP_VERSION_CODE}"
+            echo "version_name=${APP_VERSION_NAME}"
+            echo "tag_name=${TAG_NAME}"
+            echo "safe_tag=${SAFE_TAG}"
+            echo "release_name=${RELEASE_NAME}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "should_publish=${SHOULD_PUBLISH}"
+            echo "apk_filename=${APK_FILENAME}"
+          } >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "- **Release Version:** \`${APP_VERSION_NAME}\` (monotonic \`versionCode=${APP_VERSION_CODE}\`)"
+            echo "- **Publish to GitHub Releases:** \`${SHOULD_PUBLISH}\`"
+            echo ""
           } >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Run unit tests (non-blocking for release; failures still reported)
+      - name: Run Unit & Robolectric Tests (blocking gate)
         id: unittests
-        continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 8
         shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee "${{ runner.temp }}/unit-test.log"
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee "${RUNNER_TEMP_DIR}/unit-test.log"
 
-      - name: Surface unit test failure reason
-        if: steps.unittests.outcome == 'failure'
+      - name: Summarize Unit & Robolectric test results
+        if: always()
         shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+          UNIT_OUTCOME: ${{ steps.unittests.outcome }}
         run: |
-          set +e +o pipefail
-          LOG="${{ runner.temp }}/unit-test.log"
-          MSG=$( { grep -aE "^e: |error:|FAILED|Unresolved|Unsupported|Redeclaration" "$LOG" | head -25; grep -a -A12 "What went wrong" "$LOG" | head -30; } | head -c 3000 )
-          MSG="${MSG//$'\r'/}"; MSG="${MSG//'%'/'%25'}"; MSG="${MSG//$'\n'/'%0A'}"
-          echo "::error title=Unit test failure::${MSG}"
+          set +e
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+
+          xml_files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          total = failures = errors = skipped = 0
+          failed_cases = []
+          for path in xml_files:
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  continue
+              total += int(root.attrib.get("tests", 0))
+              failures += int(root.attrib.get("failures", 0))
+              errors += int(root.attrib.get("errors", 0))
+              skipped += int(root.attrib.get("skipped", 0))
+              for tc in root.findall("testcase"):
+                  f = tc.find("failure")
+                  e = tc.find("error")
+                  if f is not None or e is not None:
+                      node = f if f is not None else e
+                      msg = (node.attrib.get("message") or "").replace("\n", " ")[:180]
+                      failed_cases.append(f"{tc.attrib.get('classname','')}.{tc.attrib.get('name','')}: {msg}")
+
+          passed = max(0, total - failures - errors - skipped)
+          outcome = os.environ.get("UNIT_OUTCOME", "unknown")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as out:
+                  out.write("### Unit & Robolectric Tests\n")
+                  if not xml_files:
+                      out.write(f"- Status: **{outcome}** (no XML test reports generated)\n\n")
+                  else:
+                      badge = "PASS" if (failures == 0 and errors == 0 and outcome == "success") else "FAIL"
+                      out.write(f"- Status: **{badge}** ({passed}/{total} passed, {failures} failed, {errors} errors, {skipped} skipped)\n")
+                      for fc in failed_cases[:15]:
+                          out.write(f"  - `{fc}`\n")
+                      out.write("\n")
+
+          if failed_cases:
+              msg = " | ".join(failed_cases[:5]).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::error title=Unit/Robolectric test failures::{msg}")
+          PY
+
+          LOG="${RUNNER_TEMP_DIR}/unit-test.log"
+          if [[ "${UNIT_OUTCOME}" == "failure" && -f "${LOG}" ]]; then
+            MSG=$( { grep -aE "^e: |error:|FAILED|Unresolved|Unsupported|Redeclaration" "${LOG}" | head -20; grep -a -A10 "What went wrong" "${LOG}" | head -20; } | head -c 2500 )
+            MSG="${MSG//$'\r'/}"; MSG="${MSG//'%'/'%25'}"; MSG="${MSG//$'\n'/'%0A'}"
+            if [[ -n "${MSG}" ]]; then
+              echo "::error title=Unit test failure log::${MSG}"
+            fi
+          fi
           exit 0
 
-      - name: Build Release APK
+      - name: Upload test reports artifact
+        if: always() && steps.meta.outputs.safe_tag != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: boooqd-test-reports-${{ steps.meta.outputs.safe_tag }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+            ${{ runner.temp }}/unit-test.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Run Android Lint (report & annotate)
+        id: lint
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -o pipefail
+          ./gradlew :app:lintDebug --no-daemon 2>&1 | tee "${RUNNER_TEMP_DIR}/lint.log"
+
+      - name: Summarize Android Lint results
+        if: always() && steps.lint.outcome != 'skipped'
+        shell: bash
+        env:
+          LINT_OUTCOME: ${{ steps.lint.outcome }}
+        run: |
+          set +e
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+
+          xml_path = "app/build/reports/lint-results-debug.xml"
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          outcome = os.environ.get("LINT_OUTCOME", "unknown")
+          fatal = errors = warnings = infos = 0
+          top_errors = []
+
+          if os.path.exists(xml_path):
+              root = ET.parse(xml_path).getroot()
+              for issue in root.findall("issue"):
+                  sev = issue.attrib.get("severity", "")
+                  if sev == "Fatal":
+                      fatal += 1
+                  elif sev == "Error":
+                      errors += 1
+                  elif sev == "Warning":
+                      warnings += 1
+                  else:
+                      infos += 1
+                  if sev in ("Fatal", "Error") and len(top_errors) < 10:
+                      loc = issue.find("location")
+                      file_p = loc.attrib.get("file", "") if loc is not None else ""
+                      line_n = loc.attrib.get("line", "") if loc is not None else ""
+                      msg = (issue.attrib.get("message") or "").replace("\n", " ")[:180]
+                      top_errors.append(f"[{sev}] `{issue.attrib.get('id','')}` ({os.path.basename(file_p)}:{line_n}) — {msg}")
+
+          if summary:
+              with open(summary, "a", encoding="utf-8") as out:
+                  out.write("### Android Lint\n")
+                  if not os.path.exists(xml_path):
+                      out.write(f"- Status: **{outcome}** (XML report not produced)\n\n")
+                  else:
+                      out.write(f"- Fatal: **{fatal}** | Errors: **{errors}** | Warnings: **{warnings}** | Info: **{infos}**\n")
+                      for te in top_errors:
+                          out.write(f"  - {te}\n")
+                      out.write("\n")
+
+          if fatal > 0 or errors > 0:
+              print(f"::warning title=Android Lint issues found::Fatal={fatal}, Errors={errors}, Warnings={warnings} (see boooqd-lint-report artifact)")
+          PY
+          exit 0
+
+      - name: Upload Android Lint report artifact
+        if: always() && steps.meta.outputs.safe_tag != '' && steps.lint.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: boooqd-lint-report-${{ steps.meta.outputs.safe_tag }}
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+            ${{ runner.temp }}/lint.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Build shrunk Release APK (R8 + resource shrinking)
+        id: build
+        timeout-minutes: 15
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          TARGET_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
           ./gradlew :app:assembleRelease --no-daemon \
-            -PVERSION_CODE="${{ steps.meta.outputs.version_code }}" \
-            -PVERSION_NAME="${{ steps.meta.outputs.version_name }}" \
-            -PGITHUB_REPOSITORY="${{ github.repository }}" 2>&1 | tee "${{ runner.temp }}/release-build.log"
+            -PVERSION_CODE="${VERSION_CODE}" \
+            -PVERSION_NAME="${VERSION_NAME}" \
+            -PGITHUB_REPOSITORY="${TARGET_REPO}" 2>&1 | tee "${RUNNER_TEMP_DIR}/release-build.log"
 
       - name: Surface release build failure reason
-        if: failure()
+        if: failure() && steps.build.outcome == 'failure'
+        shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
-          LOG="${{ runner.temp }}/release-build.log"
-          [[ -f "$LOG" ]] || exit 0
-          MSG=$( { grep -E "^e: |Lint found|Error:" "$LOG" | head -20; grep -A15 "What went wrong" "$LOG"; } | head -60 )
-          MSG="${MSG//'%'/'%25'}"; MSG="${MSG//$'\n'/'%0A'}"
+          set +e
+          LOG="${RUNNER_TEMP_DIR}/release-build.log"
+          [[ -f "${LOG}" ]] || exit 0
+          MSG=$( { grep -E "^e: |Lint found|Error:|Missing classes detected|R8:" "${LOG}" | head -25; grep -A15 "What went wrong" "${LOG}"; } | head -c 3000 )
+          MSG="${MSG//$'\r'/}"; MSG="${MSG//'%'/'%25'}"; MSG="${MSG//$'\n'/'%0A'}"
           echo "::error title=Release build failure::${MSG}"
 
-      - name: Verify APK signature & stage release assets
+      - name: Verify APK signature, badging, size & DEX audit + stage assets
         id: stage
         shell: bash
+        env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          RELEASE_NAME: ${{ steps.meta.outputs.release_name }}
+          APK_FILENAME: ${{ steps.meta.outputs.apk_filename }}
+          CERT_SHA1: ${{ steps.signing.outputs.cert_sha1 }}
+          CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
+          TARGET_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           if [[ ! -f "${APK_SRC}" ]]; then
-            echo "Expected release APK not found at ${APK_SRC}" >&2
+            echo "ERROR: Expected release APK not found at ${APK_SRC}" >&2
             exit 1
           fi
 
+          # 1. Verify APK signature
           APKSIGNER_BIN=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n1 || true)
           if [[ -n "${APKSIGNER_BIN}" ]]; then
-            "${APKSIGNER_BIN}" verify --verbose "${APK_SRC}"
+            "${APKSIGNER_BIN}" verify --verbose --print-certs "${APK_SRC}" | tee "${RUNNER_TEMP_DIR}/apksigner.txt"
+          else
+            echo "::warning title=apksigner missing::Could not locate apksigner in build-tools"
           fi
 
-          STAGE_DIR="${{ runner.temp }}/release-assets"
+          # 2. Verify APK badging metadata
+          AAPT2_BIN=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n1 || true)
+          BADGING_PKG="unknown"
+          BADGING_VC="unknown"
+          BADGING_VN="unknown"
+          BADGING_MIN_SDK="unknown"
+          BADGING_TARGET_SDK="unknown"
+          LAUNCH_ACTIVITY="unknown"
+          if [[ -n "${AAPT2_BIN}" ]]; then
+            BADGING=$("${AAPT2_BIN}" dump badging "${APK_SRC}")
+            printf '%s\n' "${BADGING}" > "${RUNNER_TEMP_DIR}/aapt2-badging.txt"
+            BADGING_PKG=$(printf '%s\n' "${BADGING}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | awk 'NR==1{print}')
+            BADGING_VC=$(printf '%s\n' "${BADGING}" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p" | awk 'NR==1{print}')
+            BADGING_VN=$(printf '%s\n' "${BADGING}" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | awk 'NR==1{print}')
+            BADGING_MIN_SDK=$(printf '%s\n' "${BADGING}" | sed -n "s/^sdkVersion:'\([^']*\)'.*/\1/p" | awk 'NR==1{print}')
+            BADGING_TARGET_SDK=$(printf '%s\n' "${BADGING}" | sed -n "s/^targetSdkVersion:'\([^']*\)'.*/\1/p" | awk 'NR==1{print}')
+            LAUNCH_ACTIVITY=$(printf '%s\n' "${BADGING}" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" | awk 'NR==1{print}')
+
+            if [[ "${BADGING_PKG}" != "com.boooqd.app" ]]; then
+              echo "ERROR: Built APK package name '${BADGING_PKG}' does not match expected 'com.boooqd.app'!" >&2
+              exit 1
+            fi
+          fi
+
+          # 3. Stage release assets & compute SHA-256
+          STAGE_DIR="${RUNNER_TEMP_DIR}/release-assets"
           mkdir -p "${STAGE_DIR}"
           cp "${APK_SRC}" "${STAGE_DIR}/app-release.apk"
-          cp "${APK_SRC}" "${STAGE_DIR}/${{ steps.meta.outputs.apk_filename }}"
-          (cd "${STAGE_DIR}" && sha256sum "${{ steps.meta.outputs.apk_filename }}" > "${{ steps.meta.outputs.apk_filename }}.sha256")
-          APK_SHA256=$(awk '{print $1}' "${STAGE_DIR}/${{ steps.meta.outputs.apk_filename }}.sha256")
+          cp "${APK_SRC}" "${STAGE_DIR}/${APK_FILENAME}"
+          (cd "${STAGE_DIR}" && sha256sum "${APK_FILENAME}" > "${APK_FILENAME}.sha256")
+          APK_SHA256=$(awk '{print $1}' "${STAGE_DIR}/${APK_FILENAME}.sha256")
           APK_SIZE_BYTES=$(wc -c < "${STAGE_DIR}/app-release.apk" | tr -d '[:space:]')
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          RELEASE_PAGE_URL="https://github.com/${{ github.repository }}/releases/tag/${{ steps.meta.outputs.tag_name }}"
-          APK_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag_name }}/app-release.apk"
+          RELEASE_PAGE_URL="https://github.com/${TARGET_REPO}/releases/tag/${TAG_NAME}"
+          APK_DOWNLOAD_URL="https://github.com/${TARGET_REPO}/releases/download/${TAG_NAME}/app-release.apk"
 
+          # 4. Detailed APK size & DEX breakdown + write to GITHUB_STEP_SUMMARY
+          APK_AUDIT_JSON=$(python3 - <<'PY' "${APK_SRC}" "${BADGING_PKG}" "${BADGING_VC}" "${BADGING_VN}" "${BADGING_MIN_SDK}" "${BADGING_TARGET_SDK}" "${LAUNCH_ACTIVITY}"
+          import json, os, sys, zipfile
+
+          apk_path, pkg, vc, vn, min_sdk, target_sdk, launch_act = sys.argv[1:]
+          compressed_apk = os.path.getsize(apk_path)
+
+          dex_count = 0
+          dex_uncomp = dex_comp = 0
+          res_uncomp = lib_uncomp = assets_uncomp = arsc_uncomp = other_uncomp = 0
+          total_uncomp = 0
+          entries = []
+
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              for info in zf.infolist():
+                  total_uncomp += info.file_size
+                  entries.append((info.file_size, info.compress_size, info.filename))
+                  n = info.filename
+                  if n.startswith("classes") and n.endswith(".dex"):
+                      dex_count += 1
+                      dex_uncomp += info.file_size
+                      dex_comp += info.compress_size
+                  elif n.startswith("res/"):
+                      res_uncomp += info.file_size
+                  elif n.startswith("lib/"):
+                      lib_uncomp += info.file_size
+                  elif n.startswith("assets/"):
+                      assets_uncomp += info.file_size
+                  elif n == "resources.arsc":
+                      arsc_uncomp += info.file_size
+                  else:
+                      other_uncomp += info.file_size
+
+          mb = lambda b: f"{b / (1024 * 1024):.2f} MB"
+          entries.sort(reverse=True)
+          top5 = entries[:5]
+
+          apk_mb = compressed_apk / (1024 * 1024)
+          dex_mb = dex_uncomp / (1024 * 1024)
+
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a", encoding="utf-8") as out:
+                  out.write("### Release APK Verification & Size Audit\n")
+                  out.write("| Metric | Value |\n")
+                  out.write("| --- | --- |\n")
+                  out.write(f"| Package | `{pkg}` |\n")
+                  out.write(f"| Version | `{vn}` (`versionCode={vc}`) |\n")
+                  out.write(f"| SDK | min `{min_sdk}` / target `{target_sdk}` |\n")
+                  out.write(f"| Launch Activity | `{launch_act}` |\n")
+                  out.write(f"| Compressed APK | **{mb(compressed_apk)}** ({compressed_apk:,} bytes) |\n")
+                  out.write(f"| Total Uncompressed Payload | **{mb(total_uncomp)}** |\n")
+                  out.write(f"| DEX Files | **{dex_count}** (`{mb(dex_uncomp)}` uncompressed / `{mb(dex_comp)}` compressed) |\n")
+                  out.write(f"| `res/` | `{mb(res_uncomp)}` |\n")
+                  out.write(f"| `resources.arsc` | `{mb(arsc_uncomp)}` |\n")
+                  out.write(f"| `lib/` (native) | `{mb(lib_uncomp)}` |\n")
+                  out.write(f"| `assets/` | `{mb(assets_uncomp)}` |\n")
+                  out.write(f"| Other | `{mb(other_uncomp)}` |\n")
+                  out.write("\n**Top 5 largest entries inside APK:**\n")
+                  for u, c, name in top5:
+                      out.write(f"- `{name}` — {mb(u)} uncompressed ({mb(c)} compressed)\n")
+                  out.write("\n")
+
+          if apk_mb > 25.0:
+              print(f"::warning title=APK size exceeds 25 MB::Compressed APK is {apk_mb:.2f} MB", file=sys.stderr)
+          if dex_mb > 20.0:
+              print(f"::warning title=DEX size exceeds 20 MB::Uncompressed DEX is {dex_mb:.2f} MB", file=sys.stderr)
+
+          print(json.dumps({
+              "apkMb": f"{apk_mb:.2f}",
+              "dexCount": dex_count,
+              "dexMb": f"{dex_mb:.2f}",
+              "uncompMb": f"{total_uncomp / (1024 * 1024):.2f}",
+          }))
+          PY
+          )
+
+          APK_MB=$(printf '%s' "${APK_AUDIT_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["apkMb"])')
+          DEX_COUNT=$(printf '%s' "${APK_AUDIT_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dexCount"])')
+          DEX_MB=$(printf '%s' "${APK_AUDIT_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dexMb"])')
+
+          {
+            echo "apk_mb=${APK_MB}"
+            echo "dex_count=${DEX_COUNT}"
+            echo "dex_mb=${DEX_MB}"
+            echo "launch_activity=${LAUNCH_ACTIVITY}"
+            echo "apk_sha256=${APK_SHA256}"
+          } >> "${GITHUB_OUTPUT}"
+
+          # 5. Write release notes (preserving boooqd-meta marker for continuity checks)
           printf '%s\n' \
             "In-place update-safe Android release for **boooqd** (\`com.boooqd.app\`)." \
-            "- **Version:** \`${{ steps.meta.outputs.version_name }}\` (\`versionCode ${{ steps.meta.outputs.version_code }}\`)" \
-            "- **Signing SHA-1:** \`${{ steps.signing.outputs.cert_sha1 }}\`" \
+            "- **Version:** \`${VERSION_NAME}\` (\`versionCode ${VERSION_CODE}\`)" \
+            "- **APK Size:** \`${APK_MB} MB\` (\`${DEX_COUNT}\` DEX, \`${DEX_MB} MB\` uncompressed)" \
+            "- **Signing SHA-1:** \`${CERT_SHA1}\`" \
             "- **APK SHA-256:** \`${APK_SHA256}\`" \
             "" \
-            "<!-- boooqd-meta: VERSION_CODE:${{ steps.meta.outputs.version_code }} CERT_SHA256:${{ steps.signing.outputs.cert_sha256 }} APK_SHA256:${APK_SHA256} -->" \
-            > "${{ runner.temp }}/release-notes.md"
+            "<!-- boooqd-meta: VERSION_CODE:${VERSION_CODE} CERT_SHA256:${CERT_SHA256} APK_SHA256:${APK_SHA256} -->" \
+            > "${RUNNER_TEMP_DIR}/release-notes.md"
 
-          python3 - <<'PY' "${STAGE_DIR}/version.json" "${{ steps.meta.outputs.version_code }}" "${{ steps.meta.outputs.version_name }}" "${{ steps.meta.outputs.tag_name }}" "${{ steps.meta.outputs.release_name }}" "${{ steps.signing.outputs.cert_sha256 }}" "${{ steps.meta.outputs.apk_filename }}" "${APK_SHA256}" "${APK_SIZE_BYTES}" "${APK_DOWNLOAD_URL}" "${RELEASE_PAGE_URL}" "${PUBLISHED_AT}"
+          # 6. Write version.json feed manifest
+          python3 - <<'PY' "${STAGE_DIR}/version.json" "${VERSION_CODE}" "${VERSION_NAME}" "${TAG_NAME}" "${RELEASE_NAME}" "${CERT_SHA256}" "${APK_FILENAME}" "${APK_SHA256}" "${APK_SIZE_BYTES}" "${APK_DOWNLOAD_URL}" "${RELEASE_PAGE_URL}" "${PUBLISHED_AT}"
           import json, sys
           out_path, vc, vn, tag, rname, cert, fname, apk_sha, size_bytes, apk_url, page_url, pub_at = sys.argv[1:]
           payload = {
@@ -285,6 +603,209 @@ jobs:
               json.dump(payload, f, indent=2)
           PY
 
+      - name: Upload R8 mapping & release diagnostics artifact
+        if: always() && steps.meta.outputs.safe_tag != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: boooqd-release-diagnostics-${{ steps.meta.outputs.safe_tag }}
+          path: |
+            app/build/outputs/mapping/release/**
+            ${{ runner.temp }}/apksigner.txt
+            ${{ runner.temp }}/aapt2-badging.txt
+            ${{ runner.temp }}/release-build.log
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Check KVM availability for Android Emulator smoke test
+        id: kvm
+        shell: bash
+        env:
+          INPUT_SMOKE: ${{ inputs.run_emulator_smoke }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP_DIR}/emulator-smoke"
+          if [[ "${INPUT_SMOKE}" == "false" ]]; then
+            echo "run_smoke=false" >> "${GITHUB_OUTPUT}"
+            {
+              echo "### Android Emulator Cold-Launch Smoke Test"
+              echo "- Skipped (\`run_emulator_smoke=false\`)."
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          if [[ -e /dev/kvm ]]; then
+            sudo chmod 666 /dev/kvm 2>/dev/null || true
+            echo "run_smoke=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run_smoke=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning title=KVM unavailable::/dev/kvm is not available on this runner; skipping emulator cold-launch smoke test."
+            {
+              echo "### Android Emulator Cold-Launch Smoke Test"
+              echo "- Skipped: \`/dev/kvm\` is not available on this GitHub runner."
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Run Android Emulator cold-launch & crash smoke test (API 34)
+        id: smoke
+        if: steps.kvm.outputs.run_smoke == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SMOKE_DIR: ${{ runner.temp }}/emulator-smoke
+          APK_FILE: ${{ runner.temp }}/release-assets/app-release.apk
+          LAUNCH_ACTIVITY: ${{ steps.stage.outputs.launch_activity }}
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          profile: pixel_6
+          ram-size: 3072M
+          disk-size: 4096M
+          cores: 2
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            mkdir -p "${SMOKE_DIR}"
+
+            # Ensure Android booted & screen unlocked
+            adb wait-for-device
+            for _ in $(seq 1 90); do
+              BOOT=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)
+              if [[ "${BOOT}" == "1" ]]; then
+                break
+              fi
+              sleep 2
+            done
+            adb shell wm dismiss-keyguard 2>/dev/null || true
+            adb shell input keyevent 82 2>/dev/null || true
+            adb logcat -c
+
+            # Install shrunk release APK
+            echo "Installing ${APK_FILE}..."
+            adb install -r -g "${APK_FILE}" | tee "${SMOKE_DIR}/install.txt"
+
+            TARGET_COMP="com.boooqd.app/${LAUNCH_ACTIVITY}"
+            if [[ -z "${LAUNCH_ACTIVITY}" || "${LAUNCH_ACTIVITY}" == "unknown" ]]; then
+              TARGET_COMP="com.boooqd.app/com.example.MainActivity"
+            fi
+
+            echo "Cold-launching ${TARGET_COMP}..."
+            adb shell am start -W -n "${TARGET_COMP}" | tee "${SMOKE_DIR}/launch-timing.txt"
+
+            # Wait 12 seconds for splash transition & initial screen frame under R8
+            sleep 12
+
+            # Capture screenshot, crash buffer, and storage diagnostics
+            adb exec-out screencap -p > "${SMOKE_DIR}/launch-screenshot.png" || true
+            adb logcat -b crash -d > "${SMOKE_DIR}/smoke-crash.txt" || true
+            adb logcat -d -s AndroidRuntime:E System.err:W BoooqdWork:W > "${SMOKE_DIR}/smoke-logcat.txt" || true
+
+            {
+              echo "=== Package Info ==="
+              adb shell dumpsys package com.boooqd.app | grep -E "versionCode=|versionName=|codePath=|dataDir=|targetSdk=" || true
+              echo ""
+              echo "=== Code Path Size ==="
+              CODE_PATH=$(adb shell pm path com.boooqd.app 2>/dev/null | tr -d '\r' | sed -n 's/^package://; s|/base\.apk||p' | awk 'NR==1{print}' || true)
+              if [[ -n "${CODE_PATH}" ]]; then
+                adb shell du -sh "${CODE_PATH}" 2>/dev/null || true
+              fi
+              echo ""
+              echo "=== Data Storage (dumpsys diskstats / du) ==="
+              adb shell du -sh /data/data/com.boooqd.app 2>/dev/null || echo "(data dir restricted on user build)"
+            } > "${SMOKE_DIR}/smoke-storage.txt"
+
+            PID=$(adb shell pidof com.boooqd.app 2>/dev/null | tr -d '\r' || true)
+            if [[ -z "${PID}" ]]; then
+              sleep 2
+              PID=$(adb shell pidof com.boooqd.app 2>/dev/null | tr -d '\r' || true)
+            fi
+            echo "PID=${PID}" > "${SMOKE_DIR}/pid.txt"
+
+            APP_CRASHED="false"
+            if [[ -z "${PID}" ]]; then
+              APP_CRASHED="true"
+              echo "ERROR: Process com.boooqd.app is NOT running 12s after cold launch!" | tee -a "${SMOKE_DIR}/failure-reason.txt"
+            fi
+            if grep -qE "Process: com\.boooqd\.app|FATAL EXCEPTION" "${SMOKE_DIR}/smoke-crash.txt" 2>/dev/null; then
+              APP_CRASHED="true"
+              echo "ERROR: Fatal crash detected in logcat crash buffer!" | tee -a "${SMOKE_DIR}/failure-reason.txt"
+            fi
+            if grep -qE "ClassNotFoundException|NoSuchMethodError|VerifyError|UnsatisfiedLinkError" "${SMOKE_DIR}/smoke-logcat.txt" 2>/dev/null \
+               && grep -q "com\.boooqd\.app" "${SMOKE_DIR}/smoke-logcat.txt" 2>/dev/null; then
+              APP_CRASHED="true"
+              echo "ERROR: Runtime linkage / R8 missing class error detected!" | tee -a "${SMOKE_DIR}/failure-reason.txt"
+            fi
+
+            touch "${SMOKE_DIR}/completed"
+            if [[ "${APP_CRASHED}" == "true" ]]; then
+              touch "${SMOKE_DIR}/app_failed"
+              exit 1
+            fi
+            echo "Smoke test passed: com.boooqd.app stayed alive (PID=${PID}) with zero crashes!"
+
+      - name: Evaluate & summarize Emulator smoke test result
+        id: smoke_eval
+        if: always() && steps.kvm.outputs.run_smoke == 'true'
+        shell: bash
+        env:
+          SMOKE_DIR: ${{ runner.temp }}/emulator-smoke
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: |
+          set -uo pipefail
+          TOTAL_TIME=$(grep -E "^TotalTime:" "${SMOKE_DIR}/launch-timing.txt" 2>/dev/null | awk '{print $2}' | tr -d '\r' || true)
+          PID_VAL=$(sed -n 's/^PID=//p' "${SMOKE_DIR}/pid.txt" 2>/dev/null || true)
+
+          {
+            echo "### Android Emulator Cold-Launch Smoke Test (API 34)"
+            if [[ -f "${SMOKE_DIR}/app_failed" ]]; then
+              echo "- Status: **FAIL (app crashed or died on launch — release publishing blocked!)**"
+              if [[ -f "${SMOKE_DIR}/failure-reason.txt" ]]; then
+                echo '```'
+                cat "${SMOKE_DIR}/failure-reason.txt"
+                echo '```'
+              fi
+              if [[ -s "${SMOKE_DIR}/smoke-crash.txt" ]]; then
+                echo '```'
+                head -n 40 "${SMOKE_DIR}/smoke-crash.txt"
+                echo '```'
+              fi
+            elif [[ -f "${SMOKE_DIR}/completed" ]]; then
+              echo "- Status: **PASS** (process alive, PID=\`${PID_VAL:-ok}\`, zero crashes)"
+              if [[ -n "${TOTAL_TIME}" ]]; then
+                echo "- Cold Launch \`TotalTime\`: **${TOTAL_TIME} ms**"
+              fi
+              if [[ -s "${SMOKE_DIR}/smoke-storage.txt" ]]; then
+                echo '```'
+                cat "${SMOKE_DIR}/smoke-storage.txt"
+                echo '```'
+              fi
+            else
+              echo "- Status: **INFRA SKIP** (emulator failed to boot before installing APK; outcome=\`${SMOKE_OUTCOME}\`)"
+            fi
+            echo ""
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          if [[ -f "${SMOKE_DIR}/app_failed" ]]; then
+            echo "::error title=Emulator smoke test failed::com.boooqd.app crashed or died on cold launch. Inspect boooqd-emulator-smoke artifact!"
+            exit 1
+          elif [[ ! -f "${SMOKE_DIR}/completed" ]]; then
+            echo "::warning title=Emulator infra issue::Emulator did not finish booting (outcome=${SMOKE_OUTCOME}). Release was not blocked by infra issue."
+          fi
+
+      - name: Upload Emulator smoke test artifact (screenshot + logcat + storage)
+        if: always() && steps.kvm.outputs.run_smoke == 'true' && steps.meta.outputs.safe_tag != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: boooqd-emulator-smoke-${{ steps.meta.outputs.safe_tag }}
+          path: ${{ runner.temp }}/emulator-smoke/*
+          if-no-files-found: ignore
+          retention-days: 30
+
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -293,7 +814,7 @@ jobs:
           retention-days: 30
 
       - name: Publish APK to GitHub Release
-        if: steps.signing.outputs.can_publish_release == 'true'
+        if: steps.meta.outputs.should_publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
@@ -309,12 +830,14 @@ jobs:
             ${{ runner.temp }}/release-assets/version.json
 
       - name: Sync update feed to release proxy (for private repository support)
-        if: steps.signing.outputs.can_publish_release == 'true' && env.WEBHOOK_URL != ''
+        if: steps.meta.outputs.should_publish == 'true' && env.WEBHOOK_URL != ''
         shell: bash
         env:
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
           WEBHOOK_URL: ${{ secrets.APP_UPDATE_WEBHOOK_URL }}
           WEBHOOK_TOKEN: ${{ secrets.APP_UPDATE_WEBHOOK_TOKEN }}
         run: |
+          set -euo pipefail
           AUTH_HEADER=()
           if [[ -n "${WEBHOOK_TOKEN}" ]]; then
             AUTH_HEADER=(-H "Authorization: Bearer ${WEBHOOK_TOKEN}")
@@ -322,5 +845,32 @@ jobs:
           curl -fsSL -X POST "${WEBHOOK_URL}" \
             "${AUTH_HEADER[@]}" \
             -H "Content-Type: application/json" \
-            --data-binary "@${{ runner.temp }}/release-assets/version.json"
+            --data-binary "@${RUNNER_TEMP_DIR}/release-assets/version.json"
           echo "Published update metadata to APP_UPDATE_WEBHOOK_URL."
+
+      - name: Final Dashboard Summary
+        if: always()
+        shell: bash
+        env:
+          SIGN_STATUS: ${{ steps.signing.outcome }}
+          META_STATUS: ${{ steps.meta.outcome }}
+          UNIT_STATUS: ${{ steps.unittests.outcome }}
+          LINT_STATUS: ${{ steps.lint.outcome }}
+          BUILD_STATUS: ${{ steps.build.outcome }}
+          STAGE_STATUS: ${{ steps.stage.outcome }}
+          SMOKE_RUN: ${{ steps.kvm.outputs.run_smoke }}
+          SMOKE_EVAL_STATUS: ${{ steps.smoke_eval.outcome }}
+          SHOULD_PUBLISH: ${{ steps.meta.outputs.should_publish }}
+        run: |
+          {
+            echo "### Final Pipeline Dashboard"
+            echo "| Check | Outcome |"
+            echo "| --- | --- |"
+            echo "| Keystore & Signing Continuity | \`${SIGN_STATUS}\` / \`${META_STATUS}\` |"
+            echo "| Unit & Robolectric Tests (blocking) | \`${UNIT_STATUS}\` |"
+            echo "| Android Lint (report) | \`${LINT_STATUS}\` |"
+            echo "| R8 Shrunk Release APK Build | \`${BUILD_STATUS}\` |"
+            echo "| Signature, aapt2 & Size/DEX Audit | \`${STAGE_STATUS}\` |"
+            echo "| Emulator Cold-Launch Smoke Test | \`${SMOKE_EVAL_STATUS}\` (enabled: \`${SMOKE_RUN:-false}\`) |"
+            echo "| Release Publish Enabled | \`${SHOULD_PUBLISH:-false}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"

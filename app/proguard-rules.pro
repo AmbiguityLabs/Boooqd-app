@@ -21,7 +21,7 @@
     public <init>(android.app.Application);
     public <init>(android.app.Application, ...);
 }
--keep class com.example.openshelf.ui.viewmodel.** { *; }
+# AndroidViewModel/ViewModel constructors above cover instantiation safely without pinning every coroutine lambda.
 -keep class com.example.openshelf.data.BookUploadWorker { *; }
 -keep class com.example.openshelf.data.CatalogBackgroundSyncWorker { *; }
 -keep class * extends androidx.work.ListenableWorker {

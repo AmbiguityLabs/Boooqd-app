@@ -2501,7 +2501,7 @@ fun BoooqdUpgradedBottomBar(
                             shape = barShape,
                             hovered = false,
                             transparentProgress = 0f,
-                            useLiveBackdrop = true,
+                            useLiveBackdrop = false,
                             bgOpacityOverride = safeNav.barBgOpacity,
                             blurStrengthOverride = safeNav.barBlurStrength,
                             borderWidthDp = safeNav.barBorderWidthDp,
@@ -2547,7 +2547,7 @@ fun BoooqdUpgradedBottomBar(
                                 selectedBorderWidthDp = safeNav.selectedBorderWidthDp,
                                 selectedBorderOpacity = safeNav.selectedBorderOpacity,
                                 deblurInsideLens = safeNav.deblurInsideLens,
-                                useLiveBackdrop = true,
+                                useLiveBackdrop = false,
                                 originInRootProvider = {
                                     val liveSlot = animatedSlot.coerceIn(0f, maxIdx.toFloat())
                                     Offset(
@@ -2794,7 +2794,7 @@ fun BoooqdUpgradedBottomBar(
                             shape = hubShape,
                             hovered = false,
                             transparentProgress = 0f,
-                            useLiveBackdrop = true,
+                            useLiveBackdrop = false,
                             bgOpacityOverride = safeNav.barBgOpacity,
                             blurStrengthOverride = safeNav.barBlurStrength,
                             borderWidthDp = safeNav.barBorderWidthDp,
@@ -2828,7 +2828,7 @@ fun BoooqdUpgradedBottomBar(
                                 selectedBorderWidthDp = safeNav.selectedBorderWidthDp,
                                 selectedBorderOpacity = safeNav.selectedBorderOpacity,
                                 deblurInsideLens = safeNav.deblurInsideLens,
-                                useLiveBackdrop = true,
+                                useLiveBackdrop = false,
                                 originInRootProvider = {
                                     Offset(
                                         x = hubRootOffset.value.x + hubPadPx,

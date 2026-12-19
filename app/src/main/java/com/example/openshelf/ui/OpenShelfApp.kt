@@ -129,16 +129,12 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -174,7 +170,6 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
 import com.example.openshelf.ui.components.BooklistMultiAssignDialog
-import com.example.openshelf.ui.components.BoooqdBackdropState
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
 import com.example.openshelf.ui.components.BoooqdGlassToastHost
@@ -189,7 +184,6 @@ import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
-import com.example.openshelf.ui.components.LocalBoooqdBackdrop
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
@@ -333,9 +327,7 @@ fun OpenShelfApp(
     val unsavedGuardController = remember { UnsavedGuardController() }
     val motionPolicy = rememberBoooqdMotionPolicy()
     val appScope = rememberCoroutineScope()
-    val beyondViewportPages = remember(context) {
-        if (HardwareProfile.snapshot(context).tier == HardwareTier.CONSTRAINED) 0 else 1
-    }
+    val beyondViewportPages = 0
 
     LaunchedEffect(Unit) {
         val savedLogs = withContext(Dispatchers.IO) { CrashLogStore.loadLogs(context) }
@@ -500,14 +492,6 @@ fun OpenShelfApp(
         glassFrostLevel = state.prefs.glassFrostLevel,
     ) {
         val glass = LocalBoooqdGlass.current
-        SideEffect {
-            val window = context.findActivity()?.window
-            if (window != null && !view.isInEditMode) {
-                val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !glass.isDark
-                controller.isAppearanceLightNavigationBars = !glass.isDark
-            }
-        }
 
         CompositionLocalProvider(
             LocalBoooqdScrollCollapse provides scrollCollapseState,
@@ -853,38 +837,10 @@ fun OpenShelfApp(
                         } else {
                             // Compact Handheld: Collapsing Top Header + Pager Main Tabs + Lightweight Floating Capsule Bar
                             val navBackdropGlass = LocalBoooqdGlass.current
-                            val backdropLayer = rememberGraphicsLayer()
-                            val backdropState = remember(backdropLayer) { BoooqdBackdropState(backdropLayer) }
-                            CompositionLocalProvider(LocalBoooqdBackdrop provides backdropState) {
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .onGloballyPositioned { backdropState.rootOffset.value = it.positionInRoot() }
-                                            .drawWithContent {
-                                                if (!backdropState.isFailed &&
-                                                    !backdropLayer.isReleased &&
-                                                    size.width >= 1f &&
-                                                    size.height >= 1f
-                                                ) {
-                                                    val ok = runCatching {
-                                                        backdropLayer.record {
-                                                            this@drawWithContent.drawContent()
-                                                        }
-                                                        drawLayer(backdropLayer)
-                                                    }.isSuccess
-                                                    if (!ok) {
-                                                        backdropState.isFailed = true
-                                                        this@drawWithContent.drawContent()
-                                                    }
-                                                } else {
-                                                    this@drawWithContent.drawContent()
-                                                }
-                                            },
-                                    ) {
-                                    // Prevent any child screen inside the recorded backdrop layer from
-                                    // recursively sampling backdropLayer (which causes a native RenderNode crash).
-                                    CompositionLocalProvider(LocalBoooqdBackdrop provides null) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
                                     CollapsingLiquidHeader(
                                         lang = state.prefs.lang,
                                         isWide = false,
@@ -1022,7 +978,6 @@ fun OpenShelfApp(
                                                 .padding(top = 6.dp, start = 14.dp, end = 14.dp)
                                                 .zIndex(30f),
                                         )
-                                    }
                                     }
                                 }
 
@@ -1182,7 +1137,6 @@ fun OpenShelfApp(
                                         .navigationBarsPadding()
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 )
-                                }
                             }
                         }
                     }
