@@ -286,9 +286,10 @@ fun RequestsScreen(
             ) {
                 // Hero banner: sleek edgeless surface
                 item(key = "requests_hero") {
-                    Surface(
+                    BoooqdGlassSurface(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
+                        tone = BoooqdGlassTone.CARD,
+                        enableBorderBeam = false,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Box(modifier = Modifier.fillMaxWidth()) {
@@ -573,9 +574,10 @@ private fun RequestFeedCard(
     val isFulfilled = request.status.equals("fulfilled", true)
     val thumbUrl = request.coverUrl ?: request.referenceImageUrls.firstOrNull()
 
-    Surface(
+    BoooqdGlassSurface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
+        tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = true,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("request_card_${request.id}"),

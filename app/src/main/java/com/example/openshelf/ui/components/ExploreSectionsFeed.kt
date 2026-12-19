@@ -100,6 +100,8 @@ import com.example.openshelf.model.ExploreFeedSectionId
 import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.TopUserSummary
+import androidx.compose.foundation.border
+import com.example.openshelf.ui.components.boooqdCardBorderBeam
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
@@ -674,7 +676,17 @@ private fun EditorialArrivalCard(
                     shape = RoundedCornerShape(9.dp),
                     spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.24f),
                 )
-                .clip(RoundedCornerShape(9.dp)),
+                .clip(RoundedCornerShape(9.dp))
+                .border(
+                    width = 0.75.dp,
+                    color = if (isDark) Color.White.copy(alpha = 0.14f) else scheme.primary.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(9.dp),
+                )
+                .boooqdCardBorderBeam(
+                    shape = RoundedCornerShape(9.dp),
+                    borderWidth = 1.dp,
+                    beamLength = 42.dp,
+                ),
         ) {
             BookCoverVisual(
                 book = book,
@@ -1153,8 +1165,20 @@ internal fun FoldedTopicsTopNavDrawer(
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 },
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 0.85.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    },
+                                ),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .boooqdCardBorderBeam(
+                                        shape = RoundedCornerShape(10.dp),
+                                        beamLength = 34.dp,
+                                    )
                                     .testTag("topic_chip_${cat.id}"),
                             ) {
                                 Row(

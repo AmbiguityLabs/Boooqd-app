@@ -1,6 +1,12 @@
 package com.example.openshelf.ui.theme
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,6 +68,7 @@ import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BottomNavGlassStyle
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
+import com.example.openshelf.ui.components.boooqdCardBorderBeam
 import com.example.ui.theme.buildBoooqdTypography
 
 /**
@@ -69,14 +76,14 @@ import com.example.ui.theme.buildBoooqdTypography
  * supporting all 8 brand palettes and 3 atmosphere color-mix tones.
  */
 object OpenShelfColors {
-    // Sleek iOS-style Light Palette (crisp white with gentle theme transparency)
-    val LightBg = Color(0xFFF3F3F6)
+    // Balanced Light Palette: calm cool gray canvas clearly separated from crisp pure white foreground
+    val LightBg = Color(0xFFEAEAF0)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceSubtle = Color(0xFFE6E6EC)
+    val LightSurfaceSubtle = Color(0xFFDEDEE7)
     val LightInk = Color(0xFF09090B)
-    val LightMuted = Color(0xFF636366)
-    val LightLine = Color(0x18000000)
-    val LightLineSubtle = Color(0x0E000000)
+    val LightMuted = Color(0xFF56565C)
+    val LightLine = Color(0x1C000000)
+    val LightLineSubtle = Color(0x10000000)
 
     // True Solid Pitch Black Dark Palette (pure #000000 canvas, cards, bars, and sheets)
     val DarkBg = Color(0xFF000000)
@@ -98,6 +105,9 @@ object OpenShelfColors {
 }
 
 val LocalBoooqdGlassStyle = staticCompositionLocalOf { BottomNavGlassStyle.BLUR }
+
+/** Single shared GPU-lightweight clock (0f..1f) read ONLY during draw phase for all card BorderBeams. */
+val LocalBoooqdBorderBeamClock = staticCompositionLocalOf<(() -> Float)?> { null }
 
 @Immutable
 data class BoooqdGlassTokens(
@@ -192,15 +202,21 @@ fun boooqdTextFieldColors(
     val onSurface = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val error = MaterialTheme.colorScheme.error
+    val isDark = LocalBoooqdGlass.current.isDark
+    val restingBorder = if (isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        primary.copy(alpha = 0.18f)
+    }
     return OutlinedTextFieldDefaults.colors(
         focusedContainerColor = focusedContainerColor,
         unfocusedContainerColor = containerColor,
         disabledContainerColor = containerColor.copy(alpha = 0.5f),
         errorContainerColor = containerColor,
-        focusedBorderColor = primary.copy(alpha = 0.72f),
-        unfocusedBorderColor = Color.Transparent,
-        disabledBorderColor = Color.Transparent,
-        errorBorderColor = error.copy(alpha = 0.72f),
+        focusedBorderColor = primary.copy(alpha = 0.85f),
+        unfocusedBorderColor = restingBorder,
+        disabledBorderColor = restingBorder.copy(alpha = 0.45f),
+        errorBorderColor = error.copy(alpha = 0.82f),
         focusedTextColor = onSurface,
         unfocusedTextColor = onSurface,
         focusedLabelColor = primary,
@@ -399,42 +415,63 @@ fun BoooqdGlassSurface(
     @Suppress("UNUSED_PARAMETER") prismAnimated: Boolean = false,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
+    enableBorderBeam: Boolean = (onClick != null && (tone == BoooqdGlassTone.CARD || tone == BoooqdGlassTone.SUBTLE)),
+    beamPhaseOffset: Float? = null,
     content: @Composable () -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
+    val primary = MaterialTheme.colorScheme.primary
     val fillColor = tone.resolveColor(glass)
     val safeShadowElevation = shadowElevation.coerceAtLeast(0.dp)
 
-    // Keep surfaces calm and edgeless: ignore neutral wireframe borders,
-    // allow only deliberate semantic strokes (e.g. error/active highlight) at hairline weight.
+    // Unified crisp hairline border matching the focused card language across every screen.
     val isDefaultNeutralStroke = borderColor == Color.Transparent ||
         borderColor == glass.border ||
         borderColor == glass.borderSubtle
     val effectiveStroke = if (!isDefaultNeutralStroke && borderWidth > 0.dp) {
         remember(borderColor, borderWidth) {
-            BorderStroke(borderWidth.coerceAtMost(1.25.dp), borderColor)
+            BorderStroke(borderWidth.coerceAtMost(1.35.dp), borderColor)
         }
     } else if (tone == BoooqdGlassTone.BAR || tone == BoooqdGlassTone.ORB || tone == BoooqdGlassTone.SHEET) {
         boooqdGlassStroke(
             borderColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
-            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.85f),
-            width = 0.6.dp,
+            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.24f) else primary.copy(alpha = 0.22f),
+            width = 0.75.dp,
         )
-    } else if (glass.isDark && tone == BoooqdGlassTone.CARD) {
+    } else if (onClick != null || enableBorderBeam) {
         boooqdGlassStroke(
-            borderColor = Color.White.copy(alpha = 0.08f),
-            topHighlightColor = Color.White.copy(alpha = 0.14f),
-            width = 0.55.dp,
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f),
+            topHighlightColor = primary.copy(alpha = if (glass.isDark) 0.26f else 0.22f),
+            width = 0.85.dp,
+        )
+    } else if (tone == BoooqdGlassTone.CARD) {
+        boooqdGlassStroke(
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
+            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.90f),
+            width = 0.65.dp,
         )
     } else {
         null
+    }
+
+    val beamModifier = if (enableBorderBeam && enabled) {
+        modifier.boooqdCardBorderBeam(
+            shape = shape,
+            enabled = true,
+            colorFrom = primary,
+            colorTo = MaterialTheme.colorScheme.tertiary.copy(alpha = if (glass.isDark) 0.42f else 0.30f),
+            borderWidth = 1.dp,
+            phaseOffset = beamPhaseOffset,
+        )
+    } else {
+        modifier
     }
 
     if (onClick != null) {
         Surface(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier,
+            modifier = beamModifier,
             shape = shape,
             color = fillColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -444,7 +481,7 @@ fun BoooqdGlassSurface(
         )
     } else {
         Surface(
-            modifier = modifier,
+            modifier = beamModifier,
             shape = shape,
             color = fillColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -551,18 +588,18 @@ internal fun resolveBoooqdColorScheme(
         }
         val bg = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightBg
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightBg, container, 0.56f)
-            ColorTone.VIVID -> lerp(lerp(OpenShelfColors.LightBg, container, 0.88f), primary, 0.032f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightBg, container, 0.58f)
+            ColorTone.VIVID -> lerp(lerp(OpenShelfColors.LightBg, container, 0.85f), primary, 0.055f)
         }
         val surface = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightSurface
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurface, container, 0.30f)
-            ColorTone.VIVID -> lerp(OpenShelfColors.LightSurface, container, 0.55f)
+            ColorTone.TINTED -> OpenShelfColors.LightSurface
+            ColorTone.VIVID -> lerp(OpenShelfColors.LightSurface, container, 0.22f)
         }
         val surfaceSubtle = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightSurfaceSubtle
-            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurfaceSubtle, container, 0.68f)
-            ColorTone.VIVID -> lerp(lerp(OpenShelfColors.LightSurfaceSubtle, container, 0.85f), primary, 0.045f)
+            ColorTone.TINTED -> lerp(OpenShelfColors.LightSurfaceSubtle, container, 0.50f)
+            ColorTone.VIVID -> lerp(lerp(OpenShelfColors.LightSurfaceSubtle, container, 0.65f), primary, 0.065f)
         }
         val line = when (colorTone) {
             ColorTone.NEUTRAL -> OpenShelfColors.LightLine
@@ -637,21 +674,29 @@ internal fun resolveBoooqdGlassTokens(
             prismAmber = Color(0xFFFBBF24),
         )
     } else {
-        val cardBase = if (isTinted) lerp(Color(0xFFFFFFFF), colorScheme.primaryContainer, tintAmount * 4.5f) else Color(0xFFFFFFFF)
-        val subtleBase = if (isTinted) lerp(Color(0xFFE6E6EC), colorScheme.primaryContainer, tintAmount * 5.5f) else Color(0xFFE6E6EC)
+        val cardBase = if (colorTone == ColorTone.VIVID) {
+            lerp(Color(0xFFFFFFFF), colorScheme.primaryContainer, 0.20f)
+        } else {
+            Color(0xFFFFFFFF)
+        }
+        val subtleBase = if (isTinted) {
+            lerp(OpenShelfColors.LightSurfaceSubtle, colorScheme.primaryContainer, 0.48f)
+        } else {
+            OpenShelfColors.LightSurfaceSubtle
+        }
         BoooqdGlassTokens(
             isDark = false,
-            barBg = cardBase.copy(alpha = 0.84f),
-            orbBg = cardBase.copy(alpha = 0.90f),
-            cardBg = cardBase.copy(alpha = 0.92f),
-            cardSubtleBg = subtleBase.copy(alpha = 0.82f),
-            sheetBg = cardBase.copy(alpha = 0.90f),
-            pillBg = subtleBase.copy(alpha = 0.85f),
-            border = Color(0x14000000),
-            borderSubtle = Color(0x0C000000),
-            topHighlight = Color(0x88FFFFFF),
+            barBg = cardBase.copy(alpha = 0.88f),
+            orbBg = cardBase.copy(alpha = 0.94f),
+            cardBg = cardBase,
+            cardSubtleBg = subtleBase,
+            sheetBg = cardBase.copy(alpha = 0.95f),
+            pillBg = subtleBase,
+            border = Color(0x18000000),
+            borderSubtle = Color(0x0E000000),
+            topHighlight = Color(0xC8FFFFFF),
             lensBg = colorScheme.primary.copy(alpha = 0.11f),
-            lensBorder = colorScheme.primary.copy(alpha = 0.24f),
+            lensBorder = colorScheme.primary.copy(alpha = 0.26f),
             auraPrimary = colorScheme.primary.copy(alpha = 0.05f),
             auraSecondary = colorScheme.tertiary.copy(alpha = 0.03f),
             prismCyan = Color(0xFF06B6D4),
@@ -705,9 +750,27 @@ fun OpenShelfTheme(
         resolveBoooqdGlassTokens(isDark = isDark, colorScheme = colorScheme, colorTone = colorTone)
     }
 
+    val motionPolicy = LocalBoooqdMotionPolicy.current
+    val beamClock: (() -> Float)? = if (!motionPolicy.reducedMotion && motionPolicy.allowDecorativeEffects) {
+        val beamTransition = rememberInfiniteTransition(label = "boooqd_global_beam")
+        val beamProgress = beamTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "boooqd_global_beam_progress",
+        )
+        remember(beamProgress) { { beamProgress.value } }
+    } else {
+        null
+    }
+
     CompositionLocalProvider(
         LocalBoooqdGlass provides glassTokens,
         LocalBoooqdGlassStyle provides glassStyle,
+        LocalBoooqdBorderBeamClock provides beamClock,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

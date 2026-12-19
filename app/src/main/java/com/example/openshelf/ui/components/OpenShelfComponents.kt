@@ -788,6 +788,7 @@ fun AuthModalDialog(
             shape = RoundedCornerShape(26.dp),
             tone = BoooqdGlassTone.SHEET,
             shadowElevation = 12.dp,
+            enableBorderBeam = true,
             modifier = Modifier.boooqdErrorShake(shakeTrigger),
         ) {
             val glass = LocalBoooqdGlass.current
@@ -932,12 +933,12 @@ fun AuthModalDialog(
                 }
 
                 val googleInteraction = remember { MutableInteractionSource() }
-                Surface(
+                BoooqdGlassSurface(
                     onClick = { if (!isLoading) onContinueWithGoogle() },
-                    interactionSource = googleInteraction,
                     enabled = !isLoading,
                     shape = CircleShape,
-                    color = glass.pillBg,
+                    tone = BoooqdGlassTone.CARD,
+                    enableBorderBeam = !isLoading,
                     modifier = Modifier
                         .boooqdPressScale(googleInteraction)
                         .fillMaxWidth()

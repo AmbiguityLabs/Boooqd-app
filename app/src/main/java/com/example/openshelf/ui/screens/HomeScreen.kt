@@ -598,10 +598,10 @@ fun HomeScreen(
                         }
 
                         if (activeReqs.isEmpty()) {
-                            Surface(
+                            BoooqdGlassSurface(
                                 onClick = onOpenRequests,
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                tone = BoooqdGlassTone.CARD,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
@@ -632,10 +632,10 @@ fun HomeScreen(
                                     val isVoted = req.id in state.votedRequestIds
                                     val thumb = req.coverUrl ?: req.referenceImageUrls.firstOrNull()
                                     val link = req.resourceLink?.takeIf { it.isNotBlank() }
-                                    Surface(
+                                    BoooqdGlassSurface(
                                         onClick = onOpenRequests,
                                         shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surface,
+                                        tone = BoooqdGlassTone.CARD,
                                         modifier = Modifier.width(220.dp),
                                     ) {
                                         Row(

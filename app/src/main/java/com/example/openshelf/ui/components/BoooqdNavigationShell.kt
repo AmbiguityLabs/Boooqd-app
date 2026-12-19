@@ -24,7 +24,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -1411,23 +1413,43 @@ private fun EdgelessGlassBackdrop(
             )
             .background(fillTint, shape)
             .background(
-                brush = Brush.verticalGradient(
-                    colors = if (isDark) {
-                        listOf(
-                            Color.White.copy(alpha = if (isBlur) 0.06f else 0.03f),
-                            Color.Transparent,
-                        )
-                    } else {
-                        listOf(
-                            Color.White.copy(alpha = if (isBlur) 0.42f else 0.18f),
-                            primaryTint.copy(alpha = if (isBlur) 0.03f else 0.015f),
-                        )
-                    },
-                ),
+                brush = if (isPopover) {
+                    Brush.linearGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color.White.copy(alpha = if (isBlur) 0.11f else 0.06f),
+                                primaryTint.copy(alpha = 0.04f),
+                                Color.Transparent,
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = if (isBlur) 0.72f else 0.36f),
+                                primaryTint.copy(alpha = if (isBlur) 0.035f else 0.02f),
+                                Color.Transparent,
+                            )
+                        },
+                        start = Offset.Zero,
+                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color.White.copy(alpha = if (isBlur) 0.06f else 0.03f),
+                                Color.Transparent,
+                            )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = if (isBlur) 0.42f else 0.18f),
+                                primaryTint.copy(alpha = if (isBlur) 0.03f else 0.015f),
+                            )
+                        },
+                    )
+                },
                 shape = shape,
             )
             .clip(shape)
-            .border(width = 0.75.dp, brush = borderBrush, shape = shape),
+            .border(width = if (isPopover) 0.85.dp else 0.75.dp, brush = borderBrush, shape = shape),
     )
 }
 
@@ -1651,12 +1673,36 @@ fun BoooqdUpgradedBottomBar(
                     Color(0xFF09090B).copy(alpha = 0.72f)
                 }
 
+                val reducedMotion = com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy.current.reducedMotion
+
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    // Long-press shortcuts popover (clean fade only, no morphing)
+                    // Long-press shortcuts popover (smooth corner-anchored liquid glass spring)
                     androidx.compose.animation.AnimatedVisibility(
                         visible = shortcutIdx != null && shortcutItems.isNotEmpty(),
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(120)),
+                        enter = if (reducedMotion) {
+                            fadeIn(tween(90))
+                        } else {
+                            scaleIn(
+                                initialScale = 0.84f,
+                                transformOrigin = TransformOrigin(0.12f, 1f),
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                            ) + slideInVertically(
+                                initialOffsetY = { it / 5 },
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                            ) + fadeIn(tween(150))
+                        },
+                        exit = if (reducedMotion) {
+                            fadeOut(tween(80))
+                        } else {
+                            scaleOut(
+                                targetScale = 0.88f,
+                                transformOrigin = TransformOrigin(0.12f, 1f),
+                                animationSpec = tween(150, easing = FastOutSlowInEasing),
+                            ) + slideOutVertically(
+                                targetOffsetY = { it / 7 },
+                                animationSpec = tween(150, easing = FastOutSlowInEasing),
+                            ) + fadeOut(tween(120))
+                        },
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(start = 4.dp, bottom = 2.dp)
@@ -1704,11 +1750,33 @@ fun BoooqdUpgradedBottomBar(
                         }
                     }
 
-                    // Hub ("More") menu popover — compact, right-aligned directly above the More orb
+                    // Hub ("More") menu popover — silky liquid glass spring anchored to the More orb
                     androidx.compose.animation.AnimatedVisibility(
                         visible = hubMenuOpen,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(120)),
+                        enter = if (reducedMotion) {
+                            fadeIn(tween(90))
+                        } else {
+                            scaleIn(
+                                initialScale = 0.82f,
+                                transformOrigin = TransformOrigin(0.92f, 1f),
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                            ) + slideInVertically(
+                                initialOffsetY = { it / 5 },
+                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                            ) + fadeIn(tween(150))
+                        },
+                        exit = if (reducedMotion) {
+                            fadeOut(tween(80))
+                        } else {
+                            scaleOut(
+                                targetScale = 0.88f,
+                                transformOrigin = TransformOrigin(0.92f, 1f),
+                                animationSpec = tween(150, easing = FastOutSlowInEasing),
+                            ) + slideOutVertically(
+                                targetOffsetY = { it / 7 },
+                                animationSpec = tween(150, easing = FastOutSlowInEasing),
+                            ) + fadeOut(tween(120))
+                        },
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(bottom = 2.dp)

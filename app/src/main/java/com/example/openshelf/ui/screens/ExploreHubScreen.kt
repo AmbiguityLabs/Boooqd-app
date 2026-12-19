@@ -107,6 +107,7 @@ import com.example.openshelf.model.Category
 import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BookCoverVisual
+import com.example.openshelf.ui.components.BoooqdAnimatedHeading
 import com.example.openshelf.ui.components.BoooqdIconSwap
 import com.example.openshelf.ui.components.BorderBeam
 import com.example.openshelf.ui.components.FoldedTopicsTopNavDrawer
@@ -589,13 +590,15 @@ internal fun ExploreDiscoveryHeroBento(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
-                Text(
+                BoooqdAnimatedHeading(
                     text = if (isBn) "আর্কাইভ ঘুরে দেখুন" else "Explore the Archive",
-                    fontFamily = displayFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = if (isBn) 21.sp else 23.sp,
-                    lineHeight = if (isBn) 27.sp else 27.sp,
-                    letterSpacing = if (isBn) 0.sp else (-0.5).sp,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontFamily = displayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (isBn) 21.sp else 23.sp,
+                        lineHeight = 27.sp,
+                        letterSpacing = if (isBn) 0.sp else (-0.5).sp,
+                    ),
                     color = ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -710,6 +713,7 @@ internal fun ExploreDiscoveryHeroBento(
                 interactionSource = cardInteraction,
                 shape = RoundedCornerShape(22.dp),
                 color = folioBg,
+                border = BorderStroke(0.85.dp, accent.copy(alpha = 0.24f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .boooqdPressScale(cardInteraction)

@@ -74,6 +74,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.example.openshelf.ui.components.boooqdCardBorderBeam
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1123,9 +1124,15 @@ fun CreatorHeroCard(
                                         onClick = onSecondaryLeftAction,
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 46.dp),
+                                            .heightIn(min = 46.dp)
+                                            .boooqdCardBorderBeam(
+                                                shape = RoundedCornerShape(14.dp),
+                                                colorFrom = MaterialTheme.colorScheme.secondary,
+                                                colorTo = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                            ),
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -1156,9 +1163,13 @@ fun CreatorHeroCard(
                                         onClick = onSecondaryRightAction,
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 46.dp),
+                                            .heightIn(min = 46.dp)
+                                            .boooqdCardBorderBeam(
+                                                shape = RoundedCornerShape(14.dp),
+                                            ),
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),

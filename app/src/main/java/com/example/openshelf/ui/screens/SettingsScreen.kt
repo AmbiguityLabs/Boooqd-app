@@ -423,12 +423,12 @@ fun SettingsScreen(
                     } else {
                         "$accountSummary · ${if (isBn) "প্রোফাইল পরিচালনা করুন" else "Manage profile"}"
                     }
-                    Surface(
+                    BoooqdGlassSurface(
                         onClick = {
                             if (session == null) onOpenAuth() else activeBranch = SettingsBranch.ACCOUNT
                         },
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
+                        tone = BoooqdGlassTone.CARD,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_account_hero_card"),
@@ -532,10 +532,10 @@ fun SettingsScreen(
                 // Optional Admin Console shortcut for moderators
                 if (session != null && profile?.isAdminOrMod == true) {
                     item(key = "settings_admin_shortcut") {
-                        Surface(
+                        BoooqdGlassSurface(
                             onClick = onOpenAdmin,
                             shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surface,
+                            tone = BoooqdGlassTone.CARD,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("settings_branch_admin"),
@@ -732,9 +732,10 @@ private fun SettingsBranchGroupCard(
     isBn: Boolean,
     onSelectBranch: (SettingsBranch) -> Unit,
 ) {
-    Surface(
+    BoooqdGlassSurface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
+        tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = true,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {

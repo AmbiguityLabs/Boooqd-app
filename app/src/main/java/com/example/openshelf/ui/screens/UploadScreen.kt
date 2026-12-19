@@ -92,7 +92,9 @@ import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import com.example.openshelf.ui.components.AnimatedCheckToggle
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
+import com.example.openshelf.ui.components.BoooqdAnimatedHeading
 import com.example.openshelf.ui.components.BoooqdWarningIcon
+import com.example.openshelf.ui.components.BorderBeam
 import com.example.openshelf.ui.components.CloudHeartBookUploadStage
 import com.example.openshelf.ui.components.DraftRestoredBanner
 import com.example.openshelf.ui.components.LearnMoreAccordionCard
@@ -732,7 +734,7 @@ fun UploadScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
         item(key = "upload_header") {
-            Text(
+            BoooqdAnimatedHeading(
                 text = if (isBn) "বই আপলোড" else "Upload Book",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
@@ -838,7 +840,8 @@ fun UploadScreen(
                 onClick = { pdfPicker.launch(com.example.openshelf.core.BookFormatSupport.UPLOAD_ACCEPT_MIME_TYPES) },
                 enabled = !isUploading && !isStagingPdf,
                 shape = stripShape,
-                tone = BoooqdGlassTone.SUBTLE,
+                tone = if (LocalBoooqdGlass.current.isDark) BoooqdGlassTone.SUBTLE else BoooqdGlassTone.CARD,
+                enableBorderBeam = false,
                 borderColor = when {
                     showPdfMissing || !pdfError.isNullOrBlank() -> MaterialTheme.colorScheme.error
                     stagedPdf != null -> MaterialTheme.colorScheme.primary
@@ -851,10 +854,24 @@ fun UploadScreen(
                     .testTag("upload_pick_pdf_card"),
             ) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 20.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
+                    if (!isStagingPdf && !showPdfMissing && pdfError.isNullOrBlank()) {
+                        BorderBeam(
+                            modifier = Modifier.matchParentSize(),
+                            size = 64.dp,
+                            durationMillis = 7000,
+                            borderWidth = 1.dp,
+                            cornerRadius = 24.dp,
+                            colorFrom = accentColor,
+                            colorTo = accentColor.copy(alpha = 0.18f),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 20.dp),
+                    ) {
                     if (stagedPdf != null && !isUploading && !isStagingPdf) {
                         IconButton(
                             onClick = {
@@ -1104,6 +1121,7 @@ fun UploadScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }

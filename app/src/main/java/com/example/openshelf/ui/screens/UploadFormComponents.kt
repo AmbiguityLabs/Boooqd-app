@@ -68,12 +68,18 @@ import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.components.BoooqdKineticText
 import com.example.openshelf.ui.theme.boooqdTextFieldColors
 
 internal val UploadEditorialFieldShape = RoundedCornerShape(14.dp)
 
 @Composable
-internal fun uploadEditorialFieldColors(): TextFieldColors = boooqdTextFieldColors()
+internal fun uploadEditorialFieldColors(): TextFieldColors {
+    val glass = LocalBoooqdGlass.current
+    return boooqdTextFieldColors(
+        containerColor = if (glass.isDark) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+    )
+}
 
 @Composable
 internal fun DynamicAuthorSelectorSection(
@@ -164,7 +170,7 @@ internal fun DynamicAuthorSelectorSection(
                 }
             },
             supportingText = {
-                Text(
+                BoooqdKineticText(
                     text = when {
                         exactMatch != null ->
                             if (isBn) "বিদ্যমান লেখক নির্বাচিত: ${exactMatch.name}"
@@ -176,6 +182,7 @@ internal fun DynamicAuthorSelectorSection(
                             if (isBn) "তালিকা থেকে ছবি ও নামসহ লেখক বাছুন অথবা নতুন নাম লিখুন।"
                             else "Pick an existing author with photo below or type a new name."
                     },
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (exactMatch != null || cleanQuery.length >= 2) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -289,7 +296,7 @@ internal fun DynamicAuthorSelectorSection(
                                 )
                                 if (item.bookCount > 0) {
                                     Text(
-                                        text = if (isBn) "${item.bookCount}টি বই" else "${item.bookCount} books",
+                                        text = if (isBn) "${item.bookCount}টি বই" else if (item.bookCount == 1) "1 book" else "${item.bookCount} books",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

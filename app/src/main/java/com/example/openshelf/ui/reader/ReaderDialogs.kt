@@ -1,6 +1,7 @@
 package com.example.openshelf.ui.reader
 
 import androidx.compose.foundation.BorderStroke
+import com.example.openshelf.ui.components.boooqdCardBorderBeam
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -617,6 +618,10 @@ fun ReaderViewSettingsSheet(
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else glass.cardSubtleBg,
                         modifier = Modifier
                             .weight(1f)
+                            .boooqdCardBorderBeam(
+                                shape = RoundedCornerShape(14.dp),
+                                beamLength = 34.dp,
+                            )
                             .testTag("reader_theme_${th.name.lowercase()}"),
                     ) {
                         Column(

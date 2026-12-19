@@ -80,7 +80,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
+import com.example.openshelf.ui.components.boooqdCardBorderBeam
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -459,8 +461,21 @@ fun QuickAddBookToBooklistSheet(
                                     } else {
                                         MaterialTheme.colorScheme.surfaceVariant
                                     },
+                                    border = BorderStroke(
+                                        width = 0.85.dp,
+                                        color = if (isAdded) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        } else {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                        },
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .boooqdCardBorderBeam(
+                                            shape = RoundedCornerShape(16.dp),
+                                            enabled = true,
+                                            borderWidth = 1.dp,
+                                        )
                                         .testTag("quick_booklist_row_${col.id}"),
                                 ) {
                                     Row(

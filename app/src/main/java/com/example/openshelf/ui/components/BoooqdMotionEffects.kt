@@ -32,19 +32,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.openshelf.ui.theme.LocalBoooqdBorderBeamClock
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.ui.theme.MonoFontFamily
 
@@ -342,3 +352,239 @@ fun BorderBeam(
         },
     )
 }
+
+/**
+ * Smooth entrance reveal for screen & section headings (gentle fade-up + micro scale).
+ * Settles immediately with zero ongoing frame cost and honors `reducedMotion`.
+ */
+@Composable
+fun BoooqdAnimatedHeading(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.titleLarge,
+    color: Color = LocalContentColor.current,
+    fontWeight: FontWeight? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    delayMillis: Int = 0,
+    overflow: androidx.compose.ui.text.style.TextOverflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+) {
+    val motionPolicy = LocalBoooqdMotionPolicy.current
+    var visible by remember { mutableStateOf(motionPolicy.reducedMotion) }
+
+    LaunchedEffect(Unit) {
+        if (!motionPolicy.reducedMotion) {
+            if (delayMillis > 0) kotlinx.coroutines.delay(delayMillis.toLong())
+            visible = true
+        }
+    }
+
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = if (motionPolicy.reducedMotion) {
+            androidx.compose.animation.core.snap()
+        } else {
+            spring(dampingRatio = 0.84f, stiffness = 360f)
+        },
+        label = "heading_reveal",
+    )
+
+    val density = LocalDensity.current
+    val slideOffsetPx = with(density) { 10.dp.toPx() }
+
+    Text(
+        text = text,
+        style = if (fontWeight != null) style.copy(fontWeight = fontWeight) else style,
+        color = color,
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier.then(
+            if (motionPolicy.reducedMotion) {
+                Modifier
+            } else {
+                Modifier.graphicsLayer {
+                    alpha = progress.coerceIn(0f, 1f)
+                    translationY = (1f - progress) * slideOffsetPx
+                    scaleX = 0.96f + 0.04f * progress
+                    scaleY = 0.96f + 0.04f * progress
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
+            },
+        ),
+    )
+}
+
+/**
+ * Smooth vertical slide-and-fade text transition for dynamic captions, helper hints, and labels.
+ */
+@Composable
+fun BoooqdKineticText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodySmall,
+    color: Color = LocalContentColor.current,
+    fontWeight: FontWeight? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: androidx.compose.ui.text.style.TextOverflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+) {
+    val motionPolicy = LocalBoooqdMotionPolicy.current
+    val resolvedStyle = if (fontWeight != null) style.copy(fontWeight = fontWeight) else style
+
+    if (motionPolicy.reducedMotion) {
+        Text(
+            text = text,
+            style = resolvedStyle,
+            color = color,
+            maxLines = maxLines,
+            overflow = overflow,
+            modifier = modifier,
+        )
+    } else {
+        AnimatedContent(
+            targetState = text,
+            transitionSpec = {
+                (slideInVertically(
+                    initialOffsetY = { it / 3 },
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                ) + fadeIn(tween(180))).togetherWith(
+                    slideOutVertically(
+                        targetOffsetY = { -it / 4 },
+                        animationSpec = tween(130),
+                    ) + fadeOut(tween(110)),
+                )
+            },
+            label = "boooqd_kinetic_text",
+            modifier = modifier,
+        ) { currentText ->
+            Text(
+                text = currentText,
+                style = resolvedStyle,
+                color = color,
+                maxLines = maxLines,
+                overflow = overflow,
+            )
+        }
+    }
+}
+
+private fun fillShapePath(
+    shape: Shape,
+    size: Size,
+    inset: Float,
+    layoutDirection: LayoutDirection,
+    density: Density,
+    outPath: Path,
+): Boolean {
+    val w = size.width - inset * 2f
+    val h = size.height - inset * 2f
+    if (w <= 2f || h <= 2f) return false
+    outPath.reset()
+    val outline = shape.createOutline(Size(w, h), layoutDirection, density)
+    when (outline) {
+        is Outline.Rounded -> outPath.addRoundRect(outline.roundRect)
+        is Outline.Rectangle -> outPath.addRect(outline.rect)
+        is Outline.Generic -> outPath.addPath(outline.path)
+    }
+    if (inset != 0f) {
+        outPath.translate(androidx.compose.ui.geometry.Offset(inset, inset))
+    }
+    return true
+}
+
+/**
+ * Draws a lightweight traveling comet BorderBeam along ANY Compose [Shape] outline
+ * using pre-allocated Path/PathMeasure buffers (zero per-frame allocations).
+ */
+fun DrawScope.drawBoooqdBorderBeam(
+    shape: Shape,
+    progress: Float,
+    colorFrom: Color,
+    colorTo: Color,
+    borderWidthPx: Float,
+    outlinePath: Path,
+    segmentPath: android.graphics.Path,
+    pathMeasure: PathMeasure,
+    beamLengthDp: Dp = 54.dp,
+    segments: Int = 8,
+) {
+    val inset = borderWidthPx / 2f
+    if (!fillShapePath(shape, size, inset, layoutDirection, this, outlinePath)) return
+    pathMeasure.setPath(outlinePath.asAndroidPath(), true)
+    val totalLen = pathMeasure.length
+    if (totalLen <= 0f) return
+
+    val beamLen = minOf(beamLengthDp.toPx() * 2.1f, totalLen * 0.36f).coerceAtLeast(borderWidthPx * 4f)
+    val normalized = ((progress % 1f) + 1f) % 1f
+    val headDist = normalized * totalLen
+    val stepLen = beamLen / segments
+    val stroke = Stroke(width = borderWidthPx, cap = StrokeCap.Round)
+
+    for (i in 0 until segments) {
+        val frac = (i + 1).toFloat() / segments.toFloat()
+        val segEndDist = headDist - (segments - 1 - i) * stepLen
+        val segStartDist = segEndDist - stepLen
+        val wrappedStart = ((segStartDist % totalLen) + totalLen) % totalLen
+        val wrappedEnd = ((segEndDist % totalLen) + totalLen) % totalLen
+        val segColor = lerp(colorTo, colorFrom, frac).copy(alpha = frac * frac * 0.90f)
+
+        if (wrappedStart <= wrappedEnd) {
+            segmentPath.reset()
+            if (pathMeasure.getSegment(wrappedStart, wrappedEnd, segmentPath, true)) {
+                drawPath(segmentPath.asComposePath(), color = segColor, style = stroke)
+            }
+        } else {
+            segmentPath.reset()
+            if (pathMeasure.getSegment(wrappedStart, totalLen, segmentPath, true)) {
+                drawPath(segmentPath.asComposePath(), color = segColor, style = stroke)
+            }
+            segmentPath.reset()
+            if (pathMeasure.getSegment(0f, wrappedEnd, segmentPath, true)) {
+                drawPath(segmentPath.asComposePath(), color = segColor, style = stroke)
+            }
+        }
+    }
+}
+
+/**
+ * Shared modifier that applies a crisp theme-matched traveling BorderBeam around ANY clickable card
+ * using the single root [LocalBoooqdBorderBeamClock] (zero per-card animator overhead, zero recompositions).
+ */
+@Composable
+fun Modifier.boooqdCardBorderBeam(
+    shape: Shape,
+    enabled: Boolean = true,
+    colorFrom: Color = MaterialTheme.colorScheme.primary,
+    colorTo: Color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
+    borderWidth: Dp = 1.dp,
+    phaseOffset: Float? = null,
+    beamLength: Dp = 52.dp,
+): Modifier {
+    val clock = LocalBoooqdBorderBeamClock.current
+    if (!enabled || clock == null) return this
+
+    val resolvedPhase = phaseOffset ?: remember {
+        // Stable subtle stagger so adjacent cards shimmer organically instead of marching in lockstep
+        val hash = Any().hashCode()
+        ((hash and 0x7FFFFFFF) % 1000) / 1000f
+    }
+    val outlinePath = remember { Path() }
+    val segmentPath = remember { android.graphics.Path() }
+    val pathMeasure = remember { PathMeasure() }
+
+    return this.drawWithContent {
+        drawContent()
+        if (minOf(size.width, size.height) < 34.dp.toPx()) return@drawWithContent
+        val p = (clock() + resolvedPhase) % 1f
+        drawBoooqdBorderBeam(
+            shape = shape,
+            progress = p,
+            colorFrom = colorFrom,
+            colorTo = colorTo,
+            borderWidthPx = borderWidth.toPx().coerceAtLeast(0.75f),
+            outlinePath = outlinePath,
+            segmentPath = segmentPath,
+            pathMeasure = pathMeasure,
+            beamLengthDp = beamLength,
+        )
+    }
+}
+
