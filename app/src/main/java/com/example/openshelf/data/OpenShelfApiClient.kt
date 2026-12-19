@@ -2063,6 +2063,28 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         bookRequestsCache.clear()
     }
 
+    suspend fun deleteBookRequest(
+        requestId: String,
+        session: UserSession,
+    ) = withContext(Dispatchers.IO) {
+        val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/book_requests".toHttpUrl().newBuilder()
+            .addQueryParameter("id", "eq.$requestId")
+            .addQueryParameter("requester_id", "eq.${session.userId}")
+            .build().toString()
+        val req = Request.Builder()
+            .url(url)
+            .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
+            .header("Authorization", "Bearer ${session.accessToken}")
+            .delete()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(resp.body?.string(), "Could not delete request"))
+            }
+        }
+        bookRequestsCache.clear()
+    }
+
     suspend fun toggleRequestVote(
         requestId: String,
         session: UserSession,

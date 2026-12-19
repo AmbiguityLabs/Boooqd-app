@@ -40,10 +40,12 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +70,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,10 +90,13 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.model.AppLang
+import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.ui.components.BorderBeam
 import com.example.openshelf.ui.components.NumberFlowText
+import com.example.openshelf.ui.components.RequestDuplicateMatchesCard
+import com.example.openshelf.ui.components.RequestPhotoLightboxDialog
 import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
@@ -98,10 +105,8 @@ import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
-import java.io.File
-import java.util.UUID
 
-private enum class RequestFilter { ACTIVE, FULFILLED, TOP, NEWEST }
+private enum class RequestFilter { ACTIVE, FULFILLED, TOP, NEWEST, MINE }
 
 fun normalizeExternalUrl(raw: String): String {
     val trimmed = raw.trim()
@@ -166,6 +171,9 @@ fun RequestsScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onOpenFulfilledBook: (String) -> Unit,
     onOpenUpload: () -> Unit,
+    onFulfillRequest: (BookRequest) -> Unit = { onOpenUpload() },
+    onDeleteRequest: (BookRequest) -> Unit = {},
+    onOpenBook: (Book) -> Unit = { onOpenFulfilledBook(it.id) },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -173,10 +181,15 @@ fun RequestsScreen(
     val bnDigits = state.useBnDigits
     val currentUserId = state.prefs.session?.userId ?: state.userProfile?.id
     var filter by remember { mutableStateOf(RequestFilter.ACTIVE) }
+    var selectedNiche by remember { mutableStateOf<String?>(null) }
     var showComposer by remember { mutableStateOf(false) }
     var editingRequest by remember { mutableStateOf<BookRequest?>(null) }
+    var deleteTargetRequest by remember { mutableStateOf<BookRequest?>(null) }
+    var lightboxUrls by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lightboxIndex by remember { mutableIntStateOf(0) }
+    var lightboxTitle by remember { mutableStateOf("") }
 
-    BackHandler(enabled = !showComposer && editingRequest == null, onBack = onBack)
+    BackHandler(enabled = !showComposer && editingRequest == null && lightboxUrls.isEmpty(), onBack = onBack)
 
     val openCount = remember(state.bookRequests) {
         state.bookRequests.count { !it.status.equals("fulfilled", true) && !it.status.equals("rejected", true) }
@@ -184,8 +197,21 @@ fun RequestsScreen(
     val fulfilledCount = remember(state.bookRequests) {
         state.bookRequests.count { it.status.equals("fulfilled", true) }
     }
+    val availableNiches = remember(state.bookRequests) {
+        state.bookRequests
+            .mapNotNull { it.customNiche?.trim()?.takeIf(String::isNotEmpty) }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(8)
+    }
+    val knownLibraryBooks = remember(state.allCachedBooks, state.trendingBooks, state.newestBooks, state.bookmarks) {
+        (state.allCachedBooks + state.trendingBooks + state.newestBooks + state.bookmarks).distinctBy { it.id }
+    }
 
-    val filteredRequests = remember(state.bookRequests, filter) {
+    val filteredRequests = remember(state.bookRequests, filter, selectedNiche, currentUserId) {
         val base = when (filter) {
             RequestFilter.ACTIVE -> state.bookRequests.filter {
                 !it.status.equals("fulfilled", true) && !it.status.equals("rejected", true)
@@ -193,8 +219,16 @@ fun RequestsScreen(
             RequestFilter.FULFILLED -> state.bookRequests.filter { it.status.equals("fulfilled", true) }
             RequestFilter.TOP -> state.bookRequests.sortedByDescending { it.voteCount }
             RequestFilter.NEWEST -> state.bookRequests.sortedByDescending { it.createdAt }
+            RequestFilter.MINE -> state.bookRequests.filter {
+                currentUserId != null && it.requesterId == currentUserId
+            }
         }
-        base
+        val nicheFilter = selectedNiche
+        if (nicheFilter.isNullOrBlank()) {
+            base
+        } else {
+            base.filter { it.customNiche?.equals(nicheFilter, ignoreCase = true) == true }
+        }
     }
 
     val categoryById = remember(state.categories) {
@@ -420,18 +454,34 @@ fun RequestsScreen(
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                     ) {
-                        val filters = listOf(
-                            RequestFilter.ACTIVE to if (isBn) "চলমান" else "Active",
-                            RequestFilter.FULFILLED to if (isBn) "পূরণ হয়েছে" else "Fulfilled",
-                            RequestFilter.TOP to if (isBn) "সর্বোচ্চ ভোট" else "Top Voted",
-                            RequestFilter.NEWEST to if (isBn) "নতুন" else "Newest",
-                        )
+                        val filters = buildList {
+                            add(RequestFilter.ACTIVE to if (isBn) "চলমান" else "Active")
+                            add(RequestFilter.FULFILLED to if (isBn) "পূরণ হয়েছে" else "Fulfilled")
+                            add(RequestFilter.TOP to if (isBn) "সর্বোচ্চ ভোট" else "Top Voted")
+                            add(RequestFilter.NEWEST to if (isBn) "নতুন" else "Newest")
+                            if (currentUserId != null) {
+                                add(RequestFilter.MINE to if (isBn) "আমার" else "Mine")
+                            }
+                        }
                         filters.forEach { (id, label) ->
-                            val selected = filter == id
+                            val selected = filter == id && selectedNiche == null
                             BoooqdFilterChip(
                                 selected = selected,
-                                onClick = { filter = id },
+                                onClick = {
+                                    filter = id
+                                    selectedNiche = null
+                                },
                                 label = { Text(label) },
+                            )
+                        }
+                        availableNiches.forEach { niche ->
+                            val isSelected = selectedNiche.equals(niche, ignoreCase = true)
+                            BoooqdFilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedNiche = if (isSelected) null else niche
+                                },
+                                label = { Text("#$niche") },
                             )
                         }
                     }
@@ -488,8 +538,15 @@ fun RequestsScreen(
                             bnDigits = bnDigits,
                             onVote = { onToggleVote(req) },
                             onEdit = { editingRequest = req },
+                            onDelete = { deleteTargetRequest = req },
+                            onFulfill = { onFulfillRequest(req) },
                             onOpenLink = { link -> openLinkInChrome(context, link) },
                             onOpenFulfilledBook = { bookId -> onOpenFulfilledBook(bookId) },
+                            onOpenPhoto = { urls, idx ->
+                                lightboxUrls = urls
+                                lightboxIndex = idx
+                                lightboxTitle = req.title
+                            },
                         )
                     }
                 }
@@ -497,11 +554,69 @@ fun RequestsScreen(
         }
     }
 
+    if (lightboxUrls.isNotEmpty()) {
+        RequestPhotoLightboxDialog(
+            imageUrls = lightboxUrls,
+            initialIndex = lightboxIndex,
+            title = lightboxTitle,
+            isBn = isBn,
+            bnDigits = bnDigits,
+            onDismiss = { lightboxUrls = emptyList() },
+        )
+    }
+
+    deleteTargetRequest?.let { req ->
+        AlertDialog(
+            onDismissRequest = { deleteTargetRequest = null },
+            containerColor = glass.sheetBg,
+            title = { Text(if (isBn) "অনুরোধ মুছে ফেলবেন?" else "Delete Request?") },
+            text = {
+                Text(
+                    if (isBn) {
+                        "\"${req.title}\" এবং এর সংযুক্ত ছবিগুলো স্থায়ীভাবে মুছে যাবে।"
+                    } else {
+                        "\"${req.title}\" and its uploaded reference photos will be permanently deleted."
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteRequest(req)
+                        deleteTargetRequest = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.testTag("request_confirm_delete_button"),
+                ) {
+                    Text(if (isBn) "মুছে ফেলুন" else "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTargetRequest = null }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
     if (showComposer || editingRequest != null) {
         val activeEdit = editingRequest
         RequestComposerDialog(
             isBn = isBn,
+            bnDigits = bnDigits,
             editingRequest = activeEdit,
+            existingBooks = knownLibraryBooks,
+            existingRequests = state.bookRequests,
+            votedRequestIds = state.votedRequestIds,
+            onOpenExistingBook = { book ->
+                showComposer = false
+                editingRequest = null
+                onOpenBook(book)
+            },
+            onUpvoteExistingRequest = { req -> onToggleVote(req) },
             onDismiss = {
                 showComposer = false
                 editingRequest = null
@@ -571,11 +686,23 @@ private fun RequestFeedCard(
     bnDigits: Boolean,
     onVote: () -> Unit,
     onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onFulfill: () -> Unit,
     onOpenLink: (String) -> Unit,
     onOpenFulfilledBook: (String) -> Unit,
+    onOpenPhoto: (List<String>, Int) -> Unit,
 ) {
     val isFulfilled = request.status.equals("fulfilled", true)
+    val isRejected = request.status.equals("rejected", true)
     val thumbUrl = request.coverUrl ?: request.referenceImageUrls.firstOrNull()
+    val allPhotos = remember(request.coverUrl, request.referenceImageUrls) {
+        buildList {
+            request.coverUrl?.takeIf { it.isNotBlank() }?.let(::add)
+            request.referenceImageUrls.filter { it.isNotBlank() }.forEach { url ->
+                if (!contains(url)) add(url)
+            }
+        }
+    }
 
     BoooqdGlassSurface(
         shape = RoundedCornerShape(20.dp),
@@ -602,7 +729,11 @@ private fun RequestFeedCard(
                         modifier = Modifier
                             .size(width = 60.dp, height = 82.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .clickable {
+                                val idx = allPhotos.indexOf(thumbUrl).coerceAtLeast(0)
+                                onOpenPhoto(allPhotos.ifEmpty { listOf(thumbUrl) }, idx)
+                            },
                     )
                 }
 
@@ -654,6 +785,30 @@ private fun RequestFeedCard(
                                     )
                                 }
                             }
+                        } else if (isRejected) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Cancel,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = if (isBn) "বাতিল" else "Rejected",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -679,6 +834,15 @@ private fun RequestFeedCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
                             maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (isRejected && !request.rejectReason.isNullOrBlank()) {
+                        Text(
+                            text = (if (isBn) "কারণ: " else "Reason: ") + request.rejectReason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -741,7 +905,11 @@ private fun RequestFeedCard(
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .clickable {
+                                    val idx = allPhotos.indexOf(refUrl).coerceAtLeast(0)
+                                    onOpenPhoto(allPhotos.ifEmpty { listOf(refUrl) }, idx)
+                                },
                         )
                     }
                 }
@@ -749,11 +917,14 @@ private fun RequestFeedCard(
 
             val link = request.resourceLink?.takeIf { it.isNotBlank() }
             val fulfilledId = request.fulfilledBookId?.takeIf { it.isNotBlank() }
-            if (link != null || fulfilledId != null || canEdit) {
+            val canFulfill = !isFulfilled && !isRejected
+            if (link != null || fulfilledId != null || canFulfill || canEdit) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                 ) {
                     if (link != null) {
                         Surface(
@@ -761,7 +932,6 @@ private fun RequestFeedCard(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
-                                .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("request_link_${request.id}"),
                         ) {
@@ -782,7 +952,6 @@ private fun RequestFeedCard(
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -792,18 +961,35 @@ private fun RequestFeedCard(
                                 )
                             }
                         }
-                    } else if (canEdit) {
-                        Spacer(Modifier.weight(1f))
                     }
                     if (fulfilledId != null) {
                         FilledTonalButton(
                             onClick = { onOpenFulfilledBook(fulfilledId) },
                             shape = CircleShape,
-                            modifier = Modifier.height(48.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("request_open_book_${request.id}"),
                         ) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (isBn) "বই খুলুন" else "Open Book")
+                        }
+                    }
+                    if (canFulfill) {
+                        FilledTonalButton(
+                            onClick = onFulfill,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("request_fulfill_${request.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBn) "আপলোড করুন" else "Fulfill")
                         }
                     }
                     if (canEdit) {
@@ -826,6 +1012,19 @@ private fun RequestFeedCard(
                             Spacer(Modifier.width(6.dp))
                             Text(if (isBn) "এডিট" else "Edit")
                         }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("request_delete_${request.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Delete,
+                                contentDescription = if (isBn) "মুছে ফেলুন" else "Delete request",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -836,7 +1035,13 @@ private fun RequestFeedCard(
 @Composable
 private fun RequestComposerDialog(
     isBn: Boolean,
+    bnDigits: Boolean,
     editingRequest: BookRequest? = null,
+    existingBooks: List<Book> = emptyList(),
+    existingRequests: List<BookRequest> = emptyList(),
+    votedRequestIds: Set<String> = emptySet(),
+    onOpenExistingBook: (Book) -> Unit = {},
+    onUpvoteExistingRequest: (BookRequest) -> Unit = {},
     onDismiss: () -> Unit,
     onFetchLinkMetadata: suspend (String) -> Result<OpenShelfApiClient.LinkMetadataResult>,
     onOpenInChrome: (String) -> Unit,
@@ -1215,6 +1420,31 @@ private fun RequestComposerDialog(
                             .fillMaxWidth()
                             .testTag("request_title_input"),
                     )
+
+                    val normalizedQuery = title.trim()
+                    if (normalizedQuery.length >= 2) {
+                        val dupBooks = remember(normalizedQuery, existingBooks) {
+                            existingBooks.filter {
+                                it.title.contains(normalizedQuery, ignoreCase = true)
+                            }.take(2)
+                        }
+                        val dupReqs = remember(normalizedQuery, existingRequests, editingRequest?.id) {
+                            existingRequests.filter {
+                                it.id != editingRequest?.id &&
+                                    !it.status.equals("rejected", true) &&
+                                    it.title.contains(normalizedQuery, ignoreCase = true)
+                            }.take(2)
+                        }
+                        RequestDuplicateMatchesCard(
+                            matchingBooks = dupBooks,
+                            matchingRequests = dupReqs,
+                            votedRequestIds = votedRequestIds,
+                            isBn = isBn,
+                            bnDigits = bnDigits,
+                            onOpenBook = onOpenExistingBook,
+                            onUpvoteRequest = onUpvoteExistingRequest,
+                        )
+                    }
 
                     OutlinedTextField(
                         value = author,

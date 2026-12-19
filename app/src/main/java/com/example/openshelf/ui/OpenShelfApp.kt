@@ -1258,6 +1258,12 @@ fun OpenShelfApp(
                                     viewModel.openFulfilledBook(bookId)
                                 },
                                 onOpenUpload = { viewModel.selectTab(OpenShelfTab.UPLOAD) },
+                                onFulfillRequest = { req -> viewModel.startFulfillRequestUpload(req) },
+                                onDeleteRequest = { req -> viewModel.deleteBookRequest(req) },
+                                onOpenBook = { book ->
+                                    viewModel.closeRequestsScreen()
+                                    viewModel.openBookDetail(book)
+                                },
                             )
                         }
                     }
@@ -1884,6 +1890,8 @@ private fun SingleTabContent(
                 },
                 pendingEditionParentBook = state.pendingEditionParentBook,
                 onClearPendingEdition = { viewModel.clearPendingEditionParentBook() },
+                pendingFulfillRequest = state.pendingFulfillRequest,
+                onClearPendingFulfillRequest = { viewModel.clearPendingFulfillRequest() },
                 discardDraftToken = discardUploadDraftToken,
                 onUnsavedDraftChanged = onUnsavedUploadDraftChanged,
             )

@@ -178,6 +178,8 @@ fun UploadScreen(
     ) -> Unit,
     pendingEditionParentBook: Book? = null,
     onClearPendingEdition: () -> Unit = {},
+    pendingFulfillRequest: com.example.openshelf.model.BookRequest? = null,
+    onClearPendingFulfillRequest: () -> Unit = {},
     discardDraftToken: Int = 0,
     onUnsavedDraftChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -261,6 +263,16 @@ fun UploadScreen(
         editionNumberText = nextNum.toString()
         editionLabel = if (isBn) "${Formatters.number(nextNum, useBnDigits)}ম সংস্করণ" else "Edition $nextNum"
         moreOptionsExpanded = true
+        restorableDraft = null
+        draftPromptResolved = true
+    }
+
+    LaunchedEffect(pendingFulfillRequest?.id) {
+        val req = pendingFulfillRequest ?: return@LaunchedEffect
+        title = req.title
+        if (req.author.isNotBlank()) author = req.author
+        req.customNiche?.takeIf { it.isNotBlank() }?.let { nicheText = it }
+        req.note?.takeIf { it.isNotBlank() }?.let { description = it }
         restorableDraft = null
         draftPromptResolved = true
     }
@@ -778,6 +790,51 @@ fun UploadScreen(
                             Icon(
                                 imageVector = Icons.Outlined.Close,
                                 contentDescription = if (isBn) "নতুন সংস্করণ বাতিল" else "Clear parent edition",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pendingFulfillRequest != null && !isUploading) {
+            item(key = "upload_fulfill_request_banner") {
+                BoooqdGlassSurface(
+                    shape = RoundedCornerShape(18.dp),
+                    tone = BoooqdGlassTone.CARD,
+                    borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f),
+                    borderWidth = 1.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upload_fulfill_request_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = if (isBn) "অনুরোধ পূরণে আপলোড হচ্ছে" else "Fulfilling Community Request",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            Text(
+                                text = pendingFulfillRequest.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = onClearPendingFulfillRequest,
+                            modifier = Modifier.testTag("upload_clear_fulfill_request"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = if (isBn) "লিঙ্ক বাতিল" else "Clear linked request",
                             )
                         }
                     }

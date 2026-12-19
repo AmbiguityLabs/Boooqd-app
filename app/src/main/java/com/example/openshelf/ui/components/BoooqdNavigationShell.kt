@@ -17,6 +17,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -55,6 +56,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -1530,7 +1532,7 @@ fun BoooqdFrostedGlassBackdrop(
                     Modifier.boooqdPrismLensEffect(
                         cornerRadiusDp = cornerApprox,
                         animated = false,
-                        prismStrength = if (hovered) 0.72f else 0.42f,
+                        prismStrength = if (hovered) 0.56f else 0.36f,
                         borderWidthDp = 0f,
                     )
                 } else {
@@ -1695,6 +1697,201 @@ private fun LiquidGlassInteractionPill(
         isDark = isDark,
         shape = shape,
         modifier = modifier,
+    )
+}
+
+/**
+ * Refined raised clear Liquid Glass loupe lens inspired by iOS 26 / concept glass tab bars,
+ * intentionally restrained so the edges stay crisp and clean (no extreme chromatic warping)
+ * and the vertical lift stays subtle (~2.dp at rest, ~3.5.dp when actively pressed/scrubbed).
+ */
+@Composable
+private fun LiquidGlassSlidingLens(
+    glassStyle: BottomNavGlassStyle,
+    isDark: Boolean,
+    shape: Shape,
+    activeMotion: Boolean,
+    modifier: Modifier = Modifier,
+    cornerRadiusFraction: Float = 0.44f,
+    frostLevel: Float = LocalBoooqdGlassFrost.current,
+) {
+    val isBlur = glassStyle == BottomNavGlassStyle.BLUR
+    val clampedFrost = frostLevel.coerceIn(0.25f, 1.0f)
+    val grainBrush = if (isBlur) BoooqdFrostGrainTile.brush else null
+
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = if (isDark) {
+                    if (activeMotion) 8.dp else 4.dp
+                } else {
+                    if (activeMotion) 10.dp else 6.dp
+                },
+                shape = shape,
+                clip = false,
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.56f else 0.16f),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.08f),
+            )
+            .clip(shape)
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                val cr = CornerRadius(minOf(w, h) * cornerRadiusFraction, minOf(w, h) * cornerRadiusFraction)
+
+                // 1. Clean translucent optical lens body
+                val bodyBrush = if (isBlur) {
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.18f + 0.06f * clampedFrost),
+                                Color(0xFFFFFFFF).copy(alpha = 0.08f + 0.03f * clampedFrost),
+                                Color(0xFFFFFFFF).copy(alpha = 0.12f + 0.04f * clampedFrost),
+                            )
+                        } else {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = (0.68f + 0.16f * clampedFrost).coerceAtMost(0.90f)),
+                                Color(0xFFF6F8FC).copy(alpha = (0.44f + 0.16f * clampedFrost).coerceAtMost(0.72f)),
+                                Color(0xFFFFFFFF).copy(alpha = (0.58f + 0.14f * clampedFrost).coerceAtMost(0.82f)),
+                            )
+                        },
+                    )
+                } else {
+                    // Crystal-clear optical glass center (minimal tint, crisp depth)
+                    Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.16f),
+                                Color(0xFFFFFFFF).copy(alpha = 0.03f),
+                                Color(0xFF0A0A0D).copy(alpha = 0.08f),
+                                Color(0xFFEAF2FF).copy(alpha = 0.12f),
+                            )
+                        } else {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.48f),
+                                Color(0xFFFFFFFF).copy(alpha = 0.14f),
+                                Color(0xFFF4F7FC).copy(alpha = 0.10f),
+                                Color(0xFFFFFFFF).copy(alpha = 0.34f),
+                            )
+                        },
+                    )
+                }
+                drawRoundRect(brush = bodyBrush, cornerRadius = cr)
+
+                // 2. Subtle frosted micro-grain for One UI Blur style only
+                if (grainBrush != null) {
+                    drawRoundRect(brush = grainBrush, cornerRadius = cr, alpha = 0.035f)
+                }
+
+                // 3. Soft curved top meniscus glass highlight (clipped to exact lens shape)
+                val topBandH = h * 0.24f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color(0xFFEFF5FF).copy(alpha = if (isBlur) 0.22f else 0.30f),
+                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.06f else 0.09f),
+                                Color.Transparent,
+                            )
+                        } else {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.70f else 0.78f),
+                                Color(0xFFEEF4FF).copy(alpha = if (isBlur) 0.22f else 0.26f),
+                                Color.Transparent,
+                            )
+                        },
+                        startY = 0f,
+                        endY = topBandH,
+                    ),
+                    size = Size(w, topBandH),
+                )
+
+                // 4. Soft curved bottom bounce reflection (clipped to exact lens shape)
+                val bottomBandH = h * 0.20f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color.Transparent,
+                                Color(0xFFE6F0FF).copy(alpha = if (isBlur) 0.10f else 0.15f),
+                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.18f else 0.24f),
+                            )
+                        } else {
+                            listOf(
+                                Color.Transparent,
+                                Color(0xFFDCE6F5).copy(alpha = if (isBlur) 0.14f else 0.18f),
+                                Color(0xFFFFFFFF).copy(alpha = if (isBlur) 0.48f else 0.56f),
+                            )
+                        },
+                        startY = h - bottomBandH,
+                        endY = h,
+                    ),
+                    topLeft = Offset(0f, h - bottomBandH),
+                    size = Size(w, bottomBandH),
+                )
+
+                // 5. Gentle optical side-wall shading so the lens feels convex without edge distortion
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        0.0f to (if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF101828).copy(alpha = 0.055f)),
+                        0.12f to Color.Transparent,
+                        0.88f to Color.Transparent,
+                        1.0f to (if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFF101828).copy(alpha = 0.055f)),
+                    ),
+                    cornerRadius = cr,
+                )
+
+                // 6. Clean razor-fine inner bevel rim (crisp white/silver top & bottom, quiet sides)
+                val innerInset = 1.dp.toPx()
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color(0xFFF5F9FF).copy(alpha = 0.38f),
+                                Color.Transparent,
+                                Color(0xFFEAF2FF).copy(alpha = 0.22f),
+                            )
+                        } else {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.72f),
+                                Color.Transparent,
+                                Color(0xFFFFFFFF).copy(alpha = 0.42f),
+                            )
+                        },
+                    ),
+                    topLeft = Offset(innerInset, innerInset),
+                    size = Size((w - innerInset * 2f).coerceAtLeast(1f), (h - innerInset * 2f).coerceAtLeast(1f)),
+                    cornerRadius = CornerRadius(
+                        (cr.x - innerInset).coerceAtLeast(1f),
+                        (cr.y - innerInset).coerceAtLeast(1f),
+                    ),
+                    style = Stroke(width = 0.85.dp.toPx()),
+                )
+
+                // 7. Crisp outer specular hairline edge (neutral crystal — no harsh rainbow/chromatic blobs)
+                val strokeW = 0.9.dp.toPx()
+                val halfStroke = strokeW * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (isDark) {
+                            listOf(
+                                Color(0xFFF8FBFF).copy(alpha = if (activeMotion) 0.86f else 0.72f),
+                                Color(0xFFFFFFFF).copy(alpha = 0.16f),
+                                Color(0xFFDCEBFF).copy(alpha = if (activeMotion) 0.62f else 0.48f),
+                            )
+                        } else {
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.96f),
+                                Color(0xFF0F172A).copy(alpha = 0.10f),
+                                Color(0xFFFFFFFF).copy(alpha = 0.78f),
+                            )
+                        },
+                    ),
+                    topLeft = Offset(halfStroke, halfStroke),
+                    size = Size((w - strokeW).coerceAtLeast(1f), (h - strokeW).coerceAtLeast(1f)),
+                    cornerRadius = cr,
+                    style = Stroke(width = strokeW),
+                )
+            },
     )
 }
 
@@ -2142,8 +2339,46 @@ fun BoooqdUpgradedBottomBar(
                             },
                     ) {
                         val capsuleMaxW = maxWidth
-                        val slotWidth = ((capsuleMaxW - 8.dp) / tabCount.toFloat()).coerceAtLeast(1.dp)
+                        val horizontalPad = 4.dp
+                        val slotWidth = ((capsuleMaxW - horizontalPad * 2) / tabCount.toFloat()).coerceAtLeast(1.dp)
                         val showTabLabels = slotWidth >= 46.dp
+                        val lensShape = RoundedCornerShape(percent = 44)
+                        val lensRestingOverhang = 2.dp
+                        val lensHeight = barHeight + lensRestingOverhang * 2
+
+                        // Smooth sliding target slot for the raised clear glass lens
+                        val desiredSlot = when {
+                            isScrubbing -> scrubSlot.toFloat()
+                            activeMainIdx >= 0 -> activeMainIdx.toFloat()
+                            else -> scrubSlot.toFloat().coerceIn(0f, maxIdx.toFloat())
+                        }.coerceIn(0f, maxIdx.toFloat())
+
+                        val animatedSlot by animateFloatAsState(
+                            targetValue = desiredSlot,
+                            animationSpec = if (reducedMotion) {
+                                snap()
+                            } else {
+                                spring(
+                                    dampingRatio = if (isScrubbing) 0.86f else 0.80f,
+                                    stiffness = if (isScrubbing) 720f else 430f,
+                                )
+                            },
+                            label = "nav_lens_slot",
+                        )
+                        val lensVisibility by animateFloatAsState(
+                            targetValue = if (isHubDestination && !isScrubbing) 0f else 1f,
+                            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                            label = "nav_lens_alpha",
+                        )
+                        val lensActiveLift by animateFloatAsState(
+                            targetValue = if (isScrubbing || pressedSlot != null) 1f else 0f,
+                            animationSpec = if (reducedMotion) {
+                                snap()
+                            } else {
+                                spring(dampingRatio = 0.82f, stiffness = 480f)
+                            },
+                            label = "nav_lens_lift",
+                        )
 
                         // Layer 1: Floating Frosted Glass Capsule (Clear iOS or Blur One UI)
                         EdgelessGlassBackdrop(
@@ -2154,7 +2389,39 @@ fun BoooqdUpgradedBottomBar(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // Layer 2: Crisp tabs — frosted glass pill pops cleanly on hover, press, scrub, or tap
+                        // Layer 2: Subtle raised sliding clear Liquid Glass loupe lens
+                        if (lensVisibility > 0.01f) {
+                            val padPx = with(density) { horizontalPad.toPx() }
+                            val slotPx = with(density) { slotWidth.toPx() }
+                            val lensExtraW = 4.dp
+                            val lensExtraWPx = with(density) { lensExtraW.toPx() }
+                            val lensWidth = slotWidth + lensExtraW
+
+                            LiquidGlassSlidingLens(
+                                glassStyle = glassStyle,
+                                isDark = glass.isDark,
+                                shape = lensShape,
+                                activeMotion = isScrubbing || pressedSlot != null,
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .requiredSize(width = lensWidth, height = lensHeight)
+                                    .graphicsLayer {
+                                        val pagerSlot = if (!isScrubbing) pagerSlotFractionProvider() else null
+                                        val liveSlot = (pagerSlot ?: animatedSlot).coerceIn(0f, maxIdx.toFloat())
+                                        val travel = abs(liveSlot - desiredSlot).coerceIn(0f, 1f)
+                                        val liquidStretch = if (reducedMotion) 0f else travel * 0.042f
+                                        val liftScaleX = 1f + 0.028f * lensActiveLift + liquidStretch
+                                        val liftScaleY = 1f + 0.042f * lensActiveLift
+
+                                        translationX = padPx + liveSlot * slotPx - lensExtraWPx * 0.5f
+                                        scaleX = liftScaleX
+                                        scaleY = liftScaleY
+                                        alpha = lensVisibility
+                                    },
+                            )
+                        }
+
+                        // Layer 3: Crisp tabs — subtle optical magnification under the raised glass lens
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2167,10 +2434,24 @@ fun BoooqdUpgradedBottomBar(
                                 val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
                                 val contentTint = if (selected || isInteracting) activeContentTint else inactiveContentTint
                                 val isProfileWithAvatar = item.tab == OpenShelfTab.PROFILE && !avatarUrl.isNullOrBlank()
-                                val pillAlpha by animateFloatAsState(
-                                    targetValue = if (isInteracting) 1f else if (selected) 0.42f else 0f,
-                                    animationSpec = tween(durationMillis = if (isInteracting) 105 else 155, easing = FastOutSlowInEasing),
-                                    label = "nav_slot_glass_alpha_$idx",
+                                val secondaryHoverAlpha by animateFloatAsState(
+                                    targetValue = if (!selected && isInteracting) 0.30f else 0f,
+                                    animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+                                    label = "nav_slot_hover_alpha_$idx",
+                                )
+                                val contentMagnify by animateFloatAsState(
+                                    targetValue = when {
+                                        selected && (isScrubbing || pressedSlot == idx) -> 1.08f
+                                        selected -> 1.055f
+                                        isInteracting -> 1.03f
+                                        else -> 1f
+                                    },
+                                    animationSpec = if (reducedMotion) {
+                                        snap()
+                                    } else {
+                                        spring(dampingRatio = 0.80f, stiffness = 460f)
+                                    },
+                                    label = "nav_slot_magnify_$idx",
                                 )
 
                                 Box(
@@ -2179,9 +2460,9 @@ fun BoooqdUpgradedBottomBar(
                                         .weight(1f)
                                         .fillMaxHeight()
                                         .boooqdGlassHoverPop(
-                                            active = isInteracting,
-                                            popScale = 1.075f,
-                                            velocityBoost = 1.75f,
+                                            active = isInteracting && !selected,
+                                            popScale = 1.03f,
+                                            velocityBoost = 1.25f,
                                             popTrigger = popPulse,
                                         )
                                         .clip(CircleShape)
@@ -2202,21 +2483,25 @@ fun BoooqdUpgradedBottomBar(
                                         )
                                         .testTag(item.tag),
                                 ) {
-                                    // Frosted glass interaction pill pops on hover / press / scrub & rests gently behind active tab
-                                    if (pillAlpha > 0.01f) {
+                                    // Quiet hover/press cue on unselected slots while the main glass lens rests on the active tab
+                                    if (secondaryHoverAlpha > 0.01f) {
                                         LiquidGlassInteractionPill(
                                             glassStyle = glassStyle,
                                             isDark = glass.isDark,
                                             shape = CircleShape,
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .graphicsLayer { alpha = pillAlpha },
+                                                .graphicsLayer { alpha = secondaryHoverAlpha },
                                         )
                                     }
 
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = contentMagnify
+                                            scaleY = contentMagnify
+                                        },
                                     ) {
                                         if (isProfileWithAvatar) {
                                             val context = LocalContext.current
@@ -2283,7 +2568,7 @@ fun BoooqdUpgradedBottomBar(
                         }
                     }
 
-                    // Detached Right Hub ("More") Orb — matching frosted glass with bounce hover pop
+                    // Detached Right Hub ("More") Orb — matching clear glass lens lift when active/pressed
                     val hubLabel = when {
                         activeHubSpec != null -> if (lang == AppLang.BN) activeHubSpec.labelBn else activeHubSpec.labelEn
                         lang == AppLang.BN -> "আরও"
@@ -2293,9 +2578,23 @@ fun BoooqdUpgradedBottomBar(
                     val hubPressed by hubInteraction.collectIsPressedAsState()
                     val showHubGlass = hubPressed || isHubHovered || hubMenuOpen
                     val hubGlassAlpha by animateFloatAsState(
-                        targetValue = if (showHubGlass) 1f else if (isHubActive) 0.48f else 0f,
+                        targetValue = if (showHubGlass) 1f else if (isHubActive) 0.92f else 0f,
                         animationSpec = tween(durationMillis = if (showHubGlass) 105 else 155, easing = FastOutSlowInEasing),
                         label = "hub_orb_glass_alpha",
+                    )
+                    val hubMagnify by animateFloatAsState(
+                        targetValue = when {
+                            hubPressed || hubMenuOpen -> 1.07f
+                            isHubActive -> 1.045f
+                            isHubHovered -> 1.03f
+                            else -> 1f
+                        },
+                        animationSpec = if (reducedMotion) {
+                            snap()
+                        } else {
+                            spring(dampingRatio = 0.80f, stiffness = 460f)
+                        },
+                        label = "hub_orb_magnify",
                     )
                     val hubTint = if (isHubActive || showHubGlass) activeContentTint else inactiveContentTint
 
@@ -2305,8 +2604,8 @@ fun BoooqdUpgradedBottomBar(
                             .size(barHeight)
                             .boooqdGlassHoverPop(
                                 active = showHubGlass,
-                                popScale = 1.08f,
-                                velocityBoost = 1.75f,
+                                popScale = 1.04f,
+                                velocityBoost = 1.35f,
                                 popTrigger = hubPopCounter,
                             )
                             .pointerInput(Unit) {
@@ -2321,7 +2620,7 @@ fun BoooqdUpgradedBottomBar(
                                     }
                                 }
                             }
-                            .clip(CircleShape)
+                            .testTag("nav_tab_hub")
                             .clickable(
                                 interactionSource = hubInteraction,
                                 indication = null,
@@ -2330,8 +2629,7 @@ fun BoooqdUpgradedBottomBar(
                                     hubPopCounter++
                                     onToggleHubMenu()
                                 },
-                            )
-                            .testTag("nav_tab_hub"),
+                            ),
                     ) {
                         EdgelessGlassBackdrop(
                             glassStyle = glassStyle,
@@ -2341,19 +2639,29 @@ fun BoooqdUpgradedBottomBar(
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (hubGlassAlpha > 0.01f) {
-                            LiquidGlassInteractionPill(
+                            LiquidGlassSlidingLens(
                                 glassStyle = glassStyle,
                                 isDark = glass.isDark,
                                 shape = CircleShape,
+                                activeMotion = hubPressed || hubMenuOpen,
+                                cornerRadiusFraction = 0.50f,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp)
-                                    .graphicsLayer { alpha = hubGlassAlpha },
+                                    .requiredSize(barHeight + 4.dp)
+                                    .graphicsLayer {
+                                        alpha = hubGlassAlpha
+                                        val s = if (hubPressed || hubMenuOpen) 1.03f else 1f
+                                        scaleX = s
+                                        scaleY = s
+                                    },
                             )
                         }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = hubMagnify
+                                scaleY = hubMagnify
+                            },
                         ) {
                             Icon(
                                 imageVector = activeHubSpec?.icon

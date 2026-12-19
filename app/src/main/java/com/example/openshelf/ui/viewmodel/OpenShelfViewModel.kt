@@ -282,6 +282,7 @@ data class OpenShelfUiState(
     val uploadSuccessToken: Int = 0,
     val pendingUploadSource: PendingUploadSource? = null,
     val pendingEditionParentBook: Book? = null,
+    val pendingFulfillRequest: BookRequest? = null,
     val adminStats: AdminStats? = null,
     val adminPendingBooks: List<Book> = emptyList(),
     val adminCatalogBooks: List<Book> = emptyList(),
@@ -5375,6 +5376,69 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun deleteBookRequest(request: BookRequest) {
+        if (_uiState.value.prefs.session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        val lang = _uiState.value.prefs.lang
+        val isBn = lang == AppLang.BN
+        val photoIds = request.referenceImageUrls
+            .mapNotNull { OpenShelfApiClient.extractWorkerPhotoId(it) }
+            .distinct()
+        viewModelScope.launch {
+            try {
+                var tok: String? = null
+                withFreshAuth { fresh ->
+                    tok = fresh.accessToken
+                    api.deleteBookRequest(request.id, fresh)
+                }
+                if (!tok.isNullOrBlank() && photoIds.isNotEmpty()) {
+                    photoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok!!) } }
+                }
+                _uiState.update { st ->
+                    st.copy(
+                        bookRequests = st.bookRequests.filterNot { it.id == request.id },
+                        adminRequests = st.adminRequests.filterNot { it.id == request.id },
+                        pendingFulfillRequest = if (st.pendingFulfillRequest?.id == request.id) null else st.pendingFulfillRequest,
+                        snackbarMessage = if (isBn) "অনুরোধটি মুছে ফেলা হয়েছে" else "Request deleted",
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            e, lang,
+                            fallbackEn = "Couldn't delete your request right now.",
+                            fallbackBn = "অনুরোধটি মুছে ফেলা যায়নি।",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun startFulfillRequestUpload(request: BookRequest) {
+        _uiState.update {
+            it.copy(
+                showRequestsScreen = false,
+                activeTab = OpenShelfTab.UPLOAD,
+                selectedBook = null,
+                selectedCollection = null,
+                uploadError = null,
+                existingDuplicateBook = null,
+                pendingEditionParentBook = null,
+                pendingFulfillRequest = request,
+            )
+        }
+    }
+
+    fun clearPendingFulfillRequest() {
+        _uiState.update { it.copy(pendingFulfillRequest = null) }
+    }
+
     // --- Native Google Sign-In & Clean One-Way Email/Password Auth ---
 
     fun setAuthDialogOpen(open: Boolean) {
@@ -6427,6 +6491,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                 pendingUploadSuccessCallback = null
                 val autoApproved = info.outputData.getBoolean(BookUploadWorker.KEY_AUTO_APPROVED, false)
                 val uploadedBookId = info.outputData.getString(BookUploadWorker.KEY_BOOK_ID)?.takeIf { it.isNotBlank() }
+                val fulfillReq = _uiState.value.pendingFulfillRequest
+                val isStaff = _uiState.value.userProfile?.isAdminOrMod == true
                 if (uploadedBookId != null) {
                     newlyUploadedBookTimes[uploadedBookId] = System.currentTimeMillis()
                 }
@@ -6438,18 +6504,26 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                         uploadError = null,
                         existingDuplicateBook = null,
                         pendingEditionParentBook = null,
+                        pendingFulfillRequest = null,
                         activeUploadTitle = null,
                         activeUploadAuthor = null,
                         activeUploadBytes = 0L,
                         activeUploadPages = 0,
                         uploadSuccessToken = it.uploadSuccessToken + 1,
                         snackbarMessage = when {
+                            fulfillReq != null && isStaff && isBn -> "বই আপলোড হয়েছে ও অনুরোধ পূরণ করা হচ্ছে!"
+                            fulfillReq != null && isStaff -> "Uploaded & fulfilling request!"
+                            fulfillReq != null && isBn -> "বই জমা হয়েছে — অনুমোদনের পর অনুরোধ পূরণ হবে।"
+                            fulfillReq != null -> "Book submitted to fulfill '${fulfillReq.title}' (pending review)."
                             autoApproved && isBn -> "বইটি আপলোড ও স্বয়ংক্রিয়ভাবে অনুমোদিত হয়েছে!"
                             autoApproved -> "Book uploaded & automatically approved!"
                             isBn -> "বইটি সফলভাবে জমা হয়েছে!"
                             else -> "Book submitted successfully!"
                         },
                     )
+                }
+                if (fulfillReq != null && uploadedBookId != null && isStaff) {
+                    adminFulfillRequest(fulfillReq.id, uploadedBookId)
                 }
                 cb?.invoke()
                 api.invalidateBookCaches()
@@ -7008,10 +7082,23 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
     fun adminRejectRequest(requestId: String, reason: String) {
         if (_uiState.value.prefs.session == null) return
         if (_uiState.value.userProfile?.isAdminOrMod != true) return
+        val targetPhotoIds = (_uiState.value.adminRequests + _uiState.value.bookRequests)
+            .firstOrNull { it.id == requestId }
+            ?.referenceImageUrls
+            .orEmpty()
+            .mapNotNull { OpenShelfApiClient.extractWorkerPhotoId(it) }
+            .distinct()
         viewModelScope.launch {
             val isBn = _uiState.value.prefs.lang == AppLang.BN
             try {
-                withFreshAuth { fresh -> api.adminRejectRequest(requestId, reason, fresh.accessToken) }
+                var tok: String? = null
+                withFreshAuth { fresh ->
+                    tok = fresh.accessToken
+                    api.adminRejectRequest(requestId, reason, fresh.accessToken)
+                }
+                if (!tok.isNullOrBlank() && targetPhotoIds.isNotEmpty()) {
+                    targetPhotoIds.forEach { pid -> runCatching { api.deletePublicPhoto(pid, tok!!) } }
+                }
                 _uiState.update { st ->
                     st.copy(
                         adminRequests = st.adminRequests.map { r ->
