@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.core.util.AtomicFile
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -59,6 +60,8 @@ import com.example.openshelf.model.ShowcaseSection
 import com.example.openshelf.model.UserSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -205,7 +208,9 @@ class LocalShelfStore(private val context: Context) {
         return scoped
     }
 
-    val prefsFlow: Flow<ShelfPrefs> = context.openShelfDataStore.data.map { p ->
+    val prefsFlow: Flow<ShelfPrefs> = context.openShelfDataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { p ->
         val token = p[Keys.AUTH_TOKEN]
         val session = if (!token.isNullOrBlank()) {
             UserSession(
@@ -375,7 +380,7 @@ class LocalShelfStore(private val context: Context) {
             session = session,
             dismissedUpdateVersionCode = p[Keys.DISMISSED_UPDATE_VC] ?: 0,
         )
-    }
+    }.distinctUntilChanged()
 
     suspend fun setDismissedUpdateVersionCode(versionCode: Int) {
         context.openShelfDataStore.edit { it[Keys.DISMISSED_UPDATE_VC] = versionCode }
@@ -414,29 +419,35 @@ class LocalShelfStore(private val context: Context) {
         context.openShelfDataStore.edit { it[Keys.BOTTOM_NAV_PREFS_JSON] = encodeBottomNavPrefs(safe) }
     }
 
-    private fun encodeBottomNavPrefs(prefs: BottomNavPrefs): String = JSONObject().apply {
-        put("activePresetId", prefs.activePresetId)
-        put("barHeightDp", prefs.barHeightDp.toDouble())
-        put("barWidthFraction", prefs.barWidthFraction.toDouble())
-        put("barRoundnessDp", prefs.barRoundnessDp.toDouble())
-        put("barBgOpacity", prefs.barBgOpacity.toDouble())
-        put("barBlurStrength", prefs.barBlurStrength.toDouble())
-        put("barBorderWidthDp", prefs.barBorderWidthDp.toDouble())
-        put("barBorderOpacity", prefs.barBorderOpacity.toDouble())
-        put("iconSizeDp", prefs.iconSizeDp.toDouble())
-        put("labelSizeSp", prefs.labelSizeSp.toDouble())
-        put("fontWeight", prefs.fontWeight.name)
-        put("showLabels", prefs.showLabels)
-        put("activeLabelOnly", prefs.activeLabelOnly)
-        put("showHubOrb", prefs.showHubOrb)
-        put("hiddenTabs", JSONArray(prefs.hiddenTabs.toList()))
-        put("selectedBorderStyle", prefs.selectedBorderStyle.name)
-        put("selectedRoundnessDp", prefs.selectedRoundnessDp.toDouble())
-        put("selectedBorderWidthDp", prefs.selectedBorderWidthDp.toDouble())
-        put("selectedBorderOpacity", prefs.selectedBorderOpacity.toDouble())
-        put("indicatorAlwaysVisible", prefs.indicatorAlwaysVisible)
-        put("deblurInsideLens", prefs.deblurInsideLens)
-    }.toString()
+    private fun Float.toSafeDouble(fallback: Float): Double =
+        if (isFinite()) toDouble() else fallback.toDouble()
+
+    private fun encodeBottomNavPrefs(prefs: BottomNavPrefs): String {
+        val d = BottomNavPrefs()
+        return JSONObject().apply {
+            put("activePresetId", prefs.activePresetId)
+            put("barHeightDp", prefs.barHeightDp.toSafeDouble(d.barHeightDp))
+            put("barWidthFraction", prefs.barWidthFraction.toSafeDouble(d.barWidthFraction))
+            put("barRoundnessDp", prefs.barRoundnessDp.toSafeDouble(d.barRoundnessDp))
+            put("barBgOpacity", prefs.barBgOpacity.toSafeDouble(d.barBgOpacity))
+            put("barBlurStrength", prefs.barBlurStrength.toSafeDouble(d.barBlurStrength))
+            put("barBorderWidthDp", prefs.barBorderWidthDp.toSafeDouble(d.barBorderWidthDp))
+            put("barBorderOpacity", prefs.barBorderOpacity.toSafeDouble(d.barBorderOpacity))
+            put("iconSizeDp", prefs.iconSizeDp.toSafeDouble(d.iconSizeDp))
+            put("labelSizeSp", prefs.labelSizeSp.toSafeDouble(d.labelSizeSp))
+            put("fontWeight", prefs.fontWeight.name)
+            put("showLabels", prefs.showLabels)
+            put("activeLabelOnly", prefs.activeLabelOnly)
+            put("showHubOrb", prefs.showHubOrb)
+            put("hiddenTabs", JSONArray(prefs.hiddenTabs.toList()))
+            put("selectedBorderStyle", prefs.selectedBorderStyle.name)
+            put("selectedRoundnessDp", prefs.selectedRoundnessDp.toSafeDouble(d.selectedRoundnessDp))
+            put("selectedBorderWidthDp", prefs.selectedBorderWidthDp.toSafeDouble(d.selectedBorderWidthDp))
+            put("selectedBorderOpacity", prefs.selectedBorderOpacity.toSafeDouble(d.selectedBorderOpacity))
+            put("indicatorAlwaysVisible", prefs.indicatorAlwaysVisible)
+            put("deblurInsideLens", prefs.deblurInsideLens)
+        }.toString()
+    }
 
     private fun decodeBottomNavPrefs(raw: String?): BottomNavPrefs {
         if (raw.isNullOrBlank()) return BottomNavPrefs()
@@ -634,15 +645,16 @@ class LocalShelfStore(private val context: Context) {
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val bookId = o.optString("bookId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 ReadingProgress(
-                    bookId = o.getString("bookId"),
+                    bookId = bookId,
                     bookTitle = o.optString("bookTitle"),
                     bookAuthor = o.optString("bookAuthor"),
                     coverUrl = o.optString("coverUrl").takeIf { it.isNotBlank() },
                     lastPage = o.optInt("lastPage", 0),
-                    totalPages = o.optInt("totalPages", 1),
+                    totalPages = o.optInt("totalPages", 1).coerceAtLeast(1),
                     updatedAtMillis = o.optLong("updatedAtMillis", 0L),
                     localFilePath = o.optString("localFilePath").takeIf { it.isNotBlank() },
                 )
@@ -674,11 +686,13 @@ class LocalShelfStore(private val context: Context) {
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val bookId = o.optString("bookId").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 PageNote(
-                    id = o.getString("id"),
-                    bookId = o.getString("bookId"),
+                    id = id,
+                    bookId = bookId,
                     pageIndex = o.optInt("pageIndex", 0),
                     note = o.optString("note"),
                     createdAtMillis = o.optLong("createdAtMillis", 0L),
@@ -1309,10 +1323,11 @@ class LocalShelfStore(private val context: Context) {
         if (!file.exists()) return@withContext emptyList()
         runCatching {
             val arr = JSONArray(file.readText())
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 Book(
-                    id = o.getString("id"),
+                    id = id,
                     title = o.optString("title"),
                     author = o.optString("author"),
                     category = o.optString("category"),
@@ -1549,8 +1564,10 @@ class LocalShelfStore(private val context: Context) {
 
     private fun decodeBooksArray(arr: JSONArray?): List<Book> {
         if (arr == null) return emptyList()
-        return (0 until arr.length()).map { i ->
-            decodeSingleBook(arr.getJSONObject(i))
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val book = decodeSingleBook(obj)
+            if (book.id.isBlank()) null else book
         }
     }
 }

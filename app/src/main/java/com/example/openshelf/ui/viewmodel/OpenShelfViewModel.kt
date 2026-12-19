@@ -935,8 +935,10 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             runCatching {
-                WorkManager.getInstance(getApplication())
-                    .getWorkInfosForUniqueWorkFlow(BookUploadWorker.UNIQUE_WORK_NAME)
+                val wm = withContext(Dispatchers.IO) {
+                    WorkManager.getInstance(getApplication())
+                }
+                wm.getWorkInfosForUniqueWorkFlow(BookUploadWorker.UNIQUE_WORK_NAME)
                     .collect { infos ->
                         val info = infos.firstOrNull() ?: return@collect
                         handleUploadWorkInfo(info)

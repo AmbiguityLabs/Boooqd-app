@@ -114,6 +114,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -153,6 +155,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.openshelf.core.HardwareProfile
+import com.example.openshelf.core.HardwareTier
 import com.example.openshelf.data.CrashLogEntry
 import com.example.openshelf.data.CrashLogStore
 import com.example.openshelf.data.OpenShelfConfig
@@ -228,6 +232,8 @@ import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.openshelf.ui.viewmodel.OpenShelfViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -326,6 +332,10 @@ fun OpenShelfApp(
     val celebrationController = remember { BoooqdCelebrationController() }
     val unsavedGuardController = remember { UnsavedGuardController() }
     val motionPolicy = rememberBoooqdMotionPolicy()
+    val appScope = rememberCoroutineScope()
+    val beyondViewportPages = remember(context) {
+        if (HardwareProfile.snapshot(context).tier == HardwareTier.CONSTRAINED) 0 else 1
+    }
 
     LaunchedEffect(Unit) {
         val savedLogs = withContext(Dispatchers.IO) { CrashLogStore.loadLogs(context) }
@@ -461,17 +471,24 @@ fun OpenShelfApp(
         guardedLeaveUpload(OpenShelfTab.HOME) { viewModel.selectTab(OpenShelfTab.HOME) }
     }
 
-    val resumeReadingAction: (ReadingProgress) -> Unit = { prog ->
-        val pool = state.allCachedBooks + state.bookmarks + state.history + state.browseResults
-        val book = pool.firstOrNull { it.id == prog.bookId } ?: Book(
-            id = prog.bookId,
-            title = prog.bookTitle,
-            author = prog.bookAuthor,
-            category = "",
-            coverUrl = prog.coverUrl,
-            localFilePath = prog.localFilePath,
-        )
-        viewModel.openBookInReader(book)
+    val latestState by rememberUpdatedState(state)
+    val resumeReadingAction: (ReadingProgress) -> Unit = remember(viewModel) {
+        { prog ->
+            val cur = latestState
+            val book = cur.allCachedBooks.firstOrNull { it.id == prog.bookId }
+                ?: cur.bookmarks.firstOrNull { it.id == prog.bookId }
+                ?: cur.history.firstOrNull { it.id == prog.bookId }
+                ?: cur.browseResults.firstOrNull { it.id == prog.bookId }
+                ?: Book(
+                    id = prog.bookId,
+                    title = prog.bookTitle,
+                    author = prog.bookAuthor,
+                    category = "",
+                    coverUrl = prog.coverUrl,
+                    localFilePath = prog.localFilePath,
+                )
+            viewModel.openBookInReader(book)
+        }
     }
 
     OpenShelfTheme(
@@ -544,12 +561,17 @@ fun OpenShelfApp(
                 )
                 val showDimScrim by remember { derivedStateOf { dimAlphaState.value > 0.005f } }
 
-                val quickContinueReading: () -> Unit = {
-                    val latest = state.readingProgress.firstOrNull()
-                    if (latest != null) resumeReadingAction(latest)
+                val isDarkGlass by rememberUpdatedState(glass.isDark)
+                val quickContinueReading: () -> Unit = remember(resumeReadingAction) {
+                    {
+                        val latest = latestState.readingProgress.firstOrNull()
+                        if (latest != null) resumeReadingAction(latest)
+                    }
                 }
-                val toggleDarkLight: () -> Unit = {
-                    viewModel.setTheme(if (glass.isDark) AppThemeSetting.LIGHT else AppThemeSetting.DARK)
+                val toggleDarkLight: () -> Unit = remember(viewModel) {
+                    {
+                        viewModel.setTheme(if (isDarkGlass) AppThemeSetting.LIGHT else AppThemeSetting.DARK)
+                    }
                 }
 
                 // Synchronized HorizontalPager for main bottom-capsule tabs (#6 Swipe to switch tabs)
@@ -557,16 +579,22 @@ fun OpenShelfApp(
                 val isOnMainCapsuleTab = mainTabs.any { it.tab == state.activeTab }
                 var lastSyncedPagerIdx by remember { mutableIntStateOf(0) }
                 var wasOnMainCapsuleTab by remember { mutableStateOf(isOnMainCapsuleTab) }
+                var isProgrammaticScroll by remember { mutableStateOf(false) }
 
                 LaunchedEffect(state.activeTab, isOnMainCapsuleTab, mainTabs) {
                     val idx = mainTabs.indexOfFirst { it.tab == state.activeTab }
                     if (idx >= 0) {
                         lastSyncedPagerIdx = idx
                         if (pagerState.currentPage != idx) {
-                            if (wasOnMainCapsuleTab) {
-                                pagerState.animateScrollToPage(idx, animationSpec = BoooqdMotion.moveTween(250))
-                            } else {
-                                pagerState.scrollToPage(idx)
+                            isProgrammaticScroll = true
+                            try {
+                                if (wasOnMainCapsuleTab) {
+                                    pagerState.animateScrollToPage(idx, animationSpec = BoooqdMotion.moveTween(210))
+                                } else {
+                                    pagerState.scrollToPage(idx)
+                                }
+                            } finally {
+                                isProgrammaticScroll = false
                             }
                         }
                     }
@@ -575,11 +603,12 @@ fun OpenShelfApp(
 
                 LaunchedEffect(pagerState, mainTabs) {
                     snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                        .distinctUntilChanged()
                         .collect { (settled, scrolling) ->
-                            if (!scrolling && settled != lastSyncedPagerIdx) {
+                            if (!scrolling && !isProgrammaticScroll && settled != lastSyncedPagerIdx) {
                                 lastSyncedPagerIdx = settled
                                 val target = mainTabs[settled.coerceIn(0, mainTabs.lastIndex)].tab
-                                if (target != state.activeTab) {
+                                if (target != latestState.activeTab) {
                                     viewModel.selectTab(target)
                                 }
                             }
@@ -769,6 +798,7 @@ fun OpenShelfApp(
                                             isOnMainCapsuleTab = isOnMainCapsuleTab,
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
+                                            beyondViewportPages = beyondViewportPages,
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
                                             crashLogCount = crashLogCount,
@@ -830,12 +860,26 @@ fun OpenShelfApp(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .onGloballyPositioned { backdropState.rootOffset = it.positionInRoot() }
+                                            .onGloballyPositioned { backdropState.rootOffset.value = it.positionInRoot() }
                                             .drawWithContent {
-                                                backdropLayer.record {
+                                                if (!backdropState.isFailed &&
+                                                    !backdropLayer.isReleased &&
+                                                    size.width >= 1f &&
+                                                    size.height >= 1f
+                                                ) {
+                                                    val ok = runCatching {
+                                                        backdropLayer.record {
+                                                            this@drawWithContent.drawContent()
+                                                        }
+                                                        drawLayer(backdropLayer)
+                                                    }.isSuccess
+                                                    if (!ok) {
+                                                        backdropState.isFailed = true
+                                                        this@drawWithContent.drawContent()
+                                                    }
+                                                } else {
                                                     this@drawWithContent.drawContent()
                                                 }
-                                                drawLayer(backdropLayer)
                                             },
                                     ) {
                                     // Prevent any child screen inside the recorded backdrop layer from
@@ -935,6 +979,7 @@ fun OpenShelfApp(
                                             isOnMainCapsuleTab = isOnMainCapsuleTab,
                                             mainTabs = mainTabs,
                                             pagerState = pagerState,
+                                            beyondViewportPages = beyondViewportPages,
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
                                             crashLogCount = crashLogCount,
@@ -1006,28 +1051,44 @@ fun OpenShelfApp(
                                     )
                                 }
 
-                                // Sleek edgeless iPhone-style floating bottom bar with real backdrop blur
-                                BoooqdUpgradedBottomBar(
-                                    mainTabs = visibleMainTabs,
-                                    hubItems = hubItems,
-                                    activeTab = state.activeTab,
-                                    activeHubSection = state.activeHubSection,
-                                    pagerSlotFractionProvider = pagerSlotFractionProvider,
-                                    collapseFraction = 0f,
-                                    isScrollingHiddenProvider = {
+                                // Stable memoized callbacks to minimize bottom bar recompositions
+                                val isScrollingHiddenProvider: () -> Boolean = remember(scrollCollapseState) {
+                                    {
                                         scrollCollapseState.isActivelyScrolling &&
                                             !scrollCollapseState.isBottomNavHoldRevealed &&
                                             !scrollCollapseState.isBottomNavForceRevealed
-                                    },
-                                    onHoldReveal = { scrollCollapseState.revealBottomNav(fromHold = true) },
-                                    isUploadingBook = state.isUploadingBook,
-                                    uploadProgressFlow = viewModel.uploadProgressFlow,
-                                    avatarUrl = state.userProfile?.avatarUrl,
-                                    lang = state.prefs.lang,
-                                    hubMenuOpen = hubMenuOpen,
-                                    glassStyle = state.prefs.bottomNavGlassStyle,
-                                    navPrefs = navPrefs,
-                                    shortcutsForTab = { tab ->
+                                    }
+                                }
+                                val onHoldRevealBar: () -> Unit = remember(scrollCollapseState) {
+                                    { scrollCollapseState.revealBottomNav(fromHold = true) }
+                                }
+                                val onSelectMainTabCallback: (OpenShelfTab) -> Unit = remember(viewModel) {
+                                    { tab ->
+                                        hubMenuOpen = false
+                                        guardedLeaveUpload(tab) { viewModel.selectTab(tab) }
+                                    }
+                                }
+                                val onToggleHubMenuCallback: () -> Unit = remember(viewModel) {
+                                    {
+                                        if (latestState.showSpotlightSearch) viewModel.setSpotlightOpen(false)
+                                        hubMenuOpen = !hubMenuOpen
+                                    }
+                                }
+                                val onHubActionCallback: (HubDestinationAction) -> Unit = remember(viewModel) {
+                                    { action ->
+                                        hubMenuOpen = false
+                                        when (action) {
+                                            is HubDestinationAction.Section -> guardedLeaveUpload(OpenShelfTab.HUB) {
+                                                viewModel.selectHubSection(action.index)
+                                            }
+                                            is HubDestinationAction.Tab -> guardedLeaveUpload(action.tab) {
+                                                viewModel.selectTab(action.tab)
+                                            }
+                                        }
+                                    }
+                                }
+                                val shortcutsProvider: (OpenShelfTab) -> List<TabLongPressShortcut> = remember(viewModel, isBn) {
+                                    { tab ->
                                         when (tab) {
                                             OpenShelfTab.HOME -> listOf(
                                                 TabLongPressShortcut(
@@ -1067,7 +1128,7 @@ fun OpenShelfApp(
                                                 TabLongPressShortcut(
                                                     label = if (isBn) "বইয়ের অনুরোধ" else "Requests",
                                                     icon = Icons.Rounded.LocalFireDepartment,
-                                                    onClick = { guardedLeaveUpload(state.activeTab) { viewModel.openRequestsScreen() } },
+                                                    onClick = { guardedLeaveUpload(latestState.activeTab) { viewModel.openRequestsScreen() } },
                                                 ),
                                             )
                                             OpenShelfTab.LIBRARY -> listOf(
@@ -1091,26 +1152,30 @@ fun OpenShelfApp(
                                             )
                                             else -> emptyList()
                                         }
-                                    },
-                                    onSelectMainTab = { tab ->
-                                        hubMenuOpen = false
-                                        guardedLeaveUpload(tab) { viewModel.selectTab(tab) }
-                                    },
-                                    onToggleHubMenu = {
-                                        if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
-                                        hubMenuOpen = !hubMenuOpen
-                                    },
-                                    onHubAction = { action ->
-                                        hubMenuOpen = false
-                                        when (action) {
-                                            is HubDestinationAction.Section -> guardedLeaveUpload(OpenShelfTab.HUB) {
-                                                viewModel.selectHubSection(action.index)
-                                            }
-                                            is HubDestinationAction.Tab -> guardedLeaveUpload(action.tab) {
-                                                viewModel.selectTab(action.tab)
-                                            }
-                                        }
-                                    },
+                                    }
+                                }
+
+                                // Sleek edgeless iPhone-style floating bottom bar with real backdrop blur
+                                BoooqdUpgradedBottomBar(
+                                    mainTabs = visibleMainTabs,
+                                    hubItems = hubItems,
+                                    activeTab = state.activeTab,
+                                    activeHubSection = state.activeHubSection,
+                                    pagerSlotFractionProvider = pagerSlotFractionProvider,
+                                    collapseFraction = 0f,
+                                    isScrollingHiddenProvider = isScrollingHiddenProvider,
+                                    onHoldReveal = onHoldRevealBar,
+                                    isUploadingBook = state.isUploadingBook,
+                                    uploadProgressFlow = viewModel.uploadProgressFlow,
+                                    avatarUrl = state.userProfile?.avatarUrl,
+                                    lang = state.prefs.lang,
+                                    hubMenuOpen = hubMenuOpen,
+                                    glassStyle = state.prefs.bottomNavGlassStyle,
+                                    navPrefs = navPrefs,
+                                    shortcutsForTab = shortcutsProvider,
+                                    onSelectMainTab = onSelectMainTabCallback,
+                                    onToggleHubMenu = onToggleHubMenuCallback,
+                                    onHubAction = onHubActionCallback,
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .zIndex(25f)
@@ -1740,7 +1805,9 @@ fun OpenShelfApp(
                             lang = state.prefs.lang,
                             useBnDigits = state.useBnDigits,
                             onLogsChanged = {
-                                crashLogCount = CrashLogStore.loadLogs(context).size
+                                appScope.launch {
+                                    crashLogCount = withContext(Dispatchers.IO) { CrashLogStore.loadLogs(context).size }
+                                }
                             },
                             onDismiss = { showCrashLogsDialog = false },
                         )
@@ -1776,6 +1843,7 @@ private fun TabHostContainer(
     isOnMainCapsuleTab: Boolean,
     mainTabs: List<CapsuleTabItemSpec>,
     pagerState: androidx.compose.foundation.pager.PagerState,
+    beyondViewportPages: Int,
     hasUnsavedUploadDraft: Boolean,
     discardUploadDraftToken: Int,
     crashLogCount: Int,
@@ -1798,7 +1866,8 @@ private fun TabHostContainer(
             // Tab Idea #6: Swipe horizontally across main tabs (lock swipe while an upload draft is unsaved)
             HorizontalPager(
                 state = pagerState,
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = beyondViewportPages,
+                key = { pageIdx -> mainTabs[pageIdx.coerceIn(0, mainTabs.lastIndex)].tab.name },
                 userScrollEnabled = !(state.activeTab == OpenShelfTab.UPLOAD && hasUnsavedUploadDraft),
                 modifier = Modifier
                     .fillMaxSize()

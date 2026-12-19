@@ -150,33 +150,22 @@ object BoooqdMotion {
         stiffness = Spring.StiffnessMediumLow,
     )
 
-    // 16. Overlap old & new states seamlessly
-    fun fadeThrough(): ContentTransform =
-        (fadeIn(
+    // 16. Overlap old & new states seamlessly (zero full-screen scale rasterization for silky 60/120Hz transitions)
+    fun fadeThrough(): ContentTransform = ContentTransform(
+        targetContentEnter = fadeIn(
             animationSpec = tween(
-                durationMillis = 240,
+                durationMillis = 200,
                 easing = SilkyDecelCurve,
             ),
-        ) + scaleIn(
-            initialScale = PopoverInitialScale,
+        ),
+        initialContentExit = fadeOut(
             animationSpec = tween(
-                durationMillis = 240,
-                easing = SilkyDecelCurve,
+                durationMillis = exitDuration(200),
+                easing = EmphasizedAccelerateEasing,
             ),
-        )).togetherWith(
-            fadeOut(
-                animationSpec = tween(
-                    durationMillis = exitDuration(240),
-                    easing = EmphasizedAccelerateEasing,
-                ),
-            ) + scaleOut(
-                targetScale = 0.98f,
-                animationSpec = tween(
-                    durationMillis = exitDuration(240),
-                    easing = EmphasizedAccelerateEasing,
-                ),
-            ),
-        )
+        ),
+        sizeTransform = SizeTransform(clip = false),
+    )
 
     /**
      * Pure one-way silky fade-out / fade-in dissolve for homepage hero books (no tilt, no scale, no shifting).

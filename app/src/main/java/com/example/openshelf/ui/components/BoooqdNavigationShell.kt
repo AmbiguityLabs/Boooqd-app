@@ -1356,9 +1356,12 @@ data class HubMenuItemSpec(
     val tag: String,
 )
 
+class BoooqdOffsetHolder(var value: Offset = Offset.Zero)
+
 @Stable
 class BoooqdBackdropState(val layer: GraphicsLayer) {
-    var rootOffset by mutableStateOf(Offset.Zero)
+    val rootOffset: BoooqdOffsetHolder = BoooqdOffsetHolder()
+    @Volatile var isFailed: Boolean = false
 }
 
 val LocalBoooqdBackdrop = compositionLocalOf<BoooqdBackdropState?> { null }
@@ -1431,8 +1434,8 @@ fun BoooqdFrostedGlassBackdrop(
     val backdrop = if (useLiveBackdrop) LocalBoooqdBackdrop.current else null
     val density = LocalDensity.current
     val baseSurfaceBg = MaterialTheme.colorScheme.background
-    val canHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null && !isPopover
-    var selfRootOffset by remember { mutableStateOf(Offset.Zero) }
+    val canHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null && !backdrop.isFailed && !isPopover
+    val selfRootOffset = remember { BoooqdOffsetHolder() }
 
     // Full blur at rest (~22.5dp..30dp or user-configured blurStrength), clearing cleanly with p
     val baseBlurFactor = blurStrengthOverride?.coerceIn(0f, 1f) ?: (0.65f + 0.35f * clampedFrost)
@@ -1500,7 +1503,7 @@ fun BoooqdFrostedGlassBackdrop(
         modifier = modifier
             .then(
                 if (useLiveBackdrop) {
-                    Modifier.onGloballyPositioned { selfRootOffset = it.positionInRoot() }
+                    Modifier.onGloballyPositioned { selfRootOffset.value = it.positionInRoot() }
                 } else {
                     Modifier
                 },
@@ -1519,7 +1522,7 @@ fun BoooqdFrostedGlassBackdrop(
             .clip(shape),
     ) {
         // Real GPU-blurred backdrop sampled strictly when explicitly opted in (prevents recursion!)
-        if (useLiveBackdrop && backdrop != null && !isPopover) {
+        if (useLiveBackdrop && backdrop != null && !backdrop.isFailed && !isPopover) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
@@ -1530,11 +1533,17 @@ fun BoooqdFrostedGlassBackdrop(
                     }
                     .drawBehind {
                         drawRect(baseSurfaceBg)
-                        if (backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
-                            val dx = backdrop.rootOffset.x - selfRootOffset.x
-                            val dy = backdrop.rootOffset.y - selfRootOffset.y
-                            translate(left = dx, top = dy) {
-                                drawLayer(backdrop.layer)
+                        if (!backdrop.isFailed && !backdrop.layer.isReleased &&
+                            backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0
+                        ) {
+                            val dx = backdrop.rootOffset.value.x - selfRootOffset.value.x
+                            val dy = backdrop.rootOffset.value.y - selfRootOffset.value.y
+                            runCatching {
+                                translate(left = dx, top = dy) {
+                                    drawLayer(backdrop.layer)
+                                }
+                            }.onFailure {
+                                backdrop.isFailed = true
                             }
                         }
                     },
@@ -1881,14 +1890,20 @@ private fun LiquidGlassSlidingLens(
                 val cr = CornerRadius(r, r)
 
                 // 0. Live UNBLURRED (deblurred) background strictly inside this round glass area
-                if (backdrop != null && backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0) {
+                if (backdrop != null && !backdrop.isFailed && !backdrop.layer.isReleased &&
+                    backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0
+                ) {
                     val origin = originInRootProvider?.invoke()
                     if (origin != null) {
-                        val dx = backdrop.rootOffset.x - origin.x
-                        val dy = backdrop.rootOffset.y - origin.y
+                        val dx = backdrop.rootOffset.value.x - origin.x
+                        val dy = backdrop.rootOffset.value.y - origin.y
                         drawRect(baseSurfaceBg)
-                        translate(left = dx, top = dy) {
-                            drawLayer(backdrop.layer)
+                        runCatching {
+                            translate(left = dx, top = dy) {
+                                drawLayer(backdrop.layer)
+                            }
+                        }.onFailure {
+                            backdrop.isFailed = true
                         }
                     }
                 }
@@ -2049,8 +2064,8 @@ fun BoooqdUpgradedBottomBar(
     val tabCount = mainTabs.size.coerceAtLeast(1)
     val maxIdx = (tabCount - 1).coerceAtLeast(0)
     val barHeight = safeNav.barHeightDp.dp
-    val barShape = RoundedCornerShape(safeNav.barRoundnessDp.dp)
-    val selectedShape = RoundedCornerShape(safeNav.selectedRoundnessDp.dp)
+    val barShape = remember(safeNav.barRoundnessDp) { RoundedCornerShape(safeNav.barRoundnessDp.dp) }
+    val selectedShape = remember(safeNav.selectedRoundnessDp) { RoundedCornerShape(safeNav.selectedRoundnessDp.dp) }
     val resolvedActiveFontWeight = remember(safeNav.fontWeight) {
         when (safeNav.fontWeight) {
             NavFontWeightMode.REGULAR -> FontWeight.Normal
@@ -2189,7 +2204,7 @@ fun BoooqdUpgradedBottomBar(
                             .padding(start = 4.dp, bottom = 2.dp)
                             .width(224.dp),
                     ) {
-                        val popoverShape = RoundedCornerShape(22.dp)
+                        val popoverShape = remember { RoundedCornerShape(22.dp) }
                         Box {
                             EdgelessGlassBackdrop(
                                 glassStyle = glassStyle,
@@ -2263,7 +2278,7 @@ fun BoooqdUpgradedBottomBar(
                             .padding(bottom = 2.dp)
                             .width(220.dp),
                     ) {
-                        val menuShape = RoundedCornerShape(22.dp)
+                        val menuShape = remember { RoundedCornerShape(22.dp) }
                         Box {
                             EdgelessGlassBackdrop(
                                 glassStyle = glassStyle,
@@ -2337,20 +2352,20 @@ fun BoooqdUpgradedBottomBar(
                     modifier = Modifier.fillMaxWidth(safeNav.barWidthFraction),
                 ) {
                     val capsuleTouchActive = pressedSlot != null || isScrubbing || tapLensActive
-                    var capsuleRootOffset by remember { mutableStateOf(Offset.Zero) }
+                    val capsuleRootOffset = remember { BoooqdOffsetHolder() }
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
                             .height(barHeight)
-                            .onGloballyPositioned { capsuleRootOffset = it.positionInRoot() }
+                            .onGloballyPositioned { capsuleRootOffset.value = it.positionInRoot() }
                             .pointerInput(mainTabs) {
-                                val totalW = size.width.toFloat().coerceAtLeast(1f)
                                 val padPx = with(density) { 4.dp.toPx() }
-                                val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
                                 val maxRel = tabCount.toFloat() - 0.001f
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val totalW = size.width.toFloat().coerceAtLeast(1f)
+                                        val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
                                         val firstChange = event.changes.firstOrNull()
                                         when (event.type) {
                                             PointerEventType.Enter, PointerEventType.Move -> {
@@ -2393,12 +2408,12 @@ fun BoooqdUpgradedBottomBar(
                                 }
                             }
                             .pointerInput(mainTabs) {
-                                val totalW = size.width.toFloat().coerceAtLeast(1f)
                                 val padPx = with(density) { 4.dp.toPx() }
-                                val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
                                 val maxRel = tabCount.toFloat() - 0.001f
                                 detectHorizontalDragGestures(
                                     onDragStart = { offset ->
+                                        val totalW = size.width.toFloat().coerceAtLeast(1f)
+                                        val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
                                         longPressedTabIdx = null
                                         val rel = ((offset.x - padPx) / slotPx).coerceIn(0f, maxRel)
                                         val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
@@ -2407,6 +2422,8 @@ fun BoooqdUpgradedBottomBar(
                                         pressedSlot = nearestIdx
                                     },
                                     onHorizontalDrag = { change, _ ->
+                                        val totalW = size.width.toFloat().coerceAtLeast(1f)
+                                        val slotPx = ((totalW - padPx * 2f) / tabCount.toFloat()).coerceAtLeast(1f)
                                         change.consume()
                                         val rel = ((change.position.x - padPx) / slotPx).coerceIn(0f, maxRel)
                                         val nearestIdx = rel.toInt().coerceIn(0, maxIdx)
@@ -2534,8 +2551,8 @@ fun BoooqdUpgradedBottomBar(
                                 originInRootProvider = {
                                     val liveSlot = animatedSlot.coerceIn(0f, maxIdx.toFloat())
                                     Offset(
-                                        x = capsuleRootOffset.x + padPx + liveSlot * slotPx,
-                                        y = capsuleRootOffset.y + padPx,
+                                        x = capsuleRootOffset.value.x + padPx + liveSlot * slotPx,
+                                        y = capsuleRootOffset.value.y + padPx,
                                     )
                                 },
                                 modifier = Modifier
@@ -2732,16 +2749,16 @@ fun BoooqdUpgradedBottomBar(
                         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                         label = "hub_orb_tint",
                     )
-                    var hubRootOffset by remember { mutableStateOf(Offset.Zero) }
+                    val hubRootOffset = remember { BoooqdOffsetHolder() }
                     val hubPadPx = with(density) { 4.dp.toPx() }
-                    val hubShape = RoundedCornerShape(safeNav.barRoundnessDp.dp)
-                    val hubLensShape = RoundedCornerShape(safeNav.selectedRoundnessDp.dp)
+                    val hubShape = barShape
+                    val hubLensShape = selectedShape
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(barHeight)
-                            .onGloballyPositioned { hubRootOffset = it.positionInRoot() }
+                            .onGloballyPositioned { hubRootOffset.value = it.positionInRoot() }
                             .pointerInput(Unit) {
                                 awaitPointerEventScope {
                                     while (true) {
@@ -2814,8 +2831,8 @@ fun BoooqdUpgradedBottomBar(
                                 useLiveBackdrop = true,
                                 originInRootProvider = {
                                     Offset(
-                                        x = hubRootOffset.x + hubPadPx,
-                                        y = hubRootOffset.y + hubPadPx,
+                                        x = hubRootOffset.value.x + hubPadPx,
+                                        y = hubRootOffset.value.y + hubPadPx,
                                     )
                                 },
                                 modifier = Modifier
