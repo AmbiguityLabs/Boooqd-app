@@ -786,6 +786,7 @@ private fun RequestComposerDialog(
     var customNiche by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var previewCoverUrl by remember { mutableStateOf<String?>(null) }
+    var fetchedImageUrls by remember { mutableStateOf<List<String>>(emptyList()) }
     var refImageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     var isFetching by remember { mutableStateOf(false) }
@@ -939,10 +940,17 @@ private fun RequestComposerDialog(
                                                 if (meta.title != null && title.isBlank()) title = meta.title
                                                 if (meta.author != null && author.isBlank()) author = meta.author
                                                 if (meta.description != null && note.isBlank()) note = meta.description
-                                                if (meta.imageUrl != null) previewCoverUrl = meta.imageUrl
+                                                val allImgs = meta.imageUrls.ifEmpty { listOfNotNull(meta.imageUrl) }
+                                                fetchedImageUrls = allImgs
+                                                previewCoverUrl = allImgs.firstOrNull()
                                                 if (meta.siteName != null && customNiche.isBlank()) customNiche = meta.siteName
                                                 fetchSucceeded = true
-                                                fetchStatus = if (isBn) "তথ্য যুক্ত হয়েছে।" else "Loaded."
+                                                fetchStatus = if (allImgs.isNotEmpty()) {
+                                                    if (isBn) "${allImgs.size}টি ছবি পাওয়া গেছে — সঠিকটি বেছে নিন।"
+                                                    else "Found ${allImgs.size} ${if (allImgs.size == 1) "photo" else "photos"} — tap to pick."
+                                                } else {
+                                                    if (isBn) "তথ্য যুক্ত হয়েছে।" else "Loaded."
+                                                }
                                             }.onFailure {
                                                 fetchSucceeded = false
                                                 fetchStatus = if (isBn) "লোড হয়নি — নিজে লিখুন।" else "Couldn't load — fill manually."
@@ -997,43 +1005,103 @@ private fun RequestComposerDialog(
                         }
                     }
 
-                    // Preview image pulled from link metadata
-                    if (!previewCoverUrl.isNullOrBlank()) {
+                    // Fetched webpage image chooser (lets user pick the right photo if auto-pick mismatches)
+                    if (fetchedImageUrls.isNotEmpty() || !previewCoverUrl.isNullOrBlank()) {
+                        val displayImages = remember(fetchedImageUrls, previewCoverUrl) {
+                            (listOfNotNull(previewCoverUrl) + fetchedImageUrls).distinct()
+                        }
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("request_fetched_images_picker"),
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.padding(10.dp),
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(12.dp),
                             ) {
-                                AsyncImage(
-                                    model = previewCoverUrl,
-                                    contentDescription = if (isBn) "লিংক প্রিভিউ ছবি" else "Link preview image",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 52.dp, height = 68.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isBn) "লিংক থেকে পাওয়া প্রিভিউ" else "Preview image detected",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    Text(
-                                        text = previewCoverUrl.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (previewCoverUrl != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = if (isBn) "ওয়েবপেজের ছবি (${displayImages.size})" else "Choose Photo (${displayImages.size})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    if (previewCoverUrl != null) {
+                                        TextButton(
+                                            onClick = { previewCoverUrl = null },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text(if (isBn) "বাদ দিন" else "Clear")
+                                        }
+                                    }
                                 }
-                                IconButton(onClick = { previewCoverUrl = null }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = if (isBn) "বাদ দিন" else "Remove")
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                ) {
+                                    displayImages.forEachIndexed { idx, imgUrl ->
+                                        val isSelected = imgUrl == previewCoverUrl
+                                        Surface(
+                                            onClick = {
+                                                previewCoverUrl = if (isSelected) null else imgUrl
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 2.5.dp else 1.dp,
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                            ),
+                                            modifier = Modifier
+                                                .size(width = 76.dp, height = 102.dp)
+                                                .testTag("request_fetched_img_$idx"),
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                AsyncImage(
+                                                    model = imgUrl,
+                                                    contentDescription = if (isBn) "পাওয়া ছবি ${idx + 1}" else "Webpage photo ${idx + 1}",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                                if (isSelected) {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(5.dp)
+                                                            .size(22.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.primary),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.CheckCircle,
+                                                            contentDescription = if (isBn) "নির্বাচিত" else "Selected",
+                                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -1464,9 +1464,9 @@ fun BoooqdUpgradedBottomBar(
                         physics.visualSlot = nextSlot
                         physics.targetSlot = nextSlot
                     } else {
-                        // Critically-damped / velvety spring (2 substeps for frame-drop stability)
-                        val omega = if (physics.isScrubbing) 30f else 19.5f
-                        val zeta = if (physics.isScrubbing) 0.96f else 0.89f
+                        // Bouncy liquid-glass spring (slight elastic overshoot so bubble visibly pops)
+                        val omega = if (physics.isScrubbing) 28f else 17.5f
+                        val zeta = if (physics.isScrubbing) 0.88f else 0.66f
                         var x = physics.visualSlot
                         var v = physics.velocitySlotsPerSec
                         val target = physics.targetSlot.coerceIn(0f, maxFloatIdx)
@@ -1843,45 +1843,84 @@ fun BoooqdUpgradedBottomBar(
                         val slotWidth = ((capsuleMaxW - 8.dp) / tabCount.toFloat()).coerceAtLeast(1.dp)
                         val showTabLabels = slotWidth >= 46.dp
 
-                        // Layer 1: Balanced mid-level frosted glass capsule shell
+                        // Layer 1: True 2D Liquid Glass floating capsule shell with crisp chrome double-bevel rim
                         BoooqdGlassSurface(
                             shape = CircleShape,
                             tone = BoooqdGlassTone.BAR,
-                            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else glass.border.copy(alpha = 0.78f),
-                            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f),
+                            borderColor = Color.Transparent,
+                            topHighlightColor = Color.Transparent,
                             prismStrength = 0f,
                             prismAnimated = false,
-                            borderWidth = 0.9.dp,
+                            borderWidth = 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(62.dp)
+                                .height(64.dp)
                                 .shadow(
-                                    elevation = 10.dp,
+                                    elevation = 14.dp,
                                     shape = CircleShape,
                                     clip = false,
-                                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.38f else 0.14f),
+                                    spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.55f else 0.22f),
                                 ),
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .drawBehind {
+                                        val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                                        // Deep frosted translucent tint
+                                        drawRoundRect(
+                                            color = if (glass.isDark) Color(0xCC0A0C11) else Color(0xD8FFFFFF),
+                                            cornerRadius = corner,
+                                        )
+                                        // Top inner meniscus sheen
                                         drawRoundRect(
                                             brush = Brush.verticalGradient(
                                                 colors = if (glass.isDark) {
                                                     listOf(
-                                                        Color.White.copy(alpha = 0.08f),
+                                                        Color.White.copy(alpha = 0.16f),
                                                         Color.Transparent,
+                                                        Color.White.copy(alpha = 0.06f),
                                                     )
                                                 } else {
                                                     listOf(
-                                                        Color.White.copy(alpha = 0.34f),
+                                                        Color.White.copy(alpha = 0.65f),
                                                         Color.Transparent,
+                                                        Color.White.copy(alpha = 0.25f),
                                                     )
                                                 },
                                             ),
-                                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                                            cornerRadius = corner,
                                         )
+                                        // Crisp chrome outer glass rim
+                                        drawRoundRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = if (glass.isDark) {
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.55f),
+                                                        Color.White.copy(alpha = 0.16f),
+                                                        Color.White.copy(alpha = 0.42f),
+                                                    )
+                                                } else {
+                                                    listOf(
+                                                        Color.White.copy(alpha = 0.95f),
+                                                        Color(0xFFB8C2D4).copy(alpha = 0.55f),
+                                                        Color.White.copy(alpha = 0.85f),
+                                                    )
+                                                },
+                                            ),
+                                            topLeft = Offset(0.5f, 0.5f),
+                                            size = Size(size.width - 1f, size.height - 1f),
+                                            cornerRadius = corner,
+                                            style = Stroke(width = 1.15.dp.toPx()),
+                                        )
+                                        // Outer hairline definition stroke on light backgrounds
+                                        if (!glass.isDark) {
+                                            drawRoundRect(
+                                                color = Color(0x2E09090B),
+                                                cornerRadius = corner,
+                                                style = Stroke(width = 0.65.dp.toPx()),
+                                            )
+                                        }
                                     },
                             )
                         }
@@ -1896,7 +1935,7 @@ fun BoooqdUpgradedBottomBar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(62.dp)
+                                .height(64.dp)
                                 .padding(4.dp)
                                 .zIndex(4f),
                         ) {
@@ -2067,17 +2106,11 @@ fun BoooqdUpgradedBottomBar(
                         },
                         shape = CircleShape,
                         tone = if (isHubActive) BoooqdGlassTone.SHEET else BoooqdGlassTone.BAR,
-                        borderColor = if (isHubActive) {
-                            orbAccent.copy(alpha = 0.42f)
-                        } else if (glass.isDark) {
-                            Color.White.copy(alpha = 0.14f)
-                        } else {
-                            glass.border.copy(alpha = 0.78f)
-                        },
-                        topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.65f),
-                        borderWidth = 0.9.dp,
-                        prismStrength = hubPrismStrength * 0.45f,
-                        prismAnimated = hubWarpActive,
+                        borderColor = Color.Transparent,
+                        topHighlightColor = Color.Transparent,
+                        borderWidth = 0.dp,
+                        prismStrength = 0f,
+                        prismAnimated = false,
                         modifier = Modifier
                             .boooqdPressScale(hubInteraction)
                             .graphicsLayer {
@@ -2085,18 +2118,68 @@ fun BoooqdUpgradedBottomBar(
                                 scaleX = s
                                 scaleY = s
                             }
-                            .size(62.dp)
+                            .size(64.dp)
                             .shadow(
-                                elevation = 10.dp,
+                                elevation = 14.dp,
                                 shape = CircleShape,
                                 clip = false,
-                                spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.38f else 0.14f),
+                                spotColor = Color.Black.copy(alpha = if (glass.isDark) 0.55f else 0.22f),
                             )
                             .testTag("nav_tab_hub"),
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawBehind {
+                                    val r = size.minDimension / 2f
+                                    drawCircle(
+                                        color = if (glass.isDark) Color(0xCC0A0C11) else Color(0xD8FFFFFF),
+                                        radius = r,
+                                    )
+                                    // Glossy top & bottom crescent reflections matching capsule
+                                    drawCircle(
+                                        brush = Brush.verticalGradient(
+                                            colors = if (glass.isDark) {
+                                                listOf(Color.White.copy(alpha = 0.20f), Color.Transparent, Color.White.copy(alpha = 0.08f))
+                                            } else {
+                                                listOf(Color.White.copy(alpha = 0.72f), Color.Transparent, Color.White.copy(alpha = 0.28f))
+                                            },
+                                        ),
+                                        radius = r,
+                                    )
+                                    // Top caustic pill highlight
+                                    drawArc(
+                                        color = Color.White.copy(alpha = if (glass.isDark) 0.38f else 0.85f),
+                                        startAngle = 225f,
+                                        sweepAngle = 90f,
+                                        useCenter = false,
+                                        topLeft = Offset(size.width * 0.14f, size.height * 0.10f),
+                                        size = Size(size.width * 0.72f, size.height * 0.34f),
+                                        style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round),
+                                    )
+                                    // Chrome rim border
+                                    drawCircle(
+                                        brush = Brush.verticalGradient(
+                                            colors = if (isHubActive) {
+                                                listOf(Color.White.copy(alpha = 0.85f), orbAccent.copy(alpha = 0.65f), Color.White.copy(alpha = 0.70f))
+                                            } else if (glass.isDark) {
+                                                listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.48f))
+                                            } else {
+                                                listOf(Color.White.copy(alpha = 0.96f), Color(0xFFB8C2D4).copy(alpha = 0.62f), Color.White.copy(alpha = 0.86f))
+                                            },
+                                        ),
+                                        radius = r - 0.6.dp.toPx(),
+                                        style = Stroke(width = 1.2.dp.toPx()),
+                                    )
+                                    if (!glass.isDark) {
+                                        drawCircle(
+                                            color = Color(0x2E09090B),
+                                            radius = r - 0.2.dp.toPx(),
+                                            style = Stroke(width = 0.65.dp.toPx()),
+                                        )
+                                    }
+                                },
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -2104,8 +2187,8 @@ fun BoooqdUpgradedBottomBar(
                             ) {
                             SlickAnimatedNavIcon(
                                 selected = isHubActive,
-                                selectedIcon = activeHubSpec?.icon ?: Icons.Filled.Apps,
-                                unselectedIcon = activeHubSpec?.icon ?: Icons.Outlined.Apps,
+                                selectedIcon = activeHubSpec?.icon ?: BoooqdModernIcons.BentoFilled,
+                                unselectedIcon = activeHubSpec?.icon ?: BoooqdModernIcons.BentoOutline,
                                 contentDescription = hubLabel,
                                 tint = hubTint,
                                 size = 22.dp,
@@ -2356,21 +2439,29 @@ private fun CapsuleOpticalLensOverlay(
 ) {
     val glass = LocalBoooqdGlass.current
     val accent = MaterialTheme.colorScheme.primary
-    val restPillBg = if (glass.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
-    val poppedGlassBg = if (glass.isDark) Color(0x520E1118) else Color(0x70FFFFFF)
-    val hoverSpotlightBg = if (glass.isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
-    val restBorder = if (glass.isDark) Color.White.copy(alpha = 0.14f) else accent.copy(alpha = 0.14f)
-    val poppedBorder = if (glass.isDark) Color.White.copy(alpha = 0.28f) else accent.copy(alpha = 0.26f)
-    val shadowSpot = Color.Black.copy(alpha = if (glass.isDark) 0.42f else 0.16f)
+    val hoverSpotlightBg = if (glass.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
+    val shadowSpot = Color.Black.copy(alpha = if (glass.isDark) 0.65f else 0.28f)
+
+    // Subtle 2D animated sketch liquid sheen drifting smoothly across the glass droplet
+    val infiniteTransition = rememberInfiniteTransition(label = "liquid_glass_loupe_shimmer")
+    val shimmerPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "liquid_glass_phase",
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(64.dp)
             .padding(4.dp)
-            .zIndex(2f),
+            .zIndex(3f),
     ) {
-        // Subtle cursor/trackpad hover spotlight pill (fades & glides independently of active tab)
+        // Subtle hover spotlight pill
         Box(
             modifier = Modifier
                 .width(slotWidth)
@@ -2381,15 +2472,14 @@ private fun CapsuleOpticalLensOverlay(
                     alpha = physics.hoverAlpha
                 }
                 .drawBehind {
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
                     drawRoundRect(
                         color = hoverSpotlightBg,
-                        cornerRadius = corner,
+                        cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
                     )
                 },
         )
 
-        // Primary gliding frosted-glass pill — all updates run inside graphicsLayer/drawBehind (zero recomposition)
+        // 2D Animated Liquid Glass Pop-Up Droplet Loupe (visibly pops taller & wider than the capsule bar!)
         Box(
             modifier = Modifier
                 .width(slotWidth)
@@ -2398,45 +2488,136 @@ private fun CapsuleOpticalLensOverlay(
                     val slotPx = slotWidth.toPx()
                     val pop = physics.popProgress.coerceIn(0f, 1f)
                     val speed = abs(physics.velocitySlotsPerSec)
-                    val stretch = (speed * 0.016f).coerceIn(0f, 0.14f)
+                    val stretch = (speed * 0.022f).coerceIn(0f, 0.20f)
+                    val breathe = sin(shimmerPhase * 2f * PI.toFloat()) * 0.015f
                     translationX = physics.visualSlot * slotPx
-                    scaleX = 1f + (0.06f * pop) + stretch
-                    scaleY = 1f + (0.05f * pop) - (stretch * 0.40f)
+                    // Always popped taller above/below capsule just like the reference liquid-glass screenshot
+                    scaleX = 1.12f + (0.14f * pop) + stretch + breathe
+                    scaleY = 1.22f + (0.14f * pop) - (stretch * 0.32f) - (breathe * 0.5f)
                     alpha = physics.pillAlpha.coerceIn(0f, 1f)
-                    shadowElevation = (7f * pop).dp.toPx()
+                    shadowElevation = (12f + 8f * pop).dp.toPx()
                     shape = CircleShape
                     clip = false
                     spotShadowColor = shadowSpot
                 }
                 .drawBehind {
                     val pop = physics.popProgress.coerceIn(0f, 1f)
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                    val fillColor = lerp(restPillBg, poppedGlassBg, pop)
-                    val rimColor = lerp(restBorder, poppedBorder, pop)
+                    val w = size.width
+                    val h = size.height
+                    val corner = CornerRadius(h / 2f, h / 2f)
+                    val waveX = sin(shimmerPhase * 2f * PI.toFloat()) * (w * 0.08f)
+
+                    // 1. Crystal-clear optical convex body fill
                     drawRoundRect(
-                        color = fillColor,
+                        brush = Brush.verticalGradient(
+                            colors = if (glass.isDark) {
+                                listOf(
+                                    Color(0x5A1C212D),
+                                    Color(0x33080A0F),
+                                    Color(0x4E1B202C),
+                                )
+                            } else {
+                                listOf(
+                                    Color(0xDDF4F8FF),
+                                    Color(0xA6FFFFFF),
+                                    Color(0xD8EEF4FC),
+                                )
+                            },
+                        ),
                         cornerRadius = corner,
                     )
-                    // Subtle top specular sheen while gliding/pressed
-                    if (pop > 0.02f) {
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
+
+                    // 2. Subtle inner caustic glow tinted softly with primary accent when moving/pressed
+                    if (pop > 0.02f || !glass.isDark) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = (if (glass.isDark) 0.12f else 0.30f) * pop),
+                                    accent.copy(alpha = (if (glass.isDark) 0.14f else 0.10f) + pop * 0.08f),
                                     Color.Transparent,
                                 ),
+                                center = Offset(w * 0.5f + waveX, h * 0.5f),
+                                radius = w * 0.62f,
                             ),
-                            cornerRadius = corner,
+                            center = Offset(w * 0.5f + waveX, h * 0.5f),
+                            radius = w * 0.62f,
                         )
                     }
-                    // Single-pass balanced frosted rim
+
+                    // 3. Dark inner depth shadow rim (gives real glass thickness like the screenshot!)
                     drawRoundRect(
-                        color = rimColor,
-                        topLeft = Offset(0.5f, 0.5f),
-                        size = Size(size.width - 1f, size.height - 1f),
-                        cornerRadius = corner,
-                        style = Stroke(width = 0.85.dp.toPx()),
+                        color = if (glass.isDark) Color.Black.copy(alpha = 0.45f) else Color(0x1809090B),
+                        topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
+                        size = Size(w - 4.dp.toPx(), h - 4.dp.toPx()),
+                        cornerRadius = CornerRadius(h / 2f, h / 2f),
+                        style = Stroke(width = 2.6.dp.toPx()),
                     )
+
+                    // 4. Iconic top glossy meniscus pill-arc reflection (exact liquid-glass pop-up highlight)
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (glass.isDark) 0.72f else 0.96f),
+                                Color.White.copy(alpha = if (glass.isDark) 0.32f else 0.55f),
+                                Color.Transparent,
+                            ),
+                            startX = w * 0.12f + waveX,
+                            endX = w * 0.88f + waveX,
+                        ),
+                        topLeft = Offset(w * 0.18f, 3.2.dp.toPx()),
+                        size = Size(w * 0.64f, 6.5.dp.toPx()),
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                        style = Stroke(width = 1.6.dp.toPx()),
+                    )
+
+                    // 5. Iconic bottom inverted caustic crescent highlight
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (glass.isDark) 0.56f else 0.86f),
+                                Color.Transparent,
+                            ),
+                            startX = w * 0.16f - waveX * 0.6f,
+                            endX = w * 0.84f - waveX * 0.6f,
+                        ),
+                        topLeft = Offset(w * 0.22f, h - 9.4.dp.toPx()),
+                        size = Size(w * 0.56f, 5.8.dp.toPx()),
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                        style = Stroke(width = 1.4.dp.toPx()),
+                    )
+
+                    // 6. Outer razor-sharp chrome silver rim (gives unmistakable 2D animated sketch liquid-glass edge)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = if (glass.isDark) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.92f),
+                                    Color(0xFFB5C7E0).copy(alpha = 0.42f),
+                                    Color.White.copy(alpha = 0.84f),
+                                )
+                            } else {
+                                listOf(
+                                    Color.White.copy(alpha = 1f),
+                                    Color(0xFF94A3B8).copy(alpha = 0.58f),
+                                    Color.White.copy(alpha = 0.96f),
+                                )
+                            },
+                        ),
+                        topLeft = Offset(0.5f, 0.5f),
+                        size = Size(w - 1f, h - 1f),
+                        cornerRadius = corner,
+                        style = Stroke(width = (1.45f + 0.4f * pop).dp.toPx()),
+                    )
+
+                    // Outer dark sketch outline on light background so bubble pops crisply against white
+                    if (!glass.isDark) {
+                        drawRoundRect(
+                            color = Color(0x3609090B),
+                            cornerRadius = corner,
+                            style = Stroke(width = 0.75.dp.toPx()),
+                        )
+                    }
                 },
         )
     }

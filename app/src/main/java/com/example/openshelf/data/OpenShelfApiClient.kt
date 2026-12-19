@@ -1734,6 +1734,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         val author: String? = null,
         val description: String? = null,
         val imageUrl: String? = null,
+        val imageUrls: List<String> = emptyList(),
         val siteName: String? = null,
     )
 
@@ -1765,6 +1766,16 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     siteName = finalUrl.host.removePrefix("www."),
                 )
             }
+            if (contentType.startsWith("image/")) {
+                val directImg = finalUrl.toString()
+                return@withContext LinkMetadataResult(
+                    url = directImg,
+                    title = finalUrl.pathSegments.lastOrNull()?.substringBeforeLast('.')?.replace(Regex("[-_]+"), " ")?.trim(),
+                    imageUrl = directImg,
+                    imageUrls = listOf(directImg),
+                    siteName = finalUrl.host.removePrefix("www."),
+                )
+            }
             if (!contentType.contains("html") && !contentType.contains("xml")) {
                 val guessedTitle = finalUrl.pathSegments.lastOrNull()?.takeIf { it.isNotBlank() }
                     ?.substringBeforeLast('.')
@@ -1777,7 +1788,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 )
             }
             val rawBytes = resp.body?.bytes() ?: ByteArray(0)
-            val slice = if (rawBytes.size > 262_144) rawBytes.copyOf(262_144) else rawBytes
+            val slice = if (rawBytes.size > 524_288) rawBytes.copyOf(524_288) else rawBytes
             val html = String(slice, Charsets.UTF_8)
 
             fun findMeta(attr: String, key: String): String? {
@@ -1793,6 +1804,20 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     ?: p2.find(html)?.groupValues?.getOrNull(1)
                     ?: return null
                 return decodeHtmlEntities(raw).trim().takeIf { it.isNotEmpty() }
+            }
+
+            fun findAllMeta(attr: String, key: String): List<String> {
+                val p1 = Regex(
+                    """<meta[^>]*$attr\s*=\s*["']${Regex.escape(key)}["'][^>]*content\s*=\s*["']([^"']+)["']""",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+                )
+                val p2 = Regex(
+                    """<meta[^>]*content\s*=\s*["']([^"']+)["'][^>]*$attr\s*=\s*["']${Regex.escape(key)}["']""",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+                )
+                return (p1.findAll(html) + p2.findAll(html))
+                    .mapNotNull { m -> m.groupValues.getOrNull(1)?.let { decodeHtmlEntities(it).trim() }?.takeIf { it.isNotEmpty() } }
+                    .toList()
             }
 
             val htmlTitle = Regex(
@@ -1812,12 +1837,90 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             val desc = findMeta("property", "og:description")
                 ?: findMeta("name", "twitter:description")
                 ?: findMeta("name", "description")
-            val rawImage = findMeta("property", "og:image")
-                ?: findMeta("name", "twitter:image")
-                ?: findMeta("property", "og:image:url")
-            val resolvedImage = rawImage?.let { img ->
-                runCatching { finalUrl.resolve(img)?.toString() }.getOrNull() ?: img
-            }?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+
+            // Collect ALL images found across metadata, JSON-LD, link tags, and <img> tags
+            val collectedImages = LinkedHashSet<String>()
+            fun addImageCandidate(rawCandidate: String?) {
+                val cleaned = rawCandidate?.let { decodeHtmlEntities(it).trim() }?.takeIf { it.isNotEmpty() } ?: return
+                if (cleaned.startsWith("data:", true) || cleaned.startsWith("blob:", true)) return
+                val absUrl = if (cleaned.startsWith("//")) {
+                    "${finalUrl.scheme}:$cleaned"
+                } else {
+                    runCatching { finalUrl.resolve(cleaned)?.toString() }.getOrNull() ?: cleaned
+                }
+                if (!absUrl.startsWith("http://", true) && !absUrl.startsWith("https://", true)) return
+                val low = absUrl.lowercase(java.util.Locale.US)
+                val pathOnly = low.substringBefore('?').substringBefore('#')
+                if (pathOnly.endsWith(".svg") || pathOnly.endsWith(".ico")) return
+                if (low.contains("1x1") || low.contains("pixel") || low.contains("spacer") ||
+                    low.contains("blank.gif") || low.contains("transparent.png") ||
+                    low.contains("doubleclick") || low.contains("google-analytics") ||
+                    low.contains("facebook.com/tr") || low.contains("gravatar.com/avatar")
+                ) {
+                    return
+                }
+                collectedImages.add(absUrl)
+            }
+
+            // 1. OpenGraph / Twitter / schema meta tags first (highest cover accuracy)
+            listOf(
+                findAllMeta("property", "og:image:secure_url"),
+                findAllMeta("property", "og:image"),
+                findAllMeta("property", "og:image:url"),
+                findAllMeta("name", "twitter:image"),
+                findAllMeta("name", "twitter:image:src"),
+                findAllMeta("itemprop", "image"),
+            ).flatten().forEach(::addImageCandidate)
+
+            // 2. <link rel="image_src" href="...">
+            Regex(
+                """<link[^>]*rel\s*=\s*["']image_src["'][^>]*href\s*=\s*["']([^"']+)["']""",
+                setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+            ).findAll(html).forEach { addImageCandidate(it.groupValues.getOrNull(1)) }
+
+            // 3. JSON-LD "image" URLs
+            Regex(
+                """"image"\s*:\s*["'](https?://[^"']+\.(?:jpg|jpeg|png|webp|avif|gif)(?:\?[^"']*)?)["']""",
+                RegexOption.IGNORE_CASE,
+            ).findAll(html).forEach { addImageCandidate(it.groupValues.getOrNull(1)) }
+
+            // 4. All <img> elements (data-src, data-original, data-lazy-src, src, highest-res srcset)
+            val imgTagRegex = Regex("""<img\b([^>]+)>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            val attrRegex = Regex("""\b(data-src|data-original|data-lazy-src|data-hi-res-src|src|srcset|data-srcset|width|height)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            imgTagRegex.findAll(html).forEach { imgMatch ->
+                val attrsText = imgMatch.groupValues[1]
+                val attrs = mutableMapOf<String, String>()
+                attrRegex.findAll(attrsText).forEach { am ->
+                    attrs[am.groupValues[1].lowercase(java.util.Locale.US)] = am.groupValues[2]
+                }
+                val wNum = attrs["width"]?.filter { it.isDigit() }?.toIntOrNull()
+                val hNum = attrs["height"]?.filter { it.isDigit() }?.toIntOrNull()
+                if ((wNum != null && wNum in 1..44) || (hNum != null && hNum in 1..44)) {
+                    return@forEach
+                }
+                val srcsetRaw = attrs["data-srcset"] ?: attrs["srcset"]
+                if (!srcsetRaw.isNullOrBlank()) {
+                    val bestFromSrcset = srcsetRaw.split(',')
+                        .mapNotNull { entry ->
+                            val parts = entry.trim().split(Regex("""\s+"""))
+                            val candidate = parts.firstOrNull()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            val descriptor = parts.getOrNull(1)?.filter { it.isDigit() }?.toIntOrNull() ?: 0
+                            candidate to descriptor
+                        }
+                        .maxByOrNull { it.second }
+                        ?.first
+                    if (bestFromSrcset != null) {
+                        addImageCandidate(bestFromSrcset)
+                    }
+                }
+                addImageCandidate(attrs["data-hi-res-src"])
+                addImageCandidate(attrs["data-original"])
+                addImageCandidate(attrs["data-lazy-src"])
+                addImageCandidate(attrs["data-src"])
+                addImageCandidate(attrs["src"])
+            }
+
+            val finalImages = collectedImages.take(24)
             val siteName = findMeta("property", "og:site_name")
                 ?: finalUrl.host.removePrefix("www.")
 
@@ -1826,7 +1929,8 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 title = title?.take(180),
                 author = author?.take(120),
                 description = desc?.take(500),
-                imageUrl = resolvedImage,
+                imageUrl = finalImages.firstOrNull(),
+                imageUrls = finalImages,
                 siteName = siteName?.take(60),
             )
         }

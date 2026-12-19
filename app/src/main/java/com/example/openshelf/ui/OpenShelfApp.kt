@@ -176,6 +176,7 @@ import com.example.openshelf.ui.components.HubMenuItemSpec
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
+import com.example.openshelf.ui.components.BoooqdModernIcons
 import com.example.openshelf.ui.components.NotificationsDialog
 import com.example.openshelf.ui.components.PaginationControlsBar
 import com.example.openshelf.ui.components.SlickAnimatedNavIcon
@@ -229,40 +230,40 @@ private fun capsuleMainTabsFor(): List<CapsuleTabItemSpec> = listOf(
         tab = OpenShelfTab.HOME,
         labelEn = "Home",
         labelBn = "হোম",
-        selectedIcon = Icons.Filled.Home,
-        unselectedIcon = Icons.Outlined.Home,
+        selectedIcon = BoooqdModernIcons.HomeFilled,
+        unselectedIcon = BoooqdModernIcons.HomeOutline,
         tag = "nav_tab_home",
     ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.BROWSE,
         labelEn = "Explore",
         labelBn = "এক্সপ্লোর",
-        selectedIcon = Icons.Filled.Explore,
-        unselectedIcon = Icons.Outlined.Explore,
+        selectedIcon = BoooqdModernIcons.ExploreFilled,
+        unselectedIcon = BoooqdModernIcons.ExploreOutline,
         tag = "nav_tab_browse",
     ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.UPLOAD,
         labelEn = "Upload",
         labelBn = "আপলোড",
-        selectedIcon = Icons.Filled.AddCircle,
-        unselectedIcon = Icons.Outlined.AddCircleOutline,
+        selectedIcon = BoooqdModernIcons.UploadFilled,
+        unselectedIcon = BoooqdModernIcons.UploadOutline,
         tag = "nav_tab_upload",
     ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.LIBRARY,
         labelEn = "Library",
         labelBn = "লাইব্রেরি",
-        selectedIcon = Icons.Filled.LibraryBooks,
-        unselectedIcon = Icons.Outlined.LibraryBooks,
+        selectedIcon = BoooqdModernIcons.LibraryFilled,
+        unselectedIcon = BoooqdModernIcons.LibraryOutline,
         tag = "nav_tab_library",
     ),
     CapsuleTabItemSpec(
         tab = OpenShelfTab.PROFILE,
         labelEn = "You",
         labelBn = "প্রোফাইল",
-        selectedIcon = Icons.Filled.AccountCircle,
-        unselectedIcon = Icons.Outlined.AccountCircle,
+        selectedIcon = BoooqdModernIcons.UserFilled,
+        unselectedIcon = BoooqdModernIcons.UserOutline,
         tag = "nav_tab_profile",
     ),
 )
