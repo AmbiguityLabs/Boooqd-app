@@ -1023,7 +1023,6 @@ fun LibraryScreen(
             onSearchQueryChange = onBooklistSearchQueryChange,
             onSave = { existingId, name, desc, tone, books ->
                 onSaveBooklist(existingId, name, desc, tone, books)
-                celebration?.fireConfetti()
                 showBuilderDialog = false
                 builderCollection = null
             },

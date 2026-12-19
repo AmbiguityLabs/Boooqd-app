@@ -370,7 +370,6 @@ fun AdminScreen(
                                         Button(
                                             onClick = {
                                                 onApproveBook(book.id)
-                                                celebration?.fireConfetti()
                                             },
                                             interactionSource = approveInteraction,
                                             shape = CircleShape,

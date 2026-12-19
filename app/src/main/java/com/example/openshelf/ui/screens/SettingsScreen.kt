@@ -67,6 +67,7 @@ import com.example.openshelf.data.ExternalFileActionPref
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.BOOOQD_MOOD_PRESETS
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BottomNavGlassStyle
@@ -80,6 +81,7 @@ import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.model.LibraryFeedId
 import com.example.openshelf.model.MenuShortcutId
+import com.example.openshelf.model.MoodPreset
 import com.example.openshelf.model.PdfFitMode
 import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfViewMode
@@ -121,6 +123,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onUpdateProfile: (String, String?, String?) -> Unit,
     onOpenMoodModal: () -> Unit,
+    onSelectMoodPreset: (MoodPreset) -> Unit = {},
     onOpenAdmin: () -> Unit,
     onOpenLegal: (LegalDocKind) -> Unit,
     onSelectLangSetting: (AppLangSetting) -> Unit,
@@ -128,6 +131,7 @@ fun SettingsScreen(
     onSelectPalette: (BrandPalette) -> Unit,
     onSelectColorTone: (ColorTone) -> Unit,
     onSelectBottomNavGlassStyle: (BottomNavGlassStyle) -> Unit = {},
+    onChangeGlassFrostLevel: (Float) -> Unit = {},
     onToggleBengaliDigits: (Boolean) -> Unit,
     onToggleUploadCloudAnimation: (Boolean) -> Unit = {},
     onClearPdfCache: () -> Unit,
@@ -171,6 +175,7 @@ fun SettingsScreen(
     @Suppress("UNUSED_PARAMETER") onOpenBrowseWithQuery: (String) -> Unit = {},
     crashLogCount: Int = 0,
     onOpenCrashLogs: () -> Unit = {},
+    openAppearanceToken: Int = 0,
 ) {
     val lang = state.prefs.lang
     val isBn = lang == AppLang.BN
@@ -181,6 +186,12 @@ fun SettingsScreen(
 
     var activeBranch by remember { mutableStateOf<SettingsBranch?>(null) }
     var settingsQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(openAppearanceToken) {
+        if (openAppearanceToken > 0) {
+            activeBranch = SettingsBranch.APPEARANCE
+        }
+    }
 
     BackHandler(enabled = activeBranch != null) {
         activeBranch = null
@@ -223,22 +234,41 @@ fun SettingsScreen(
         "v${BuildConfig.VERSION_NAME}"
     }
 
-    val personalizationBranches = remember(isBn, langSummary, state.prefs.themeSetting, state.prefs.palette) {
+    val personalizationBranches = remember(
+        isBn,
+        langSummary,
+        state.prefs.themeSetting,
+        state.prefs.palette,
+        state.prefs.bottomNavGlassStyle,
+    ) {
         val themeLabel = when (state.prefs.themeSetting) {
             AppThemeSetting.SYSTEM -> if (isBn) "সিস্টেম" else "System"
             AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "Light"
             AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "Dark"
         }
-        val paletteLabel = state.prefs.palette.name.lowercase().replaceFirstChar { it.uppercase() }
+        val moodMatch = BOOOQD_MOOD_PRESETS.firstOrNull { it.palette == state.prefs.palette }
+        val moodOrPalette = if (moodMatch != null) {
+            if (isBn) moodMatch.labelBn else moodMatch.labelEn
+        } else {
+            state.prefs.palette.name.lowercase().replaceFirstChar { it.uppercase() }
+        }
+        val glassLabel = when (state.prefs.bottomNavGlassStyle) {
+            BottomNavGlassStyle.TRANSPARENT -> if (isBn) "ক্লিয়ার (iOS)" else "Clear (iOS)"
+            BottomNavGlassStyle.BLUR -> if (isBn) "ব্লার (One UI)" else "Blur (One UI)"
+        }
         listOf(
             SettingsBranchSpec(
                 branch = SettingsBranch.APPEARANCE,
-                titleEn = "Appearance",
-                titleBn = "থিম",
-                subtitle = "$themeLabel · $paletteLabel",
+                titleEn = "Mode, Check-In & Theme",
+                titleBn = "মোড, চেক-ইন ও থিম",
+                subtitle = "$themeLabel · $moodOrPalette · $glassLabel",
                 icon = Icons.Rounded.Palette,
                 iconBg = Color(0xFF7C3AED),
-                keywords = listOf("theme", "appearance", "dark", "light", "palette", "color", "mood"),
+                keywords = listOf(
+                    "mode", "check-in", "checkin", "theme", "appearance", "dark", "light",
+                    "palette", "color", "mood", "frosted", "glass", "clear", "blur", "ios", "one ui",
+                    "মোড", "চেক-ইন", "থিম", "মুড", "ফ্রস্টেড", "গ্লাস",
+                ),
             ),
             SettingsBranchSpec(
                 branch = SettingsBranch.FEEDS,
@@ -635,10 +665,12 @@ fun SettingsScreen(
                                     state = state,
                                     isBn = isBn,
                                     onOpenMoodModal = onOpenMoodModal,
+                                    onSelectMoodPreset = onSelectMoodPreset,
                                     onSelectTheme = onSelectTheme,
                                     onSelectPalette = onSelectPalette,
                                     onSelectColorTone = onSelectColorTone,
                                     onSelectBottomNavGlassStyle = onSelectBottomNavGlassStyle,
+                                    onChangeGlassFrostLevel = onChangeGlassFrostLevel,
                                 )
                                 UploadAnimationPreferenceCard(
                                     enabled = state.prefs.uploadCloudAnimationEnabled,

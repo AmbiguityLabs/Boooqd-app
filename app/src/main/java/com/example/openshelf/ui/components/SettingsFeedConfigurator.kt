@@ -871,7 +871,7 @@ fun MenuShortcutId.localizedLabel(isBn: Boolean): String = when (this) {
     MenuShortcutId.NOTIFICATIONS -> if (isBn) "নোটিফিকেশন" else "Notifications"
     MenuShortcutId.CONTINUE_READING -> if (isBn) "সর্বশেষ বই পড়া চালান" else "Resume Last Book"
     MenuShortcutId.TOGGLE_THEME -> if (isBn) "হালকা / ডার্ক থিম বদলান" else "Switch Light / Dark"
-    MenuShortcutId.APPEARANCE_THEMES -> if (isBn) "রূপ ও থিম স্টুডিও" else "Appearance & Themes"
+    MenuShortcutId.APPEARANCE_THEMES -> if (isBn) "মোড, চেক-ইন ও থিম" else "Mode, Check-In & Theme"
 }
 
 @Composable

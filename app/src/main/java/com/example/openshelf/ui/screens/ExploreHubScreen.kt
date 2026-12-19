@@ -534,7 +534,6 @@ fun ExploreHubScreen(
             onDismiss = { showRequestDialog = false },
             onSubmit = { title, author, categoryId, note ->
                 onCreateRequest(title, author, categoryId, note)
-                celebration?.fireConfetti()
                 showRequestDialog = false
             },
         )

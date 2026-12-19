@@ -1052,7 +1052,6 @@ fun AuthorMiniAppCustomizerDialog(
         selectedTopIds.toList() != initialTopIds
 
     fun saveAndClose() {
-        celebration?.fireConfetti()
         onSave(
             AuthorShowcasePrefs(
                 sectionOrder = sectionOrder.toList(),
@@ -1105,7 +1104,6 @@ fun AuthorMiniAppCustomizerDialog(
                     }
                     Button(
                         onClick = {
-                            celebration?.fireConfetti()
                             onSave(
                                 AuthorShowcasePrefs(
                                     sectionOrder = sectionOrder.toList(),

@@ -79,6 +79,7 @@ data class ShelfPrefs(
     val palette: BrandPalette = BrandPalette.EVERGREEN,
     val colorTone: ColorTone = ColorTone.NEUTRAL,
     val bottomNavGlassStyle: BottomNavGlassStyle = BottomNavGlassStyle.BLUR,
+    val glassFrostLevel: Float = 0.72f,
     val bengaliDigits: Boolean = true,
     val uploadCloudAnimationEnabled: Boolean = true,
     val openWithFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
@@ -106,6 +107,7 @@ class LocalShelfStore(private val context: Context) {
         val PALETTE = stringPreferencesKey("palette")
         val COLOR_TONE = stringPreferencesKey("color_tone")
         val BOTTOM_NAV_GLASS_STYLE = stringPreferencesKey("bottom_nav_glass_style")
+        val GLASS_FROST_LEVEL = floatPreferencesKey("glass_frost_level")
         val BN_DIGITS = booleanPreferencesKey("bn_digits")
         val UPLOAD_CLOUD_ANIMATION = booleanPreferencesKey("upload_cloud_animation")
         val OPEN_WITH_FILE_PREF = stringPreferencesKey("open_with_file_pref")
@@ -231,6 +233,7 @@ class LocalShelfStore(private val context: Context) {
             bottomNavGlassStyle = runCatching {
                 BottomNavGlassStyle.valueOf(p[Keys.BOTTOM_NAV_GLASS_STYLE] ?: BottomNavGlassStyle.BLUR.name)
             }.getOrDefault(BottomNavGlassStyle.BLUR),
+            glassFrostLevel = (p[Keys.GLASS_FROST_LEVEL] ?: 0.72f).coerceIn(0.25f, 1.0f),
             bengaliDigits = p[Keys.BN_DIGITS] ?: true,
             uploadCloudAnimationEnabled = p[Keys.UPLOAD_CLOUD_ANIMATION] ?: true,
             openWithFilePref = runCatching {
@@ -394,6 +397,10 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun setBottomNavGlassStyle(style: BottomNavGlassStyle) {
         context.openShelfDataStore.edit { it[Keys.BOTTOM_NAV_GLASS_STYLE] = style.name }
+    }
+
+    suspend fun setGlassFrostLevel(level: Float) {
+        context.openShelfDataStore.edit { it[Keys.GLASS_FROST_LEVEL] = level.coerceIn(0.25f, 1.0f) }
     }
 
     suspend fun setBengaliDigits(enabled: Boolean) {

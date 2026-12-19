@@ -2,9 +2,14 @@ package com.example.openshelf.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +17,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,17 +30,24 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,20 +56,30 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +91,7 @@ import com.example.openshelf.data.OpenShelfConfig
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.BOOOQD_MOOD_PRESETS
 import com.example.openshelf.model.BookSort
 import com.example.openshelf.model.BottomNavGlassStyle
 import com.example.openshelf.model.BrandPalette
@@ -80,22 +104,27 @@ import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.model.LibraryFeedId
 import com.example.openshelf.model.MenuShortcutId
+import com.example.openshelf.model.MoodPreset
 import com.example.openshelf.model.PdfFitMode
 import com.example.openshelf.model.PdfInvertMode
 import com.example.openshelf.model.PdfViewMode
 import com.example.openshelf.model.ReaderTheme
 import com.example.openshelf.ui.components.AnimatedStretchSwitch
 import com.example.openshelf.ui.components.AnimatedSuccessCheck
+import com.example.openshelf.ui.components.BoooqdFrostedGlassBackdrop
+import com.example.openshelf.ui.components.BoooqdFrostedInteractionPill
 import com.example.openshelf.ui.components.ExploreFeedConfiguratorCard
 import com.example.openshelf.ui.components.HomeFeedConfiguratorCard
 import com.example.openshelf.ui.components.LibraryFeedConfiguratorCard
 import com.example.openshelf.ui.components.MenuShortcutsConfiguratorCard
+import com.example.openshelf.ui.components.NumberFlowText
 import com.example.openshelf.ui.components.ReaderDefaultsSettingsCard
 import com.example.openshelf.ui.components.RollingNumberText
 import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdGlassHoverPop
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -416,14 +445,22 @@ internal fun AppearanceSettingsBranch(
     state: OpenShelfUiState,
     isBn: Boolean,
     onOpenMoodModal: () -> Unit,
+    onSelectMoodPreset: (MoodPreset) -> Unit = {},
     onSelectTheme: (AppThemeSetting) -> Unit,
     onSelectPalette: (BrandPalette) -> Unit,
     onSelectColorTone: (ColorTone) -> Unit,
     onSelectBottomNavGlassStyle: (BottomNavGlassStyle) -> Unit = {},
+    onChangeGlassFrostLevel: (Float) -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
+    val activeStyle = state.prefs.bottomNavGlassStyle
+    val frostLevel = state.prefs.glassFrostLevel.coerceIn(0.25f, 1.0f)
+    val activeMood = remember(state.prefs.palette) {
+        BOOOQD_MOOD_PRESETS.firstOrNull { it.palette == state.prefs.palette }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 1. Unified Mode & Inline Mood Check-In Card
         BoooqdGlassSurface(
             shape = RoundedCornerShape(22.dp),
             tone = BoooqdGlassTone.CARD,
@@ -443,13 +480,13 @@ internal fun AppearanceSettingsBranch(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            Icons.Rounded.Palette,
+                            Icons.Rounded.SettingsBrightness,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = if (isBn) "থিম ও কালার প্যালেট" else "Theme & Palette",
+                            text = if (isBn) "মোড ও চেক-ইন" else "Mode & Mood Check-In",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -458,7 +495,9 @@ internal fun AppearanceSettingsBranch(
                         onClick = onOpenMoodModal,
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.testTag("settings_mood_checkin_button"),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_mood_checkin_button"),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -472,7 +511,7 @@ internal fun AppearanceSettingsBranch(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (isBn) "মুড চেক-ইন" else "Mood Check-In",
+                                text = if (isBn) "চেক-ইন" else "Check-In",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
@@ -481,6 +520,7 @@ internal fun AppearanceSettingsBranch(
                     }
                 }
 
+                // Mode Switcher
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -491,12 +531,236 @@ internal fun AppearanceSettingsBranch(
                             AppThemeSetting.LIGHT -> if (isBn) "লাইট" else "OLED White"
                             AppThemeSetting.DARK -> if (isBn) "ডার্ক" else "OLED Black"
                         }
+                        val icon = when (mode) {
+                            AppThemeSetting.SYSTEM -> Icons.Rounded.SettingsBrightness
+                            AppThemeSetting.LIGHT -> Icons.Rounded.LightMode
+                            AppThemeSetting.DARK -> Icons.Rounded.DarkMode
+                        }
+                        val tag = "settings_mode_${mode.name.lowercase()}"
                         BoooqdFilterChip(
                             selected = state.prefs.themeSetting == mode,
                             onClick = { onSelectTheme(mode) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            },
                             label = { Text(label) },
+                            modifier = Modifier.testTag(tag),
                         )
                     }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                )
+
+                // Unified Inline Mood Check-In Presets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBn) "আজকের পাঠের মুড" else "Reading Mood Check-In",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "যেকোনো মুডে ট্যাপ করলেই থিম ও রঙ মানিয়ে নেবে"
+                            } else {
+                                "Check in inline to adapt both palette & atmosphere"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (activeMood != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        ) {
+                            Text(
+                                text = if (isBn) activeMood.labelBn else activeMood.labelEn,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BOOOQD_MOOD_PRESETS.forEach { preset ->
+                        val selected = state.prefs.palette == preset.palette
+                        val swatch = if (glass.isDark) preset.darkSwatch else preset.lightSwatch
+                        BoooqdFilterChip(
+                            selected = selected,
+                            onClick = { onSelectMoodPreset(preset) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch),
+                                )
+                            },
+                            label = {
+                                Text(if (isBn) preset.labelBn else preset.labelEn)
+                            },
+                            modifier = Modifier.testTag("settings_mood_inline_${preset.id}"),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Visual Frosted Glass Customizer Stage (Clear iOS vs Blur One UI)
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBn) "ভিজ্যুয়াল ফ্রস্টেড গ্লাস" else "Visual Frosted Glass",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (isBn) {
+                                "হোভার বা ট্যাপ করে Clear (iOS) ও Blur (One UI) লাইভ প্রিভিউ দেখে সাজান"
+                            } else {
+                                "Hover or tap cards to preview bounce pop & compare Clear (iOS) vs Blur (One UI)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        NumberFlowText(
+                            text = "${Formatters.number((frostLevel * 100).toInt(), state.useBnDigits)}%",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                VisualFrostedGlassStudioStage(
+                    activeStyle = activeStyle,
+                    frostLevel = frostLevel,
+                    isDark = glass.isDark,
+                    isBn = isBn,
+                    onSelectStyle = onSelectBottomNavGlassStyle,
+                )
+
+                // Quick variant chips for accessibility + keyboard users
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BoooqdFilterChip(
+                        selected = activeStyle == BottomNavGlassStyle.TRANSPARENT,
+                        onClick = { onSelectBottomNavGlassStyle(BottomNavGlassStyle.TRANSPARENT) },
+                        label = {
+                            Text(if (isBn) "Clear (iOS ক্লিয়ার)" else "Clear (iOS)")
+                        },
+                        modifier = Modifier.testTag("settings_nav_glass_transparent"),
+                    )
+                    BoooqdFilterChip(
+                        selected = activeStyle == BottomNavGlassStyle.BLUR,
+                        onClick = { onSelectBottomNavGlassStyle(BottomNavGlassStyle.BLUR) },
+                        label = {
+                            Text(if (isBn) "Blur (One UI ব্লার)" else "Blur (One UI)")
+                        },
+                        modifier = Modifier.testTag("settings_nav_glass_blur"),
+                    )
+                }
+
+                // Interactive Frost & Clarity Slider
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isBn) "গ্লাসের স্বচ্ছতা ও ফ্রস্ট মাত্রা" else "Frost & Clarity Intensity",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = when {
+                                frostLevel < 0.48f -> if (isBn) "হালকা ক্লিয়ার" else "Sheer"
+                                frostLevel < 0.80f -> if (isBn) "ব্যালেন্সড" else "Balanced"
+                                else -> if (isBn) "ঘন ফ্রস্ট" else "Rich Frost"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Slider(
+                        value = frostLevel,
+                        onValueChange = onChangeGlassFrostLevel,
+                        valueRange = 0.25f..1.0f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_glass_frost_slider"),
+                    )
+                }
+            }
+        }
+
+        // 3. Theme Palette & Surface Atmosphere Card
+        BoooqdGlassSurface(
+            shape = RoundedCornerShape(22.dp),
+            tone = BoooqdGlassTone.CARD,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (isBn) "থিম ও কালার অ্যাটমোস্ফিয়ার" else "Theme Palette & Atmosphere",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
 
                 Text(
@@ -577,48 +841,499 @@ internal fun AppearanceSettingsBranch(
                         )
                     }
                 }
+            }
+        }
+    }
+}
 
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                )
+@Composable
+private fun VisualFrostedGlassStudioStage(
+    activeStyle: BottomNavGlassStyle,
+    frostLevel: Float,
+    isDark: Boolean,
+    isBn: Boolean,
+    onSelectStyle: (BottomNavGlassStyle) -> Unit,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    var bannerHovered by remember { mutableStateOf(false) }
+    var bannerPopPulse by remember { mutableIntStateOf(0) }
+    var clearHovered by remember { mutableStateOf(false) }
+    var clearPopPulse by remember { mutableIntStateOf(0) }
+    var blurHovered by remember { mutableStateOf(false) }
+    var blurPopPulse by remember { mutableIntStateOf(0) }
+    var miniNavSelected by remember { mutableIntStateOf(0) }
+    var miniNavHovered by remember { mutableStateOf<Int?>(null) }
+    var miniNavPopPulse by remember { mutableIntStateOf(0) }
 
-                Text(
-                    text = if (isBn) "নিচের বারের গ্লাস" else "Bottom Bar Glass",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = if (isBn) {
-                        "ক্লিক বা হোভার করলে কোন ধরনের লিকুইড গ্লাস দেখাবে"
-                    } else {
-                        "Liquid glass style shown when clicking or hovering tabs"
+    val bannerInteraction = remember { MutableInteractionSource() }
+    val bannerPressed by bannerInteraction.collectIsPressedAsState()
+    val clearInteraction = remember { MutableInteractionSource() }
+    val clearPressed by clearInteraction.collectIsPressedAsState()
+    val blurInteraction = remember { MutableInteractionSource() }
+    val blurPressed by blurInteraction.collectIsPressedAsState()
+
+    val stageShape = RoundedCornerShape(20.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(stageShape)
+            .border(
+                width = 0.75.dp,
+                color = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f),
+                shape = stageShape,
+            ),
+    ) {
+        // Rich miniature warm/cool study-bookshelf vector artwork underneath the frosted panes
+        FrostedStudioBookshelfBackdrop(
+            primary = primary,
+            tertiary = tertiary,
+            modifier = Modifier.matchParentSize(),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Top "Frosted / Concept" hero glass pill (reacts live to active style & frostLevel)
+            val topPopActive = bannerHovered || bannerPressed
+            val topShape = RoundedCornerShape(26.dp)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(68.dp)
+                    .boooqdGlassHoverPop(
+                        active = topPopActive,
+                        popScale = 1.035f,
+                        velocityBoost = 1.65f,
+                        popTrigger = bannerPopPulse,
+                    )
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                when (event.type) {
+                                    PointerEventType.Enter, PointerEventType.Move -> bannerHovered = true
+                                    PointerEventType.Exit -> bannerHovered = false
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                    .clip(topShape)
+                    .clickable(
+                        interactionSource = bannerInteraction,
+                        indication = null,
+                    ) {
+                        bannerPopPulse++
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ) {
+                BoooqdFrostedGlassBackdrop(
+                    glassStyle = activeStyle,
+                    isDark = isDark,
+                    shape = topShape,
+                    frostLevel = frostLevel,
+                    hovered = topPopActive,
+                    modifier = Modifier.fillMaxSize(),
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (isBn) "ফ্রস্টেড" else "Frosted",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDark || activeStyle == BottomNavGlassStyle.TRANSPARENT) Color.White else Color(0xFF111115),
+                    )
+                    Text(
+                        text = if (activeStyle == BottomNavGlassStyle.TRANSPARENT) {
+                            if (isBn) "ক্লিয়ার কনসেপ্ট · iOS" else "Concept · Clear (iOS)"
+                        } else {
+                            if (isBn) "ব্লার কনসেপ্ট · One UI" else "Concept · Blur (One UI)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDark || activeStyle == BottomNavGlassStyle.TRANSPARENT) {
+                            Color.White.copy(alpha = 0.84f)
+                        } else {
+                            Color(0xFF111115).copy(alpha = 0.72f)
+                        },
+                    )
+                }
+            }
+
+            // Middle Row: Side-by-side "Clear / iOS" & "Blur / One UI" interactive variant cards
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val clearSelected = activeStyle == BottomNavGlassStyle.TRANSPARENT
+                val clearPopActive = clearHovered || clearPressed
+                val tileShape = RoundedCornerShape(22.dp)
+
+                // Left Tile: Clear (iOS)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(92.dp)
+                        .boooqdGlassHoverPop(
+                            active = clearPopActive,
+                            popScale = 1.06f,
+                            velocityBoost = 1.8f,
+                            popTrigger = clearPopPulse,
+                        )
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    when (event.type) {
+                                        PointerEventType.Enter, PointerEventType.Move -> clearHovered = true
+                                        PointerEventType.Exit -> clearHovered = false
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                        }
+                        .clip(tileShape)
+                        .clickable(
+                            interactionSource = clearInteraction,
+                            indication = null,
+                        ) {
+                            clearPopPulse++
+                            onSelectStyle(BottomNavGlassStyle.TRANSPARENT)
+                        }
+                        .testTag("settings_glass_preview_clear"),
                 ) {
-                    BottomNavGlassStyle.entries.forEach { style ->
-                        val label = when (style) {
-                            BottomNavGlassStyle.TRANSPARENT -> if (isBn) "স্বচ্ছ (Transparent)" else "Transparent"
-                            BottomNavGlassStyle.BLUR -> if (isBn) "ব্লার (Blur)" else "Blur"
+                    BoooqdFrostedGlassBackdrop(
+                        glassStyle = BottomNavGlassStyle.TRANSPARENT,
+                        isDark = isDark,
+                        shape = tileShape,
+                        frostLevel = frostLevel,
+                        hovered = clearPopActive || clearSelected,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (clearSelected) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .border(
+                                    width = 1.5.dp,
+                                    color = primary,
+                                    shape = tileShape,
+                                ),
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (isBn) "Clear" else "Clear",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "iOS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.86f),
+                        )
+                    }
+                }
+
+                // Right Tile: Blur (One UI)
+                val blurSelected = activeStyle == BottomNavGlassStyle.BLUR
+                val blurPopActive = blurHovered || blurPressed
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(92.dp)
+                        .boooqdGlassHoverPop(
+                            active = blurPopActive,
+                            popScale = 1.06f,
+                            velocityBoost = 1.8f,
+                            popTrigger = blurPopPulse,
+                        )
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    when (event.type) {
+                                        PointerEventType.Enter, PointerEventType.Move -> blurHovered = true
+                                        PointerEventType.Exit -> blurHovered = false
+                                        else -> Unit
+                                    }
+                                }
+                            }
                         }
-                        val tag = when (style) {
-                            BottomNavGlassStyle.TRANSPARENT -> "settings_nav_glass_transparent"
-                            BottomNavGlassStyle.BLUR -> "settings_nav_glass_blur"
+                        .clip(tileShape)
+                        .clickable(
+                            interactionSource = blurInteraction,
+                            indication = null,
+                        ) {
+                            blurPopPulse++
+                            onSelectStyle(BottomNavGlassStyle.BLUR)
                         }
-                        BoooqdFilterChip(
-                            selected = state.prefs.bottomNavGlassStyle == style,
-                            onClick = { onSelectBottomNavGlassStyle(style) },
-                            label = { Text(label) },
-                            modifier = Modifier.testTag(tag),
+                        .testTag("settings_glass_preview_blur"),
+                ) {
+                    // Static blurred shelf snippet behind the Blur (One UI) preview tile on Android 12+
+                    FrostedStudioBookshelfBackdrop(
+                        primary = primary,
+                        tertiary = tertiary,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Modifier.blur((10.dp + 12.dp * frostLevel))
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                    BoooqdFrostedGlassBackdrop(
+                        glassStyle = BottomNavGlassStyle.BLUR,
+                        isDark = isDark,
+                        shape = tileShape,
+                        frostLevel = frostLevel,
+                        hovered = blurPopActive || blurSelected,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (blurSelected) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .border(
+                                    width = 1.5.dp,
+                                    color = primary,
+                                    shape = tileShape,
+                                ),
+                        )
+                    }
+                    val blurTextColor = if (isDark) Color.White else Color(0xFF111115)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (isBn) "Blur" else "Blur",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = blurTextColor,
+                        )
+                        Text(
+                            text = "One UI",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = blurTextColor.copy(alpha = 0.78f),
                         )
                     }
                 }
             }
+
+            // Bottom Mini Live Navigation Capsule (interactive hover/tap bounce demo)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                BoooqdFrostedGlassBackdrop(
+                    glassStyle = activeStyle,
+                    isDark = isDark,
+                    shape = CircleShape,
+                    frostLevel = frostLevel,
+                    hovered = miniNavHovered != null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                val demoTabs = remember(isBn) {
+                    listOf(
+                        Icons.Rounded.Home to (if (isBn) "হোম" else "Home"),
+                        Icons.Rounded.Explore to (if (isBn) "এক্সপ্লোর" else "Explore"),
+                        Icons.Rounded.AutoStories to (if (isBn) "লাইব্রেরি" else "Library"),
+                    )
+                }
+                val activeTint = if (isDark || activeStyle == BottomNavGlassStyle.TRANSPARENT) {
+                    Color.White
+                } else {
+                    Color(0xFF111115)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                ) {
+                    demoTabs.forEachIndexed { idx, (icon, label) ->
+                        val isSel = miniNavSelected == idx
+                        val isHov = miniNavHovered == idx
+                        val tabInteracting = isSel || isHov
+                        val slotPopTrigger = if (isSel) miniNavPopPulse else 0
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .boooqdGlassHoverPop(
+                                    active = isHov,
+                                    popScale = 1.07f,
+                                    velocityBoost = 1.7f,
+                                    popTrigger = slotPopTrigger,
+                                )
+                                .pointerInput(idx) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            when (event.type) {
+                                                PointerEventType.Enter, PointerEventType.Move -> miniNavHovered = idx
+                                                PointerEventType.Exit -> if (miniNavHovered == idx) miniNavHovered = null
+                                                else -> Unit
+                                            }
+                                        }
+                                    }
+                                }
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    miniNavSelected = idx
+                                    miniNavPopPulse++
+                                },
+                        ) {
+                            if (tabInteracting) {
+                                BoooqdFrostedInteractionPill(
+                                    glassStyle = activeStyle,
+                                    isDark = isDark,
+                                    shape = CircleShape,
+                                    frostLevel = frostLevel,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = activeTint.copy(alpha = if (tabInteracting) 1f else 0.72f),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = activeTint.copy(alpha = if (tabInteracting) 1f else 0.72f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun FrostedStudioBookshelfBackdrop(
+    primary: Color,
+    tertiary: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        // Rich warm-left to deep-teal-right study atmosphere background (inspired by Design Era reference)
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF1D2430),
+                    Color(0xFF15383E),
+                    Color(0xFF473726),
+                    Color(0xFF8C6239),
+                ),
+                start = Offset.Zero,
+                end = Offset(w, h),
+            ),
+        )
+
+        // Bookshelf spines along left & upper edge for crisp Clear vs Blur optical contrast
+        val spineColors = listOf(
+            Color(0xFF9F1239),
+            Color(0xFF0F5E54),
+            Color(0xFFD97706),
+            Color(0xFF1D4ED8),
+            Color(0xFF6D28D9),
+            Color(0xFF047857),
+            Color(0xFFBE185D),
+            Color(0xFFB45309),
+        )
+        var xCursor = w * 0.03f
+        var idx = 0
+        while (xCursor < w * 0.96f) {
+            val spineW = w * (0.032f + (idx % 3) * 0.008f)
+            val spineH = h * (0.28f + (idx % 4) * 0.08f)
+            val col = spineColors[idx % spineColors.size]
+            drawRoundRect(
+                color = col.copy(alpha = 0.78f),
+                topLeft = Offset(xCursor, h * 0.06f),
+                size = Size(spineW, spineH),
+                cornerRadius = CornerRadius(4f, 4f),
+            )
+            // Gold foil title band on spine
+            drawRect(
+                color = Color(0xFFFDE68A).copy(alpha = 0.55f),
+                topLeft = Offset(xCursor + spineW * 0.18f, h * 0.11f),
+                size = Size(spineW * 0.64f, 3.dp.toPx()),
+            )
+            xCursor += spineW + w * 0.014f
+            idx++
+        }
+
+        // Open desk book pages & warm reading lamp orb on lower right
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFBBF24).copy(alpha = 0.55f),
+                    primary.copy(alpha = 0.25f),
+                    Color.Transparent,
+                ),
+                center = Offset(w * 0.76f, h * 0.48f),
+                radius = w * 0.46f,
+            ),
+            radius = w * 0.46f,
+            center = Offset(w * 0.76f, h * 0.48f),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    tertiary.copy(alpha = 0.48f),
+                    Color(0xFF06B6D4).copy(alpha = 0.24f),
+                    Color.Transparent,
+                ),
+                center = Offset(w * 0.26f, h * 0.66f),
+                radius = w * 0.42f,
+            ),
+            radius = w * 0.42f,
+            center = Offset(w * 0.26f, h * 0.66f),
+        )
+
+        // Open book pages at bottom
+        drawRoundRect(
+            color = Color(0xFFF5EFE6).copy(alpha = 0.88f),
+            topLeft = Offset(w * 0.18f, h * 0.76f),
+            size = Size(w * 0.64f, h * 0.18f),
+            cornerRadius = CornerRadius(12f, 12f),
+        )
+        drawRoundRect(
+            color = Color(0xFF0F172A).copy(alpha = 0.22f),
+            topLeft = Offset(w * 0.495f, h * 0.76f),
+            size = Size(2.dp.toPx(), h * 0.18f),
+            cornerRadius = CornerRadius(2f, 2f),
+        )
     }
 }
 

@@ -292,7 +292,6 @@ fun UploadScreen(
     }
 
     fun resetFormAfterSuccess() {
-        celebration?.fireConfetti()
         uploadSuccessCheck = true
         clearDraft()
     }

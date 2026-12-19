@@ -1131,7 +1131,6 @@ fun BookDetailScreen(
                                         restorableReviewDraft = null
                                         scope.launch { DraftAutosaveStore.clearReviewDraft(context, book.id) }
                                         reviewSubmittedCheck = true
-                                        celebration?.fireConfetti()
                                     } else {
                                         reviewErrorShake++
                                     }

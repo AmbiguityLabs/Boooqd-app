@@ -35,11 +35,16 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.sin
 
 /**
  * boooqd Interaction & Motion Token System implementing all 20 animation principles:
@@ -525,3 +530,282 @@ private class BoooqdStaggeredEntranceNode(
         }
     }
 }
+
+/**
+ * Exact After Effects damped bounce expression physics:
+ * `amp = .04; freq = 1.8; decay = 3; time_max = 3;`
+ * `easeFactor = easeOut(t, 0, time_max, 1, 0);`
+ * `value + v * amp * sin(freq * t * 2 * PI) / exp(decay * t) * easeFactor`
+ */
+object BoooqdBouncePhysics {
+    const val AMP: Float = 0.04f
+    const val FREQ: Float = 1.8f
+    const val DECAY: Float = 3.0f
+    const val TIME_MAX: Float = 3.0f
+    private const val RISE_TIME_SEC: Float = 0.085f
+
+    fun easeOutFactor(t: Float, timeMax: Float = TIME_MAX): Float {
+        if (t <= 0f) return 1f
+        if (t >= timeMax) return 0f
+        val u = (t / timeMax).coerceIn(0f, 1f)
+        // Smooth cubic easeOut from 1 down to 0
+        val inv = 1f - u
+        return inv * inv * (1f + 2f * u)
+    }
+
+    fun oscillation(t: Float, velocityImpulse: Float): Float {
+        if (t <= 0f || t >= TIME_MAX) return 0f
+        val easeFactor = easeOutFactor(t, TIME_MAX)
+        return velocityImpulse *
+            AMP *
+            sin(FREQ * t * 2f * PI.toFloat()) /
+            exp(DECAY * t) *
+            easeFactor
+    }
+
+    fun evaluatePopScale(
+        fromScale: Float,
+        targetScale: Float,
+        elapsedSec: Float,
+        velocityBoost: Float = 1.65f,
+    ): Float {
+        if (elapsedSec <= 0f) return fromScale
+        if (elapsedSec <= RISE_TIME_SEC) {
+            val u = (elapsedSec / RISE_TIME_SEC).coerceIn(0f, 1f)
+            val smooth = u * u * (3f - 2f * u)
+            return fromScale + (targetScale - fromScale) * smooth
+        }
+        val t = elapsedSec - RISE_TIME_SEC
+        val delta = targetScale - fromScale
+        val rawVelocity = (if (abs(delta) > 0.001f) delta / RISE_TIME_SEC else 0.7f) * velocityBoost
+        return targetScale + oscillation(t = t, velocityImpulse = rawVelocity)
+    }
+}
+
+/**
+ * Smooth iPhone-level frosted glass pop modifier driven by [BoooqdBouncePhysics].
+ * Pops cleanly on hover/press/selection (`active = true` or `popTrigger` increment) with
+ * zero recompositions (`Modifier.Node` writing scale strictly inside `placeWithLayer`).
+ */
+fun Modifier.boooqdGlassHoverPop(
+    active: Boolean,
+    popScale: Float = 1.055f,
+    velocityBoost: Float = 1.7f,
+    popTrigger: Int = 0,
+): Modifier = this then BoooqdGlassHoverPopElement(
+    active = active,
+    popScale = popScale,
+    velocityBoost = velocityBoost,
+    popTrigger = popTrigger,
+)
+
+private data class BoooqdGlassHoverPopElement(
+    val active: Boolean,
+    val popScale: Float,
+    val velocityBoost: Float,
+    val popTrigger: Int,
+) : ModifierNodeElement<BoooqdGlassHoverPopNode>() {
+    override fun create(): BoooqdGlassHoverPopNode = BoooqdGlassHoverPopNode(
+        active = active,
+        popScale = popScale,
+        velocityBoost = velocityBoost,
+        popTrigger = popTrigger,
+    )
+
+    override fun update(node: BoooqdGlassHoverPopNode) {
+        node.updateState(
+            newActive = active,
+            newPopScale = popScale,
+            newVelocityBoost = velocityBoost,
+            newTrigger = popTrigger,
+        )
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "boooqdGlassHoverPop"
+        properties["active"] = active
+        properties["popScale"] = popScale
+        properties["popTrigger"] = popTrigger
+    }
+}
+
+private class BoooqdGlassHoverPopNode(
+    private var active: Boolean,
+    private var popScale: Float,
+    private var velocityBoost: Float,
+    private var popTrigger: Int,
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var currentScale: Float = if (active) popScale else 1f
+    private val releaseAnim = Animatable(1f)
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        if (active) {
+            runBounceToTarget(from = 1f, target = popScale)
+        }
+    }
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+    }
+
+    fun updateState(
+        newActive: Boolean,
+        newPopScale: Float,
+        newVelocityBoost: Float,
+        newTrigger: Int,
+    ) {
+        val activeChanged = newActive != active
+        val triggerChanged = newTrigger != popTrigger
+        active = newActive
+        popScale = newPopScale
+        velocityBoost = newVelocityBoost
+        popTrigger = newTrigger
+        if (!isAttached) return
+
+        when {
+            activeChanged && newActive -> runBounceToTarget(from = currentScale, target = popScale)
+            activeChanged && !newActive -> runSmoothSettle(from = currentScale, target = 1f)
+            triggerChanged -> {
+                if (newActive) {
+                    runBounceToTarget(from = (currentScale * 0.96f).coerceAtLeast(0.95f), target = popScale)
+                } else {
+                    runPulsePop()
+                }
+            }
+        }
+    }
+
+    private fun readPolicy(): BoooqdMotionPolicy =
+        if (isAttached) {
+            runCatching { currentValueOf(LocalBoooqdMotionPolicy) }.getOrDefault(BoooqdMotionPolicy())
+        } else {
+            BoooqdMotionPolicy()
+        }
+
+    private fun runBounceToTarget(from: Float, target: Float) {
+        val policy = readPolicy()
+        animJob?.cancel()
+        if (policy.reducedMotion) {
+            currentScale = target
+            return
+        }
+        animJob = coroutineScope.launch {
+            try {
+                val startNanos = withFrameNanos { it }
+                while (isActive) {
+                    val now = withFrameNanos { it }
+                    val elapsedSec = ((now - startNanos) / 1_000_000_000f).coerceAtLeast(0f)
+                    val s = BoooqdBouncePhysics.evaluatePopScale(
+                        fromScale = from,
+                        targetScale = target,
+                        elapsedSec = elapsedSec,
+                        velocityBoost = velocityBoost,
+                    )
+                    currentScale = s
+                    if (elapsedSec > 1.35f && abs(s - target) < 0.0004f) {
+                        currentScale = target
+                        break
+                    }
+                    if (elapsedSec >= BoooqdBouncePhysics.TIME_MAX + 0.09f) {
+                        currentScale = target
+                        break
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                currentScale = target
+            }
+        }
+    }
+
+    private fun runPulsePop() {
+        val policy = readPolicy()
+        animJob?.cancel()
+        if (policy.reducedMotion) {
+            currentScale = 1f
+            return
+        }
+        animJob = coroutineScope.launch {
+            try {
+                val peak = popScale
+                val pulseStart = withFrameNanos { it }
+                while (isActive) {
+                    val now = withFrameNanos { it }
+                    val elapsedSec = ((now - pulseStart) / 1_000_000_000f).coerceAtLeast(0f)
+                    if (elapsedSec < 0.14f) {
+                        currentScale = BoooqdBouncePhysics.evaluatePopScale(
+                            fromScale = 1f,
+                            targetScale = peak,
+                            elapsedSec = elapsedSec,
+                            velocityBoost = velocityBoost,
+                        )
+                    } else {
+                        // Bounce smoothly down around rest scale 1.0f with AE decay curve
+                        val releaseT = elapsedSec - 0.14f
+                        val set = BoooqdBouncePhysics.evaluatePopScale(
+                            fromScale = currentScale,
+                            targetScale = 1f,
+                            elapsedSec = releaseT,
+                            velocityBoost = velocityBoost * 0.9f,
+                        )
+                        currentScale = set
+                        if (releaseT > 1.25f && abs(set - 1f) < 0.0004f) {
+                            currentScale = 1f
+                            break
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                currentScale = 1f
+            }
+        }
+    }
+
+    private fun runSmoothSettle(from: Float, target: Float) {
+        val policy = readPolicy()
+        animJob?.cancel()
+        if (policy.reducedMotion) {
+            currentScale = target
+            return
+        }
+        animJob = coroutineScope.launch {
+            try {
+                releaseAnim.snapTo(from)
+                val settleMs = policy.scaleDuration(180)
+                releaseAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = settleMs, easing = BoooqdMotion.SilkyDecelCurve),
+                ) {
+                    currentScale = value
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                currentScale = target
+            }
+        }
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val s = currentScale
+                if (abs(s - 1f) > 0.0002f) {
+                    scaleX = s
+                    scaleY = s
+                }
+            }
+        }
+    }
+}
+

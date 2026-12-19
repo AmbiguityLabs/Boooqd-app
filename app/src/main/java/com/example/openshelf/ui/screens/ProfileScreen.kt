@@ -794,7 +794,6 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         onUpdateProfile(nameInput, usernameInput.ifBlank { null }, bioInput)
-                        celebration?.fireConfetti()
                         showEditProfileDialog = false
                     },
                     enabled = nameInput.trim().length >= 2,
@@ -823,7 +822,6 @@ fun ProfileScreen(
                     {
                         showUnsavedProfileWarning = false
                         onUpdateProfile(nameInput, usernameInput.ifBlank { null }, bioInput)
-                        celebration?.fireConfetti()
                         showEditProfileDialog = false
                     }
                 } else {

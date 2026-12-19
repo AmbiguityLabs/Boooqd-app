@@ -5430,6 +5430,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { store.setBottomNavGlassStyle(style) }
     }
 
+    fun setGlassFrostLevel(level: Float) {
+        val clamped = level.coerceIn(0.25f, 1.0f)
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(glassFrostLevel = clamped))
+        }
+        viewModelScope.launch { store.setGlassFrostLevel(clamped) }
+    }
+
     fun setBengaliDigits(enabled: Boolean) {
         viewModelScope.launch { store.setBengaliDigits(enabled) }
     }

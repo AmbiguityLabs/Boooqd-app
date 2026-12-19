@@ -177,7 +177,6 @@ import com.example.openshelf.ui.components.BoooqdUpgradedBottomBar
 import com.example.openshelf.ui.components.CapsuleTabItemSpec
 import com.example.openshelf.ui.components.CollectionSpineShelfGraphic
 import com.example.openshelf.ui.components.CollapsingLiquidHeader
-import com.example.openshelf.ui.components.ConfettiBurstOverlay
 import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
@@ -316,6 +315,7 @@ fun OpenShelfApp(
     var showCrashLogsDialog by remember { mutableStateOf(false) }
     var unreadCrashPromptEntry by remember { mutableStateOf<CrashLogEntry?>(null) }
     var crashLogCount by remember { mutableIntStateOf(0) }
+    var openAppearanceToken by remember { mutableIntStateOf(0) }
 
     val scrollCollapseState = remember { BoooqdScrollCollapseState() }
     val celebrationController = remember { BoooqdCelebrationController() }
@@ -397,26 +397,10 @@ fun OpenShelfApp(
         viewModel.exportPendingBookToUri(uri)
     }
 
-    // Celebrate milestone actions (sign in, upload success, collection created, booklist approved)
-    var wasSignedIn by remember { mutableStateOf(state.prefs.session != null) }
-    LaunchedEffect(state.prefs.session) {
-        val nowSignedIn = state.prefs.session != null
-        if (!wasSignedIn && nowSignedIn) {
-            celebrationController.fireConfetti()
-        }
-        wasSignedIn = nowSignedIn
-    }
-
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (!msg.isNullOrBlank()) {
             activeToastMessage = msg
-            val low = msg.lowercase()
-            if (low.contains("uploaded") || low.contains("approved") || low.contains("created") ||
-                low.contains("welcome") || low.contains("আপলোড") || low.contains("তৈরি")
-            ) {
-                celebrationController.fireConfetti()
-            }
             delay(2700L)
             if (activeToastMessage == msg) {
                 activeToastMessage = null
@@ -491,6 +475,7 @@ fun OpenShelfApp(
         colorTone = state.prefs.colorTone,
         lang = state.prefs.lang,
         glassStyle = state.prefs.bottomNavGlassStyle,
+        glassFrostLevel = state.prefs.glassFrostLevel,
     ) {
         val glass = LocalBoooqdGlass.current
         SideEffect {
@@ -742,6 +727,7 @@ fun OpenShelfApp(
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
                                             crashLogCount = crashLogCount,
+                                            openAppearanceToken = openAppearanceToken,
                                             onOpenCrashLogs = { showCrashLogsDialog = true },
                                             onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
                                             onResumeReading = resumeReadingAction,
@@ -893,6 +879,7 @@ fun OpenShelfApp(
                                             hasUnsavedUploadDraft = hasUnsavedUploadDraft,
                                             discardUploadDraftToken = discardUploadDraftToken,
                                             crashLogCount = crashLogCount,
+                                            openAppearanceToken = openAppearanceToken,
                                             onOpenCrashLogs = { showCrashLogsDialog = true },
                                             onUnsavedUploadDraftChanged = { hasUnsavedUploadDraft = it },
                                             onResumeReading = resumeReadingAction,
@@ -1568,7 +1555,12 @@ fun OpenShelfApp(
                         onOpenAuth = { viewModel.setAuthDialogOpen(true) },
                         onQuickContinueReading = quickContinueReading,
                         onToggleDarkLight = toggleDarkLight,
-                        onOpenThemes = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
+                        onOpenThemes = {
+                            guardedLeaveUpload(OpenShelfTab.SETTINGS) {
+                                openAppearanceToken++
+                                viewModel.selectTab(OpenShelfTab.SETTINGS)
+                            }
+                        },
                         onCustomizeMenu = { guardedLeaveUpload(OpenShelfTab.SETTINGS) { viewModel.selectTab(OpenShelfTab.SETTINGS) } },
                     )
 
@@ -1579,7 +1571,6 @@ fun OpenShelfApp(
                             isDark = glass.isDark,
                             lang = state.prefs.lang,
                             onSelectMood = { preset ->
-                                celebrationController.fireConfetti()
                                 viewModel.applyMoodPreset(preset)
                             },
                             onDismiss = { viewModel.setMoodModalOpen(false) },
@@ -1696,12 +1687,6 @@ fun OpenShelfApp(
                                 vertical = if (state.selectedBook == null && state.activeReader == null) 96.dp else 20.dp,
                             ),
                     )
-
-                    // Interaction #4: Global Confetti Burst Overlay
-                    ConfettiBurstOverlay(
-                        triggerKey = celebrationController.confettiTrigger,
-                        modifier = Modifier.zIndex(95f),
-                    )
                 }
             }
         }
@@ -1718,6 +1703,7 @@ private fun TabHostContainer(
     hasUnsavedUploadDraft: Boolean,
     discardUploadDraftToken: Int,
     crashLogCount: Int,
+    openAppearanceToken: Int,
     onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
     onResumeReading: (ReadingProgress) -> Unit,
@@ -1754,6 +1740,7 @@ private fun TabHostContainer(
                         viewModel = viewModel,
                         discardUploadDraftToken = discardUploadDraftToken,
                         crashLogCount = crashLogCount,
+                        openAppearanceToken = openAppearanceToken,
                         onOpenCrashLogs = onOpenCrashLogs,
                         onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
                         onResumeReading = onResumeReading,
@@ -1773,6 +1760,7 @@ private fun TabHostContainer(
                     viewModel = viewModel,
                     discardUploadDraftToken = discardUploadDraftToken,
                     crashLogCount = crashLogCount,
+                    openAppearanceToken = openAppearanceToken,
                     onOpenCrashLogs = onOpenCrashLogs,
                     onUnsavedUploadDraftChanged = onUnsavedUploadDraftChanged,
                     onResumeReading = onResumeReading,
@@ -1790,6 +1778,7 @@ private fun SingleTabContent(
     viewModel: OpenShelfViewModel,
     discardUploadDraftToken: Int,
     crashLogCount: Int,
+    openAppearanceToken: Int,
     onOpenCrashLogs: () -> Unit,
     onUnsavedUploadDraftChanged: (Boolean) -> Unit,
     onResumeReading: (ReadingProgress) -> Unit,
@@ -1985,6 +1974,7 @@ private fun SingleTabContent(
             onSignOut = { viewModel.signOut() },
             onUpdateProfile = { name, username, bio -> viewModel.updateProfile(name, username, bio) },
             onOpenMoodModal = { viewModel.setMoodModalOpen(true) },
+            onSelectMoodPreset = { viewModel.applyMoodPreset(it) },
             onOpenAdmin = { viewModel.selectTab(OpenShelfTab.ADMIN) },
             onOpenLegal = { doc -> viewModel.openLegalDoc(doc) },
             onSelectLangSetting = { viewModel.setLangSetting(it) },
@@ -1992,6 +1982,7 @@ private fun SingleTabContent(
             onSelectPalette = { viewModel.setPalette(it) },
             onSelectColorTone = { viewModel.setColorTone(it) },
             onSelectBottomNavGlassStyle = { viewModel.setBottomNavGlassStyle(it) },
+            onChangeGlassFrostLevel = { viewModel.setGlassFrostLevel(it) },
             onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
             onToggleUploadCloudAnimation = { viewModel.setUploadCloudAnimationEnabled(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },
@@ -2035,6 +2026,7 @@ private fun SingleTabContent(
             onOpenBrowseWithQuery = { viewModel.openBrowseWithQuery(it) },
             crashLogCount = crashLogCount,
             onOpenCrashLogs = onOpenCrashLogs,
+            openAppearanceToken = openAppearanceToken,
         )
 
         OpenShelfTab.ADMIN -> AdminScreen(

@@ -105,6 +105,7 @@ object OpenShelfColors {
 }
 
 val LocalBoooqdGlassStyle = staticCompositionLocalOf { BottomNavGlassStyle.BLUR }
+val LocalBoooqdGlassFrost = staticCompositionLocalOf { 0.72f }
 
 /** Single shared GPU-lightweight clock (0f..1f) read ONLY during draw phase for all card BorderBeams. */
 val LocalBoooqdBorderBeamClock = staticCompositionLocalOf<(() -> Float)?> { null }
@@ -721,6 +722,7 @@ fun OpenShelfTheme(
     colorTone: ColorTone = ColorTone.NEUTRAL,
     lang: AppLang = AppLang.EN,
     glassStyle: BottomNavGlassStyle = BottomNavGlassStyle.BLUR,
+    glassFrostLevel: Float = 0.72f,
     content: @Composable () -> Unit,
 ) {
     val isDark = when (themeSetting) {
@@ -770,6 +772,7 @@ fun OpenShelfTheme(
     CompositionLocalProvider(
         LocalBoooqdGlass provides glassTokens,
         LocalBoooqdGlassStyle provides glassStyle,
+        LocalBoooqdGlassFrost provides glassFrostLevel.coerceIn(0.25f, 1.0f),
         LocalBoooqdBorderBeamClock provides beamClock,
     ) {
         MaterialTheme(
