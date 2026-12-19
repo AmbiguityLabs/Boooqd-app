@@ -1390,6 +1390,9 @@ fun OpenShelfApp(
                                         }
                                         viewModel.closeBookDetail()
                                     },
+                                    isUpdatingCover = state.isUpdatingBookCover,
+                                    onUpdateBookCover = { b, uri -> viewModel.updateBookCover(b, uri) },
+                                    onDeleteBookCover = { b -> viewModel.deleteBookCover(b) },
                                 )
                             }
                         }
@@ -2060,6 +2063,24 @@ private fun SingleTabContent(
             onSearchUsers = { viewModel.searchAdminUsers(it) },
             onBanUser = { uid, reason -> viewModel.adminBanUser(uid, reason) },
             onUnbanUser = { viewModel.adminUnbanUser(it) },
+            hfAccounts = state.adminHfAccounts,
+            isLoadingHfAccounts = state.isLoadingHfAccounts,
+            isSavingHfAccount = state.isSavingHfAccount,
+            workerHealth = state.workerHealth,
+            isCheckingHealth = state.isCheckingHealth,
+            onRefreshHfAccounts = { viewModel.refreshAdminHfAccounts() },
+            onSaveHfAccount = { token, repo, capGb, usedGb, label, active, onDone ->
+                viewModel.saveAdminHfAccount(
+                    token = token,
+                    repo = repo,
+                    capacityGb = capGb,
+                    usedGb = usedGb,
+                    label = label,
+                    active = active,
+                    onSuccess = onDone,
+                )
+            },
+            onCheckWorkerHealth = { key -> viewModel.checkWorkerHealth(key) },
         )
     }
 }

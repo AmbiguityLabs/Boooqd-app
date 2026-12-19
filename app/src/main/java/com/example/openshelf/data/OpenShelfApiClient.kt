@@ -17,6 +17,8 @@ import com.example.openshelf.model.BookTag
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.CloudPageMark
 import com.example.openshelf.model.CreatedAuthorEntry
+import com.example.openshelf.model.HfAccountsSummary
+import com.example.openshelf.model.HfStorageAccount
 import com.example.openshelf.model.PdfTicket
 import com.example.openshelf.model.QuotaBucket
 import com.example.openshelf.model.TopUserSummary
@@ -24,6 +26,7 @@ import com.example.openshelf.model.UserProfile
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
 import com.example.openshelf.model.WorkerAppConfig
+import com.example.openshelf.model.WorkerHealthStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -223,6 +226,9 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 host.endsWith(".workers.dev")
         }
 
+        @Volatile
+        var activeAccessToken: String? = null
+
         fun applyWorkerHeadersIfNeeded(
             request: Request,
             nativeAppKey: String = OpenShelfConfig.nativeAppKey,
@@ -232,11 +238,20 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             val needsAppKey = cleanAppKey.isNotEmpty() && request.header("X-App-Key") == null
             val hasOrigin = request.header("Origin") != null
             val hasReferer = request.header("Referer") != null
-            if (!needsAppKey && hasOrigin && hasReferer) return request
+            val coverAuthToken = activeAccessToken?.trim()?.takeIf {
+                it.isNotEmpty() && it != OpenShelfConfig.SUPABASE_ANON_KEY
+            }
+            val needsCoverAuth = request.url.encodedPath.startsWith("/cover/") &&
+                request.header("Authorization") == null &&
+                coverAuthToken != null
+            if (!needsAppKey && hasOrigin && hasReferer && !needsCoverAuth) return request
             return request.newBuilder().apply {
                 if (needsAppKey) header("X-App-Key", cleanAppKey)
                 if (!hasOrigin) header("Origin", OpenShelfConfig.WEB_BASE_URL)
                 if (!hasReferer) header("Referer", "${OpenShelfConfig.WEB_BASE_URL}/")
+                if (needsCoverAuth && coverAuthToken != null) {
+                    header("Authorization", "Bearer $coverAuthToken")
+                }
             }.build()
         }
 
@@ -2342,22 +2357,176 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
     }
 
-    suspend fun reportReadingProgress(bookId: String, lastPage: Int, accessToken: String) =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val payload = JSONObject().apply {
-                    put("book_id", bookId)
-                    put("action", "read")
-                    put("last_page", lastPage.coerceIn(1, 100_000))
-                }
-                val req = Request.Builder()
-                    .url("${OpenShelfConfig.WORKER_BASE_URL}/book/event")
-                    .header("Authorization", "Bearer $accessToken")
-                    .post(payload.toString().toRequestBody(jsonMediaType))
-                    .build()
-                client.newCall(req).execute().close()
-            }
+    suspend fun reportBookEvent(
+        bookId: String,
+        action: String,
+        accessToken: String,
+        lastPage: Int? = null,
+    ) = withContext(Dispatchers.IO) {
+        val cleanToken = accessToken.trim()
+        val cleanAction = action.trim().lowercase(java.util.Locale.ROOT)
+        if (bookId.isBlank() || cleanToken.isBlank() || cleanToken == OpenShelfConfig.SUPABASE_ANON_KEY) {
+            return@withContext
         }
+        if (cleanAction !in setOf("read", "view", "download")) return@withContext
+        runCatching {
+            val payload = JSONObject().apply {
+                put("book_id", bookId)
+                put("action", cleanAction)
+                if (cleanAction == "read") {
+                    put("last_page", (lastPage ?: 1).coerceIn(1, 100_000))
+                }
+            }
+            val req = Request.Builder()
+                .url("${OpenShelfConfig.WORKER_BASE_URL}/book/event")
+                .header("Authorization", "Bearer $cleanToken")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(req).execute().close()
+        }
+    }
+
+    suspend fun reportReadingProgress(bookId: String, lastPage: Int, accessToken: String) =
+        reportBookEvent(
+            bookId = bookId,
+            action = "read",
+            accessToken = accessToken,
+            lastPage = lastPage,
+        )
+
+    suspend fun fetchAdminHfAccounts(accessToken: String): HfAccountsSummary = withContext(Dispatchers.IO) {
+        val cleanToken = accessToken.trim()
+        if (cleanToken.isBlank() || cleanToken == OpenShelfConfig.SUPABASE_ANON_KEY) {
+            throw OpenShelfApiException(401, "Admin sign-in required")
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/admin/hf-accounts")
+            .header("Authorization", "Bearer $cleanToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not load HF storage accounts (${resp.code})"))
+            }
+            val json = JSONObject(body)
+            val arr = json.optJSONArray("accounts") ?: JSONArray()
+            val accounts = (0 until arr.length()).mapNotNull { idx ->
+                val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                HfStorageAccount(
+                    slot = o.optInt("slot", idx + 1),
+                    keyId = o.optString("key_id", ""),
+                    envVar = o.optString("env_var", ""),
+                    repo = o.optString("repo", ""),
+                    label = o.optString("label", ""),
+                    source = o.optString("source", ""),
+                    status = o.optString("status", "ok"),
+                    active = o.optBoolean("active", true),
+                    error = o.optNullableString("error"),
+                    bookCount = o.optInt("book_count", 0),
+                    usedBytes = o.optLong("used_bytes", 0L),
+                    capacityBytes = o.optLong("capacity_bytes", 0L),
+                    usedGb = o.optDouble("used_gb", 0.0),
+                    freeGb = o.optDouble("free_gb", 0.0),
+                    usableFreeGb = o.optDouble("usable_free_gb", 0.0),
+                    usagePct = o.optDouble("usage_pct", 0.0),
+                    createdAt = o.optNullableString("created_at"),
+                )
+            }
+            HfAccountsSummary(
+                reservePct = json.optInt("reserve_pct", 20),
+                secretSource = json.optString("secret_source", "none"),
+                totalKeys = json.optInt("total_keys", accounts.size),
+                activeKeys = json.optInt("active_keys", accounts.count { it.active && it.status.equals("ok", true) }),
+                invalidKeys = json.optInt("invalid_keys", accounts.count { !it.status.equals("ok", true) }),
+                accounts = accounts,
+            )
+        }
+    }
+
+    suspend fun upsertAdminHfAccount(
+        accessToken: String,
+        token: String? = null,
+        repo: String? = null,
+        capacityGb: Double? = null,
+        usedGb: Double? = null,
+        label: String? = null,
+        active: Boolean? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val cleanToken = accessToken.trim()
+        if (cleanToken.isBlank() || cleanToken == OpenShelfConfig.SUPABASE_ANON_KEY) {
+            throw OpenShelfApiException(401, "Admin sign-in required")
+        }
+        val payload = JSONObject().apply {
+            token?.trim()?.takeIf { it.isNotEmpty() }?.let { put("token", it) }
+            repo?.trim()?.takeIf { it.isNotEmpty() }?.let { put("repo", it) }
+            if (capacityGb != null && capacityGb > 0.0) put("capacity_gb", capacityGb)
+            if (usedGb != null && usedGb >= 0.0) put("used_gb", usedGb)
+            label?.trim()?.takeIf { it.isNotEmpty() }?.let { put("label", it.take(60)) }
+            if (active != null) put("active", active)
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/admin/hf-account")
+            .header("Authorization", "Bearer $cleanToken")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .build()
+        uploadControlClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw OpenShelfApiException(resp.code, parseErrorBody(body, "Could not save HF account (${resp.code})"))
+            }
+            val json = runCatching { JSONObject(body) }.getOrNull()
+            json?.optString("repo").orEmpty().ifBlank { repo.orEmpty() }
+        }
+    }
+
+    suspend fun fetchWorkerHealth(healthKey: String): WorkerHealthStatus = withContext(Dispatchers.IO) {
+        val cleanKey = healthKey.trim()
+        if (cleanKey.isBlank()) {
+            throw OpenShelfApiException(400, "Health key is required")
+        }
+        val req = Request.Builder()
+            .url("${OpenShelfConfig.WORKER_BASE_URL}/health")
+            .header("X-Health-Key", cleanKey)
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = if (resp.code == 404) {
+                    "Invalid Health Key or /health disabled (404)"
+                } else {
+                    parseErrorBody(body, "Health check failed (${resp.code})")
+                }
+                throw OpenShelfApiException(resp.code, msg)
+            }
+            val j = JSONObject(body)
+            WorkerHealthStatus(
+                ok = j.optBoolean("ok", false),
+                version = j.optString("version", ""),
+                domainLock = j.optBoolean("domain_lock", false),
+                edgeCacheR2Only = j.optBoolean("edge_cache_r2_only", false),
+                fastRpc = j.optBoolean("fast_rpc", false),
+                tokenV2Encrypted = j.optBoolean("token_v2_encrypted", false),
+                r2 = j.optBoolean("r2", false),
+                r2Books = j.optBoolean("r2_books", false),
+                r2BudgetMb = j.optInt("r2_budget_mb", 0),
+                r2MaxMb = j.optInt("r2_max_mb", 0),
+                r2PromoteHits = j.optInt("r2_promote_hits", 0),
+                r2IdleDays = j.optInt("r2_idle_days", 0),
+                r2Evict = j.optString("r2_evict", ""),
+                hfReservePct = j.optInt("hf_reserve_pct", 20),
+                hfTokenSource = j.optString("hf_token_source", "none"),
+                hfKeysConfigured = j.optInt("hf_keys_configured", 0),
+                kv = j.optBoolean("kv", false),
+                rlIp = j.optBoolean("rl_ip", false),
+                rlUser = j.optBoolean("rl_user", false),
+                turnstile = j.optBoolean("turnstile", false),
+                jwksCached = j.optInt("jwks_cached", 0),
+                timestamp = j.optString("timestamp", ""),
+            )
+        }
+    }
 
     suspend fun downloadPdfWithTicket(
         ticket: PdfTicket,
@@ -3199,6 +3368,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         editionNumber: Int? = null,
         parentBookId: String? = null,
         workGroupId: String? = null,
+        turnstileToken: String = "",
         getFreshAccessToken: (suspend () -> String)? = null,
         onProgress: (Float) -> Unit,
     ): String = withContext(Dispatchers.IO) {
@@ -3324,6 +3494,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 if (initTagIds.isNotEmpty()) put("tag_ids", JSONArray(initTagIds))
                 if (finalDescription.isNotBlank()) put("description", finalDescription.take(1000))
                 put("is_private", isPrivate)
+                if (turnstileToken.isNotBlank()) put("turnstile", turnstileToken.trim())
             }
 
             val initReq = Request.Builder()
@@ -3645,9 +3816,15 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
     }
 
-    suspend fun uploadBookCoverImage(bookId: String, imageFile: File, accessToken: String): String? =
+    suspend fun uploadBookCoverImage(
+        bookId: String,
+        imageFile: File,
+        accessToken: String,
+        maxCoverBytes: Long = OpenShelfConfig.MAX_COVER_BYTES,
+    ): String? =
         withContext(Dispatchers.IO) {
-            if (!imageFile.exists() || imageFile.length() <= 0L || imageFile.length() > OpenShelfConfig.MAX_COVER_BYTES) {
+            val limit = maxCoverBytes.coerceAtLeast(256L * 1024L)
+            if (!imageFile.exists() || imageFile.length() <= 0L || imageFile.length() > limit) {
                 return@withContext null
             }
             val mime = when {
@@ -3667,7 +3844,9 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 .build()
             uploadControlClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                JSONObject(resp.body?.string().orEmpty()).optNullableString("cover_url")
+                val url = JSONObject(resp.body?.string().orEmpty()).optNullableString("cover_url")
+                if (!url.isNullOrBlank()) invalidateBookCaches(bookId)
+                url
             }
         }
 

@@ -2,6 +2,8 @@ package com.example.openshelf.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -78,6 +80,7 @@ import com.example.openshelf.model.FeedLangFilter
 import com.example.openshelf.model.FeedPreferences
 import com.example.openshelf.model.Formatters
 import com.example.openshelf.model.HeroFeedMode
+import com.example.openshelf.model.HfAccountsSummary
 import com.example.openshelf.model.HomeFeedSectionId
 import com.example.openshelf.model.LegalDocKind
 import com.example.openshelf.model.LibraryFeedId
@@ -99,6 +102,8 @@ import com.example.openshelf.model.TopUserSummary
 import com.example.openshelf.model.UserProfile
 import com.example.openshelf.model.UserQuota
 import com.example.openshelf.model.UserSession
+import com.example.openshelf.model.WorkerAppConfig
+import com.example.openshelf.model.WorkerHealthStatus
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -290,6 +295,13 @@ data class OpenShelfUiState(
     val isRefreshingBrowse: Boolean = false,
     val isRefreshingHub: Boolean = false,
     val isRefreshingAdmin: Boolean = false,
+    val workerAppConfig: WorkerAppConfig? = null,
+    val isUpdatingBookCover: Boolean = false,
+    val adminHfAccounts: HfAccountsSummary? = null,
+    val isLoadingHfAccounts: Boolean = false,
+    val isSavingHfAccount: Boolean = false,
+    val workerHealth: WorkerHealthStatus? = null,
+    val isCheckingHealth: Boolean = false,
     // Booklist Search Studio
     val booklistSearchQuery: String = "",
     val booklistSearchResults: List<BooklistSearchCandidate> = emptyList(),
@@ -788,6 +800,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         viewModelScope.launch {
+            runCatching { api.fetchWorkerAppConfig() }.getOrNull()?.let { cfg ->
+                _uiState.update { it.copy(workerAppConfig = cfg) }
+            }
+        }
+        viewModelScope.launch {
             BoooqdApkInstaller.state.collect { instState ->
                 _uiState.update { cur ->
                     cur.copy(
@@ -857,6 +874,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
                 val sess = prefs.session
+                OpenShelfApiClient.activeAccessToken = sess?.accessToken
                 val nextScopedId = sess?.userId?.takeIf { it.isNotBlank() }
                 if (!hasInitializedUserScope || nextScopedId != lastScopedStorageId) {
                     hasInitializedUserScope = true
@@ -887,6 +905,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             adminRequests = emptyList(),
                             adminCategories = emptyList(),
                             adminUsers = emptyList(),
+                            adminHfAccounts = null,
+                            workerHealth = null,
                         )
                     }
                 }
@@ -1805,6 +1825,9 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             supervisorScope {
                 val tok = _uiState.value.prefs.session?.accessToken
+                if (!tok.isNullOrBlank()) {
+                    launch { api.reportBookEvent(bookId = book.id, action = "view", accessToken = tok) }
+                }
                 val detailDeferred = if (needsFullDetail) {
                     async { runCatching { api.fetchBookById(book.id, tok) }.getOrNull() }
                 } else null
@@ -4523,6 +4546,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     persistDownloadRecordsAsync(completedMap)
                     refreshCacheStats()
+                    _uiState.value.prefs.session?.accessToken?.takeIf { it.isNotBlank() }?.let { tok ->
+                        viewModelScope.launch {
+                            api.reportBookEvent(bookId = book.id, action = "download", accessToken = tok)
+                            runCatching { api.fetchMyQuota(tok) }.getOrNull()?.let { quota ->
+                                _uiState.update { it.copy(userQuota = quota) }
+                            }
+                        }
+                    }
                     onReadyToExport?.invoke(resolvedBookWithFormat)
                 } catch (_: CancellationException) {
                     val (partExists, savedPartBytes) = withContext(Dispatchers.IO) {
@@ -6699,6 +6730,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     val catsDef = async { runCatching { api.adminGetAllCategories(activeSession.accessToken) }.getOrDefault(emptyList()) }
                     val usersDef = async { runCatching { api.adminGetAllUsers(_uiState.value.adminUsersQuery, activeSession.accessToken) }.getOrDefault(emptyList()) }
 
+                    val isFullAdmin = _uiState.value.userProfile?.role?.equals("admin", ignoreCase = true) == true
+                    val hfDef = if (isFullAdmin) {
+                        async { runCatching { api.fetchAdminHfAccounts(activeSession.accessToken) }.getOrNull() }
+                    } else null
+
                     _uiState.update {
                         it.copy(
                             adminStats = statsDef.await() ?: it.adminStats,
@@ -6708,6 +6744,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                             adminRequests = requestsDef.await(),
                             adminCategories = catsDef.await(),
                             adminUsers = usersDef.await(),
+                            adminHfAccounts = hfDef?.await() ?: it.adminHfAccounts,
                             isLoadingAdmin = false,
                             isRefreshingAdmin = false,
                         )
@@ -7361,6 +7398,285 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun existingPartSizeSafe(partFile: File): Long =
         _uiState.value.downloadRecords[partFile.name.removePrefix("book_").removeSuffix(".pdf.part")]?.downloadedBytes ?: 0L
+
+    fun updateBookCover(book: Book, coverUri: Uri) {
+        if (_uiState.value.prefs.session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        val lang = _uiState.value.prefs.lang
+        val isBn = lang == AppLang.BN
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingBookCover = true) }
+            var tempFile: File? = null
+            try {
+                tempFile = withContext(Dispatchers.IO) { prepareCompressedCoverFile(coverUri) }
+                val coverFile = tempFile
+                if (coverFile == null || !coverFile.exists() || coverFile.length() <= 0L) {
+                    _uiState.update {
+                        it.copy(
+                            isUpdatingBookCover = false,
+                            snackbarMessage = if (isBn) "ছবিটি পড়া যায়নি।" else "Couldn't read the selected image.",
+                        )
+                    }
+                    return@launch
+                }
+                val maxCoverBytes = (_uiState.value.workerAppConfig?.maxCoverMb ?: 5)
+                    .coerceAtLeast(1)
+                    .toLong() * 1024L * 1024L
+                val uploadedUrl = withFreshAuth { fresh ->
+                    api.uploadBookCoverImage(
+                        bookId = book.id,
+                        imageFile = coverFile,
+                        accessToken = fresh.accessToken,
+                        maxCoverBytes = maxCoverBytes,
+                    )
+                }
+                if (uploadedUrl.isNullOrBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            isUpdatingBookCover = false,
+                            snackbarMessage = if (isBn) "কভার আপলোড ব্যর্থ হয়েছে।" else "Couldn't upload the cover image.",
+                        )
+                    }
+                    return@launch
+                }
+                applyUpdatedCoverUrl(book.id, uploadedUrl)
+                _uiState.update {
+                    it.copy(
+                        isUpdatingBookCover = false,
+                        snackbarMessage = if (isBn) "বইয়ের কভার আপডেট হয়েছে।" else "Book cover updated.",
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update {
+                    it.copy(isUpdatingBookCover = false, showAuthDialog = true, snackbarMessage = e.message)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isUpdatingBookCover = false,
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't update cover.",
+                            fallbackBn = "কভার আপডেট করা যায়নি।",
+                        ),
+                    )
+                }
+            } finally {
+                runCatching { tempFile?.delete() }
+            }
+        }
+    }
+
+    fun deleteBookCover(book: Book) {
+        if (_uiState.value.prefs.session == null) {
+            _uiState.update { it.copy(showAuthDialog = true) }
+            return
+        }
+        val lang = _uiState.value.prefs.lang
+        val isBn = lang == AppLang.BN
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUpdatingBookCover = true) }
+            try {
+                withFreshAuth { fresh -> api.deleteBookCoverImage(book.id, fresh.accessToken) }
+                applyUpdatedCoverUrl(book.id, null)
+                _uiState.update {
+                    it.copy(
+                        isUpdatingBookCover = false,
+                        snackbarMessage = if (isBn) "বইয়ের কভার সরানো হয়েছে।" else "Book cover removed.",
+                    )
+                }
+            } catch (e: SessionExpiredException) {
+                _uiState.update {
+                    it.copy(isUpdatingBookCover = false, showAuthDialog = true, snackbarMessage = e.message)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isUpdatingBookCover = false,
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't remove cover.",
+                            fallbackBn = "কভার সরানো যায়নি।",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun applyUpdatedCoverUrl(bookId: String, newCoverUrl: String?) {
+        _uiState.update { state ->
+            fun patch(b: Book): Book = if (b.id == bookId) b.copy(coverUrl = newCoverUrl) else b
+            state.copy(
+                selectedBook = state.selectedBook?.let(::patch),
+                allCachedBooks = state.allCachedBooks.map(::patch),
+                trendingBooks = state.trendingBooks.map(::patch),
+                newestBooks = state.newestBooks.map(::patch),
+                homeFeedBooks = state.homeFeedBooks.map(::patch),
+                browseResults = state.browseResults.map(::patch),
+                spotlightResults = state.spotlightResults.map(::patch),
+                selectedCollectionBooks = state.selectedCollectionBooks.map(::patch),
+                publicProfileBooks = state.publicProfileBooks.map(::patch),
+                myUploads = state.myUploads.map(::patch),
+                bookmarks = state.bookmarks.map(::patch),
+                history = state.history.map(::patch),
+                adminPendingBooks = state.adminPendingBooks.map(::patch),
+                adminCatalogBooks = state.adminCatalogBooks.map(::patch),
+                relatedBooks = state.relatedBooks.map(::patch),
+                selectedBookEditions = state.selectedBookEditions.map(::patch),
+            )
+        }
+    }
+
+    private fun prepareCompressedCoverFile(uri: Uri): File? {
+        val resolver = getApplication<Application>().contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val srcW = bounds.outWidth
+        val srcH = bounds.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+        val maxSide = 960
+        var sample = 1
+        while (srcW / sample > maxSide * 2 || srcH / sample > maxSide * 2) sample *= 2
+        val decoded = resolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return null
+        val scale = minOf(maxSide.toFloat() / decoded.width, maxSide.toFloat() / decoded.height, 1f)
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            decoded
+        }
+        val useWebp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val ext = if (useWebp) "webp" else "jpg"
+        val format = if (useWebp) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.JPEG
+        val outFile = File(getApplication<Application>().cacheDir, "cover_edit_${System.currentTimeMillis()}.$ext")
+        try {
+            var quality = 86
+            while (quality >= 52) {
+                outFile.outputStream().use { fos -> scaled.compress(format, quality, fos) }
+                if (outFile.length() <= 220L * 1024L) break
+                quality -= 10
+            }
+            return outFile
+        } finally {
+            if (scaled !== decoded) scaled.recycle()
+            decoded.recycle()
+        }
+    }
+
+    fun refreshAdminHfAccounts() {
+        if (_uiState.value.prefs.session == null) return
+        if (_uiState.value.userProfile?.role?.equals("admin", ignoreCase = true) != true) return
+        val lang = _uiState.value.prefs.lang
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingHfAccounts = true) }
+            try {
+                val summary = withFreshAuth { fresh -> api.fetchAdminHfAccounts(fresh.accessToken) }
+                _uiState.update { it.copy(adminHfAccounts = summary, isLoadingHfAccounts = false) }
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(isLoadingHfAccounts = false, showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingHfAccounts = false,
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't load HF storage accounts.",
+                            fallbackBn = "HF স্টোরেজ অ্যাকাউন্ট লোড করা যায়নি।",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveAdminHfAccount(
+        token: String? = null,
+        repo: String? = null,
+        capacityGb: Double? = null,
+        usedGb: Double? = null,
+        label: String? = null,
+        active: Boolean? = null,
+        onSuccess: (() -> Unit)? = null,
+    ) {
+        if (_uiState.value.prefs.session == null) return
+        if (_uiState.value.userProfile?.role?.equals("admin", ignoreCase = true) != true) return
+        val lang = _uiState.value.prefs.lang
+        val isBn = lang == AppLang.BN
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingHfAccount = true) }
+            try {
+                val savedRepo = withFreshAuth { fresh ->
+                    api.upsertAdminHfAccount(
+                        accessToken = fresh.accessToken,
+                        token = token,
+                        repo = repo,
+                        capacityGb = capacityGb,
+                        usedGb = usedGb,
+                        label = label,
+                        active = active,
+                    )
+                }
+                _uiState.update {
+                    it.copy(
+                        isSavingHfAccount = false,
+                        snackbarMessage = if (isBn) "HF স্টোরেজ সেভ হয়েছে: $savedRepo" else "Saved HF storage: $savedRepo",
+                    )
+                }
+                onSuccess?.invoke()
+                refreshAdminHfAccounts()
+            } catch (e: SessionExpiredException) {
+                _uiState.update { it.copy(isSavingHfAccount = false, showAuthDialog = true, snackbarMessage = e.message) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSavingHfAccount = false,
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't save HF storage account.",
+                            fallbackBn = "HF স্টোরেজ সেভ করা যায়নি।",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun checkWorkerHealth(healthKey: String) {
+        if (_uiState.value.userProfile?.role?.equals("admin", ignoreCase = true) != true) return
+        val lang = _uiState.value.prefs.lang
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingHealth = true) }
+            try {
+                val status = api.fetchWorkerHealth(healthKey)
+                _uiState.update { it.copy(workerHealth = status, isCheckingHealth = false) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isCheckingHealth = false,
+                        snackbarMessage = HumanMessages.fromThrowable(
+                            throwable = e,
+                            lang = lang,
+                            fallbackEn = "Couldn't check Worker health.",
+                            fallbackBn = "সার্ভার স্ট্যাটাস দেখা যায়নি।",
+                        ),
+                    )
+                }
+            }
+        }
+    }
 
     companion object {
         private const val HOME_FEED_PAGE_SIZE = 10

@@ -3,6 +3,9 @@ package com.example.openshelf.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,6 +45,8 @@ import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PlaylistAdd
@@ -215,6 +220,9 @@ fun BookDetailScreen(
     onSelectPublicCollection: (BookCollection) -> Unit = {},
     onTogglePrivacy: (Book, Boolean) -> Unit = { _, _ -> },
     onDeleteOwnBook: (Book) -> Unit = {},
+    isUpdatingCover: Boolean = false,
+    onUpdateBookCover: (Book, Uri) -> Unit = { _, _ -> },
+    onDeleteBookCover: (Book) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -225,7 +233,15 @@ fun BookDetailScreen(
     var showAddToColDialog by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDeleteCoverConfirm by remember { mutableStateOf(false) }
     var showUnsavedReviewWarning by remember { mutableStateOf(false) }
+    val coverPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            onUpdateBookCover(book, uri)
+        }
+    }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var detailsExpanded by remember { mutableStateOf(false) }
     val cleanDescription = remember(book.description) {
@@ -810,6 +826,36 @@ fun BookDetailScreen(
                         )
                         if (canManageBook) {
                             DetailActionPill(
+                                icon = Icons.Outlined.Image,
+                                label = if (isUpdatingCover) {
+                                    if (isBn) "আপডেট হচ্ছে..." else "Updating..."
+                                } else {
+                                    if (isBn) "কভার বদলান" else "Change Cover"
+                                },
+                                active = isUpdatingCover,
+                                onClick = {
+                                    if (!isUpdatingCover) {
+                                        coverPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.testTag("detail_change_cover_button"),
+                            )
+                            if (!book.coverUrl.isNullOrBlank()) {
+                                DetailActionPill(
+                                    icon = Icons.Outlined.HideImage,
+                                    label = if (isBn) "কভার মুছুন" else "Remove Cover",
+                                    active = false,
+                                    onClick = {
+                                        if (!isUpdatingCover) {
+                                            showDeleteCoverConfirm = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("detail_remove_cover_button"),
+                                )
+                            }
+                            DetailActionPill(
                                 icon = if (book.isPrivate) Icons.Outlined.LockOpen else Icons.Filled.Lock,
                                 label = if (book.isPrivate) {
                                     if (isBn) "পাবলিক করুন" else "Make Public"
@@ -1326,6 +1372,40 @@ fun BookDetailScreen(
                 }
             } else {
                 null
+            },
+        )
+    }
+
+    if (showDeleteCoverConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteCoverConfirm = false },
+            containerColor = glass.sheetBg,
+            title = { Text(if (isBn) "কভার ছবি মুছবেন?" else "Remove Cover Image?") },
+            text = {
+                Text(
+                    if (isBn) {
+                        "\"${book.title}\" বইটির কভার ছবি সার্ভার থেকে মুছে যাবে।"
+                    } else {
+                        "This removes the custom cover image for \"${book.title}\" from storage."
+                    },
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteCoverConfirm = false
+                        onDeleteBookCover(book)
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("detail_confirm_remove_cover_button"),
+                ) {
+                    Text(if (isBn) "মুছে ফেলুন" else "Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteCoverConfirm = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
             },
         )
     }

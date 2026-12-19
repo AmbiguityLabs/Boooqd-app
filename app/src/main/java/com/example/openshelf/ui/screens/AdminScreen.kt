@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Add
@@ -27,16 +29,21 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,7 +79,10 @@ import com.example.openshelf.model.BookReport
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.Category
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.model.HfAccountsSummary
+import com.example.openshelf.model.HfStorageAccount
 import com.example.openshelf.model.UserProfile
+import com.example.openshelf.model.WorkerHealthStatus
 import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
@@ -89,7 +100,7 @@ import com.example.openshelf.ui.viewmodel.OpenShelfTab
 
 private val CATEGORY_SLUG_REGEX = Regex("""[^a-z0-9]+""")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AdminScreen(
     userProfile: UserProfile?,
@@ -123,12 +134,29 @@ fun AdminScreen(
     onSearchUsers: (String) -> Unit = {},
     onBanUser: (String, String?) -> Unit = { _, _ -> },
     onUnbanUser: (String) -> Unit = {},
+    hfAccounts: HfAccountsSummary? = null,
+    isLoadingHfAccounts: Boolean = false,
+    isSavingHfAccount: Boolean = false,
+    workerHealth: WorkerHealthStatus? = null,
+    isCheckingHealth: Boolean = false,
+    onRefreshHfAccounts: () -> Unit = {},
+    onSaveHfAccount: (
+        token: String?,
+        repo: String?,
+        capacityGb: Double?,
+        usedGb: Double?,
+        label: String?,
+        active: Boolean?,
+        onDone: () -> Unit,
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onCheckWorkerHealth: (String) -> Unit = {},
 ) {
     val isBn = lang == AppLang.BN
+    val isFullAdmin = userProfile?.role?.equals("admin", ignoreCase = true) == true
     val glass = LocalBoooqdGlass.current
     val scrollCollapse = LocalBoooqdScrollCollapse.current
     val celebration = LocalBoooqdCelebration.current
-    // 0 = Pending, 1 = All Books, 2 = Requests, 3 = Categories, 4 = Readers, 5 = Stats & Reports
+    // 0 = Pending, 1 = All Books, 2 = Requests, 3 = Categories, 4 = Readers, 5 = Stats & Reports, 6 = Storage (HF) & Health
     var activeSubTab by remember { mutableIntStateOf(0) }
     var rejectTargetBook by remember { mutableStateOf<Book?>(null) }
     var rejectReason by remember { mutableStateOf("") }
@@ -145,6 +173,17 @@ fun AdminScreen(
 
     var banTargetUser by remember { mutableStateOf<UserProfile?>(null) }
     var banReasonDraft by remember { mutableStateOf("") }
+
+    var showAddHfDialog by remember { mutableStateOf(false) }
+    var hfTokenInput by remember { mutableStateOf("") }
+    var hfRepoInput by remember { mutableStateOf("") }
+    var hfLabelInput by remember { mutableStateOf("") }
+    var hfCapacityInput by remember { mutableStateOf("") }
+    var editHfTarget by remember { mutableStateOf<HfStorageAccount?>(null) }
+    var editHfLabel by remember { mutableStateOf("") }
+    var editHfCapacity by remember { mutableStateOf("") }
+    var editHfUsed by remember { mutableStateOf("") }
+    var healthKeyInput by remember { mutableStateOf("") }
 
     LaunchedEffect(userProfile?.isAdminOrMod) {
         if (userProfile?.isAdminOrMod == true) {
@@ -315,6 +354,21 @@ fun AdminScreen(
                         onClick = { activeSubTab = 5 },
                         tag = "admin_tab_reports",
                     )
+                    if (isFullAdmin) {
+                        AdminSubTabChip(
+                            selected = activeSubTab == 6,
+                            label = if (isBn) "স্টোরেজ (HF)" else "Storage (HF)",
+                            count = hfAccounts?.totalKeys ?: 0,
+                            useBnDigits = useBnDigits,
+                            onClick = {
+                                activeSubTab = 6
+                                if (hfAccounts == null && !isLoadingHfAccounts) {
+                                    onRefreshHfAccounts()
+                                }
+                            },
+                            tag = "admin_tab_hf_storage",
+                        )
+                    }
                 }
             }
 
@@ -791,7 +845,7 @@ fun AdminScreen(
                     }
                 }
 
-                else -> {
+                5 -> {
                     adminStats?.let { stats ->
                         item(key = "admin_stats_card") {
                             BoooqdGlassSurface(
@@ -887,8 +941,501 @@ fun AdminScreen(
                         }
                     }
                 }
+
+                6 -> {
+                    item(key = "admin_hf_summary") {
+                        BoooqdGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Cloud,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Text(
+                                            text = if (isBn) "HF স্টোরেজ পুল" else "HF Storage Pool",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        IconButton(
+                                            onClick = onRefreshHfAccounts,
+                                            enabled = !isLoadingHfAccounts,
+                                            modifier = Modifier.testTag("admin_hf_refresh_button"),
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.Refresh,
+                                                contentDescription = if (isBn) "রিফ্রেশ" else "Refresh",
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { showAddHfDialog = true },
+                                            enabled = !isSavingHfAccount,
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                            modifier = Modifier.testTag("admin_hf_add_button"),
+                                        ) {
+                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(if (isBn) "যোগ করুন" else "Add")
+                                        }
+                                    }
+                                }
+
+                                if (isLoadingHfAccounts && hfAccounts == null) {
+                                    Text(
+                                        text = if (isBn) "স্টোরেজ পুল লোড হচ্ছে..." else "Loading HF storage accounts...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else if (hfAccounts != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceEvenly,
+                                    ) {
+                                        AdminStatMetric(
+                                            value = Formatters.number(hfAccounts.activeKeys, useBnDigits),
+                                            label = if (isBn) "সক্রিয়" else "Active",
+                                        )
+                                        AdminStatMetric(
+                                            value = Formatters.number(hfAccounts.totalKeys, useBnDigits),
+                                            label = if (isBn) "মোট কী" else "Total",
+                                        )
+                                        AdminStatMetric(
+                                            value = Formatters.number(hfAccounts.invalidKeys, useBnDigits),
+                                            label = if (isBn) "ত্রুটি" else "Invalid",
+                                        )
+                                        AdminStatMetric(
+                                            value = "${Formatters.number(hfAccounts.reservePct, useBnDigits)}%",
+                                            label = if (isBn) "রিজার্ভ" else "Reserve",
+                                        )
+                                    }
+                                    Text(
+                                        text = (if (isBn) "সোর্স: " else "Source: ") + hfAccounts.secretSource,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (isBn) "স্টোরেজ তথ্য পাওয়া যায়নি। রিফ্রেশ চাপুন।" else "No storage data yet. Tap Refresh.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val accounts = hfAccounts?.accounts.orEmpty()
+                    if (accounts.isEmpty() && !isLoadingHfAccounts) {
+                        item(key = "admin_hf_empty") {
+                            AdminEmptyCard(
+                                text = if (isBn) "কোনো HF স্টোরেজ অ্যাকাউন্ট পাওয়া যায়নি।" else "No Hugging Face storage accounts configured yet.",
+                            )
+                        }
+                    } else {
+                        itemsIndexed(accounts, key = { idx, acc -> "hf_${idx}_${acc.repo}_${acc.keyId}" }) { idx, acc ->
+                            val usageFraction = (acc.usagePct / 100.0).toFloat().coerceIn(0f, 1f)
+                            val capGb = if (acc.capacityBytes > 0L) acc.capacityBytes / (1024.0 * 1024.0 * 1024.0) else (acc.usedGb + acc.freeGb)
+                            val isHealthy = acc.status.equals("ok", ignoreCase = true)
+                            BoooqdGlassSurface(
+                                shape = RoundedCornerShape(20.dp),
+                                tone = BoooqdGlassTone.CARD,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .boooqdStaggeredEntrance(idx),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = acc.label.ifBlank { acc.repo.ifBlank { "Slot #${acc.slot}" } },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (acc.repo.isNotBlank()) {
+                                                Text(
+                                                    text = acc.repo,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Switch(
+                                            checked = acc.active,
+                                            enabled = !isSavingHfAccount && acc.repo.isNotBlank(),
+                                            onCheckedChange = { checked ->
+                                                onSaveHfAccount(null, acc.repo, null, null, null, checked) {}
+                                            },
+                                        )
+                                    }
+
+                                    LinearProgressIndicator(
+                                        progress = { usageFraction },
+                                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                                        color = if (isHealthy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = String.format(
+                                                Locale.US,
+                                                "%.1f / %.1f GB (%.0f%%) • %d books",
+                                                acc.usedGb,
+                                                capGb,
+                                                acc.usagePct,
+                                                acc.bookCount,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        if (acc.repo.isNotBlank()) {
+                                            IconButton(
+                                                onClick = {
+                                                    editHfTarget = acc
+                                                    editHfLabel = acc.label
+                                                    editHfCapacity = if (capGb > 0.0) String.format(Locale.US, "%.0f", capGb) else ""
+                                                    editHfUsed = String.format(Locale.US, "%.2f", acc.usedGb)
+                                                },
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.Edit,
+                                                    contentDescription = if (isBn) "সম্পাদনা" else "Edit",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (!acc.error.isNullOrBlank()) {
+                                        Text(
+                                            text = acc.error,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isHealthy) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            } else {
+                                                MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                                            },
+                                        ) {
+                                            Text(
+                                                text = acc.status.uppercase(Locale.US),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isHealthy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            )
+                                        }
+                                        if (acc.envVar.isNotBlank()) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                            ) {
+                                                Text(
+                                                    text = acc.envVar,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        } else if (acc.source.isNotBlank()) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                            ) {
+                                                Text(
+                                                    text = acc.source,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "admin_worker_health") {
+                        BoooqdGlassSurface(
+                            shape = RoundedCornerShape(22.dp),
+                            tone = BoooqdGlassTone.CARD,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.HealthAndSafety,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = if (isBn) "ব্যাকএন্ড হেলথ চেক (/health)" else "Worker Health (/health)",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = healthKeyInput,
+                                    onValueChange = { healthKeyInput = it },
+                                    label = { Text("X-Health-Key") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    colors = boooqdTextFieldColors(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_health_key_input"),
+                                )
+                                Button(
+                                    onClick = { onCheckWorkerHealth(healthKeyInput) },
+                                    enabled = !isCheckingHealth && healthKeyInput.isNotBlank(),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_check_health_button"),
+                                ) {
+                                    Text(
+                                        if (isCheckingHealth) {
+                                            if (isBn) "চেক করা হচ্ছে..." else "Checking..."
+                                        } else {
+                                            if (isBn) "সার্ভার স্ট্যাটাস দেখুন" else "Run Health Check"
+                                        },
+                                    )
+                                }
+
+                                workerHealth?.let { h ->
+                                    Text(
+                                        text = "${h.version.ifBlank { "PDFGate" }} • ${if (h.ok) "OK" else "DEGRADED"}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (h.ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        val diagPills = listOf(
+                                            "R2: ${if (h.r2) "ON" else "OFF"}",
+                                            "R2 Books: ${if (h.r2Books) "ON" else "OFF"}",
+                                            "KV: ${if (h.kv) "ON" else "OFF"}",
+                                            "HF Keys: ${h.hfKeysConfigured}",
+                                            "Turnstile: ${if (h.turnstile) "ON" else "OFF"}",
+                                            "Fast RPC: ${if (h.fastRpc) "ON" else "OFF"}",
+                                            "Token v2: ${if (h.tokenV2Encrypted) "ENC" else "RAW"}",
+                                            "RL IP/User: ${if (h.rlIp) "✓" else "✗"}/${if (h.rlUser) "✓" else "✗"}",
+                                        )
+                                        diagPills.forEach { pill ->
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                            ) {
+                                                Text(
+                                                    text = pill,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (h.timestamp.isNotBlank()) {
+                                        Text(
+                                            text = h.timestamp,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showAddHfDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isSavingHfAccount) showAddHfDialog = false },
+            containerColor = glass.sheetBg,
+            title = { Text(if (isBn) "নতুন HF স্টোরেজ যোগ করুন" else "Add HF Storage Account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = hfTokenInput,
+                        onValueChange = { hfTokenInput = it },
+                        label = { Text(if (isBn) "HF Write Token (hf_...)" else "HF Write Token (hf_...)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_hf_token_input"),
+                    )
+                    OutlinedTextField(
+                        value = hfRepoInput,
+                        onValueChange = { hfRepoInput = it },
+                        label = { Text(if (isBn) "Repo (ঐচ্ছিক, অটো-ডিটেক্ট)" else "Repo (optional, auto-detected)") },
+                        singleLine = true,
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = hfLabelInput,
+                        onValueChange = { hfLabelInput = it },
+                        label = { Text(if (isBn) "লেবেল (ঐচ্ছিক)" else "Label (optional)") },
+                        singleLine = true,
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = hfCapacityInput,
+                        onValueChange = { hfCapacityInput = it },
+                        label = { Text(if (isBn) "ক্ষমতা GB (ঐচ্ছিক)" else "Capacity GB (optional)") },
+                        singleLine = true,
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSavingHfAccount && hfTokenInput.isNotBlank(),
+                    onClick = {
+                        onSaveHfAccount(
+                            hfTokenInput.trim(),
+                            hfRepoInput.trim().ifBlank { null },
+                            hfCapacityInput.trim().toDoubleOrNull(),
+                            null,
+                            hfLabelInput.trim().ifBlank { null },
+                            true,
+                        ) {
+                            showAddHfDialog = false
+                            hfTokenInput = ""
+                            hfRepoInput = ""
+                            hfLabelInput = ""
+                            hfCapacityInput = ""
+                        }
+                    },
+                    modifier = Modifier.testTag("admin_hf_save_button"),
+                ) {
+                    Text(if (isSavingHfAccount) (if (isBn) "সেভ হচ্ছে..." else "Saving...") else (if (isBn) "সেভ" else "Save"))
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isSavingHfAccount, onClick = { showAddHfDialog = false }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
+    }
+
+    editHfTarget?.let { acc ->
+        AlertDialog(
+            onDismissRequest = { if (!isSavingHfAccount) editHfTarget = null },
+            containerColor = glass.sheetBg,
+            title = { Text(if (isBn) "HF অ্যাকাউন্ট সম্পাদনা" else "Edit HF Account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(acc.repo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        value = editHfLabel,
+                        onValueChange = { editHfLabel = it },
+                        label = { Text(if (isBn) "লেবেল" else "Label") },
+                        singleLine = true,
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = editHfCapacity,
+                        onValueChange = { editHfCapacity = it },
+                        label = { Text(if (isBn) "ক্ষমতা GB" else "Capacity GB") },
+                        singleLine = true,
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = editHfUsed,
+                        onValueChange = { editHfUsed = it },
+                        label = { Text(if (isBn) "ব্যবহৃত GB" else "Used GB") },
+                        singleLine = true,
+                        colors = boooqdTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSavingHfAccount,
+                    onClick = {
+                        onSaveHfAccount(
+                            null,
+                            acc.repo,
+                            editHfCapacity.trim().toDoubleOrNull(),
+                            editHfUsed.trim().toDoubleOrNull(),
+                            editHfLabel.trim().ifBlank { null },
+                            acc.active,
+                        ) {
+                            editHfTarget = null
+                        }
+                    },
+                ) {
+                    Text(if (isBn) "আপডেট" else "Update")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isSavingHfAccount, onClick = { editHfTarget = null }) {
+                    Text(if (isBn) "বাতিল" else "Cancel")
+                }
+            },
+        )
     }
 
     rejectTargetBook?.let { book ->

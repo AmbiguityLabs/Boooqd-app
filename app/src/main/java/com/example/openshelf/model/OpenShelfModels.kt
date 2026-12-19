@@ -927,6 +927,63 @@ data class AdminStats(
 )
 
 @Immutable
+data class HfStorageAccount(
+    val slot: Int = 0,
+    val keyId: String = "",
+    val envVar: String = "",
+    val repo: String = "",
+    val label: String = "",
+    val source: String = "",
+    val status: String = "ok",
+    val active: Boolean = true,
+    val error: String? = null,
+    val bookCount: Int = 0,
+    val usedBytes: Long = 0L,
+    val capacityBytes: Long = 0L,
+    val usedGb: Double = 0.0,
+    val freeGb: Double = 0.0,
+    val usableFreeGb: Double = 0.0,
+    val usagePct: Double = 0.0,
+    val createdAt: String? = null,
+)
+
+@Immutable
+data class HfAccountsSummary(
+    val reservePct: Int = 20,
+    val secretSource: String = "none",
+    val totalKeys: Int = 0,
+    val activeKeys: Int = 0,
+    val invalidKeys: Int = 0,
+    val accounts: List<HfStorageAccount> = emptyList(),
+)
+
+@Immutable
+data class WorkerHealthStatus(
+    val ok: Boolean = false,
+    val version: String = "",
+    val domainLock: Boolean = false,
+    val edgeCacheR2Only: Boolean = false,
+    val fastRpc: Boolean = false,
+    val tokenV2Encrypted: Boolean = false,
+    val r2: Boolean = false,
+    val r2Books: Boolean = false,
+    val r2BudgetMb: Int = 0,
+    val r2MaxMb: Int = 0,
+    val r2PromoteHits: Int = 0,
+    val r2IdleDays: Int = 0,
+    val r2Evict: String = "",
+    val hfReservePct: Int = 20,
+    val hfTokenSource: String = "none",
+    val hfKeysConfigured: Int = 0,
+    val kv: Boolean = false,
+    val rlIp: Boolean = false,
+    val rlUser: Boolean = false,
+    val turnstile: Boolean = false,
+    val jwksCached: Int = 0,
+    val timestamp: String = "",
+)
+
+@Immutable
 data class CloudPageMark(
     val id: String,
     val bookId: String,
