@@ -195,9 +195,13 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdGlassFrost
+import com.example.openshelf.ui.theme.PrismWarpTouchState
 import com.example.openshelf.ui.theme.boooqdGlassHoverPop
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdPrismLensEffect
+import com.example.openshelf.ui.theme.drawPrismWarpGlassInterior
+import com.example.openshelf.ui.theme.prismPointerWarp
+import com.example.openshelf.ui.theme.rememberPrismShaderHandle
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -1406,12 +1410,26 @@ private object BoooqdFrostGrainTile {
 }
 
 /**
- * Shared Frosted Glass Backdrop:
- * - At rest (transparentProgress = 0f): true GPU-blurred backdrop (Android 12+) beneath a calm,
- *   light translucent veil (NOT solid), with zero harsh white shine on dark mode.
- * - On click, touch, hold, scrub, or hover (transparentProgress -> 1f): smoothly dials blur down
- *   and drops tint opacity so the surface transitions into crystal-clear transparent glass alongside
- *   the popping LiquidGlassSlidingLens.
+ * Draw-phase specification for punching a selective transparent Liquid Glass window
+ * out of the surrounding solid/frosted bar without full-screen GraphicsLayer capture.
+ */
+data class LensCutoutSpec(
+    val leftPx: Float,
+    val topPx: Float,
+    val widthPx: Float,
+    val heightPx: Float,
+    val cornerRadiusPx: Float,
+    val alpha: Float,
+)
+
+/**
+ * Shared Navigation Bar Backdrop:
+ * - Solid 2D mode (barBgOpacity >= 0.96f, blur <= 0.05f): crisp 100% opaque flat surface with clean 2D edges
+ *   and zero drop shadow or frost noise.
+ * - Frosted / Glass mode: translucent tint veil with subtle micro-frost grain.
+ * - Selective Liquid Glass cutout: when [cutoutLensProvider] returns an active contour, uses
+ *   `CompositingStrategy.Offscreen` + `BlendMode.DstOut` to turn ONLY that specific area transparent
+ *   while keeping the rest of the bar solid.
  */
 @Composable
 fun BoooqdFrostedGlassBackdrop(
@@ -1428,6 +1446,7 @@ fun BoooqdFrostedGlassBackdrop(
     blurStrengthOverride: Float? = null,
     borderWidthDp: Float? = null,
     borderOpacityOverride: Float? = null,
+    cutoutLensProvider: (() -> LensCutoutSpec?)? = null,
 ) {
     val clampedFrost = frostLevel.coerceIn(0.25f, 1.0f)
     val p = transparentProgress.coerceIn(0f, 1f)
@@ -1437,8 +1456,10 @@ fun BoooqdFrostedGlassBackdrop(
     val canHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null && !backdrop.isFailed && !isPopover
     val selfRootOffset = remember { BoooqdOffsetHolder() }
 
-    // Full blur at rest (~22.5dp..30dp or user-configured blurStrength), clearing cleanly with p
     val baseBlurFactor = blurStrengthOverride?.coerceIn(0f, 1f) ?: (0.65f + 0.35f * clampedFrost)
+    val restOpacity = bgOpacityOverride?.coerceIn(0.05f, 1.0f)
+    val isSolid2d = !isPopover && restOpacity != null && restOpacity >= 0.96f && baseBlurFactor <= 0.05f
+
     val fullBlurDp = 32f * baseBlurFactor
     val activeBlurDp = fullBlurDp * (1f - p)
     val activeBlurPx = with(density) { activeBlurDp.dp.toPx() }
@@ -1451,15 +1472,22 @@ fun BoooqdFrostedGlassBackdrop(
         null
     }
 
-    // Translucent tint veil — never flat solid when live blur is active, zero white shine on black
+    // Solid 2D bar uses crisp opaque theme surface color; frosted/glass uses translucent veil
     val fillTint = when {
         isDark && isPopover -> Color(0xFF121216).copy(alpha = 0.90f)
         isPopover -> Color(0xFFFBFBFD).copy(alpha = 0.92f)
-        bgOpacityOverride != null -> {
-            val restAlpha = bgOpacityOverride.coerceIn(0.05f, 0.96f)
-            val activeAlpha = (restAlpha * 0.28f).coerceAtLeast(0.05f)
+        isSolid2d -> {
+            val solidCol = if (isDark) {
+                Color(0xFF121318)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+            solidCol.copy(alpha = restOpacity)
+        }
+        restOpacity != null -> {
+            val activeAlpha = (restOpacity * 0.28f).coerceAtLeast(0.05f)
             val baseCol = if (isDark) Color(0xFF0A0A0D) else Color(0xFFF7F8FC)
-            baseCol.copy(alpha = restAlpha + (activeAlpha - restAlpha) * p)
+            baseCol.copy(alpha = restOpacity + (activeAlpha - restOpacity) * p)
         }
         isDark && canHardwareBlur -> {
             val restAlpha = 0.36f + 0.12f * clampedFrost
@@ -1483,7 +1511,7 @@ fun BoooqdFrostedGlassBackdrop(
         }
     }
 
-    // Delicate uniform hairline edge — zero loud white shine on dark mode
+    // Crisp 2D edge stroke or subtle glass hairline
     val resolvedBorderAlpha = borderOpacityOverride?.coerceIn(0f, 0.95f) ?: if (isDark) {
         if (isPopover) 0.10f else (0.07f + 0.06f * p)
     } else {
@@ -1496,8 +1524,20 @@ fun BoooqdFrostedGlassBackdrop(
         Color.Black.copy(alpha = resolvedBorderAlpha)
     }
 
-    val grainBrush = BoooqdFrostGrainTile.brush
-    val grainAlpha = (0.020f + 0.015f * clampedFrost) * (1f - 0.75f * p) * baseBlurFactor.coerceIn(0.15f, 1f)
+    val grainBrush = if (baseBlurFactor <= 0.05f || isSolid2d) null else BoooqdFrostGrainTile.brush
+    val grainAlpha = if (grainBrush == null) {
+        0f
+    } else {
+        (0.020f + 0.015f * clampedFrost) * (1f - 0.75f * p) * baseBlurFactor.coerceIn(0.15f, 1f)
+    }
+
+    val shadowElevation = when {
+        isSolid2d -> 0.dp
+        isDark && isPopover -> 10.dp
+        isDark -> (0f + 5f * p).dp
+        isPopover -> 14.dp
+        else -> (4f + 5f * p).dp
+    }
 
     Box(
         modifier = modifier
@@ -1508,16 +1548,18 @@ fun BoooqdFrostedGlassBackdrop(
                     Modifier
                 },
             )
-            .shadow(
-                elevation = if (isDark) {
-                    if (isPopover) 10.dp else (0f + 5f * p).dp
+            .then(
+                if (shadowElevation > 0.dp) {
+                    Modifier.shadow(
+                        elevation = shadowElevation,
+                        shape = shape,
+                        clip = false,
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else if (isPopover) 0.16f else 0.10f),
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else if (isPopover) 0.08f else 0.05f),
+                    )
                 } else {
-                    if (isPopover) 14.dp else (4f + 5f * p).dp
+                    Modifier
                 },
-                shape = shape,
-                clip = false,
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else if (isPopover) 0.16f else 0.10f),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else if (isPopover) 0.08f else 0.05f),
             )
             .clip(shape),
     ) {
@@ -1550,10 +1592,33 @@ fun BoooqdFrostedGlassBackdrop(
             )
         }
 
-        // Clean translucent tint veil + whisper-subtle frost grain + hairline edge
+        // Solid / translucent surface + optional frost grain + 2D border, with selective DstOut transparent cutout
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .then(
+                    if (cutoutLensProvider != null) {
+                        Modifier
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                val cut = cutoutLensProvider()
+                                if (cut != null && cut.alpha > 0.005f && cut.widthPx > 0f && cut.heightPx > 0f) {
+                                    drawRoundRect(
+                                        color = Color.Black.copy(alpha = cut.alpha.coerceIn(0f, 1f)),
+                                        topLeft = Offset(cut.leftPx, cut.topPx),
+                                        size = Size(cut.widthPx, cut.heightPx),
+                                        cornerRadius = CornerRadius(cut.cornerRadiusPx, cut.cornerRadiusPx),
+                                        blendMode = BlendMode.DstOut,
+                                    )
+                                }
+                            }
+                    } else {
+                        Modifier
+                    },
+                )
                 .background(fillTint, shape)
                 .then(
                     if (grainBrush != null && grainAlpha > 0.004f) {
@@ -1593,6 +1658,7 @@ private fun EdgelessGlassBackdrop(
     blurStrengthOverride: Float? = null,
     borderWidthDp: Float? = null,
     borderOpacityOverride: Float? = null,
+    cutoutLensProvider: (() -> LensCutoutSpec?)? = null,
 ) {
     BoooqdFrostedGlassBackdrop(
         glassStyle = glassStyle,
@@ -1606,6 +1672,7 @@ private fun EdgelessGlassBackdrop(
         blurStrengthOverride = blurStrengthOverride,
         borderWidthDp = borderWidthDp,
         borderOpacityOverride = borderOpacityOverride,
+        cutoutLensProvider = cutoutLensProvider,
         modifier = modifier,
     )
 }
@@ -1839,9 +1906,11 @@ fun BoooqdSelectedBorderOverlay(
 }
 
 /**
- * Touch/hover-only optical Liquid Glass pop lens:
- * - Deblurs the live scrolling background STRICTLY inside this smooth rounded contour
- *   while the rest of the capsule around it remains fully blurred.
+ * Touch/hover-only optical Liquid Glass lens:
+ * - Sits directly over the punched-out transparent contour in the solid bar (`deblurInsideLens`)
+ *   with zero opaque fill or murky inner shadow so the live content behind shines straight through.
+ * - Uses the hardware AGSL optical prism shader on API 33+ (safe gradient meniscus fallback below)
+ *   for curved catchlights & convex bevel edges around the transparent window.
  */
 @Composable
 private fun LiquidGlassSlidingLens(
@@ -1862,22 +1931,32 @@ private fun LiquidGlassSlidingLens(
     originInRootProvider: (() -> Offset)? = null,
 ) {
     val backdrop = if (useLiveBackdrop && deblurInsideLens) LocalBoooqdBackdrop.current else null
+    val glass = LocalBoooqdGlass.current
     val baseSurfaceBg = MaterialTheme.colorScheme.background
     val grainBrush = BoooqdFrostGrainTile.brush
+    val prismShader = rememberPrismShaderHandle()
+    val prismTouchState = remember { PrismWarpTouchState() }
 
     Box(
         modifier = modifier
-            .shadow(
-                elevation = if (isDark) {
-                    if (activeMotion) 6.dp else 3.dp
+            .then(
+                if (!deblurInsideLens) {
+                    Modifier.shadow(
+                        elevation = if (isDark) {
+                            if (activeMotion) 6.dp else 3.dp
+                        } else {
+                            if (activeMotion) 9.dp else 5.dp
+                        },
+                        shape = shape,
+                        clip = false,
+                        spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.15f),
+                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.07f),
+                    )
                 } else {
-                    if (activeMotion) 9.dp else 5.dp
+                    Modifier
                 },
-                shape = shape,
-                clip = false,
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.44f else 0.15f),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.07f),
             )
+            .prismPointerWarp(prismTouchState, enabled = true)
             .graphicsLayer {
                 clip = true
                 this.shape = shape
@@ -1889,7 +1968,7 @@ private fun LiquidGlassSlidingLens(
                 val r = cornerRadiusDp?.dp?.toPx()?.coerceIn(0f, maxR) ?: (minOf(w, h) * cornerRadiusFraction)
                 val cr = CornerRadius(r, r)
 
-                // 0. Live UNBLURRED (deblurred) background strictly inside this round glass area
+                // 0. Optional live backdrop layer when explicitly enabled
                 if (backdrop != null && !backdrop.isFailed && !backdrop.layer.isReleased &&
                     backdrop.layer.size.width > 0 && backdrop.layer.size.height > 0
                 ) {
@@ -1908,39 +1987,38 @@ private fun LiquidGlassSlidingLens(
                     }
                 }
 
-                // 1. Ultra-light crystal-clear glass tint
+                // 1. Crystal-clear glass interior tint (extra subtle when transparent cutout is active)
                 drawRoundRect(
-                    color = if (isDark) {
-                        Color(0xFF0A0A0D).copy(alpha = 0.08f)
+                    color = if (deblurInsideLens) {
+                        if (isDark) Color(0xFF0A0A0D).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.08f)
                     } else {
-                        Color.White.copy(alpha = 0.14f)
+                        if (isDark) Color(0xFF0A0A0D).copy(alpha = 0.12f) else Color.White.copy(alpha = 0.20f)
                     },
                     cornerRadius = cr,
                 )
 
-                // 2. Whisper-subtle frost grain
-                if (grainBrush != null) {
-                    drawRoundRect(brush = grainBrush, cornerRadius = cr, alpha = 0.010f)
-                }
-
-                // 3. Smooth round upper meniscus catchlight
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to if (isDark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.46f),
-                        0.26f to Color.Transparent,
-                        0.76f to Color.Transparent,
-                        1.0f to if (isDark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.32f),
-                    ),
-                    cornerRadius = cr,
+                // 2. Optical AGSL bevel specular rim & curved meniscus catchlights
+                drawPrismWarpGlassInterior(
+                    glass = glass,
+                    cornerRadiusPx = r,
+                    phaseRad = if (activeMotion) 1.35f else 0.72f,
+                    touchState = prismTouchState,
+                    prismStrength = if (activeMotion) 1.15f else 0.90f,
+                    cachedShader = prismShader,
                 )
+
+                // 3. Whisper-subtle frost grain only when lens isn't pure clear cutout
+                if (!deblurInsideLens && grainBrush != null) {
+                    drawRoundRect(brush = grainBrush, cornerRadius = cr, alpha = 0.012f * frostLevel.coerceIn(0.25f, 1f))
+                }
 
                 // 4. Gentle side depth shading for convex optical dome feel
                 drawRoundRect(
                     brush = Brush.horizontalGradient(
-                        0.0f to (if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0F172A).copy(alpha = 0.045f)),
+                        0.0f to (if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.055f)),
                         0.18f to Color.Transparent,
                         0.82f to Color.Transparent,
-                        1.0f to (if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFF0F172A).copy(alpha = 0.045f)),
+                        1.0f to (if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.055f)),
                     ),
                     cornerRadius = cr,
                 )
@@ -2017,7 +2095,7 @@ fun BoooqdUpgradedBottomBar(
     LaunchedEffect(tapLensPulseToken) {
         if (tapLensPulseToken > 0) {
             tapLensActive = true
-            delay(260L)
+            delay(380L)
             tapLensActive = false
         }
     }
@@ -2025,7 +2103,7 @@ fun BoooqdUpgradedBottomBar(
     LaunchedEffect(hubTapLensToken) {
         if (hubTapLensToken > 0) {
             hubTapLensActive = true
-            delay(260L)
+            delay(380L)
             hubTapLensActive = false
         }
     }
@@ -2494,7 +2572,13 @@ fun BoooqdUpgradedBottomBar(
                             label = "nav_lens_pop",
                         )
 
-                        // Layer 1: Full-Blur Capsule honoring every user customization knob
+                        val padPx = with(density) { horizontalPad.toPx() }
+                        val slotPx = with(density) { slotWidth.toPx() }
+                        val lensHeightPx = with(density) { lensHeight.toPx() }
+                        val barHeightPx = with(density) { barHeight.toPx() }
+                        val selectedCornerPx = with(density) { safeNav.selectedRoundnessDp.dp.toPx() }
+
+                        // Layer 1: Solid 2D / Blur Capsule with selective DstOut transparent cutout ONLY under active lens
                         EdgelessGlassBackdrop(
                             glassStyle = glassStyle,
                             isDark = glass.isDark,
@@ -2506,13 +2590,41 @@ fun BoooqdUpgradedBottomBar(
                             blurStrengthOverride = safeNav.barBlurStrength,
                             borderWidthDp = safeNav.barBorderWidthDp,
                             borderOpacityOverride = safeNav.barBorderOpacity,
+                            cutoutLensProvider = if (safeNav.deblurInsideLens) {
+                                {
+                                    val p = lensPopProgress.coerceIn(0f, 1f)
+                                    if (p <= 0.01f) {
+                                        null
+                                    } else {
+                                        val liveSlot = animatedSlot.coerceIn(0f, maxIdx.toFloat())
+                                        val travel = abs(liveSlot - desiredSlot).coerceIn(0f, 1f)
+                                        val liquidStretch = if (reducedMotion) 0f else travel * 0.022f
+                                        val uniformPopScale = 0.90f + 0.22f * p
+                                        val sx = uniformPopScale + liquidStretch
+                                        val sy = uniformPopScale
+                                        val cutW = slotPx * sx
+                                        val cutH = lensHeightPx * sy
+                                        val centerX = padPx + liveSlot * slotPx + slotPx * 0.5f
+                                        val centerY = barHeightPx * 0.5f
+                                        val cutR = minOf(selectedCornerPx * sy, minOf(cutW, cutH) * 0.5f).coerceAtLeast(0f)
+                                        LensCutoutSpec(
+                                            leftPx = centerX - cutW * 0.5f,
+                                            topPx = centerY - cutH * 0.5f,
+                                            widthPx = cutW,
+                                            heightPx = cutH,
+                                            cornerRadiusPx = cutR,
+                                            alpha = p,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
 
                         // Layer 1.5: Persistent Selected Border/Indicator (when user enables Always Visible)
                         if (safeNav.indicatorAlwaysVisible && activeMainIdx >= 0) {
-                            val padPx = with(density) { horizontalPad.toPx() }
-                            val slotPx = with(density) { slotWidth.toPx() }
                             val persistentSlot = if (capsuleGlassActive) animatedSlot else activeMainIdx.toFloat()
                             BoooqdSelectedBorderOverlay(
                                 style = safeNav.selectedBorderStyle,
@@ -2531,11 +2643,8 @@ fun BoooqdUpgradedBottomBar(
                             )
                         }
 
-                        // Layer 2: Round Liquid Glass Lens — deblurs ONLY this specific rounded area
+                        // Layer 2: Liquid Glass Lens — renders specular meniscus rim right over the transparent hole
                         if (lensPopProgress > 0.01f) {
-                            val padPx = with(density) { horizontalPad.toPx() }
-                            val slotPx = with(density) { slotWidth.toPx() }
-
                             LiquidGlassSlidingLens(
                                 glassStyle = glassStyle,
                                 isDark = glass.isDark,
@@ -2563,7 +2672,7 @@ fun BoooqdUpgradedBottomBar(
                                         val travel = abs(liveSlot - desiredSlot).coerceIn(0f, 1f)
                                         val liquidStretch = if (reducedMotion) 0f else travel * 0.022f
                                         val p = lensPopProgress
-                                        val uniformPopScale = 0.90f + 0.26f * p
+                                        val uniformPopScale = 0.90f + 0.22f * p
 
                                         translationX = padPx + liveSlot * slotPx
                                         scaleX = uniformPopScale + liquidStretch
@@ -2787,7 +2896,11 @@ fun BoooqdUpgradedBottomBar(
                                 },
                             ),
                     ) {
-                        // Outer orb rim stays full blur always; only the inner round glass lens deblurs
+                        val hubOrbPx = with(density) { barHeight.toPx() }
+                        val hubInnerPx = with(density) { (barHeight - 8.dp).coerceAtLeast(1.dp).toPx() }
+                        val hubSelectedCornerPx = with(density) { safeNav.selectedRoundnessDp.dp.toPx() }
+
+                        // Outer orb stays solid 2D (or blurred); only the inner lens turns transparent on click/hover
                         EdgelessGlassBackdrop(
                             glassStyle = glassStyle,
                             isDark = glass.isDark,
@@ -2799,6 +2912,29 @@ fun BoooqdUpgradedBottomBar(
                             blurStrengthOverride = safeNav.barBlurStrength,
                             borderWidthDp = safeNav.barBorderWidthDp,
                             borderOpacityOverride = safeNav.barBorderOpacity,
+                            cutoutLensProvider = if (safeNav.deblurInsideLens) {
+                                {
+                                    val p = hubLensPopProgress.coerceIn(0f, 1f)
+                                    if (p <= 0.01f) {
+                                        null
+                                    } else {
+                                        val s = 0.90f + 0.22f * p
+                                        val cutSize = hubInnerPx * s
+                                        val offset = (hubOrbPx - cutSize) * 0.5f
+                                        val cutR = minOf(hubSelectedCornerPx * s, cutSize * 0.5f).coerceAtLeast(0f)
+                                        LensCutoutSpec(
+                                            leftPx = offset,
+                                            topPx = offset,
+                                            widthPx = cutSize,
+                                            heightPx = cutSize,
+                                            cornerRadiusPx = cutR,
+                                            alpha = p,
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (safeNav.indicatorAlwaysVisible && isHubActive) {

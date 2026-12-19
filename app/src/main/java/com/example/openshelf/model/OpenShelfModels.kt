@@ -48,14 +48,14 @@ enum class NavFontWeightMode(val labelEn: String, val labelBn: String, val level
 
 @Immutable
 data class BottomNavPrefs(
-    val activePresetId: String = "liquid_focus",
+    val activePresetId: String = "solid_2d_lens",
     val barHeightDp: Float = 60f,
     val barWidthFraction: Float = 1.0f,
-    val barRoundnessDp: Float = 32f,
-    val barBgOpacity: Float = 0.42f,
-    val barBlurStrength: Float = 0.85f,
-    val barBorderWidthDp: Float = 0.65f,
-    val barBorderOpacity: Float = 0.08f,
+    val barRoundnessDp: Float = 16f,
+    val barBgOpacity: Float = 1.0f,
+    val barBlurStrength: Float = 0.0f,
+    val barBorderWidthDp: Float = 1.2f,
+    val barBorderOpacity: Float = 0.22f,
     val iconSizeDp: Float = 21f,
     val labelSizeSp: Float = 9.5f,
     val fontWeight: NavFontWeightMode = NavFontWeightMode.BOLD,
@@ -64,9 +64,9 @@ data class BottomNavPrefs(
     val showHubOrb: Boolean = true,
     val hiddenTabs: Set<String> = emptySet(),
     val selectedBorderStyle: NavSelectedBorderStyle = NavSelectedBorderStyle.GRADIENT,
-    val selectedRoundnessDp: Float = 28f,
+    val selectedRoundnessDp: Float = 14f,
     val selectedBorderWidthDp: Float = 1.2f,
-    val selectedBorderOpacity: Float = 0.45f,
+    val selectedBorderOpacity: Float = 0.50f,
     val indicatorAlwaysVisible: Boolean = false,
     val deblurInsideLens: Boolean = true,
 ) {
@@ -74,7 +74,7 @@ data class BottomNavPrefs(
         barHeightDp = barHeightDp.coerceIn(48f, 74f),
         barWidthFraction = barWidthFraction.coerceIn(0.76f, 1.0f),
         barRoundnessDp = barRoundnessDp.coerceIn(0f, 38f),
-        barBgOpacity = barBgOpacity.coerceIn(0.05f, 0.96f),
+        barBgOpacity = barBgOpacity.coerceIn(0.05f, 1.0f),
         barBlurStrength = barBlurStrength.coerceIn(0f, 1.0f),
         barBorderWidthDp = barBorderWidthDp.coerceIn(0f, 3.0f),
         barBorderOpacity = barBorderOpacity.coerceIn(0f, 0.85f),
@@ -102,7 +102,20 @@ data class NavBarPreset(
 
 val BOOOQD_NAV_PRESETS: List<NavBarPreset> = listOf(
     NavBarPreset(
-        "liquid_focus", "Liquid Focus", "লিকুইড ফোকাস", "Default", "ডিফল্ট",
+        "solid_2d_lens", "Solid 2D", "সলিড ২ডি", "Default", "ডিফল্ট",
+        BottomNavPrefs(
+            activePresetId = "solid_2d_lens",
+            barHeightDp = 60f, barWidthFraction = 1f, barRoundnessDp = 16f,
+            barBgOpacity = 1.0f, barBlurStrength = 0.0f, barBorderWidthDp = 1.2f, barBorderOpacity = 0.22f,
+            iconSizeDp = 21f, labelSizeSp = 9.5f, fontWeight = NavFontWeightMode.BOLD,
+            showLabels = true, activeLabelOnly = false, showHubOrb = true,
+            selectedBorderStyle = NavSelectedBorderStyle.GRADIENT, selectedRoundnessDp = 14f,
+            selectedBorderWidthDp = 1.2f, selectedBorderOpacity = 0.50f,
+            indicatorAlwaysVisible = false, deblurInsideLens = true,
+        ),
+    ),
+    NavBarPreset(
+        "liquid_focus", "Liquid Focus", "লিকুইড ফোকাস", "Glass", "গ্লাস",
         BottomNavPrefs(
             activePresetId = "liquid_focus",
             barHeightDp = 60f, barWidthFraction = 1f, barRoundnessDp = 32f,

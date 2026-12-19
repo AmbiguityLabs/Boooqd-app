@@ -69,12 +69,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -255,16 +258,23 @@ fun NavBarLivePreviewStage(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
+                    val isSolid2dPreview = navPrefs.barBgOpacity >= 0.96f && navPrefs.barBlurStrength <= 0.05f
                     // Main capsule bar
                     BoxWithConstraints(
                         modifier = Modifier
                             .width(capsuleW)
                             .height(barHeight)
-                            .shadow(
-                                elevation = if (isDark) 6.dp else 10.dp,
-                                shape = barShape,
-                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
-                                spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.16f),
+                            .then(
+                                if (!isSolid2dPreview) {
+                                    Modifier.shadow(
+                                        elevation = if (isDark) 6.dp else 10.dp,
+                                        shape = barShape,
+                                        ambientColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.14f),
+                                        spotColor = Color.Black.copy(alpha = if (isDark) 0.45f else 0.16f),
+                                    )
+                                } else {
+                                    Modifier
+                                },
                             )
                             .clip(barShape),
                     ) {
@@ -272,61 +282,96 @@ fun NavBarLivePreviewStage(
                         val padH = 5.dp
                         val innerW = (capW - padH * 2).coerceAtLeast(40.dp)
                         val slotW = innerW / visibleTabs.size.coerceAtLeast(1)
+                        val lensW = slotW.coerceAtLeast(44.dp)
+                        val lensH = (barHeight - 8.dp).coerceAtLeast(36.dp)
+                        val lensOffsetX = padH + slotW * animatedActiveSlot + (slotW - lensW) * 0.5f
 
-                        // Permanently blurred backdrop copy inside capsule so blur strength & opacity react live
+                        // Solid 2D / blurred bar layer with selective DstOut transparent cutout strictly under active lens
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (navPrefs.deblurInsideLens) {
+                                        Modifier
+                                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                            .drawWithContent {
+                                                drawContent()
+                                                if (lensVisibility > 0.01f) {
+                                                    val cutW = lensW.toPx() * lensScale
+                                                    val cutH = lensH.toPx() * lensScale
+                                                    val centerX = (lensOffsetX + lensW * 0.5f).toPx()
+                                                    val centerY = (barHeight * 0.5f).toPx()
+                                                    val cutR = minOf(
+                                                        navPrefs.selectedRoundnessDp.dp.toPx() * lensScale,
+                                                        minOf(cutW, cutH) * 0.5f,
+                                                    ).coerceAtLeast(0f)
+                                                    drawRoundRect(
+                                                        color = Color.Black.copy(alpha = lensVisibility.coerceIn(0f, 1f)),
+                                                        topLeft = Offset(centerX - cutW * 0.5f, centerY - cutH * 0.5f),
+                                                        size = Size(cutW, cutH),
+                                                        cornerRadius = CornerRadius(cutR, cutR),
+                                                        blendMode = BlendMode.DstOut,
+                                                    )
+                                                }
+                                            }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
-                            PreviewEditorialBackdrop(
-                                isDark = isDark,
-                                accentColor = accentColor,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navPrefs.barBlurStrength > 0.02f) {
-                                            Modifier.blur((navPrefs.barBlurStrength * 18f).dp)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            )
+                            if (!isSolid2dPreview) {
+                                PreviewEditorialBackdrop(
+                                    isDark = isDark,
+                                    accentColor = accentColor,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && navPrefs.barBlurStrength > 0.02f) {
+                                                Modifier.blur((navPrefs.barBlurStrength * 18f).dp)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(barBgBase.copy(alpha = navPrefs.barBgOpacity)),
-                            )
-                            // Subtle soft tint without harsh glare on OLED black
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = if (isDark) 0.02f else 0.16f),
-                                            Color.Transparent,
-                                            accentColor.copy(alpha = if (isDark) 0.04f else 0.03f),
-                                        ),
+                                    .background(
+                                        (if (isSolid2dPreview && isDark) Color(0xFF121318) else barBgBase)
+                                            .copy(alpha = navPrefs.barBgOpacity.coerceIn(0.05f, 1.0f)),
                                     ),
+                            )
+                            if (!isSolid2dPreview) {
+                                // Subtle soft tint without harsh glare on OLED black
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.White.copy(alpha = if (isDark) 0.02f else 0.16f),
+                                                Color.Transparent,
+                                                accentColor.copy(alpha = if (isDark) 0.04f else 0.03f),
+                                            ),
+                                        ),
+                                    )
+                                }
+                            }
+                            // Capsule outer border (crisp 2D edge)
+                            if (navPrefs.barBorderWidthDp > 0.05f && navPrefs.barBorderOpacity > 0.01f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .border(
+                                            width = navPrefs.barBorderWidthDp.dp,
+                                            color = barBorderBase.copy(alpha = navPrefs.barBorderOpacity),
+                                            shape = barShape,
+                                        ),
                                 )
                             }
                         }
 
-                        // Capsule outer border
-                        if (navPrefs.barBorderWidthDp > 0.05f && navPrefs.barBorderOpacity > 0.01f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .border(
-                                        width = navPrefs.barBorderWidthDp.dp,
-                                        color = barBorderBase.copy(alpha = navPrefs.barBorderOpacity),
-                                        shape = barShape,
-                                    ),
-                            )
-                        }
-
                         // Sliding circular lens (deblurs locally when enabled!)
                         if (lensVisibility > 0.01f) {
-                            val lensW = slotW.coerceAtLeast(44.dp)
-                            val lensH = (barHeight - 8.dp).coerceAtLeast(36.dp)
-                            val lensOffsetX = padH + slotW * animatedActiveSlot + (slotW - lensW) * 0.5f
 
                             Box(
                                 modifier = Modifier
@@ -697,7 +742,7 @@ private fun PresetMiniCard(
                             .clip(miniBarShape)
                             .background(
                                 (if (isDark) Color(0xFF121216) else Color.White).copy(
-                                    alpha = p.barBgOpacity.coerceIn(0.18f, 0.94f),
+                                    alpha = p.barBgOpacity.coerceIn(0.18f, 1.0f),
                                 ),
                             )
                             .border(
@@ -1070,7 +1115,7 @@ fun NavBarStudioInspector(
                         label = if (isBn) "অপাসিটি" else "Opacity",
                         valueLabel = "${Formatters.number((navPrefs.barBgOpacity * 100f).roundToInt(), useBnDigits)}%",
                         value = navPrefs.barBgOpacity,
-                        range = 0.05f..0.96f,
+                        range = 0.05f..1.0f,
                         testTag = "nav_studio_opacity_slider",
                         onValueChange = { update { copy(barBgOpacity = it) } },
                     )

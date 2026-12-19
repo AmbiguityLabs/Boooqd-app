@@ -33,8 +33,11 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("bottom_thumb_search_button").assertDoesNotExist()
 
         composeTestRule.onNodeWithTag("nav_tab_browse").performClick()
+        composeTestRule.mainClock.advanceTimeBy(180L)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("browse_mode_explore").assertIsDisplayed()
+        composeTestRule.mainClock.advanceTimeBy(300L)
+        composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("nav_tab_upload").assertIsDisplayed()
         composeTestRule.onNodeWithTag("nav_tab_upload").performClick()

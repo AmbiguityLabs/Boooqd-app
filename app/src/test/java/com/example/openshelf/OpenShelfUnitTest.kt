@@ -2011,4 +2011,22 @@ class OpenShelfUnitTest {
         val ranked = BoooqdNativeCore.rankTrending(books)
         assertEquals(1000, ranked.size)
     }
+
+    @Test
+    fun bottomNavPrefs_defaultsToSolid2dWithSelectiveLiquidLens() {
+        val defaults = com.example.openshelf.model.BottomNavPrefs()
+        assertEquals("solid_2d_lens", defaults.activePresetId)
+        assertEquals(1.0f, defaults.barBgOpacity, 0.001f)
+        assertEquals(0.0f, defaults.barBlurStrength, 0.001f)
+        assertTrue(defaults.barBorderWidthDp >= 1.0f)
+        assertTrue(defaults.deblurInsideLens)
+        assertFalse(defaults.indicatorAlwaysVisible)
+
+        val clamped = defaults.copy(barBgOpacity = 1.5f).clamped()
+        assertEquals(1.0f, clamped.barBgOpacity, 0.001f)
+
+        val firstPreset = com.example.openshelf.model.BOOOQD_NAV_PRESETS.first()
+        assertEquals("solid_2d_lens", firstPreset.id)
+        assertEquals(1.0f, firstPreset.prefs.barBgOpacity, 0.001f)
+    }
 }
