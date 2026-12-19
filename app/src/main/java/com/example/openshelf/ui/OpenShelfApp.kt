@@ -13,6 +13,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -912,8 +916,8 @@ fun OpenShelfApp(
                                                 viewModel.downloadBookForOfflineOrExport(book, launchPdfExport)
                                             },
                                         )
-                                        // Dismiss active top search or hub popover when tapping below the header
-                                        if (state.showSpotlightSearch || hubMenuOpen) {
+                                        // Dismiss active top search when tapping below the header
+                                        if (state.showSpotlightSearch) {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
@@ -921,10 +925,7 @@ fun OpenShelfApp(
                                                     .clickable(
                                                         interactionSource = remember { MutableInteractionSource() },
                                                         indication = null,
-                                                        onClick = {
-                                                            if (state.showSpotlightSearch) viewModel.setSpotlightOpen(false)
-                                                            if (hubMenuOpen) hubMenuOpen = false
-                                                        },
+                                                        onClick = { viewModel.setSpotlightOpen(false) },
                                                     ),
                                             )
                                         }
@@ -963,6 +964,31 @@ fun OpenShelfApp(
                                         .zIndex(20f)
                                         .height(96.dp + navBottomInset),
                                 )
+
+                                // Gentle full-screen dim scrim when the More popover is open
+                                AnimatedVisibility(
+                                    visible = hubMenuOpen,
+                                    enter = fadeIn(tween(150)),
+                                    exit = fadeOut(tween(120)),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(22f),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Color.Black.copy(
+                                                    alpha = if (navBackdropGlass.isDark) 0.42f else 0.22f,
+                                                ),
+                                            )
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = { hubMenuOpen = false },
+                                            ),
+                                    )
+                                }
 
                                 // Sleek edgeless iPhone-style floating bottom bar with real backdrop blur
                                 BoooqdUpgradedBottomBar(

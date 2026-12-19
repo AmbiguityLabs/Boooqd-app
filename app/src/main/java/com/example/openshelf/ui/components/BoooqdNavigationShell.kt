@@ -30,6 +30,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -1445,6 +1446,7 @@ private fun EdgelessGlassBackdrop(
     isDark: Boolean,
     shape: Shape,
     modifier: Modifier = Modifier,
+    isPopover: Boolean = false,
 ) {
     val isBlur = glassStyle == BottomNavGlassStyle.BLUR
     val backdrop = LocalBoooqdBackdrop.current
@@ -1452,20 +1454,43 @@ private fun EdgelessGlassBackdrop(
     val hasRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdrop != null
     val blurPx = with(density) { (if (isBlur) 28.dp else 12.dp).toPx() }
     var localOffset by remember { mutableStateOf(Offset.Zero) }
+    val fillTint = when {
+        isPopover && isDark -> Color(0xFF232326).copy(alpha = if (hasRealBlur) 0.90f else 0.96f)
+        isPopover && !isDark -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.94f else 0.98f)
+        isBlur && isDark -> Color(0xFF1F1F22).copy(alpha = if (hasRealBlur) 0.72f else 0.92f)
+        isBlur && !isDark -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.82f else 0.95f)
+        !isBlur && isDark -> Color(0xFF1C1C1E).copy(alpha = if (hasRealBlur) 0.48f else 0.78f)
+        else -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.58f else 0.84f)
+    }
+    val borderBrush = Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(
+                Color.White.copy(alpha = if (isPopover) 0.24f else if (isBlur) 0.22f else 0.26f),
+                Color.White.copy(alpha = if (isPopover) 0.14f else 0.12f),
+            )
+        } else {
+            listOf(
+                Color.Black.copy(alpha = if (isPopover) 0.08f else 0.06f),
+                Color.Black.copy(alpha = if (isPopover) 0.13f else 0.10f),
+            )
+        },
+    )
 
     Box(
         modifier = modifier
             .onGloballyPositioned { localOffset = it.positionInRoot() }
             .shadow(
-                elevation = if (isBlur) 14.dp else 10.dp,
+                elevation = if (isPopover) 20.dp else if (isBlur) 14.dp else 10.dp,
                 shape = shape,
                 clip = false,
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.46f else 0.16f),
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.09f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else if (isPopover) 0.24f else 0.18f),
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.34f else if (isPopover) 0.14f else 0.10f),
             )
-            .clip(shape),
+            .background(fillTint, shape)
+            .clip(shape)
+            .border(width = 0.75.dp, brush = borderBrush, shape = shape),
     ) {
-        // Real GPU-blurred snapshot of the scrolling content directly behind this capsule/orb
+        // Real GPU-blurred snapshot of the scrolling content directly behind this capsule/orb/popover
         if (hasRealBlur && backdrop != null) {
             Box(
                 modifier = Modifier
@@ -1488,45 +1513,13 @@ private fun EdgelessGlassBackdrop(
                         }
                     },
             )
+            // Re-apply frosted tint over the blurred snapshot so icons and text stay razor-sharp
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(fillTint),
+            )
         }
-        // Dedicated frosted glass tint keeping icons and labels crisp over any cover or text
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    when {
-                        isBlur && isDark -> Color(0xFF1C1C1E).copy(alpha = if (hasRealBlur) 0.58f else 0.84f)
-                        isBlur && !isDark -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.68f else 0.88f)
-                        !isBlur && isDark -> Color(0xFF1C1C1E).copy(alpha = if (hasRealBlur) 0.38f else 0.70f)
-                        else -> Color(0xFFFFFFFF).copy(alpha = if (hasRealBlur) 0.46f else 0.74f)
-                    },
-                ),
-        )
-        // Whisper-thin neutral glass hairline highlight (edgeless feel)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    Color.White.copy(alpha = if (isBlur) 0.22f else 0.26f),
-                                    Color.White.copy(alpha = 0.06f),
-                                )
-                            } else {
-                                listOf(
-                                    Color.White.copy(alpha = if (isBlur) 0.80f else 0.62f),
-                                    Color.Black.copy(alpha = 0.06f),
-                                )
-                            },
-                        ),
-                        cornerRadius = corner,
-                        style = Stroke(width = 0.6.dp.toPx()),
-                    )
-                },
-        )
     }
 }
 
@@ -1739,6 +1732,17 @@ fun BoooqdUpgradedBottomBar(
                     emptyList()
                 }
 
+                val popoverItemTint = if (glass.isDark) {
+                    Color.White.copy(alpha = 0.92f)
+                } else {
+                    Color(0xFF09090B).copy(alpha = 0.90f)
+                }
+                val popoverIconTint = if (glass.isDark) {
+                    Color.White.copy(alpha = 0.80f)
+                } else {
+                    Color(0xFF09090B).copy(alpha = 0.72f)
+                }
+
                 Box(modifier = Modifier.fillMaxWidth()) {
                     // Long-press shortcuts popover (clean fade only, no morphing)
                     androidx.compose.animation.AnimatedVisibility(
@@ -1747,8 +1751,8 @@ fun BoooqdUpgradedBottomBar(
                         exit = fadeOut(tween(120)),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 8.dp, bottom = 2.dp)
-                            .widthIn(min = 210.dp, max = 260.dp),
+                            .padding(start = 4.dp, bottom = 2.dp)
+                            .width(224.dp),
                     ) {
                         val popoverShape = RoundedCornerShape(22.dp)
                         Box {
@@ -1756,13 +1760,14 @@ fun BoooqdUpgradedBottomBar(
                                 glassStyle = glassStyle,
                                 isDark = glass.isDark,
                                 shape = popoverShape,
+                                isPopover = true,
                                 modifier = Modifier.matchParentSize(),
                             )
                             Column(modifier = Modifier.padding(6.dp)) {
                                 shortcutItems.forEach { shortcut ->
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .minimumInteractiveComponentSize()
@@ -1771,18 +1776,18 @@ fun BoooqdUpgradedBottomBar(
                                                 longPressedTabIdx = null
                                                 shortcut.onClick()
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
                                     ) {
                                         Icon(
                                             imageVector = shortcut.icon,
                                             contentDescription = null,
-                                            tint = activeContentTint,
-                                            modifier = Modifier.size(18.dp),
+                                            tint = popoverIconTint,
+                                            modifier = Modifier.size(19.dp),
                                         )
                                         Text(
                                             text = shortcut.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = activeContentTint,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = popoverItemTint,
                                             fontWeight = FontWeight.Medium,
                                         )
                                     }
@@ -1791,7 +1796,7 @@ fun BoooqdUpgradedBottomBar(
                         }
                     }
 
-                    // Hub ("More") menu popover (clean fade only, no morphing)
+                    // Hub ("More") menu popover — compact, right-aligned directly above the More orb
                     androidx.compose.animation.AnimatedVisibility(
                         visible = hubMenuOpen,
                         enter = fadeIn(tween(150)),
@@ -1799,7 +1804,7 @@ fun BoooqdUpgradedBottomBar(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(bottom = 2.dp)
-                            .widthIn(min = 196.dp),
+                            .width(220.dp),
                     ) {
                         val menuShape = RoundedCornerShape(22.dp)
                         Box {
@@ -1807,53 +1812,60 @@ fun BoooqdUpgradedBottomBar(
                                 glassStyle = glassStyle,
                                 isDark = glass.isDark,
                                 shape = menuShape,
+                                isPopover = true,
                                 modifier = Modifier.matchParentSize(),
                             )
-                            Column(modifier = Modifier.padding(6.dp)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(6.dp),
+                            ) {
                                 hubItems.forEach { item ->
                                     val selected = when (val a = item.action) {
                                         is HubDestinationAction.Section -> activeTab == OpenShelfTab.HUB && activeHubSection == a.index
                                         is HubDestinationAction.Tab -> activeTab == a.tab
                                     }
                                     val label = if (lang == AppLang.BN) item.labelBn else item.labelEn
-                                    Box(
+                                    val rowContainerColor = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                    val rowIconTint = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        popoverIconTint
+                                    }
+                                    val rowTextTint = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        popoverItemTint
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp)),
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(rowContainerColor)
+                                            .clickable {
+                                                onHubAction(item.action)
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                                            .testTag(item.tag),
                                     ) {
-                                        if (selected) {
-                                            LiquidGlassInteractionPill(
-                                                glassStyle = glassStyle,
-                                                isDark = glass.isDark,
-                                                shape = RoundedCornerShape(16.dp),
-                                                modifier = Modifier.matchParentSize(),
-                                            )
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .minimumInteractiveComponentSize()
-                                                .clickable {
-                                                    onHubAction(item.action)
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 11.dp)
-                                                .testTag(item.tag),
-                                        ) {
-                                            Icon(
-                                                imageVector = item.icon,
-                                                contentDescription = null,
-                                                tint = if (selected) activeContentTint else inactiveContentTint,
-                                                modifier = Modifier.size(19.dp),
-                                            )
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (selected) activeContentTint else inactiveContentTint,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = item.icon,
+                                            contentDescription = null,
+                                            tint = rowIconTint,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = rowTextTint,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        )
                                     }
                                 }
                             }

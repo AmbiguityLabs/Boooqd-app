@@ -69,10 +69,10 @@ import com.example.ui.theme.buildBoooqdTypography
  * supporting all 8 brand palettes and 3 atmosphere color-mix tones.
  */
 object OpenShelfColors {
-    // Sleek iOS-style Light Palette (crisp grouped canvas so edgeless white cards float cleanly)
-    val LightBg = Color(0xFFF2F2F7)
+    // Sleek iOS-style Light Palette (crisp grouped canvas so edgeless white cards & orbs float cleanly)
+    val LightBg = Color(0xFFECECF2)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceSubtle = Color(0xFFE8E8ED)
+    val LightSurfaceSubtle = Color(0xFFE2E2EA)
     val LightInk = Color(0xFF09090B)
     val LightMuted = Color(0xFF636366)
     val LightLine = Color(0x1C000000)
@@ -97,7 +97,7 @@ object OpenShelfColors {
     val DangerDark = Color(0xFFF87171)
 }
 
-val LocalBoooqdGlassStyle = staticCompositionLocalOf { BottomNavGlassStyle.TRANSPARENT }
+val LocalBoooqdGlassStyle = staticCompositionLocalOf { BottomNavGlassStyle.BLUR }
 
 @Immutable
 data class BoooqdGlassTokens(
@@ -416,9 +416,9 @@ fun BoooqdGlassSurface(
         }
     } else if (tone == BoooqdGlassTone.BAR || tone == BoooqdGlassTone.ORB || tone == BoooqdGlassTone.SHEET) {
         boooqdGlassStroke(
-            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f),
-            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.60f),
-            width = 0.5.dp,
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.85f),
+            width = 0.6.dp,
         )
     } else {
         null
@@ -657,7 +657,7 @@ internal fun resolveBoooqdGlassTokens(
         )
     } else {
         val cardBase = if (isTinted) lerp(Color(0xFFFFFFFF), colorScheme.primaryContainer, tintAmount * 4f) else Color(0xFFFFFFFF)
-        val subtleBase = if (isTinted) lerp(Color(0xFFE8E8ED), colorScheme.primaryContainer, tintAmount * 5f) else Color(0xFFE8E8ED)
+        val subtleBase = if (isTinted) lerp(Color(0xFFE2E2EA), colorScheme.primaryContainer, tintAmount * 5f) else Color(0xFFE2E2EA)
         BoooqdGlassTokens(
             isDark = false,
             barBg = cardBase.copy(alpha = 0.88f),
@@ -694,7 +694,7 @@ fun OpenShelfTheme(
     palette: BrandPalette = BrandPalette.EVERGREEN,
     colorTone: ColorTone = ColorTone.NEUTRAL,
     lang: AppLang = AppLang.EN,
-    glassStyle: BottomNavGlassStyle = BottomNavGlassStyle.TRANSPARENT,
+    glassStyle: BottomNavGlassStyle = BottomNavGlassStyle.BLUR,
     content: @Composable () -> Unit,
 ) {
     val isDark = when (themeSetting) {
