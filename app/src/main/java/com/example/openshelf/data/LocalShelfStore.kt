@@ -23,6 +23,7 @@ import com.example.openshelf.model.BookDownloadRecord
 import com.example.openshelf.model.BookReaderAnnotations
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BottomNavGlassStyle
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.DownloadStatus
 import com.example.openshelf.model.Category
@@ -77,6 +78,7 @@ data class ShelfPrefs(
     val themeSetting: AppThemeSetting = AppThemeSetting.LIGHT,
     val palette: BrandPalette = BrandPalette.EVERGREEN,
     val colorTone: ColorTone = ColorTone.NEUTRAL,
+    val bottomNavGlassStyle: BottomNavGlassStyle = BottomNavGlassStyle.BLUR,
     val bengaliDigits: Boolean = true,
     val uploadCloudAnimationEnabled: Boolean = true,
     val openWithFilePref: ExternalFileActionPref = ExternalFileActionPref.ASK,
@@ -103,6 +105,7 @@ class LocalShelfStore(private val context: Context) {
         val THEME = stringPreferencesKey("theme")
         val PALETTE = stringPreferencesKey("palette")
         val COLOR_TONE = stringPreferencesKey("color_tone")
+        val BOTTOM_NAV_GLASS_STYLE = stringPreferencesKey("bottom_nav_glass_style")
         val BN_DIGITS = booleanPreferencesKey("bn_digits")
         val UPLOAD_CLOUD_ANIMATION = booleanPreferencesKey("upload_cloud_animation")
         val OPEN_WITH_FILE_PREF = stringPreferencesKey("open_with_file_pref")
@@ -225,6 +228,9 @@ class LocalShelfStore(private val context: Context) {
             colorTone = runCatching {
                 ColorTone.valueOf(p[Keys.COLOR_TONE] ?: ColorTone.NEUTRAL.name)
             }.getOrDefault(ColorTone.NEUTRAL),
+            bottomNavGlassStyle = runCatching {
+                BottomNavGlassStyle.valueOf(p[Keys.BOTTOM_NAV_GLASS_STYLE] ?: BottomNavGlassStyle.BLUR.name)
+            }.getOrDefault(BottomNavGlassStyle.BLUR),
             bengaliDigits = p[Keys.BN_DIGITS] ?: true,
             uploadCloudAnimationEnabled = p[Keys.UPLOAD_CLOUD_ANIMATION] ?: true,
             openWithFilePref = runCatching {
@@ -384,6 +390,10 @@ class LocalShelfStore(private val context: Context) {
 
     suspend fun setColorTone(tone: ColorTone) {
         context.openShelfDataStore.edit { it[Keys.COLOR_TONE] = tone.name }
+    }
+
+    suspend fun setBottomNavGlassStyle(style: BottomNavGlassStyle) {
+        context.openShelfDataStore.edit { it[Keys.BOTTOM_NAV_GLASS_STYLE] = style.name }
     }
 
     suspend fun setBengaliDigits(enabled: Boolean) {

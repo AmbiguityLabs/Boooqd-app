@@ -118,6 +118,7 @@ import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.BoooqdMotion
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
@@ -846,7 +847,8 @@ fun AuthModalDialog(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next,
                     ),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("auth_email_input"),
@@ -885,7 +887,8 @@ fun AuthModalDialog(
                             }
                         },
                     ),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("auth_password_input"),

@@ -279,8 +279,6 @@ fun BrowseScreen(
                 BoooqdGlassSurface(
                     shape = CircleShape,
                     tone = BoooqdGlassTone.BAR,
-                    borderColor = glass.borderSubtle,
-                    borderWidth = 0.75.dp,
                 ) {
                     Row(
                         modifier = Modifier.padding(3.dp),
@@ -293,7 +291,6 @@ fun BrowseScreen(
                             interactionSource = exploreInteraction,
                             shape = CircleShape,
                             color = if (exploreActive) glass.lensBg else Color.Transparent,
-                            border = if (exploreActive) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .boooqdPressScale(exploreInteraction)
                                 .testTag("browse_mode_explore"),
@@ -327,7 +324,6 @@ fun BrowseScreen(
                             interactionSource = booksInteraction,
                             shape = CircleShape,
                             color = if (booksActive) glass.lensBg else Color.Transparent,
-                            border = if (booksActive) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .boooqdPressScale(booksInteraction)
                                 .testTag("browse_mode_books"),
@@ -361,7 +357,6 @@ fun BrowseScreen(
                             interactionSource = authorsInteraction,
                             shape = CircleShape,
                             color = if (authorsActive) glass.lensBg else Color.Transparent,
-                            border = if (authorsActive) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .boooqdPressScale(authorsInteraction)
                                 .testTag("browse_mode_authors"),
@@ -1173,7 +1168,6 @@ private fun BrowseAuthorShowcaseRow(
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                     modifier = Modifier.size(50.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {

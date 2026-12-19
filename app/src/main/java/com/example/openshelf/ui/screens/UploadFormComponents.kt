@@ -68,21 +68,12 @@ import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 
-internal val UploadEditorialFieldShape = RoundedCornerShape(20.dp)
+internal val UploadEditorialFieldShape = RoundedCornerShape(14.dp)
 
 @Composable
-internal fun uploadEditorialFieldColors(): TextFieldColors {
-    val cs = MaterialTheme.colorScheme
-    return OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = cs.surface,
-        unfocusedContainerColor = cs.surfaceVariant.copy(alpha = 0.24f),
-        disabledContainerColor = cs.surfaceVariant.copy(alpha = 0.14f),
-        focusedBorderColor = cs.primary,
-        unfocusedBorderColor = cs.outlineVariant.copy(alpha = 0.65f),
-        disabledBorderColor = cs.outlineVariant.copy(alpha = 0.35f),
-    )
-}
+internal fun uploadEditorialFieldColors(): TextFieldColors = boooqdTextFieldColors()
 
 @Composable
 internal fun DynamicAuthorSelectorSection(

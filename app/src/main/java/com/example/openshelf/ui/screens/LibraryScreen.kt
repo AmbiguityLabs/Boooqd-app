@@ -72,9 +72,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -135,6 +133,7 @@ import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import kotlinx.coroutines.flow.collectLatest
@@ -464,10 +463,6 @@ fun LibraryScreen(
                             interactionSource = interaction,
                             shape = CircleShape,
                             color = containerColor,
-                            border = if (active) null else BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                            ),
                             modifier = Modifier
                                 .height(48.dp)
                                 .boooqdPressScale(interaction)
@@ -584,7 +579,7 @@ fun LibraryScreen(
                                     )
                                 }
                                 if (state.localCollections.isNotEmpty()) {
-                                    OutlinedButton(
+                                    FilledTonalButton(
                                         onClick = {
                                             quickAssignBook = null
                                             workspaceTargetCollectionId = state.localCollections.firstOrNull()?.id
@@ -593,7 +588,10 @@ fun LibraryScreen(
                                             showMultiAssignDialog = true
                                         },
                                         shape = CircleShape,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
                                         modifier = Modifier
                                             .height(48.dp)
                                             .testTag("library_batch_remove_booklist"),
@@ -1236,8 +1234,7 @@ private fun BooklistStudioDialog(
                     item(key = "studio_meta") {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .boooqdErrorShake(shakeTrigger),
@@ -1253,12 +1250,7 @@ private fun BooklistStudioDialog(
                                     singleLine = true,
                                     isError = shakeTrigger > 0 && title.trim().isEmpty(),
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    ),
+                                    colors = boooqdTextFieldColors(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("booklist_title_input"),
@@ -1270,18 +1262,12 @@ private fun BooklistStudioDialog(
                                     minLines = 2,
                                     maxLines = 3,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    ),
+                                    colors = boooqdTextFieldColors(),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(
@@ -1430,13 +1416,8 @@ private fun BooklistStudioDialog(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = boooqdTextFieldColors(containerColor = MaterialTheme.colorScheme.surface),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("booklist_studio_search"),

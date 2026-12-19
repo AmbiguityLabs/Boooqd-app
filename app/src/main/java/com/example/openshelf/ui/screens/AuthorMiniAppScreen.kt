@@ -59,7 +59,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,6 +107,7 @@ import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 
 private data class MiniAppTabSpec(
     val titleEn: String,
@@ -575,6 +575,8 @@ fun AuthorMiniAppScreen(
                         onValueChange = { avatarDraft = it },
                         label = { Text(if (isBn) "ছবির URL (ঐচ্ছিক)" else "Photo URL (optional)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("author_meta_avatar_input"),
@@ -585,6 +587,8 @@ fun AuthorMiniAppScreen(
                         label = { Text(if (isBn) "সংক্ষিপ্ত পরিচিতি" else "Author Bio") },
                         minLines = 3,
                         maxLines = 5,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("author_meta_bio_input"),
@@ -1115,13 +1119,8 @@ fun AuthorMiniAppCustomizerDialog(
                             onValueChange = { tagline = it },
                             label = { Text(if (isBn) "প্রোফাইল স্লোগান (ঐচ্ছিক)" else "Showcase Tagline (optional)") },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color.Transparent,
-                                unfocusedBorderColor = Color.Transparent,
-                                focusedContainerColor = glass.orbBg,
-                                unfocusedContainerColor = glass.orbBg,
-                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = boooqdTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

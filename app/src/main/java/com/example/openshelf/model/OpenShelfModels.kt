@@ -23,6 +23,7 @@ fun resolveAppLang(
 enum class AppThemeSetting { SYSTEM, LIGHT, DARK }
 enum class BrandPalette { EVERGREEN, COBALT, INDIGO, PLUM, CRIMSON, AMBER, ROSE, EMERALD }
 enum class ColorTone { NEUTRAL, TINTED, VIVID }
+enum class BottomNavGlassStyle { TRANSPARENT, BLUR }
 enum class ReaderTheme { PAPER, SEPIA, SLATE, DARK }
 enum class LegalDocKind { PRIVACY, DMCA, TERMS }
 

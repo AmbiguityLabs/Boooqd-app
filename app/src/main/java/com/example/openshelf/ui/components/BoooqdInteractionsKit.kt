@@ -430,38 +430,16 @@ fun SlickAnimatedNavIcon(
     size: Dp = 22.dp,
     @Suppress("UNUSED_PARAMETER") showActivePill: Boolean = false,
 ) {
-    val animatedTint by animateColorAsState(
-        targetValue = tint,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "slick_nav_icon_tint",
-    )
-
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier,
     ) {
-        AnimatedContent(
-            targetState = selected,
-            transitionSpec = {
-                (fadeIn(tween(durationMillis = 210, easing = FastOutSlowInEasing)) + scaleIn(
-                    initialScale = 0.92f,
-                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-                )).togetherWith(
-                    fadeOut(tween(durationMillis = 150, easing = FastOutSlowInEasing)) + scaleOut(
-                        targetScale = 0.94f,
-                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                    ),
-                )
-            },
-            label = "slick_nav_icon_state",
-        ) { isSelected ->
-            Icon(
-                imageVector = if (isSelected) selectedIcon else unselectedIcon,
-                contentDescription = contentDescription,
-                tint = animatedTint,
-                modifier = Modifier.size(size),
-            )
-        }
+        Icon(
+            imageVector = if (selected) selectedIcon else unselectedIcon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(size),
+        )
     }
 }
 

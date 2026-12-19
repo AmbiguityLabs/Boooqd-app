@@ -91,6 +91,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
@@ -747,6 +748,8 @@ fun ProfileScreen(
                         onValueChange = { nameInput = it },
                         label = { Text(if (isBn) "নাম" else "Display Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -755,6 +758,8 @@ fun ProfileScreen(
                         label = { Text(if (isBn) "ইউজারনেম" else "Username") },
                         prefix = { Text("@") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -763,6 +768,8 @@ fun ProfileScreen(
                         label = { Text(if (isBn) "পরিচিতি (Bio)" else "Bio") },
                         minLines = 2,
                         maxLines = 4,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

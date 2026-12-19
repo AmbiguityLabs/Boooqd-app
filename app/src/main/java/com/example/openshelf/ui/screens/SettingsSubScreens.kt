@@ -69,6 +69,7 @@ import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BottomNavGlassStyle
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.ExploreFeedSectionId
@@ -96,6 +97,7 @@ import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 
 @Composable
@@ -339,6 +341,8 @@ internal fun AccountSettingsBranch(
                         onValueChange = { nameInput = it },
                         label = { Text(if (isBn) "নাম" else "Display Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -346,6 +350,8 @@ internal fun AccountSettingsBranch(
                         onValueChange = { usernameInput = it.filter { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '.' } },
                         label = { Text(if (isBn) "ইউজারনেম (@ ছাড়া)" else "Username (without @)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -353,6 +359,8 @@ internal fun AccountSettingsBranch(
                         onValueChange = { bioInput = it },
                         label = { Text(if (isBn) "সংক্ষিপ্ত পরিচয়" else "Short Bio") },
                         maxLines = 3,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -411,6 +419,7 @@ internal fun AppearanceSettingsBranch(
     onSelectTheme: (AppThemeSetting) -> Unit,
     onSelectPalette: (BrandPalette) -> Unit,
     onSelectColorTone: (ColorTone) -> Unit,
+    onSelectBottomNavGlassStyle: (BottomNavGlassStyle) -> Unit = {},
 ) {
     val glass = LocalBoooqdGlass.current
 
@@ -565,6 +574,46 @@ internal fun AppearanceSettingsBranch(
                             selected = state.prefs.colorTone == tone,
                             onClick = { onSelectColorTone(tone) },
                             label = { Text(label) },
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                )
+
+                Text(
+                    text = if (isBn) "নিচের বারের গ্লাস" else "Bottom Bar Glass",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (isBn) {
+                        "ক্লিক বা হোভার করলে কোন ধরনের লিকুইড গ্লাস দেখাবে"
+                    } else {
+                        "Liquid glass style shown when clicking or hovering tabs"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BottomNavGlassStyle.entries.forEach { style ->
+                        val label = when (style) {
+                            BottomNavGlassStyle.TRANSPARENT -> if (isBn) "স্বচ্ছ (Transparent)" else "Transparent"
+                            BottomNavGlassStyle.BLUR -> if (isBn) "ব্লার (Blur)" else "Blur"
+                        }
+                        val tag = when (style) {
+                            BottomNavGlassStyle.TRANSPARENT -> "settings_nav_glass_transparent"
+                            BottomNavGlassStyle.BLUR -> "settings_nav_glass_blur"
+                        }
+                        BoooqdFilterChip(
+                            selected = state.prefs.bottomNavGlassStyle == style,
+                            onClick = { onSelectBottomNavGlassStyle(style) },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag(tag),
                         )
                     }
                 }

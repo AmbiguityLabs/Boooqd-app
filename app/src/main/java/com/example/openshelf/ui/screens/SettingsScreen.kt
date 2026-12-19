@@ -69,6 +69,7 @@ import com.example.openshelf.model.AppLangSetting
 import com.example.openshelf.model.AppThemeSetting
 import com.example.openshelf.model.Book
 import com.example.openshelf.model.BookSort
+import com.example.openshelf.model.BottomNavGlassStyle
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
 import com.example.openshelf.model.ExploreFeedSectionId
@@ -126,6 +127,7 @@ fun SettingsScreen(
     onSelectTheme: (AppThemeSetting) -> Unit,
     onSelectPalette: (BrandPalette) -> Unit,
     onSelectColorTone: (ColorTone) -> Unit,
+    onSelectBottomNavGlassStyle: (BottomNavGlassStyle) -> Unit = {},
     onToggleBengaliDigits: (Boolean) -> Unit,
     onToggleUploadCloudAnimation: (Boolean) -> Unit = {},
     onClearPdfCache: () -> Unit,
@@ -426,8 +428,7 @@ fun SettingsScreen(
                             if (session == null) onOpenAuth() else activeBranch = SettingsBranch.ACCOUNT
                         },
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_account_hero_card"),
@@ -534,8 +535,7 @@ fun SettingsScreen(
                         Surface(
                             onClick = onOpenAdmin,
                             shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("settings_branch_admin"),
@@ -637,6 +637,7 @@ fun SettingsScreen(
                                     onSelectTheme = onSelectTheme,
                                     onSelectPalette = onSelectPalette,
                                     onSelectColorTone = onSelectColorTone,
+                                    onSelectBottomNavGlassStyle = onSelectBottomNavGlassStyle,
                                 )
                                 UploadAnimationPreferenceCard(
                                     enabled = state.prefs.uploadCloudAnimationEnabled,
@@ -733,8 +734,7 @@ private fun SettingsBranchGroupCard(
 ) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {

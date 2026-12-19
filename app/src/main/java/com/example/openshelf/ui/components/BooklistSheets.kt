@@ -101,6 +101,7 @@ import com.example.openshelf.ui.theme.BoooqdFilterChip
 import com.example.openshelf.ui.theme.BoooqdGlassSurface
 import com.example.openshelf.ui.theme.BoooqdGlassTone
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import java.util.Locale
 
 private enum class DatabasePickerFilter {
@@ -270,9 +271,8 @@ fun QuickAddBookToBooklistSheet(
                     // Inline creator only shown when expanded or when user has zero booklists
                     AnimatedVisibility(visible = showCreateInline) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = glass.cardBg,
-                            border = androidx.compose.foundation.BorderStroke(0.75.dp, glass.border),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -318,12 +318,9 @@ fun QuickAddBookToBooklistSheet(
                                             Text(if (isBn) "বুকলিস্টের নাম..." else "Booklist name...")
                                         },
                                         singleLine = true,
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = glass.orbBg,
-                                            unfocusedContainerColor = glass.orbBg,
-                                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                            unfocusedBorderColor = glass.border,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = boooqdTextFieldColors(
+                                            containerColor = MaterialTheme.colorScheme.surface,
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
@@ -401,12 +398,7 @@ fun QuickAddBookToBooklistSheet(
                             },
                             singleLine = true,
                             shape = CircleShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = glass.orbBg,
-                                unfocusedContainerColor = glass.orbBg,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = Color.Transparent,
-                            ),
+                            colors = boooqdTextFieldColors(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("quick_booklist_filter_input"),
@@ -461,16 +453,12 @@ fun QuickAddBookToBooklistSheet(
                                 val coverThumb = topCovers.firstOrNull()
                                 Surface(
                                     onClick = { onToggleBookInCollection(col.id, book) },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     color = if (isAdded) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (glass.isDark) 0.42f else 0.55f)
+                                        MaterialTheme.colorScheme.primaryContainer
                                     } else {
-                                        glass.cardSubtleBg
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        width = if (isAdded) 1.25.dp else 0.75.dp,
-                                        color = if (isAdded) MaterialTheme.colorScheme.primary else glass.border,
-                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("quick_booklist_row_${col.id}"),
@@ -1082,12 +1070,7 @@ fun BooklistDatabaseWorkspaceSheet(
                                     },
                                     singleLine = true,
                                     shape = CircleShape,
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = glass.orbBg,
-                                        unfocusedContainerColor = glass.orbBg,
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = Color.Transparent,
-                                    ),
+                                    colors = boooqdTextFieldColors(),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1384,12 +1367,7 @@ fun BooklistDatabaseWorkspaceSheet(
                                             },
                                             singleLine = true,
                                             shape = CircleShape,
-                                            colors = OutlinedTextFieldDefaults.colors(
-                                                focusedContainerColor = glass.orbBg,
-                                                unfocusedContainerColor = glass.orbBg,
-                                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                                unfocusedBorderColor = Color.Transparent,
-                                            ),
+                                            colors = boooqdTextFieldColors(),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1706,6 +1684,7 @@ fun BooklistDatabaseWorkspaceSheet(
                     label = { Text(if (isBn) "বুকলিস্টের নাম" else "Booklist name") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("workspace_create_list_input"),
@@ -1754,6 +1733,7 @@ fun BooklistDatabaseWorkspaceSheet(
                     onValueChange = { renameDraft = it },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
@@ -1833,8 +1813,8 @@ private fun WorkspaceSelectableBookRow(
         onClick = onToggle,
         shape = RoundedCornerShape(16.dp),
         tone = if (isSelected) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
-        borderColor = if (isSelected) highlightColor else glass.border,
-        borderWidth = if (isSelected) 1.5.dp else 0.75.dp,
+        borderColor = if (isSelected) highlightColor.copy(alpha = 0.55f) else Color.Transparent,
+        borderWidth = if (isSelected) 1.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag(rowTag),
@@ -1924,8 +1904,8 @@ private fun WorkspaceManageRemovalRow(
         onClick = onToggle,
         shape = RoundedCornerShape(16.dp),
         tone = if (isChecked) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
-        borderColor = if (isChecked) MaterialTheme.colorScheme.error else glass.border,
-        borderWidth = if (isChecked) 1.5.dp else 0.75.dp,
+        borderColor = if (isChecked) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else Color.Transparent,
+        borderWidth = if (isChecked) 1.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("workspace_remove_row_${book.id}"),

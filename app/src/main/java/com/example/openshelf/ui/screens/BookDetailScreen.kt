@@ -65,9 +65,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -139,6 +137,7 @@ import com.example.openshelf.ui.theme.BoooqdSharedKeys
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -303,46 +302,61 @@ fun BookDetailScreen(
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 42.dp),
         ) {
-            // Minimal Editorial Top Bar (`BookDetailScreen.tsx`: Back left, Report right)
+            // Minimal edgeless header with circular floating glass orbs matching CollapsingLiquidHeader
             item(key = "topbar") {
+                val orbIconTint = if (glass.isDark) Color.White else Color(0xFF09090B)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    BoooqdGlassSurface(
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 2.dp,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .clickable(onClick = ::attemptBack)
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .size(44.dp)
                             .testTag("detail_back_button"),
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isBn) "ফিরে যান" else "Back",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(onClick = ::attemptBack),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back),
+                                tint = orbIconTint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = { showReportDialog = true },
-                        modifier = Modifier.testTag("detail_report_button"),
+                    BoooqdGlassSurface(
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(44.dp)
+                            .testTag("detail_report_button"),
                     ) {
-                        Icon(
-                            Icons.Outlined.Flag,
-                            contentDescription = if (isBn) "রিপোর্ট করুন" else "Report book",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable { showReportDialog = true },
+                        ) {
+                            Icon(
+                                Icons.Outlined.Flag,
+                                contentDescription = if (isBn) "রিপোর্ট করুন" else "Report book",
+                                tint = orbIconTint,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -350,11 +364,10 @@ fun BookDetailScreen(
             // Hero Header: Elevated rounded surface framing 2:3 cover + metadata
             item(key = "hero", contentType = "book_hero") {
                 val heroPrimary = MaterialTheme.colorScheme.primary
-                val coverGlowAlpha = if (glass.isDark) 0.16f else 0.08f
+                val coverGlowAlpha = if (glass.isDark) 0.14f else 0.06f
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -555,19 +568,12 @@ fun BookDetailScreen(
                             BoooqdPill(
                                 label = label,
                                 containerColor = if (isUserHashtag) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                    MaterialTheme.colorScheme.surfaceVariant
                                 },
                                 contentColor = if (isUserHashtag) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isUserHashtag) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                    },
-                                ),
+                                border = null,
                                 fontWeight = if (isUserHashtag) FontWeight.SemiBold else FontWeight.Medium,
                                 onClick = if (isClickable) {
                                     {
@@ -641,7 +647,7 @@ fun BookDetailScreen(
                         val isActivelyDownloading = dlStatus == DownloadStatus.DOWNLOADING || dlStatus == DownloadStatus.QUEUED
                         val isPausedDownload = dlStatus == DownloadStatus.PAUSED
                         val isFailedDownload = dlStatus == DownloadStatus.FAILED
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = {
                                 when {
                                     isActivelyDownloading -> onPauseDownload(book)
@@ -652,9 +658,8 @@ fun BookDetailScreen(
                             enabled = !isPreparingPdf,
                             interactionSource = dlInteraction,
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = MaterialTheme.colorScheme.primary,
                             ),
                             modifier = Modifier
@@ -720,9 +725,8 @@ fun BookDetailScreen(
 
                     // Unified Rounded Utility Action Bar
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -934,9 +938,8 @@ fun BookDetailScreen(
 
             item(key = "tech_details") {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -1028,8 +1031,7 @@ fun BookDetailScreen(
             item(key = "reviews_header") {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1103,12 +1105,7 @@ fun BookDetailScreen(
                             minLines = 3,
                             maxLines = 5,
                             shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            ),
+                            colors = boooqdTextFieldColors(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .boooqdErrorShake(reviewErrorShake),
@@ -1248,6 +1245,8 @@ fun BookDetailScreen(
                             Text(if (isBn) "অতিরিক্ত বিবরণ (ঐচ্ছিক)..." else "Additional details (optional)...")
                         },
                         minLines = 2,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1439,9 +1438,13 @@ private fun BookDownloadControlCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (status == DownloadStatus.DOWNLOADING || status == DownloadStatus.QUEUED) {
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = onPause,
                             shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
                             contentPadding = PaddingValues(horizontal = 12.dp),
                             modifier = Modifier
                                 .height(48.dp)
@@ -1475,9 +1478,13 @@ private fun BookDownloadControlCard(
                             )
                         }
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onDelete,
                         shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
                             .height(48.dp)

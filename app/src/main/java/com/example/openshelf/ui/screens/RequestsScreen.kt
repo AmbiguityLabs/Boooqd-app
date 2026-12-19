@@ -55,18 +55,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,7 +87,13 @@ import com.example.openshelf.data.OpenShelfApiClient
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.BookRequest
 import com.example.openshelf.model.Formatters
+import com.example.openshelf.ui.theme.BoooqdFilterChip
+import com.example.openshelf.ui.theme.BoooqdGlassSurface
+import com.example.openshelf.ui.theme.BoooqdGlassTone
+import com.example.openshelf.ui.theme.LocalBoooqdGlass
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
@@ -194,56 +197,67 @@ fun RequestsScreen(
         state.categories.associateBy({ it.id }, { it.name })
     }
 
+    val glass = LocalBoooqdGlass.current
+    val orbIconTint = if (glass.isDark) Color.White else Color(0xFF09090B)
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Dedicated screen top bar
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth(),
+            // Sleek edgeless header matching BookDetailScreen & CollapsingLiquidHeader
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                BoooqdGlassSurface(
+                    shape = CircleShape,
+                    tone = BoooqdGlassTone.ORB,
+                    shadowElevation = 2.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
+                        .testTag("requests_back_button"),
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("requests_back_button"),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(onClick = onBack),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = if (isBn) "ফিরে যান" else "Back",
+                            tint = orbIconTint,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isBn) "বইয়ের অনুরোধ" else "Requests",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Button(
-                        onClick = { showComposer = true },
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("requests_new_button"),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isBn) "নতুন" else "New", fontWeight = FontWeight.SemiBold)
-                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isBn) "বইয়ের অনুরোধ" else "Requests",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Button(
+                    onClick = { showComposer = true },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("requests_new_button"),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isBn) "নতুন" else "New", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -251,28 +265,18 @@ fun RequestsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Hero banner with exact requested copy: "easy upload resources to all"
+                // Hero banner: sleek edgeless surface
                 item(key = "requests_hero") {
                     Surface(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
-                            modifier = Modifier
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                        ),
-                                    ),
-                                )
-                                .padding(16.dp),
+                            modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
@@ -298,7 +302,7 @@ fun RequestsScreen(
                                         text = if (isBn) "অনুরোধ ও লিংক" else "Links & Wishes",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = if (isBn) {
@@ -307,7 +311,7 @@ fun RequestsScreen(
                                             "Easy upload resources to all."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -349,13 +353,16 @@ fun RequestsScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                OutlinedButton(
+                                FilledTonalButton(
                                     onClick = {
                                         onBack()
                                         onOpenUpload()
                                     },
                                     shape = CircleShape,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.primary,
+                                    ),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -390,15 +397,10 @@ fun RequestsScreen(
                         )
                         filters.forEach { (id, label) ->
                             val selected = filter == id
-                            FilterChip(
+                            BoooqdFilterChip(
                                 selected = selected,
                                 onClick = { filter = id },
-                                label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                ),
-                                modifier = Modifier.heightIn(min = 48.dp),
+                                label = { Text(label) },
                             )
                         }
                     }
@@ -408,8 +410,7 @@ fun RequestsScreen(
                     item(key = "requests_empty") {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
@@ -481,8 +482,7 @@ private fun RequestStatPill(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = modifier,
     ) {
         Row(
@@ -521,15 +521,7 @@ private fun RequestFeedCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isFulfilled) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("request_card_${request.id}"),
@@ -709,8 +701,7 @@ private fun RequestFeedCard(
                         Surface(
                             onClick = { onOpenLink(link) },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -801,12 +792,10 @@ private fun RequestComposerDialog(
         }
     }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = MaterialTheme.colorScheme.surface,
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-    )
+    val fieldColors = boooqdTextFieldColors()
+    val cardFieldColors = boooqdTextFieldColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    val glass = LocalBoooqdGlass.current
+    val orbIconTint = if (glass.isDark) Color.White else Color(0xFF09090B)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -818,63 +807,77 @@ private fun RequestComposerDialog(
             modifier = Modifier.fillMaxSize(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                // Sleek edgeless header matching main screen
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    BoooqdGlassSurface(
+                        shape = CircleShape,
+                        tone = BoooqdGlassTone.ORB,
+                        shadowElevation = 2.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                            .minimumInteractiveComponentSize()
+                            .size(44.dp),
                     ) {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = if (isBn) "বন্ধ করুন" else "Close")
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isBn) "লিংক বা অনুরোধ" else "New Request",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = if (isBn) "সবার জন্য সহজে রিসোর্স আপলোড করুন" else "Easy upload resources to all",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                val cleanTitle = title.trim().ifBlank {
-                                    resourceLink.trim().takeIf { it.isNotEmpty() }?.let { displayHost(it) } ?: ""
-                                }
-                                if (cleanTitle.isBlank()) return@Button
-                                val savedRefs = refImageUris.mapNotNull { uri ->
-                                    persistReferenceImageLocally(context, uri)
-                                }
-                                val normalizedLink = normalizeExternalUrl(resourceLink).takeIf { it.isNotBlank() }
-                                onSubmit(
-                                    cleanTitle,
-                                    author.trim(),
-                                    note.trim().ifBlank { null },
-                                    normalizedLink,
-                                    customNiche.trim().ifBlank { null },
-                                    previewCoverUrl,
-                                    savedRefs,
-                                )
-                            },
-                            enabled = title.trim().isNotEmpty() || resourceLink.trim().isNotEmpty(),
-                            shape = CircleShape,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("request_submit_button"),
+                                .fillMaxSize()
+                                .clickable(onClick = onDismiss),
                         ) {
-                            Text(if (isBn) "জমা দিন" else "Submit", fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = if (isBn) "বন্ধ করুন" else "Close",
+                                tint = orbIconTint,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isBn) "লিংক বা অনুরোধ" else "New Request",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = if (isBn) "সবার জন্য সহজে রিসোর্স আপলোড করুন" else "Easy upload resources to all",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val cleanTitle = title.trim().ifBlank {
+                                resourceLink.trim().takeIf { it.isNotEmpty() }?.let { displayHost(it) } ?: ""
+                            }
+                            if (cleanTitle.isBlank()) return@Button
+                            val savedRefs = refImageUris.mapNotNull { uri ->
+                                persistReferenceImageLocally(context, uri)
+                            }
+                            val normalizedLink = normalizeExternalUrl(resourceLink).takeIf { it.isNotBlank() }
+                            onSubmit(
+                                cleanTitle,
+                                author.trim(),
+                                note.trim().ifBlank { null },
+                                normalizedLink,
+                                customNiche.trim().ifBlank { null },
+                                previewCoverUrl,
+                                savedRefs,
+                            )
+                        },
+                        enabled = title.trim().isNotEmpty() || resourceLink.trim().isNotEmpty(),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(44.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("request_submit_button"),
+                    ) {
+                        Text(if (isBn) "জমা দিন" else "Submit", fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -889,9 +892,8 @@ private fun RequestComposerDialog(
                 ) {
                     // Direct resource link section with auto-populate metadata
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -917,7 +919,7 @@ private fun RequestComposerDialog(
                                 },
                                 label = { Text(if (isBn) "URL" else "https://...") },
                                 singleLine = true,
-                                colors = fieldColors,
+                                colors = cardFieldColors,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -976,16 +978,14 @@ private fun RequestComposerDialog(
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (isBn) "লোড" else "Fetch")
                                 }
-                                OutlinedButton(
+                                FilledTonalButton(
                                     onClick = { onOpenInChrome(resourceLink) },
                                     enabled = resourceLink.isNotBlank(),
                                     shape = CircleShape,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (resourceLink.isNotBlank()) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.primary,
                                     ),
-                                    colors = ButtonDefaults.outlinedButtonColors(),
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("request_preview_chrome_button"),
@@ -1011,9 +1011,8 @@ private fun RequestComposerDialog(
                             (listOfNotNull(previewCoverUrl) + fetchedImageUrls).distinct()
                         }
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("request_fetched_images_picker"),
@@ -1066,10 +1065,9 @@ private fun RequestComposerDialog(
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                            border = BorderStroke(
-                                                width = if (isSelected) 2.5.dp else 1.dp,
-                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                            ),
+                                            border = if (isSelected) {
+                                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                            } else null,
                                             modifier = Modifier
                                                 .size(width = 76.dp, height = 102.dp)
                                                 .testTag("request_fetched_img_$idx"),
@@ -1171,7 +1169,7 @@ private fun RequestComposerDialog(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = {
                                 imagePicker.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -1179,9 +1177,9 @@ private fun RequestComposerDialog(
                             },
                             enabled = refImageUris.size < 4,
                             shape = CircleShape,
-                            border = BorderStroke(
-                                1.dp,
-                                if (refImageUris.size < 4) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.primary,
                             ),
                             modifier = Modifier
                                 .height(48.dp)

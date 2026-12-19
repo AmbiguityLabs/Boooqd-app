@@ -122,6 +122,7 @@ import com.example.openshelf.ui.theme.BoooqdMotion
 import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
 import com.example.ui.theme.BengaliBodyFontFamily
@@ -740,7 +741,6 @@ internal fun ExploreDiscoveryHeroBento(
                 interactionSource = cardInteraction,
                 shape = RoundedCornerShape(22.dp),
                 color = folioBg,
-                border = BorderStroke(0.75.dp, folioBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .boooqdPressScale(cardInteraction)
@@ -953,8 +953,7 @@ internal fun ExploreDiscoveryHeroBento(
                                     onClick = onShuffleSurprise,
                                     interactionSource = shuffleInteraction,
                                     shape = CircleShape,
-                                    color = Color.Transparent,
-                                    border = BorderStroke(0.85.dp, folioBorder),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier
                                         .boooqdPressScale(shuffleInteraction)
                                         .minimumInteractiveComponentSize()
@@ -1225,6 +1224,8 @@ private fun CreateBookRequestDialog(
                     label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
                     singleLine = true,
                     isError = shakeTrigger > 0 && title.isBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -1233,6 +1234,8 @@ private fun CreateBookRequestDialog(
                     label = { Text(if (isBn) "লেখকের নাম" else "Author") },
                     singleLine = true,
                     isError = shakeTrigger > 0 && author.isBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (categories.isNotEmpty()) {
@@ -1264,6 +1267,8 @@ private fun CreateBookRequestDialog(
                     value = note,
                     onValueChange = { note = it },
                     label = { Text(if (isBn) "মন্তব্য (ঐচ্ছিক)" else "Note (optional)") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = boooqdTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

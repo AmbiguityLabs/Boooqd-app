@@ -576,8 +576,7 @@ fun HomeScreen(
                             Surface(
                                 onClick = onOpenRequests,
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("home_requests_all_button"),
@@ -601,9 +600,8 @@ fun HomeScreen(
                         if (activeReqs.isEmpty()) {
                             Surface(
                                 onClick = onOpenRequests,
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surface,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
@@ -636,9 +634,8 @@ fun HomeScreen(
                                     val link = req.resourceLink?.takeIf { it.isNotBlank() }
                                     Surface(
                                         onClick = onOpenRequests,
-                                        shape = RoundedCornerShape(16.dp),
+                                        shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier.width(220.dp),
                                     ) {
                                         Row(

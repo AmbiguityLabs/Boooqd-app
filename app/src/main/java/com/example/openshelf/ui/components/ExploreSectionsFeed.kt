@@ -889,8 +889,7 @@ private fun ExploreEditorialSectionHeader(
                     Surface(
                         onClick = onSecondaryToggle,
                         shape = CircleShape,
-                        color = Color.Transparent,
-                        border = BorderStroke(0.8.dp, glass.border),
+                        color = scheme.surfaceVariant,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .height(32.dp),
@@ -965,10 +964,6 @@ internal fun FoldedTopicsTopNavTrigger(
             expanded || hasSelection -> scheme.primaryContainer
             else -> glass.barBg
         },
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = if (expanded || hasSelection) scheme.primary.copy(alpha = 0.55f) else glass.border,
-        ),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .height(36.dp)
@@ -1152,20 +1147,12 @@ internal fun FoldedTopicsTopNavDrawer(
                                     onSelectCategory(cat.name)
                                     onDismiss()
                                 },
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    MaterialTheme.colorScheme.surfaceVariant
                                 },
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.dp else 0.75.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    },
-                                ),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("topic_chip_${cat.id}"),

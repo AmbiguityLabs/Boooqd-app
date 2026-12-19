@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -117,15 +119,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -158,6 +165,8 @@ import com.example.openshelf.ui.components.BookCoverVisual
 import com.example.openshelf.ui.components.BookListSkeletonRows
 import com.example.openshelf.ui.components.BookReadOpeningStageOverlay
 import com.example.openshelf.ui.components.BooklistMultiAssignDialog
+import com.example.openshelf.ui.components.BoooqdBackdropState
+import com.example.openshelf.ui.components.BoooqdBottomBackdropFade
 import com.example.openshelf.ui.components.BoooqdBrandLogo
 import com.example.openshelf.ui.components.BoooqdCelebrationController
 import com.example.openshelf.ui.components.BoooqdGlassToastHost
@@ -173,6 +182,7 @@ import com.example.openshelf.ui.components.CrashLogViewerDialog
 import com.example.openshelf.ui.components.EdgeSwipeBackWrapper
 import com.example.openshelf.ui.components.HubDestinationAction
 import com.example.openshelf.ui.components.HubMenuItemSpec
+import com.example.openshelf.ui.components.LocalBoooqdBackdrop
 import com.example.openshelf.ui.components.LocalBoooqdCelebration
 import com.example.openshelf.ui.components.LocalBoooqdScrollCollapse
 import com.example.openshelf.ui.components.MoodCheckInModal
@@ -208,6 +218,7 @@ import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.LocalBoooqdMotionPolicy
 import com.example.openshelf.ui.theme.OpenShelfTheme
 import com.example.openshelf.ui.theme.boooqdPressScale
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.theme.rememberBoooqdMotionPolicy
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 import com.example.openshelf.ui.viewmodel.OpenShelfUiState
@@ -480,6 +491,7 @@ fun OpenShelfApp(
         palette = state.prefs.palette,
         colorTone = state.prefs.colorTone,
         lang = state.prefs.lang,
+        glassStyle = state.prefs.bottomNavGlassStyle,
     ) {
         val glass = LocalBoooqdGlass.current
         SideEffect {
@@ -779,9 +791,23 @@ fun OpenShelfApp(
                                 }
                             }
                         } else {
-                            // Compact Handheld: Collapsing Top Header + Top Search Bar + Pager Main Tabs + Capsule Bar
+                            // Compact Handheld: Collapsing Top Header + Top Search Bar + Pager Main Tabs + Blurred Capsule Bar
+                            val backdropLayer = rememberGraphicsLayer()
+                            val backdropState = remember(backdropLayer) { BoooqdBackdropState(backdropLayer) }
+                            val navBackdropGlass = LocalBoooqdGlass.current
+                            CompositionLocalProvider(LocalBoooqdBackdrop provides backdropState) {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                Column(modifier = Modifier.fillMaxSize()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .onGloballyPositioned { backdropState.rootOffset = it.positionInRoot() }
+                                        .drawWithContent {
+                                            backdropState.layer.record {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                            drawLayer(backdropState.layer)
+                                        },
+                                ) {
                                     CollapsingLiquidHeader(
                                         lang = state.prefs.lang,
                                         isWide = false,
@@ -923,7 +949,22 @@ fun OpenShelfApp(
                                     }
                                 }
 
-                                // Floating Prism Warp Capsule + Long-press Shortcuts + Detached Hub Orb
+                                // Soft progressive blurred mist behind bottom nav extending seamlessly to the bottom edge
+                                val navDensity = androidx.compose.ui.platform.LocalDensity.current
+                                val navBottomInset = with(navDensity) {
+                                    androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(this).toDp()
+                                }
+                                BoooqdBottomBackdropFade(
+                                    glassStyle = state.prefs.bottomNavGlassStyle,
+                                    isDark = navBackdropGlass.isDark,
+                                    backgroundColor = MaterialTheme.colorScheme.background,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .zIndex(20f)
+                                        .height(96.dp + navBottomInset),
+                                )
+
+                                // Sleek edgeless iPhone-style floating bottom bar with real backdrop blur
                                 BoooqdUpgradedBottomBar(
                                     mainTabs = mainTabs,
                                     hubItems = hubItems,
@@ -942,6 +983,7 @@ fun OpenShelfApp(
                                     avatarUrl = state.userProfile?.avatarUrl,
                                     lang = state.prefs.lang,
                                     hubMenuOpen = hubMenuOpen,
+                                    glassStyle = state.prefs.bottomNavGlassStyle,
                                     shortcutsForTab = { tab ->
                                         when (tab) {
                                             OpenShelfTab.HOME -> listOf(
@@ -1027,6 +1069,7 @@ fun OpenShelfApp(
                                         .navigationBarsPadding()
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                 )
+                            }
                             }
                         }
                     }
@@ -1941,6 +1984,7 @@ private fun SingleTabContent(
             onSelectTheme = { viewModel.setTheme(it) },
             onSelectPalette = { viewModel.setPalette(it) },
             onSelectColorTone = { viewModel.setColorTone(it) },
+            onSelectBottomNavGlassStyle = { viewModel.setBottomNavGlassStyle(it) },
             onToggleBengaliDigits = { viewModel.setBengaliDigits(it) },
             onToggleUploadCloudAnimation = { viewModel.setUploadCloudAnimationEnabled(it) },
             onClearPdfCache = { viewModel.clearPdfCache() },
@@ -2717,6 +2761,7 @@ private fun CollectionDetailOverlay(
                         label = { Text(if (isBn) "বুকলিস্টের নাম" else "Booklist Name") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("collection_meta_name_input"),
@@ -2727,6 +2772,7 @@ private fun CollectionDetailOverlay(
                         label = { Text(if (isBn) "বিবরণ (ঐচ্ছিক)" else "Description (optional)") },
                         maxLines = 3,
                         shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("collection_meta_desc_input"),
@@ -2833,6 +2879,7 @@ private fun CollectionDetailOverlay(
                         label = { Text(if (isBn) "বইয়ের নাম" else "Book Title") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_edit_book_title"),
@@ -2843,6 +2890,7 @@ private fun CollectionDetailOverlay(
                         label = { Text(if (isBn) "লেখক" else "Author") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_edit_book_author"),
@@ -2853,6 +2901,7 @@ private fun CollectionDetailOverlay(
                         label = { Text(if (isBn) "বিভাগ" else "Category") },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_edit_book_category"),
@@ -2872,6 +2921,7 @@ private fun CollectionDetailOverlay(
                         label = { Text(if (isBn) "সংক্ষিপ্ত বিবরণ" else "Description") },
                         maxLines = 3,
                         shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quick_edit_book_desc"),

@@ -82,6 +82,7 @@ import com.example.openshelf.ui.theme.LocalBoooqdGlass
 import com.example.openshelf.ui.theme.boooqdBottomNavClearance
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
+import com.example.openshelf.ui.theme.boooqdTextFieldColors
 import com.example.openshelf.ui.viewmodel.OpenShelfTab
 
 private val CATEGORY_SLUG_REGEX = Regex("""[^a-z0-9]+""")
@@ -990,6 +991,8 @@ fun AdminScreen(
                         onValueChange = { fulfillBookIdDraft = it },
                         label = { Text(if (isBn) "ম্যাচিং বইয়ের ID" else "Matching Book ID") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (suggestions.isNotEmpty()) {
@@ -1037,6 +1040,8 @@ fun AdminScreen(
                         onValueChange = { rejectRequestReasonDraft = it },
                         label = { Text(if (isBn) "কারণ লিখুন" else "Reason") },
                         minLines = 2,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1073,6 +1078,8 @@ fun AdminScreen(
                         onValueChange = { banReasonDraft = it },
                         label = { Text(if (isBn) "কারণ (ঐচ্ছিক)" else "Reason (optional)") },
                         minLines = 2,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = boooqdTextFieldColors(),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

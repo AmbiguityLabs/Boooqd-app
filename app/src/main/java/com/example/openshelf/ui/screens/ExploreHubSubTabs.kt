@@ -1159,12 +1159,8 @@ internal fun ExploreSegmentedChip(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) scheme.primary else Color.Transparent,
+        color = if (selected) scheme.primary else scheme.surfaceVariant,
         contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
-        border = BorderStroke(
-            width = 0.85.dp,
-            color = if (selected) scheme.primary else glass.border,
-        ),
         modifier = modifier
             .minimumInteractiveComponentSize()
             .height(34.dp),

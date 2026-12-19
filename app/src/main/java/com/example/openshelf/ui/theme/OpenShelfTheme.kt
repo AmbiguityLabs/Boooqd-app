@@ -52,11 +52,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.AppThemeSetting
+import com.example.openshelf.model.BottomNavGlassStyle
 import com.example.openshelf.model.BrandPalette
 import com.example.openshelf.model.ColorTone
 import com.example.ui.theme.buildBoooqdTypography
@@ -66,24 +69,24 @@ import com.example.ui.theme.buildBoooqdTypography
  * supporting all 8 brand palettes and 3 atmosphere color-mix tones.
  */
 object OpenShelfColors {
-    // Pure OLED White Light Tokens
-    val LightBg = Color(0xFFFAFBFD)
+    // Sleek iOS-style Light Palette (crisp grouped canvas so edgeless white cards float cleanly)
+    val LightBg = Color(0xFFF2F2F7)
     val LightSurface = Color(0xFFFFFFFF)
-    val LightSurfaceSubtle = Color(0xFFF1F3F7)
+    val LightSurfaceSubtle = Color(0xFFE8E8ED)
     val LightInk = Color(0xFF09090B)
-    val LightMuted = Color(0xFF52525B)
-    val LightLine = Color(0xFFC2C9D6)
-    val LightLineSubtle = Color(0xFFD6DCE6)
+    val LightMuted = Color(0xFF636366)
+    val LightLine = Color(0x1C000000)
+    val LightLineSubtle = Color(0x10000000)
 
-    // Pure OLED Black Dark Tokens
+    // True OLED Black Dark Palette (elevated charcoal cards pop off black with zero wireframe borders)
     val DarkBg = Color(0xFF000000)
-    val DarkSurface = Color(0xFF000000)
-    val DarkSurfaceElevated = Color(0xFF0E1015)
-    val DarkSurfaceSubtle = Color(0xFF0A0B0F)
+    val DarkSurface = Color(0xFF1C1C1E)
+    val DarkSurfaceElevated = Color(0xFF2C2C2E)
+    val DarkSurfaceSubtle = Color(0xFF242426)
     val DarkInk = Color(0xFFFFFFFF)
-    val DarkMuted = Color(0xFFA8ABB8)
-    val DarkLine = Color(0xFF343844)
-    val DarkLineSubtle = Color(0xFF252833)
+    val DarkMuted = Color(0xFF98989D)
+    val DarkLine = Color(0x24FFFFFF)
+    val DarkLineSubtle = Color(0x14FFFFFF)
 
     // Vote & Status Accents
     val VoteRustLight = Color(0xFF9A3412)
@@ -93,6 +96,8 @@ object OpenShelfColors {
     val DangerLight = Color(0xFFB42318)
     val DangerDark = Color(0xFFF87171)
 }
+
+val LocalBoooqdGlassStyle = staticCompositionLocalOf { BottomNavGlassStyle.TRANSPARENT }
 
 @Immutable
 data class BoooqdGlassTokens(
@@ -150,7 +155,7 @@ val LocalBoooqdGlass = staticCompositionLocalOf {
 fun boooqdGlassStroke(
     borderColor: Color = LocalBoooqdGlass.current.border,
     topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
-    width: Dp = 1.dp,
+    width: Dp = 0.5.dp,
 ): BorderStroke = remember(borderColor, topHighlightColor, width) {
     BorderStroke(
         width = width,
@@ -164,35 +169,66 @@ fun boooqdGlassStroke(
 fun boooqdChipBorder(
     selected: Boolean,
     enabled: Boolean = true,
-): BorderStroke {
-    val glass = LocalBoooqdGlass.current
-    val selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-    return remember(selected, enabled, glass.border, glass.borderSubtle, selectedBorderColor) {
-        BorderStroke(
-            width = if (selected && enabled) 1.dp else 0.75.dp,
-            color = when {
-                !enabled -> glass.borderSubtle
-                selected -> selectedBorderColor
-                else -> glass.border
-            },
-        )
+): BorderStroke? {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    return remember(selected, enabled, primaryColor) {
+        if (selected && enabled) {
+            BorderStroke(0.5.dp, primaryColor.copy(alpha = 0.35f))
+        } else {
+            null
+        }
     }
 }
 
+/**
+ * Shared edgeless iOS-style text field colors used uniformly across every form, sheet, and dialog.
+ */
+@Composable
+fun boooqdTextFieldColors(
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    focusedContainerColor: Color = containerColor,
+): TextFieldColors {
+    val primary = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val error = MaterialTheme.colorScheme.error
+    return OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = focusedContainerColor,
+        unfocusedContainerColor = containerColor,
+        disabledContainerColor = containerColor.copy(alpha = 0.5f),
+        errorContainerColor = containerColor,
+        focusedBorderColor = primary.copy(alpha = 0.72f),
+        unfocusedBorderColor = Color.Transparent,
+        disabledBorderColor = Color.Transparent,
+        errorBorderColor = error.copy(alpha = 0.72f),
+        focusedTextColor = onSurface,
+        unfocusedTextColor = onSurface,
+        focusedLabelColor = primary,
+        unfocusedLabelColor = muted,
+        focusedPlaceholderColor = muted.copy(alpha = 0.75f),
+        unfocusedPlaceholderColor = muted.copy(alpha = 0.75f),
+        focusedLeadingIconColor = primary,
+        unfocusedLeadingIconColor = muted,
+        focusedTrailingIconColor = muted,
+        unfocusedTrailingIconColor = muted,
+        cursorColor = primary,
+    )
+}
+
 object BoooqdChipDefaults {
-    val Height: Dp = 30.dp
+    val Height: Dp = 32.dp
     val MinWidth: Dp = 54.dp
     val Shape: Shape = CircleShape
-    val HorizontalPadding: Dp = 9.dp
-    val VerticalPadding: Dp = 3.dp
-    val IconSpacing: Dp = 4.dp
+    val HorizontalPadding: Dp = 12.dp
+    val VerticalPadding: Dp = 4.dp
+    val IconSpacing: Dp = 5.dp
     val IconSize: Dp = 14.dp
 }
 
 /**
- * Universal compact, fully-rounded ("googly edge") pill chip shared across all screens.
- * Maintains 48.dp touch target accessibility on the outer hit container while rendering
- * a uniform, sleek 30.dp visual pill with tight text-to-border spacing.
+ * Universal sleek edgeless pill chip shared across every screen.
+ * Maintains 48.dp touch target accessibility on the outer container while rendering
+ * a uniform, clean 32.dp pill with zero harsh borders.
  */
 @Composable
 fun BoooqdFilterChip(
@@ -205,14 +241,13 @@ fun BoooqdFilterChip(
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
-    val glass = LocalBoooqdGlass.current
     val containerColor = when {
-        !enabled -> glass.cardSubtleBg.copy(alpha = 0.45f)
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
         selected -> MaterialTheme.colorScheme.primaryContainer
-        else -> glass.orbBg
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val contentColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
         selected -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -282,9 +317,9 @@ fun BoooqdFilterChip(
 fun BoooqdPill(
     label: String,
     modifier: Modifier = Modifier,
-    containerColor: Color = LocalBoooqdGlass.current.pillBg,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    border: BorderStroke? = BorderStroke(0.75.dp, LocalBoooqdGlass.current.border),
+    border: BorderStroke? = null,
     fontWeight: FontWeight = FontWeight.Medium,
     onClick: (() -> Unit)? = null,
 ) {
@@ -354,76 +389,39 @@ fun boooqdBottomNavClearance(extraBottom: Dp = 96.dp): Dp =
 @Composable
 fun BoooqdGlassSurface(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(22.dp),
     tone: BoooqdGlassTone = BoooqdGlassTone.CARD,
-    borderColor: Color = LocalBoooqdGlass.current.border,
+    borderColor: Color = Color.Transparent,
     topHighlightColor: Color = LocalBoooqdGlass.current.topHighlight,
-    borderWidth: Dp = 0.75.dp,
+    borderWidth: Dp = 0.dp,
     shadowElevation: Dp = 0.dp,
-    prismStrength: Float = 0f,
-    prismAnimated: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") prismStrength: Float = 0f,
+    @Suppress("UNUSED_PARAMETER") prismAnimated: Boolean = false,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val glass = LocalBoooqdGlass.current
-    val primary = MaterialTheme.colorScheme.primary
     val fillColor = tone.resolveColor(glass)
-    val usePrism = prismStrength > 0.01f
-
-    val safeBorderWidth = borderWidth.coerceAtLeast(0.dp)
     val safeShadowElevation = shadowElevation.coerceAtLeast(0.dp)
 
-    val stroke = if (safeBorderWidth > 0.dp) {
-        if (usePrism) {
-            remember(safeBorderWidth, topHighlightColor, borderColor, glass.isDark) {
-                BorderStroke(
-                    width = safeBorderWidth,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            topHighlightColor,
-                            borderColor.copy(alpha = (borderColor.alpha * 0.72f).coerceAtLeast(0.06f)),
-                            topHighlightColor.copy(alpha = if (glass.isDark) 0.24f else 0.58f),
-                        ),
-                    ),
-                )
-            }
-        } else {
-            boooqdGlassStroke(
-                borderColor = borderColor,
-                topHighlightColor = topHighlightColor,
-                width = safeBorderWidth,
-            )
+    // Keep surfaces calm and edgeless: ignore neutral wireframe borders,
+    // allow only deliberate semantic strokes (e.g. error/active highlight) at hairline weight.
+    val isDefaultNeutralStroke = borderColor == Color.Transparent ||
+        borderColor == glass.border ||
+        borderColor == glass.borderSubtle
+    val effectiveStroke = if (!isDefaultNeutralStroke && borderWidth > 0.dp) {
+        remember(borderColor, borderWidth) {
+            BorderStroke(borderWidth.coerceAtMost(1.25.dp), borderColor)
         }
+    } else if (tone == BoooqdGlassTone.BAR || tone == BoooqdGlassTone.ORB || tone == BoooqdGlassTone.SHEET) {
+        boooqdGlassStroke(
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.04f),
+            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.60f),
+            width = 0.5.dp,
+        )
     } else {
         null
-    }
-
-    val glassContent: @Composable () -> Unit = if (usePrism) {
-        @Composable {
-            val touchState = remember { PrismWarpTouchState() }
-            val phaseState = rememberPrismWarpPhase(animated = prismAnimated)
-            val shader = rememberPrismShaderHandle()
-            Box(
-                propagateMinConstraints = true,
-                modifier = Modifier
-                    .prismPointerWarp(touchState = touchState, enabled = enabled && prismAnimated)
-                    .drawBehind {
-                        drawPrismWarpGlassInterior(
-                            glass = glass,
-                            cornerRadiusPx = (size.height * 0.5f).coerceAtLeast(1f),
-                            phaseRad = phaseState.value,
-                            touchState = touchState,
-                            prismStrength = prismStrength,
-                            cachedShader = shader,
-                        )
-                    },
-            ) {
-                content()
-            }
-        }
-    } else {
-        content
     }
 
     if (onClick != null) {
@@ -434,9 +432,9 @@ fun BoooqdGlassSurface(
             shape = shape,
             color = fillColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = stroke,
+            border = effectiveStroke,
             shadowElevation = safeShadowElevation,
-            content = glassContent,
+            content = content,
         )
     } else {
         Surface(
@@ -444,9 +442,9 @@ fun BoooqdGlassSurface(
             shape = shape,
             color = fillColor,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            border = stroke,
+            border = effectiveStroke,
             shadowElevation = safeShadowElevation,
-            content = glassContent,
+            content = content,
         )
     }
 }
@@ -456,16 +454,10 @@ fun BoooqdAtmosphericBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val solidBackgroundState = animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.background,
-        animationSpec = BoooqdMotion.silkyEnterTween(240),
-        label = "backdrop_solid_bg",
-    )
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind { drawRect(solidBackgroundState.value) },
+            .background(MaterialTheme.colorScheme.background),
     ) {
         CompositionLocalProvider(
             LocalContentColor provides MaterialTheme.colorScheme.onBackground,
@@ -617,10 +609,10 @@ internal fun resolveBoooqdColorScheme(
             surfaceVariant = surfaceSubtle,
             onSurfaceVariant = OpenShelfColors.LightMuted,
             surfaceContainerLowest = Color(0xFFFFFFFF),
-            surfaceContainerLow = lerp(surface, surfaceSubtle, 0.55f),
+            surfaceContainerLow = surface,
             surfaceContainer = surfaceSubtle,
-            surfaceContainerHigh = lerp(surfaceSubtle, lineSubtle, 0.40f),
-            surfaceContainerHighest = lerp(surfaceSubtle, lineSubtle, 0.72f),
+            surfaceContainerHigh = lerp(surfaceSubtle, Color.Black, 0.03f),
+            surfaceContainerHighest = lerp(surfaceSubtle, Color.Black, 0.06f),
             outline = line,
             outlineVariant = lineSubtle,
             error = OpenShelfColors.DangerLight,
@@ -633,98 +625,54 @@ internal fun resolveBoooqdGlassTokens(
     colorScheme: ColorScheme,
     colorTone: ColorTone,
 ): BoooqdGlassTokens {
-    val glassTintStrength = when (colorTone) {
-        ColorTone.NEUTRAL -> 0.03f
-        ColorTone.TINTED -> 0.055f
-        ColorTone.VIVID -> 0.11f
-    }
-    val auraPrimaryAlpha = when (colorTone) {
-        ColorTone.NEUTRAL -> if (isDark) 0.10f else 0.07f
-        ColorTone.TINTED -> if (isDark) 0.14f else 0.09f
-        ColorTone.VIVID -> if (isDark) 0.20f else 0.13f
-    }
-    val auraSecondaryAlpha = when (colorTone) {
-        ColorTone.NEUTRAL -> if (isDark) 0.07f else 0.05f
-        ColorTone.TINTED -> if (isDark) 0.10f else 0.07f
-        ColorTone.VIVID -> if (isDark) 0.15f else 0.10f
+    val isTinted = colorTone != ColorTone.NEUTRAL
+    val tintAmount = when (colorTone) {
+        ColorTone.NEUTRAL -> 0f
+        ColorTone.TINTED -> 0.025f
+        ColorTone.VIVID -> 0.055f
     }
 
     return if (isDark) {
-        val barBase = when (colorTone) {
-            ColorTone.NEUTRAL -> Color.Black
-            ColorTone.TINTED -> lerp(Color(0xFF020203), colorScheme.primary, 0.018f)
-            ColorTone.VIVID -> lerp(Color(0xFF030305), colorScheme.primary, 0.040f)
-        }
-        val cardBase = when (colorTone) {
-            ColorTone.NEUTRAL -> Color(0xFF020203)
-            ColorTone.TINTED -> lerp(Color(0xFF030305), colorScheme.primary, 0.020f)
-            ColorTone.VIVID -> lerp(Color(0xFF050508), colorScheme.primary, 0.045f)
-        }
-        val sheetBase = when (colorTone) {
-            ColorTone.NEUTRAL -> Color(0xFF020204)
-            ColorTone.TINTED -> lerp(Color(0xFF030306), colorScheme.primary, 0.020f)
-            ColorTone.VIVID -> lerp(Color(0xFF05060A), colorScheme.primary, 0.040f)
-        }
-        val cardAlpha = if (colorTone == ColorTone.TINTED) 0.84f else 0.86f
-        val subtleAlpha = if (colorTone == ColorTone.TINTED) 0.62f else 0.66f
-        val pillAlpha = if (colorTone == ColorTone.TINTED) 0.74f else 0.78f
-        val borderColor = when (colorTone) {
-            ColorTone.NEUTRAL -> Color(0x2DFFFFFF)
-            ColorTone.TINTED -> lerp(Color(0x28FFFFFF), colorScheme.primary.copy(alpha = 0.28f), 0.28f)
-            ColorTone.VIVID -> lerp(Color(0x2DFFFFFF), colorScheme.primary.copy(alpha = 0.34f), 0.35f)
-        }
+        val cardBase = if (isTinted) lerp(Color(0xFF1C1C1E), colorScheme.primary, tintAmount) else Color(0xFF1C1C1E)
+        val elevatedBase = if (isTinted) lerp(Color(0xFF2C2C2E), colorScheme.primary, tintAmount) else Color(0xFF2C2C2E)
+        val sheetBase = if (isTinted) lerp(Color(0xFF161618), colorScheme.primary, tintAmount * 0.8f) else Color(0xFF161618)
         BoooqdGlassTokens(
             isDark = true,
-            barBg = barBase.copy(alpha = 0.86f),
-            orbBg = cardBase.copy(alpha = 0.88f),
-            cardBg = cardBase.copy(alpha = cardAlpha),
-            cardSubtleBg = cardBase.copy(alpha = subtleAlpha),
-            sheetBg = sheetBase.copy(alpha = 0.97f),
-            pillBg = cardBase.copy(alpha = pillAlpha),
-            border = borderColor,
-            borderSubtle = Color(0x18FFFFFF),
-            topHighlight = if (colorTone == ColorTone.TINTED) Color(0x3EFFFFFF) else Color(0x4DFFFFFF),
-            lensBg = colorScheme.primary.copy(alpha = if (colorTone == ColorTone.TINTED) 0.16f else 0.20f),
-            lensBorder = colorScheme.primary.copy(alpha = if (colorTone == ColorTone.TINTED) 0.36f else 0.44f),
-            auraPrimary = colorScheme.primary.copy(alpha = auraPrimaryAlpha),
-            auraSecondary = colorScheme.tertiary.copy(alpha = auraSecondaryAlpha),
+            barBg = cardBase.copy(alpha = 0.86f),
+            orbBg = elevatedBase.copy(alpha = 0.90f),
+            cardBg = cardBase,
+            cardSubtleBg = elevatedBase,
+            sheetBg = sheetBase.copy(alpha = 0.98f),
+            pillBg = elevatedBase,
+            border = Color(0x1EFFFFFF),
+            borderSubtle = Color(0x12FFFFFF),
+            topHighlight = Color(0x28FFFFFF),
+            lensBg = colorScheme.primary.copy(alpha = 0.16f),
+            lensBorder = colorScheme.primary.copy(alpha = 0.30f),
+            auraPrimary = colorScheme.primary.copy(alpha = 0.08f),
+            auraSecondary = colorScheme.tertiary.copy(alpha = 0.05f),
             prismCyan = Color(0xFF22D3EE),
             prismViolet = Color(0xFFA78BFA),
             prismAmber = Color(0xFFFBBF24),
         )
     } else {
-        val barBase = when (colorTone) {
-            ColorTone.NEUTRAL -> lerp(Color(0xFFFFFFFF), colorScheme.primary, glassTintStrength * 0.45f)
-            ColorTone.TINTED -> lerp(Color.White, colorScheme.background, 0.42f)
-            ColorTone.VIVID -> lerp(Color.White, colorScheme.primaryContainer, 0.55f)
-        }
-        val cardBase = when (colorTone) {
-            ColorTone.NEUTRAL -> lerp(Color(0xFFFFFFFF), colorScheme.primary, glassTintStrength * 0.5f)
-            ColorTone.TINTED -> lerp(Color.White, colorScheme.background, 0.48f)
-            ColorTone.VIVID -> lerp(Color.White, colorScheme.primaryContainer, 0.62f)
-        }
-        val subtleBase = when (colorTone) {
-            ColorTone.NEUTRAL -> lerp(Color(0xFFF3F6FB), colorScheme.primary, glassTintStrength * 0.6f)
-            ColorTone.TINTED -> lerp(colorScheme.background, colorScheme.primaryContainer, 0.45f)
-            ColorTone.VIVID -> lerp(colorScheme.background, colorScheme.primaryContainer, 0.72f)
-        }
+        val cardBase = if (isTinted) lerp(Color(0xFFFFFFFF), colorScheme.primaryContainer, tintAmount * 4f) else Color(0xFFFFFFFF)
+        val subtleBase = if (isTinted) lerp(Color(0xFFE8E8ED), colorScheme.primaryContainer, tintAmount * 5f) else Color(0xFFE8E8ED)
         BoooqdGlassTokens(
             isDark = false,
-            barBg = barBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.78f else 0.80f),
-            orbBg = cardBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.82f else 0.86f),
-            cardBg = cardBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.70f else 0.76f),
-            cardSubtleBg = subtleBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.56f else 0.66f),
-            sheetBg = barBase.copy(alpha = 0.95f),
-            pillBg = subtleBase.copy(alpha = if (colorTone == ColorTone.TINTED) 0.64f else 0.74f),
-            border = colorScheme.primary.copy(alpha = if (colorTone == ColorTone.TINTED) 0.18f else 0.22f).let { tintBorder ->
-                lerp(Color(0x2809090B), tintBorder, 0.35f)
-            },
-            borderSubtle = Color(0x1A09090B),
-            topHighlight = if (colorTone == ColorTone.TINTED) Color(0xD8FFFFFF) else Color(0xFCFFFFFF),
-            lensBg = colorScheme.primary.copy(alpha = 0.11f),
-            lensBorder = colorScheme.primary.copy(alpha = 0.28f),
-            auraPrimary = colorScheme.primary.copy(alpha = auraPrimaryAlpha),
-            auraSecondary = colorScheme.tertiary.copy(alpha = auraSecondaryAlpha),
+            barBg = cardBase.copy(alpha = 0.88f),
+            orbBg = cardBase.copy(alpha = 0.94f),
+            cardBg = cardBase,
+            cardSubtleBg = subtleBase,
+            sheetBg = cardBase.copy(alpha = 0.98f),
+            pillBg = subtleBase,
+            border = Color(0x14000000),
+            borderSubtle = Color(0x0C000000),
+            topHighlight = Color(0x88FFFFFF),
+            lensBg = colorScheme.primary.copy(alpha = 0.10f),
+            lensBorder = colorScheme.primary.copy(alpha = 0.24f),
+            auraPrimary = colorScheme.primary.copy(alpha = 0.05f),
+            auraSecondary = colorScheme.tertiary.copy(alpha = 0.03f),
             prismCyan = Color(0xFF06B6D4),
             prismViolet = Color(0xFF7C3AED),
             prismAmber = Color(0xFFF59E0B),
@@ -734,10 +682,10 @@ internal fun resolveBoooqdGlassTokens(
 
 val BoooqdShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(28.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
 
 @Composable
@@ -746,6 +694,7 @@ fun OpenShelfTheme(
     palette: BrandPalette = BrandPalette.EVERGREEN,
     colorTone: ColorTone = ColorTone.NEUTRAL,
     lang: AppLang = AppLang.EN,
+    glassStyle: BottomNavGlassStyle = BottomNavGlassStyle.TRANSPARENT,
     content: @Composable () -> Unit,
 ) {
     val isDark = when (themeSetting) {
@@ -775,7 +724,10 @@ fun OpenShelfTheme(
         resolveBoooqdGlassTokens(isDark = isDark, colorScheme = colorScheme, colorTone = colorTone)
     }
 
-    CompositionLocalProvider(LocalBoooqdGlass provides glassTokens) {
+    CompositionLocalProvider(
+        LocalBoooqdGlass provides glassTokens,
+        LocalBoooqdGlassStyle provides glassStyle,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = buildBoooqdTypography(isBengali = lang == AppLang.BN),

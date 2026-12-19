@@ -5367,6 +5367,13 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { store.setColorTone(tone) }
     }
 
+    fun setBottomNavGlassStyle(style: com.example.openshelf.model.BottomNavGlassStyle) {
+        _uiState.update {
+            it.copy(prefs = it.prefs.copy(bottomNavGlassStyle = style))
+        }
+        viewModelScope.launch { store.setBottomNavGlassStyle(style) }
+    }
+
     fun setBengaliDigits(enabled: Boolean) {
         viewModelScope.launch { store.setBengaliDigits(enabled) }
     }
