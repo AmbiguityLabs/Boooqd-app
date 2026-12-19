@@ -60,8 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import com.example.openshelf.model.AdminStats
 import com.example.openshelf.model.AppLang
 import com.example.openshelf.model.Book
@@ -176,6 +178,7 @@ fun AdminScreen(
                         text = if (isBn) "অ্যাডমিন অনুমোদন প্রয়োজন" else "Admin Access Required",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
                     )
                     Text(
                         text = if (isBn) {
@@ -185,6 +188,7 @@ fun AdminScreen(
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -544,7 +548,7 @@ fun AdminScreen(
                                                 fontWeight = FontWeight.Bold,
                                             )
                                             Text(
-                                                text = "${req.author} • ${req.status.uppercase()} • ${Formatters.number(req.voteCount, useBnDigits)} ${if (isBn) "ভোট" else "votes"}",
+                                                text = "${req.author} • ${req.status.uppercase(Locale.US)} • ${Formatters.number(req.voteCount, useBnDigits)} ${if (isBn) "ভোট" else "votes"}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary,
                                             )
@@ -639,7 +643,7 @@ fun AdminScreen(
                                     onClick = {
                                         if (newCatName.trim().length >= 2) {
                                             val slugVal = newCatSlug.trim().ifBlank {
-                                                newCatName.trim().lowercase().replace(CATEGORY_SLUG_REGEX, "-").trim('-')
+                                                newCatName.trim().lowercase(Locale.US).replace(CATEGORY_SLUG_REGEX, "-").trim('-')
                                             }
                                             onCreateCategory(newCatName.trim(), slugVal, newCatKind)
                                             newCatName = ""
@@ -738,7 +742,7 @@ fun AdminScreen(
                                         Text(
                                             text = buildString {
                                                 reader.username?.takeIf { it.isNotBlank() }?.let { append("@$it • ") }
-                                                append(reader.role.uppercase())
+                                                append(reader.role.uppercase(Locale.US))
                                                 if (reader.banned) append(" • BANNED")
                                             },
                                             style = MaterialTheme.typography.labelSmall,
@@ -836,12 +840,18 @@ fun AdminScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
                                             Icon(Icons.Outlined.Flag, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                             Text(
                                                 text = report.reason,
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                         TextButton(onClick = { onOpenBookById(report.bookId) }) {
@@ -1144,7 +1154,10 @@ private fun AdminEmptyCard(text: String) {
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(20.dp),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
         )
     }
 }

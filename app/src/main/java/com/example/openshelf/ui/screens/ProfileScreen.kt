@@ -66,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.openshelf.data.OpenShelfConfig
@@ -608,6 +609,7 @@ fun ProfileScreen(
                                     text = if (isBn) "এখনো কোনো বই আপলোড করেননি" else "No uploaded books yet",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
                                 )
                                 Button(onClick = onOpenUpload, shape = CircleShape) {
                                     Text(if (isBn) "প্রথম বই আপলোড করুন" else "Upload Your First Book")
@@ -620,6 +622,7 @@ fun ProfileScreen(
                         BoooqdGlassSurface(
                             shape = RoundedCornerShape(16.dp),
                             tone = BoooqdGlassTone.CARD,
+                            enableBorderBeam = false,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .boooqdStaggeredEntrance(idx),
@@ -702,6 +705,7 @@ fun ProfileScreen(
                                     text = if (isBn) "কোনো ব্যক্তিগত বুকলিস্ট তৈরি করা হয়নি।" else "No personal booklists created yet.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
                                 )
                                 Button(onClick = onOpenLibrary, shape = CircleShape) {
                                     Text(if (isBn) "লাইব্রেরিতে তালিকা তৈরি করুন" else "Create in Library")

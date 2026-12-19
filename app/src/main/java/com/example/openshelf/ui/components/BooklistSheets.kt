@@ -86,6 +86,7 @@ import com.example.openshelf.ui.components.boooqdCardBorderBeam
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -430,6 +431,7 @@ fun QuickAddBookToBooklistSheet(
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     } else {
@@ -462,11 +464,11 @@ fun QuickAddBookToBooklistSheet(
                                         MaterialTheme.colorScheme.surfaceVariant
                                     },
                                     border = BorderStroke(
-                                        width = 0.85.dp,
+                                        width = 0.6.dp,
                                         color = if (isAdded) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
                                         } else {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                         },
                                     ),
                                     modifier = Modifier
@@ -474,7 +476,7 @@ fun QuickAddBookToBooklistSheet(
                                         .boooqdCardBorderBeam(
                                             shape = RoundedCornerShape(16.dp),
                                             enabled = true,
-                                            borderWidth = 1.dp,
+                                            borderWidth = 0.85.dp,
                                         )
                                         .testTag("quick_booklist_row_${col.id}"),
                                 ) {
@@ -1248,6 +1250,7 @@ fun BooklistDatabaseWorkspaceSheet(
                                                     },
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    textAlign = TextAlign.Center,
                                                 )
                                             }
                                         }
@@ -1465,6 +1468,7 @@ fun BooklistDatabaseWorkspaceSheet(
                                                 },
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center,
                                             )
                                             FilledTonalButton(
                                                 onClick = { activeTab = 0 },
@@ -1830,6 +1834,7 @@ private fun WorkspaceSelectableBookRow(
         tone = if (isSelected) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
         borderColor = if (isSelected) highlightColor.copy(alpha = 0.55f) else Color.Transparent,
         borderWidth = if (isSelected) 1.dp else 0.dp,
+        enableBorderBeam = false,
         modifier = Modifier
             .fillMaxWidth()
             .testTag(rowTag),
@@ -1921,6 +1926,7 @@ private fun WorkspaceManageRemovalRow(
         tone = if (isChecked) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
         borderColor = if (isChecked) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else Color.Transparent,
         borderWidth = if (isChecked) 1.dp else 0.dp,
+        enableBorderBeam = false,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("workspace_remove_row_${book.id}"),

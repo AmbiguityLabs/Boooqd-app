@@ -614,14 +614,10 @@ fun ReaderViewSettingsSheet(
                     Surface(
                         onClick = { onChangeTheme(th) },
                         shape = RoundedCornerShape(14.dp),
-                        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else boooqdGlassStroke(),
+                        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else boooqdGlassStroke(),
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else glass.cardSubtleBg,
                         modifier = Modifier
                             .weight(1f)
-                            .boooqdCardBorderBeam(
-                                shape = RoundedCornerShape(14.dp),
-                                beamLength = 34.dp,
-                            )
                             .testTag("reader_theme_${th.name.lowercase()}"),
                     ) {
                         Column(

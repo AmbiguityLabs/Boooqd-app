@@ -140,6 +140,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -2274,7 +2275,7 @@ private fun CollectionDetailOverlay(
                                 )
                                 Text(
                                     text = "${Formatters.number(collection.bookCount, useBnDigits)}" +
-                                        (if (isBn) "টি বই" else " books") +
+                                        (if (isBn) "টি বই" else if (collection.bookCount == 1) " book" else " books") +
                                         if (!collection.authorFocus.isNullOrBlank()) " · ${collection.authorFocus}" else "",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
@@ -2371,6 +2372,7 @@ private fun CollectionDetailOverlay(
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
                                 )
                                 if (!collection.authorFocus.isNullOrBlank()) {
                                     Spacer(Modifier.height(12.dp))
@@ -2567,7 +2569,8 @@ private fun CollectionDetailOverlay(
                                 shape = RoundedCornerShape(16.dp),
                                 tone = BoooqdGlassTone.CARD,
                                 borderColor = if (isCheckedForRemoval) MaterialTheme.colorScheme.error else glass.border,
-                                borderWidth = if (isCheckedForRemoval) 1.5.dp else 0.75.dp,
+                                borderWidth = if (isCheckedForRemoval) 1.25.dp else 0.dp,
+                                enableBorderBeam = false,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(

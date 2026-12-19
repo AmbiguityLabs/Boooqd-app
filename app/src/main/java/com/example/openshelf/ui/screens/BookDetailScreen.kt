@@ -91,8 +91,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.openshelf.core.HashtagUtils
@@ -459,7 +461,10 @@ fun BookDetailScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
+                                        .weight(1f, fill = false)
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable { onSelectAuthor(book.author) }
                                         .padding(vertical = 2.dp),
@@ -486,7 +491,7 @@ fun BookDetailScreen(
                                 book.pages?.let { add("${Formatters.digits(it.toString(), useBnDigits)} ${if (isBn) "পৃ." else "p"}") }
                                 Formatters.fileSize(book.sizeBytes, useBnDigits).takeIf { it.isNotEmpty() }?.let { add(it) }
                                 add("${Formatters.number(book.downloadCount, useBnDigits)} ${if (isBn) "ডা." else "dl"}")
-                                if (book.ratingAvg > 0.0) add("★ ${Formatters.digits(String.format("%.1f", book.ratingAvg), useBnDigits)}")
+                                if (book.ratingAvg > 0.0) add("★ ${Formatters.digits(String.format(Locale.US, "%.1f", book.ratingAvg), useBnDigits)}")
                             }
                             Text(
                                 text = inlineStats.joinToString(" · "),
@@ -1049,6 +1054,9 @@ fun BookDetailScreen(
                                 text = if (isBn) "পাঠক রিভিউ (${Formatters.number(reviews.size, useBnDigits)})" else "Reader Reviews (${reviews.size})",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Text(
                                 text = if (isBn) "মতামত দিন" else "Leave a rating",
@@ -1159,7 +1167,16 @@ fun BookDetailScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(rev.authorName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = rev.authorName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 repeat(rev.rating.coerceIn(0, 5)) {
                                     Icon(

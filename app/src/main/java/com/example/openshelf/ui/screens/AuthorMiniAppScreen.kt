@@ -79,6 +79,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -108,6 +109,7 @@ import com.example.openshelf.ui.theme.boooqdGlassStroke
 import com.example.openshelf.ui.theme.boooqdPressScale
 import com.example.openshelf.ui.theme.boooqdStaggeredEntrance
 import com.example.openshelf.ui.theme.boooqdTextFieldColors
+import java.util.Locale
 
 private data class MiniAppTabSpec(
     val titleEn: String,
@@ -535,7 +537,10 @@ fun AuthorMiniAppScreen(
                                             text = if (isBn) "এই লেখকের এখনো কোনো বুকলিস্ট যুক্ত নেই।" else "No booklists featuring this author yet.",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(20.dp),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(20.dp),
                                         )
                                     }
                                 }
@@ -746,7 +751,7 @@ private fun AuthorMiniAppHeroCard(
                 MiniAppStat(Formatters.number(collectionCount, useBnDigits), if (isBn) "বুকলিস্ট" else "Lists")
                 MiniAppStat(Formatters.number(totalDownloads, useBnDigits), if (isBn) "পঠিত" else "Reads")
                 MiniAppStat(
-                    if (avgRating > 0.0) Formatters.digits(String.format("%.1f", avgRating), useBnDigits) else "—",
+                    if (avgRating > 0.0) Formatters.digits(String.format(Locale.US, "%.1f", avgRating), useBnDigits) else "—",
                     if (isBn) "রেটিং" else "Rating",
                 )
             }
@@ -866,7 +871,14 @@ private fun MiniAppSectionTitle(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         Text(
             text = actionLabel,
             style = MaterialTheme.typography.labelLarge,
@@ -891,6 +903,7 @@ private fun AuthorTopTenCard(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = Modifier
             .width(134.dp)
             .boooqdPressScale(interaction),
@@ -941,6 +954,7 @@ private fun AuthorBookListRow(
         onClick = onSelect,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = modifier
             .fillMaxWidth()
             .boooqdPressScale(interaction),
@@ -978,6 +992,7 @@ private fun AuthorBookListRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(onClick = onToggleBookmark) {
@@ -1230,6 +1245,7 @@ fun AuthorMiniAppCustomizerDialog(
                                 },
                                 shape = RoundedCornerShape(16.dp),
                                 tone = BoooqdGlassTone.CARD,
+                                enableBorderBeam = false,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(
@@ -1240,7 +1256,7 @@ fun AuthorMiniAppCustomizerDialog(
                                     BookCoverVisual(book = book, modifier = Modifier.width(38.dp), cornerRadius = 5.dp)
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(book.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                        Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Surface(
                                         shape = CircleShape,

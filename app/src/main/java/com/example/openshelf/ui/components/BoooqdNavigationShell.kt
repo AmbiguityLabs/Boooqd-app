@@ -815,6 +815,7 @@ fun ThumbSearchResultsCard(
                                 onClick = { onSelectBook(book) },
                                 shape = RoundedCornerShape(14.dp),
                                 tone = BoooqdGlassTone.SUBTLE,
+                                enableBorderBeam = false,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Row(

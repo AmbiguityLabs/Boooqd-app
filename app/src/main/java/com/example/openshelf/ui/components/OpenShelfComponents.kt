@@ -398,6 +398,7 @@ fun BookCardItem(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = modifier.testTag("book_card_${book.id}"),
     ) {
         Column(modifier = Modifier.padding(8.dp)) {
@@ -589,7 +590,7 @@ fun CollectionCardItem(
                 ) {
                     Text(
                         text = "${Formatters.number(countVal, useBnDigits)}" +
-                            if (lang == AppLang.BN) "টি বই" else " books",
+                            if (lang == AppLang.BN) "টি বই" else if (countVal == 1) " book" else " books",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = Color.White,
                         maxLines = 1,

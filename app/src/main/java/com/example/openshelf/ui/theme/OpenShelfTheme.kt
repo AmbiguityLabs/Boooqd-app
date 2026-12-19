@@ -415,7 +415,7 @@ fun BoooqdGlassSurface(
     @Suppress("UNUSED_PARAMETER") prismAnimated: Boolean = false,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    enableBorderBeam: Boolean = (onClick != null && (tone == BoooqdGlassTone.CARD || tone == BoooqdGlassTone.SUBTLE)),
+    enableBorderBeam: Boolean = (onClick != null && shape != CircleShape && (tone == BoooqdGlassTone.CARD || tone == BoooqdGlassTone.SUBTLE)),
     beamPhaseOffset: Float? = null,
     content: @Composable () -> Unit,
 ) {
@@ -430,25 +430,25 @@ fun BoooqdGlassSurface(
         borderColor == glass.borderSubtle
     val effectiveStroke = if (!isDefaultNeutralStroke && borderWidth > 0.dp) {
         remember(borderColor, borderWidth) {
-            BorderStroke(borderWidth.coerceAtMost(1.35.dp), borderColor)
+            BorderStroke(borderWidth.coerceAtMost(1.25.dp), borderColor)
         }
     } else if (tone == BoooqdGlassTone.BAR || tone == BoooqdGlassTone.ORB || tone == BoooqdGlassTone.SHEET) {
         boooqdGlassStroke(
-            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
-            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.24f) else primary.copy(alpha = 0.22f),
-            width = 0.75.dp,
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.07f),
+            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.16f) else primary.copy(alpha = 0.14f),
+            width = 0.55.dp,
         )
-    } else if (onClick != null || enableBorderBeam) {
+    } else if (enableBorderBeam) {
         boooqdGlassStroke(
-            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.08f),
-            topHighlightColor = primary.copy(alpha = if (glass.isDark) 0.26f else 0.22f),
-            width = 0.85.dp,
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f),
+            topHighlightColor = primary.copy(alpha = if (glass.isDark) 0.22f else 0.18f),
+            width = 0.6.dp,
         )
     } else if (tone == BoooqdGlassTone.CARD) {
         boooqdGlassStroke(
-            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
-            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.90f),
-            width = 0.65.dp,
+            borderColor = if (glass.isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f),
+            topHighlightColor = if (glass.isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.75f),
+            width = 0.5.dp,
         )
     } else {
         null
@@ -459,8 +459,8 @@ fun BoooqdGlassSurface(
             shape = shape,
             enabled = true,
             colorFrom = primary,
-            colorTo = MaterialTheme.colorScheme.tertiary.copy(alpha = if (glass.isDark) 0.42f else 0.30f),
-            borderWidth = 1.dp,
+            colorTo = MaterialTheme.colorScheme.tertiary.copy(alpha = if (glass.isDark) 0.40f else 0.28f),
+            borderWidth = 0.85.dp,
             phaseOffset = beamPhaseOffset,
         )
     } else {

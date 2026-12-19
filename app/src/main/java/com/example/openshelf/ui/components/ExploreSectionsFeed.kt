@@ -197,7 +197,7 @@ fun LazyListScope.exploreDirectoryItems(
                         ) {
                             ExploreEditorialSectionHeader(
                                 title = if (isBn) "নতুন সংযোজন" else "Fresh Arrivals",
-                                subtitle = if (isBn) "সদ্য যুক্ত হওয়া বইয়ের সম্ভার" else "Recently archived titles ready to read",
+                                subtitle = if (isBn) "সদ্য যুক্ত হওয়া বইয়ের সম্ভার" else "Recently archived titles",
                                 countText = Formatters.number(newestList.size, bnDigits),
                                 icon = Icons.Outlined.NewReleases,
                                 iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -676,17 +676,7 @@ private fun EditorialArrivalCard(
                     shape = RoundedCornerShape(9.dp),
                     spotColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.24f),
                 )
-                .clip(RoundedCornerShape(9.dp))
-                .border(
-                    width = 0.75.dp,
-                    color = if (isDark) Color.White.copy(alpha = 0.14f) else scheme.primary.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(9.dp),
-                )
-                .boooqdCardBorderBeam(
-                    shape = RoundedCornerShape(9.dp),
-                    borderWidth = 1.dp,
-                    beamLength = 42.dp,
-                ),
+                .clip(RoundedCornerShape(9.dp)),
         ) {
             BookCoverVisual(
                 book = book,
@@ -845,7 +835,7 @@ private fun ExploreEditorialSectionHeader(
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -865,14 +855,14 @@ private fun ExploreEditorialSectionHeader(
                         text = buildString {
                             append(subtitle.uppercase(Locale.US))
                             if (!countText.isNullOrBlank()) {
-                                append("  ·  ")
+                                append(" · ")
                                 append(countText)
                             }
                         },
                         fontFamily = if (isBn) bodyFont else MonoFontFamily,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Medium,
-                        letterSpacing = if (isBn) 0.sp else 1.2.sp,
+                        letterSpacing = if (isBn) 0.sp else 0.7.sp,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1055,9 +1045,9 @@ internal fun FoldedTopicsTopNavDrawer(
         modifier = modifier,
     ) {
         BoooqdGlassSurface(
-            shape = RoundedCornerShape(14.dp),
-            tone = BoooqdGlassTone.SUBTLE,
-            borderWidth = 0.75.dp,
+            shape = RoundedCornerShape(16.dp),
+            tone = BoooqdGlassTone.CARD,
+            enableBorderBeam = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1118,21 +1108,26 @@ internal fun FoldedTopicsTopNavDrawer(
                                 )
                             }
                         }
-                        Surface(
-                            onClick = onDismiss,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .size(30.dp),
+                                .clip(CircleShape)
+                                .clickable(onClick = onDismiss),
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = if (isBn) "বন্ধ করুন" else "Close topics",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp),
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = if (isBn) "বন্ধ করুন" else "Close topics",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1165,20 +1160,16 @@ internal fun FoldedTopicsTopNavDrawer(
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant
                                 },
-                                border = androidx.compose.foundation.BorderStroke(
-                                    width = 0.85.dp,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                    },
-                                ),
+                                border = if (isSelected) {
+                                    androidx.compose.foundation.BorderStroke(
+                                        width = 0.55.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.42f),
+                                    )
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .boooqdCardBorderBeam(
-                                        shape = RoundedCornerShape(10.dp),
-                                        beamLength = 34.dp,
-                                    )
                                     .testTag("topic_chip_${cat.id}"),
                             ) {
                                 Row(
@@ -1477,7 +1468,7 @@ fun FeaturedAuthorVerticalCard(
                 ) {
                     Text(
                         text = "${Formatters.number(author.bookCount, useBnDigits)} " +
-                            if (lang == AppLang.BN) "টি বই" else "books",
+                            if (lang == AppLang.BN) "টি বই" else if (author.bookCount == 1) "book" else "books",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
@@ -1596,6 +1587,7 @@ fun TopContributorCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -1605,7 +1597,7 @@ fun TopContributorCard(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
             ) {
                 Text(
-                    text = "${Formatters.number(user.bookCount, useBnDigits)} ${if (isBn) "বই" else "books"} · " +
+                    text = "${Formatters.number(user.bookCount, useBnDigits)} ${if (isBn) "বই" else if (user.bookCount == 1) "book" else "books"} · " +
                         "${Formatters.number(user.totalDownloads, useBnDigits)} ${if (isBn) "ডা." else "dl"}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,

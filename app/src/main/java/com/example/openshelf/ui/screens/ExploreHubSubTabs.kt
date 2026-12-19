@@ -201,7 +201,7 @@ internal fun ExploreRequestsTab(
                                     text = if (isBn) {
                                         "সবার জন্য সহজে রিসোর্স আপলোড করুন বা ভোট দিন"
                                     } else {
-                                        "Request missing editions — easy upload resources to all"
+                                        "Request missing books or share resources"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -641,7 +641,7 @@ private fun BooklistHeroSpotlightCard(
                         .padding(12.dp),
                 ) {
                     RollingNumberText(
-                        text = "${Formatters.number(countVal, useBnDigits)} ${if (isBn) "টি বই" else "books"}",
+                        text = "${Formatters.number(countVal, useBnDigits)} ${if (isBn) "টি বই" else if (countVal == 1) "book" else "books"}",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
                         useMonoTabular = false,
@@ -1028,7 +1028,10 @@ private fun AuthorDirectoryShowcaseCard(
 
                 val topCats = author.categories.take(2)
                 if (topCats.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         topCats.forEach { cat ->
                             Surface(
                                 shape = CircleShape,
@@ -1038,6 +1041,8 @@ private fun AuthorDirectoryShowcaseCard(
                                     text = cat,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                 )
                             }

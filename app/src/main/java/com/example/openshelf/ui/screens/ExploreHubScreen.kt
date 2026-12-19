@@ -268,7 +268,6 @@ fun ExploreHubScreen(
                             interactionSource = tabInteraction,
                             shape = CircleShape,
                             color = if (active) glass.lensBg else Color.Transparent,
-                            border = if (active) BorderStroke(0.75.dp, glass.lensBorder) else null,
                             modifier = Modifier
                                 .weight(1f)
                                 .boooqdPressScale(tabInteraction)
@@ -713,7 +712,7 @@ internal fun ExploreDiscoveryHeroBento(
                 interactionSource = cardInteraction,
                 shape = RoundedCornerShape(22.dp),
                 color = folioBg,
-                border = BorderStroke(0.85.dp, accent.copy(alpha = 0.24f)),
+                border = BorderStroke(0.6.dp, accent.copy(alpha = 0.22f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .boooqdPressScale(cardInteraction)
@@ -725,7 +724,7 @@ internal fun ExploreDiscoveryHeroBento(
                         durationMillis = 6500,
                         colorFrom = accent,
                         colorTo = lerp(accent, scheme.tertiary, 0.55f),
-                        borderWidth = 1.25.dp,
+                        borderWidth = 0.9.dp,
                         cornerRadius = 22.dp,
                         modifier = Modifier.matchParentSize(),
                     )
@@ -1107,7 +1106,7 @@ private fun AuthorSpotlightModalSheet(
                         }
                     }
                     Text(
-                        text = "${Formatters.number(author.bookCount, bnDigits)} ${if (isBn) "টি বই" else "books"} · " +
+                        text = "${Formatters.number(author.bookCount, bnDigits)} ${if (isBn) "টি বই" else if (author.bookCount == 1) "book" else "books"} · " +
                             "${Formatters.number(author.totalDownloads, bnDigits)} ${if (isBn) "ডাউনলোড" else "downloads"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1127,6 +1126,7 @@ private fun AuthorSpotlightModalSheet(
                         onClick = { onSelectBook(bk) },
                         shape = RoundedCornerShape(14.dp),
                         tone = BoooqdGlassTone.SUBTLE,
+                        enableBorderBeam = false,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -1137,7 +1137,7 @@ private fun AuthorSpotlightModalSheet(
                             BookCoverVisual(book = bk, modifier = Modifier.width(42.dp), cornerRadius = 5.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(bk.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(bk.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(bk.category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(
                                 Icons.AutoMirrored.Outlined.ArrowForward,

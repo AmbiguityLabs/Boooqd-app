@@ -98,6 +98,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -768,6 +769,7 @@ fun LibraryScreen(
                                         onClick = { onResumeReading(prog) },
                                         shape = RoundedCornerShape(18.dp),
                                         tone = BoooqdGlassTone.CARD,
+                                        enableBorderBeam = false,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Row(
@@ -799,6 +801,7 @@ fun LibraryScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                                 Spacer(Modifier.height(8.dp))
                                                 com.example.openshelf.ui.components.M3ExpressiveLinearProgress(
@@ -1763,6 +1766,7 @@ private fun ShelfBookRow(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = modifier
             .boooqdPressScale(rowInteraction)
             .fillMaxWidth(),
@@ -1775,7 +1779,7 @@ private fun ShelfBookRow(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val meta = buildString {
                     if (book.category.isNotBlank()) append(book.category)
                     val sz = Formatters.fileSize(book.sizeBytes, useBnDigits)
@@ -1789,7 +1793,14 @@ private fun ShelfBookRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     if (isNewToBooklists) {
                         Surface(
                             shape = CircleShape,
@@ -1841,6 +1852,7 @@ private fun UploadLibraryRow(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = modifier
             .boooqdPressScale(rowInteraction)
             .fillMaxWidth(),
@@ -1853,7 +1865,7 @@ private fun UploadLibraryRow(
             BookCoverVisual(book = book, modifier = Modifier.width(52.dp), cornerRadius = 8.dp)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(book.author, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1937,6 +1949,7 @@ private fun EmptyShelfPlaceholder(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -1969,6 +1982,7 @@ private fun EmptyShelfWithAction(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
             Button(
                 onClick = onAction,
@@ -2116,6 +2130,7 @@ private fun DownloadLibraryRow(
         onClick = onOpenBook,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = modifier
             .fillMaxWidth()
             .testTag("download_row_${book.id}"),

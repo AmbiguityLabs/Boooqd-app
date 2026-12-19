@@ -203,8 +203,9 @@ fun SettingsScreen(
     }
     val cacheSummary = buildString {
         val totalSavedAndStream = state.cachedPdfBytes + state.streamCacheBytes
-        append(Formatters.number(state.cachedPdfIds.size, bnDigits))
-        append(if (isBn) "টি বই" else " books")
+        val cachedCount = state.cachedPdfIds.size
+        append(Formatters.number(cachedCount, bnDigits))
+        append(if (isBn) "টি বই" else if (cachedCount == 1) " book" else " books")
         val sizeStr = Formatters.fileSize(totalSavedAndStream, bnDigits)
         if (sizeStr.isNotBlank()) {
             append(" · ")

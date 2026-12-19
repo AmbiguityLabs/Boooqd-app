@@ -206,8 +206,9 @@ internal fun DynamicAuthorSelectorSection(
                 enabled = enabled,
                 shape = RoundedCornerShape(18.dp),
                 tone = BoooqdGlassTone.SUBTLE,
-                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                borderWidth = 1.dp,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                borderWidth = 0.75.dp,
+                enableBorderBeam = false,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("upload_create_author_chip"),
@@ -252,7 +253,8 @@ internal fun DynamicAuthorSelectorSection(
                         shape = CircleShape,
                         tone = if (isSel) BoooqdGlassTone.CARD else BoooqdGlassTone.SUBTLE,
                         borderColor = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                        borderWidth = if (isSel) 1.4.dp else 0.75.dp,
+                        borderWidth = if (isSel) 1.dp else 0.55.dp,
+                        enableBorderBeam = false,
                         modifier = Modifier.testTag("upload_author_chip_${HashtagUtils.toSafeAsciiSlug(item.name, "author")}"),
                     ) {
                         Row(

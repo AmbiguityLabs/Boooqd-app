@@ -554,7 +554,7 @@ fun Modifier.boooqdCardBorderBeam(
     enabled: Boolean = true,
     colorFrom: Color = MaterialTheme.colorScheme.primary,
     colorTo: Color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = 0.85.dp,
     phaseOffset: Float? = null,
     beamLength: Dp = 52.dp,
 ): Modifier {
@@ -579,7 +579,7 @@ fun Modifier.boooqdCardBorderBeam(
             progress = p,
             colorFrom = colorFrom,
             colorTo = colorTo,
-            borderWidthPx = borderWidth.toPx().coerceAtLeast(0.75f),
+            borderWidthPx = borderWidth.toPx().coerceAtLeast(0.6f),
             outlinePath = outlinePath,
             segmentPath = segmentPath,
             pathMeasure = pathMeasure,

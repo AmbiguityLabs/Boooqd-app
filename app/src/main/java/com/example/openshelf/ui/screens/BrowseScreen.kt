@@ -88,6 +88,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -730,6 +731,7 @@ fun BrowseScreen(
                             text = if (isBn) "এই ফিল্টারে কোনো বই পাওয়া যায়নি।" else "No books match these filters.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
                         if (activeFilterCount > 0 || state.browseQuery.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
@@ -840,6 +842,7 @@ fun BrowseScreen(
                                 text = if (isBn) "কোনো লেখক পাওয়া যায়নি।" else "No authors found.",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     } else {
@@ -1019,6 +1022,7 @@ private fun BrowseListBookRow(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         tone = BoooqdGlassTone.CARD,
+        enableBorderBeam = false,
         modifier = modifier
             .boooqdPressScale(rowInteraction)
             .fillMaxWidth(),
@@ -1197,10 +1201,12 @@ private fun BrowseAuthorShowcaseRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${Formatters.number(author.bookCount, useBnDigits)} ${if (isBn) "টি বই" else "books"}" +
+                        text = "${Formatters.number(author.bookCount, useBnDigits)} ${if (isBn) "টি বই" else if (author.bookCount == 1) "book" else "books"}" +
                             " · ${Formatters.number(author.totalDownloads, useBnDigits)} ${if (isBn) "ডাউনলোড" else "downloads"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (author.avgRating > 0.0) {
