@@ -191,10 +191,23 @@ class LocalShelfStore(private val context: Context) {
         }
     }
 
+    private fun safePathSegment(raw: String?, fallback: String): String =
+        Companion.safePathSegment(raw, fallback)
+
+    private fun confinedFile(baseDir: File, fileName: String): File {
+        val candidate = File(baseDir, fileName)
+        val baseCanonical = baseDir.canonicalPath
+        val targetCanonical = candidate.canonicalPath
+        require(targetCanonical == baseCanonical || targetCanonical.startsWith(baseCanonical + File.separator)) {
+            "Resolved path escapes target directory"
+        }
+        return candidate
+    }
+
     private fun userScopeDir(userId: String?): File {
-        val raw = userId?.trim().takeIf { !it.isNullOrBlank() } ?: "guest"
-        val safe = raw.replace(SAFE_ID_REGEX, "_")
-        return File(File(stateDir, "users"), safe).apply { mkdirs() }
+        val safe = safePathSegment(userId, "guest")
+        val usersRoot = File(stateDir, "users").apply { mkdirs() }
+        return confinedFile(usersRoot, safe).apply { mkdirs() }
     }
 
     private fun scopedFile(userId: String?, name: String): File {
@@ -211,14 +224,16 @@ class LocalShelfStore(private val context: Context) {
     val prefsFlow: Flow<ShelfPrefs> = context.openShelfDataStore.data
         .catch { emit(emptyPreferences()) }
         .map { p ->
-        val token = p[Keys.AUTH_TOKEN]
-        val session = if (!token.isNullOrBlank()) {
+        val rawToken = p[Keys.AUTH_TOKEN]
+        val token = rawToken?.let { SecureTokenCipher.decrypt(it) }.orEmpty()
+        val refreshToken = p[Keys.AUTH_REFRESH_TOKEN]?.let { SecureTokenCipher.decrypt(it) }.orEmpty()
+        val session = if (token.isNotBlank()) {
             UserSession(
                 accessToken = token,
                 userId = p[Keys.AUTH_UID].orEmpty(),
                 email = p[Keys.AUTH_EMAIL].orEmpty(),
                 displayName = p[Keys.AUTH_NAME].orEmpty(),
-                refreshToken = p[Keys.AUTH_REFRESH_TOKEN].orEmpty(),
+                refreshToken = refreshToken,
             )
         } else null
         val customPalette = p[Keys.NB_CUSTOM_COLORS]
@@ -593,8 +608,8 @@ class LocalShelfStore(private val context: Context) {
                 p.remove(Keys.AUTH_EMAIL)
                 p.remove(Keys.AUTH_NAME)
             } else {
-                p[Keys.AUTH_TOKEN] = session.accessToken
-                p[Keys.AUTH_REFRESH_TOKEN] = session.refreshToken
+                p[Keys.AUTH_TOKEN] = SecureTokenCipher.encrypt(session.accessToken)
+                p[Keys.AUTH_REFRESH_TOKEN] = SecureTokenCipher.encrypt(session.refreshToken)
                 p[Keys.AUTH_UID] = session.userId
                 p[Keys.AUTH_EMAIL] = session.email
                 p[Keys.AUTH_NAME] = session.displayName
@@ -718,8 +733,8 @@ class LocalShelfStore(private val context: Context) {
     }
 
     suspend fun loadBookAnnotations(bookId: String): BookReaderAnnotations = withContext(Dispatchers.IO) {
-        val safeId = bookId.replace(SAFE_ID_REGEX, "_")
-        val file = File(marksDir, "marks_$safeId.json")
+        val safeId = safePathSegment(bookId, "unknown")
+        val file = confinedFile(marksDir, "marks_$safeId.json")
         if (!file.exists()) return@withContext BookReaderAnnotations(bookId = bookId)
         runCatching {
             decodeBookAnnotations(bookId, file.readText())
@@ -727,14 +742,24 @@ class LocalShelfStore(private val context: Context) {
     }
 
     suspend fun saveBookAnnotations(annotations: BookReaderAnnotations) = withContext(Dispatchers.IO) {
-        val safeId = annotations.bookId.replace(SAFE_ID_REGEX, "_")
-        val dest = File(marksDir, "marks_$safeId.json")
+        val safeId = safePathSegment(annotations.bookId, "unknown")
+        val dest = confinedFile(marksDir, "marks_$safeId.json")
         writeUtf8Atomically(dest, encodeBookAnnotations(annotations))
     }
 
     companion object {
-        private val SAFE_ID_REGEX = Regex("""[^A-Za-z0-9._\-]""")
+        private val SAFE_ID_REGEX = Regex("""[^A-Za-z0-9_\-]""")
+        private val SAFE_FILENAME_REGEX = Regex("""[^A-Za-z0-9._\-]""")
+        private val MULTI_DOT_REGEX = Regex("""\.{2,}""")
         private const val IO_COPY_BUFFER_BYTES = 131_072
+
+        internal fun safePathSegment(raw: String?, fallback: String): String {
+            val cleaned = raw?.trim().orEmpty()
+                .replace(SAFE_ID_REGEX, "_")
+                .replace("..", "_")
+                .trim('_')
+            return cleaned.ifBlank { fallback }.take(128)
+        }
 
         private fun sumDirFileBytes(dir: File): Long {
             var total = 0L
@@ -1012,12 +1037,13 @@ class LocalShelfStore(private val context: Context) {
     fun getCachedPdfFile(bookId: String): File = getCachedBookFile(bookId, formatHint = null)
 
     fun getCachedBookFile(bookId: String, formatHint: String? = null): File {
+        val safeId = safePathSegment(bookId, "unknown")
         val normalizedExt = BookFormatSupport.normalizeFormatToken(formatHint)
             .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
         if (normalizedExt != null) {
-            val persistentFile = File(persistentDownloadsDir, "book_$bookId.$normalizedExt")
+            val persistentFile = confinedFile(persistentDownloadsDir, "book_$safeId.$normalizedExt")
             if (!persistentFile.exists()) {
-                val legacyCacheFile = File(pdfCacheDir, "book_$bookId.$normalizedExt")
+                val legacyCacheFile = confinedFile(pdfCacheDir, "book_$safeId.$normalizedExt")
                 if (legacyCacheFile.exists() && legacyCacheFile.length() > 100L) {
                     runCatching {
                         if (!legacyCacheFile.renameTo(persistentFile)) {
@@ -1032,13 +1058,13 @@ class LocalShelfStore(private val context: Context) {
 
         // No format hint: find any existing cached extension (prefer non-pdf or existing file)
         for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
-            val candidate = File(persistentDownloadsDir, "book_$bookId.$ext")
+            val candidate = confinedFile(persistentDownloadsDir, "book_$safeId.$ext")
             if (candidate.exists() && candidate.length() > 100L) return candidate
         }
         for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
-            val legacy = File(pdfCacheDir, "book_$bookId.$ext")
+            val legacy = confinedFile(pdfCacheDir, "book_$safeId.$ext")
             if (legacy.exists() && legacy.length() > 100L) {
-                val persistentFile = File(persistentDownloadsDir, "book_$bookId.$ext")
+                val persistentFile = confinedFile(persistentDownloadsDir, "book_$safeId.$ext")
                 runCatching {
                     if (!legacy.renameTo(persistentFile)) {
                         legacy.copyTo(persistentFile, overwrite = true)
@@ -1048,28 +1074,30 @@ class LocalShelfStore(private val context: Context) {
                 return if (persistentFile.exists()) persistentFile else legacy
             }
         }
-        return File(persistentDownloadsDir, "book_$bookId.pdf")
+        return confinedFile(persistentDownloadsDir, "book_$safeId.pdf")
     }
 
     fun getDownloadPartFile(bookId: String, formatHint: String? = null): File {
+        val safeId = safePathSegment(bookId, "unknown")
         val normalizedExt = BookFormatSupport.normalizeFormatToken(formatHint)
             .takeIf { it in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS }
         if (normalizedExt != null) {
-            return File(persistentDownloadsDir, "book_$bookId.$normalizedExt.part")
+            return confinedFile(persistentDownloadsDir, "book_$safeId.$normalizedExt.part")
         }
         for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
-            val part = File(persistentDownloadsDir, "book_$bookId.$ext.part")
+            val part = confinedFile(persistentDownloadsDir, "book_$safeId.$ext.part")
             if (part.exists() && part.length() > 0L) return part
         }
-        return File(persistentDownloadsDir, "book_$bookId.pdf.part")
+        return confinedFile(persistentDownloadsDir, "book_$safeId.pdf.part")
     }
 
     suspend fun deleteBookDownloadFiles(bookId: String) = withContext(Dispatchers.IO) {
+        val safeId = safePathSegment(bookId, "unknown")
         for (ext in BookFormatSupport.SUPPORTED_UPLOAD_EXTENSIONS) {
-            File(persistentDownloadsDir, "book_$bookId.$ext").delete()
-            File(persistentDownloadsDir, "book_$bookId.$ext.part").delete()
-            File(pdfCacheDir, "book_$bookId.$ext").delete()
-            File(pdfCacheDir, "book_$bookId.$ext.part").delete()
+            confinedFile(persistentDownloadsDir, "book_$safeId.$ext").delete()
+            confinedFile(persistentDownloadsDir, "book_$safeId.$ext.part").delete()
+            confinedFile(pdfCacheDir, "book_$safeId.$ext").delete()
+            confinedFile(pdfCacheDir, "book_$safeId.$ext.part").delete()
         }
     }
 
@@ -1310,8 +1338,12 @@ class LocalShelfStore(private val context: Context) {
                 if (idx >= 0) displayName = c.getString(idx) ?: displayName
             }
         }
-        val safeName = displayName.replace(SAFE_ID_REGEX, "_")
-        val outFile = File(pdfCacheDir, "local_${System.currentTimeMillis()}_$safeName")
+        val safeName = displayName
+            .replace(SAFE_FILENAME_REGEX, "_")
+            .replace(MULTI_DOT_REGEX, "_")
+            .trim('.', '_')
+            .ifBlank { "Document.pdf" }
+        val outFile = confinedFile(pdfCacheDir, "local_${System.currentTimeMillis()}_$safeName")
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(outFile).use { output -> input.copyTo(output, IO_COPY_BUFFER_BYTES) }
         } ?: throw IllegalStateException("Could not read selected PDF")

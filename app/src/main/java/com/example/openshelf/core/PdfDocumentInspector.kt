@@ -543,60 +543,134 @@ object PdfDocumentInspector {
         }.getOrDefault("")
     }
 
-    private fun extractPdfTextOperators(stream: String): String {
+    internal fun extractPdfTextOperators(stream: String): String {
         val sb = StringBuilder(minOf(stream.length, 4096))
         var inParens = false
         var escape = false
         var lastWasSpace = true
-        for (i in 0 until stream.length) {
-            val ch = stream[i]
-            if (escape) {
-                if (inParens) {
-                    if (ch.isWhitespace()) {
-                        if (!lastWasSpace) {
-                            sb.append(' ')
-                            lastWasSpace = true
-                        }
-                    } else {
-                        sb.append(ch)
-                        lastWasSpace = false
-                    }
-                }
-                escape = false
-                continue
+        var i = 0
+
+        fun appendSpaceIfNeeded() {
+            if (sb.isNotEmpty() && !lastWasSpace) {
+                sb.append(' ')
+                lastWasSpace = true
             }
-            if (ch == '\\') {
-                escape = true
-                continue
-            }
-            if (ch == '(') {
-                inParens = true
-                continue
-            }
-            if (ch == ')') {
-                if (inParens && !lastWasSpace) {
-                    sb.append(' ')
-                    lastWasSpace = true
-                }
-                inParens = false
-                continue
-            }
-            if (inParens && ch.code >= 32) {
+        }
+
+        fun appendDecodedText(text: String) {
+            for (ch in text) {
+                if (ch.code < 32 && !ch.isWhitespace()) continue
                 if (ch.isWhitespace()) {
-                    if (!lastWasSpace) {
-                        sb.append(' ')
-                        lastWasSpace = true
-                    }
+                    appendSpaceIfNeeded()
                 } else {
                     sb.append(ch)
                     lastWasSpace = false
                 }
             }
         }
+
+        while (i < stream.length) {
+            val ch = stream[i]
+            if (inParens) {
+                if (escape) {
+                    when (ch) {
+                        'n', 'r', 't' -> appendSpaceIfNeeded()
+                        in '0'..'7' -> {
+                            var octEnd = i + 1
+                            while (octEnd < stream.length && octEnd < i + 3 && stream[octEnd] in '0'..'7') {
+                                octEnd++
+                            }
+                            val code = stream.substring(i, octEnd).toIntOrNull(8)
+                            if (code != null && code in 32..126) {
+                                sb.append(code.toChar())
+                                lastWasSpace = false
+                            } else if (code != null && code in listOf(9, 10, 13, 32)) {
+                                appendSpaceIfNeeded()
+                            }
+                            i = octEnd - 1
+                        }
+                        '\\', '(', ')' -> {
+                            sb.append(ch)
+                            lastWasSpace = false
+                        }
+                        else -> if (ch.isWhitespace()) {
+                            appendSpaceIfNeeded()
+                        } else {
+                            sb.append(ch)
+                            lastWasSpace = false
+                        }
+                    }
+                    escape = false
+                    i++
+                    continue
+                }
+                if (ch == '\\') {
+                    escape = true
+                } else if (ch == ')') {
+                    appendSpaceIfNeeded()
+                    inParens = false
+                } else if (ch.code >= 32) {
+                    if (ch.isWhitespace()) {
+                        appendSpaceIfNeeded()
+                    } else {
+                        sb.append(ch)
+                        lastWasSpace = false
+                    }
+                }
+                i++
+                continue
+            }
+
+            if (ch == '(') {
+                inParens = true
+                i++
+                continue
+            }
+
+            // Decode PDF hex strings `<...>` (skipping `<<` dictionary delimiters)
+            if (ch == '<' && i + 1 < stream.length && stream[i + 1] != '<') {
+                val closeIdx = stream.indexOf('>', i + 1)
+                if (closeIdx > i + 1 && closeIdx - i <= 8192) {
+                    val decoded = decodePdfHexString(stream.substring(i + 1, closeIdx))
+                    if (decoded != null) {
+                        appendDecodedText(decoded)
+                        appendSpaceIfNeeded()
+                    }
+                    i = closeIdx + 1
+                    continue
+                }
+            }
+            i++
+        }
         if (sb.isNotEmpty() && sb[sb.length - 1] == ' ') {
             sb.setLength(sb.length - 1)
         }
         return sb.toString()
+    }
+
+    private fun decodePdfHexString(rawHex: String): String? {
+        val clean = buildString(rawHex.length) {
+            for (c in rawHex) {
+                if (c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F') append(c)
+                else if (!c.isWhitespace()) return null
+            }
+        }
+        if (clean.length < 2) return null
+        val padded = if (clean.length % 2 == 1) clean + "0" else clean
+        val bytes = ByteArray(padded.length / 2)
+        for (idx in bytes.indices) {
+            val pair = padded.substring(idx * 2, idx * 2 + 2).toIntOrNull(16) ?: return null
+            bytes[idx] = pair.toByte()
+        }
+        return if (bytes.size >= 4 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        } else if (bytes.size >= 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        } else {
+            String(bytes, Charsets.ISO_8859_1).takeIf { text ->
+                text.all { it.code in 32..126 || it.isWhitespace() }
+            }
+        }
     }
 
     private fun extractPdfTitle(body: String): String? {

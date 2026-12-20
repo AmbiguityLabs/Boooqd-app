@@ -39,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -200,7 +199,6 @@ fun UploadScreen(
     var pdfError by remember { mutableStateOf<String?>(null) }
     var customCoverFile by remember { mutableStateOf<File?>(null) }
     var customCoverUri by remember { mutableStateOf<Uri?>(null) }
-    var showDocumentScanner by remember { mutableStateOf(false) }
 
     // Simple, zero-hardcode form fields
     var title by remember { mutableStateOf("") }
@@ -1183,33 +1181,6 @@ fun UploadScreen(
                     }
                 }
             }
-            if (!isUploading && !isStagingPdf) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { showDocumentScanner = true },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("upload_scan_pdf_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DocumentScanner,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (isBn) {
-                            "ক্যাম-স্ক্যান (ছবি থেকে PDF বানান)"
-                        } else {
-                            "Scan Pages to PDF"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
             if (!pdfError.isNullOrBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -1633,18 +1604,6 @@ fun UploadScreen(
                 onCancelUpload = {
                     choreographyPhase = UploadChoreographyPhase.IDLE
                     onCancelUpload()
-                },
-            )
-        }
-
-        if (showDocumentScanner) {
-            DocumentScannerSheet(
-                lang = lang,
-                useBnDigits = useBnDigits,
-                onDismiss = { showDocumentScanner = false },
-                onPdfCreated = { pdfFile, displayName ->
-                    showDocumentScanner = false
-                    stageFromLocalFile(pdfFile, displayName)
                 },
             )
         }

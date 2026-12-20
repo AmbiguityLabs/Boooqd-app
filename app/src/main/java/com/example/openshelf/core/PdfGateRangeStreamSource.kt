@@ -536,7 +536,7 @@ class PdfGateRangeStreamSource(
 
         // Last-resort public directUrl fallback if the gated worker URL experienced 5xx/404 hiccups
         val publicFallback = directUrl?.trim()?.takeIf {
-            it.startsWith("http") && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it)
+            it.startsWith("https://", ignoreCase = true) && !OpenShelfApiClient.isProtectedOrPrivateFileUrl(it)
         }
         if (publicFallback != null && activeTicket != null && !closed.get()) {
             val (start, end) = computeBlockRange(blockIndex, blockSize, totalSizeBytes.takeIf { it > 0L })
@@ -640,8 +640,26 @@ class PdfGateRangeStreamSource(
                 errBody.ifBlank { "Couldn't load pages right now." },
             )
         }
-        val bodyBytes = resp.body?.bytes()
-            ?: throw IOException("Couldn't load the next section of this book.")
+        val maxBodyBytes = if (resp.code == 206) {
+            MAX_BLOCK_SIZE * 2
+        } else {
+            64 * 1024 * 1024
+        }
+        val bodyBytes = resp.body?.byteStream()?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBodyBytes) {
+                    throw IOException("Book stream chunk exceeded safe size limit.")
+                }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: throw IOException("Couldn't load the next section of this book.")
         networkBytesCounter.addAndGet(bodyBytes.size.toLong())
 
         if (resp.code == 206) {

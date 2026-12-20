@@ -189,8 +189,7 @@ class PdfShareChooserActivity : ComponentActivity() {
                 ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             else -> intent.data
         } ?: return null
-        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
-        return if (scheme == "content" || scheme == "file") uri else null
+        return if (PdfIntentBus.isSafeIncomingUri(this, uri)) uri else null
     }
 
     private fun sniffPdfMagicHeader(uri: Uri): Boolean {

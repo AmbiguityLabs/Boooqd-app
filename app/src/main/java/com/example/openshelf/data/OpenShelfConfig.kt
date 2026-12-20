@@ -12,6 +12,7 @@ import java.net.URI
  */
 object OpenShelfConfig {
     const val WORKER_BASE_URL = "https://api.boooqd.com"
+    const val LEGACY_WORKER_HOST = "e-bookbdbackend.pasamaraooo49.workers.dev"
     const val WEB_BASE_URL = "https://boooqd.com"
     const val SUPABASE_URL = "https://msuetondmaoivismldpy.supabase.co"
     const val SUPABASE_ANON_KEY =
@@ -38,25 +39,16 @@ object OpenShelfConfig {
     /**
      * Optional native app key injected via `.env` / AI Studio Secrets (`NATIVE_APP_KEY`).
      * Sent as `X-App-Key` on PDFGate Worker requests when configured.
+     * Note: APK-embedded keys are soft client identifiers only; real auth relies on user JWTs.
      */
     val nativeAppKey: String
         get() = BuildConfig.NATIVE_APP_KEY.trim()
-
-    val ADMIN_EMAILS: Set<String> = setOf(
-        "sb2127061@gmail.com",
-    )
-
-    fun isAdminEmail(email: String?): Boolean {
-        val clean = email?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
-        return clean.isNotEmpty() && clean in ADMIN_EMAILS
-    }
 
     private val COVER_UUID_REGEX = Regex("""^/cover/[0-9a-f-]{36}$""", RegexOption.IGNORE_CASE)
     private val COVERS_PREFIX_REGEX = Regex("""^/covers/""", RegexOption.IGNORE_CASE)
 
     /**
-     * Exact port of `normalizeWorkerCoverUrl` from BookvoidBd:
-     * rewrites legacy `*.workers.dev/cover(s)/...` URLs to active `https://api.boooqd.com/cover/...`.
+     * Rewrites legacy known worker cover URLs to active `https://api.boooqd.com/cover/...`.
      */
     fun normalizeWorkerCoverUrl(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim().orEmpty()
@@ -67,7 +59,7 @@ object OpenShelfConfig {
             val fixedPath = rawPath.replaceFirst(COVERS_PREFIX_REGEX, "/cover/")
             val query = uri.rawQuery?.let { "?$it" }.orEmpty()
             val host = uri.host.orEmpty().lowercase()
-            if (COVER_UUID_REGEX.matches(fixedPath) && (host.endsWith(".workers.dev") || host == "api.boooqd.com")) {
+            if (COVER_UUID_REGEX.matches(fixedPath) && (host == LEGACY_WORKER_HOST || host == "api.boooqd.com")) {
                 "$WORKER_BASE_URL$fixedPath$query"
             } else if (uri.scheme == "http" && host == "api.boooqd.com") {
                 "https://api.boooqd.com$fixedPath$query"

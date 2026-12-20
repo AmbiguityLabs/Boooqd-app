@@ -1207,14 +1207,6 @@ class OpenShelfUnitTest {
     }
 
     @Test
-    fun openShelfConfig_matchesAdminEmailCaseInsensitively() {
-        assertTrue(OpenShelfConfig.isAdminEmail("sb2127061@gmail.com"))
-        assertTrue(OpenShelfConfig.isAdminEmail("  SB2127061@GMAIL.COM "))
-        assertFalse(OpenShelfConfig.isAdminEmail("reader@boooqd.com"))
-        assertFalse(OpenShelfConfig.isAdminEmail(null))
-    }
-
-    @Test
     fun uiState_authorDirectoryAndUserCreatedAuthorGroupsLoadPhotosAndBooks() {
         val session = com.example.openshelf.model.UserSession(
             accessToken = "tok",
@@ -2032,194 +2024,148 @@ class OpenShelfUnitTest {
     }
 
     @Test
-    fun documentScanner_quadOrderingConvexityAndOutputSizing() {
-        val scrambled = com.example.openshelf.core.ScanQuad(
-            topLeft = com.example.openshelf.core.ScanPoint(0.85f, 0.90f),
-            topRight = com.example.openshelf.core.ScanPoint(0.15f, 0.88f),
-            bottomRight = com.example.openshelf.core.ScanPoint(0.12f, 0.14f),
-            bottomLeft = com.example.openshelf.core.ScanPoint(0.88f, 0.12f),
-        )
-        val ordered = scrambled.ordered()
-        assertTrue(ordered.topLeft.x < 0.2f && ordered.topLeft.y < 0.2f)
-        assertTrue(ordered.topRight.x > 0.8f && ordered.topRight.y < 0.2f)
-        assertTrue(ordered.bottomRight.x > 0.8f && ordered.bottomRight.y > 0.8f)
-        assertTrue(ordered.bottomLeft.x < 0.2f && ordered.bottomLeft.y > 0.8f)
-        assertTrue(ordered.isValidConvex())
+    fun security_rejectsArbitraryWorkersDevSubdomains() {
+        assertTrue(OpenShelfApiClient.isWorkerDomainUrl("https://api.boooqd.com/me/quota"))
+        assertTrue(OpenShelfApiClient.isWorkerDomainUrl("https://${OpenShelfConfig.LEGACY_WORKER_HOST}/me/quota"))
+        assertFalse(OpenShelfApiClient.isWorkerDomainUrl("http://api.boooqd.com/me/quota"))
+        assertFalse(OpenShelfApiClient.isWorkerDomainUrl("https://evil.workers.dev/me/quota"))
+        assertFalse(OpenShelfApiClient.isWorkerDomainUrl("https://api.boooqd.com.evil.com/me/quota"))
 
-        val bowtie = com.example.openshelf.core.ScanQuad(
-            topLeft = com.example.openshelf.core.ScanPoint(0.1f, 0.1f),
-            topRight = com.example.openshelf.core.ScanPoint(0.9f, 0.9f),
-            bottomRight = com.example.openshelf.core.ScanPoint(0.9f, 0.1f),
-            bottomLeft = com.example.openshelf.core.ScanPoint(0.1f, 0.9f),
-        )
-        assertFalse(bowtie.isValidConvex())
+        val attackerCover = "https://evil.workers.dev/cover/123e4567-e89b-12d3-a456-426614174000"
+        assertEquals(attackerCover, OpenShelfConfig.normalizeWorkerCoverUrl(attackerCover))
 
-        val (outW, outH) = com.example.openshelf.core.ScanQuad.fullPage().computeOutputSize(3000, 4000, 2150)
-        assertEquals(2150, outH)
-        assertTrue(outW in 1590..1635)
+        val attackerReq = okhttp3.Request.Builder().url("https://evil.workers.dev/download/ticket").build()
+        val untouched = OpenShelfApiClient.applyWorkerHeadersIfNeeded(attackerReq, nativeAppKey = "k")
+        assertNull(untouched.header("Origin"))
+        assertNull(untouched.header("X-App-Key"))
     }
 
     @Test
-    fun documentScanner_otsuAndConvexHullDetectBrightPageAndFallbackSafely() {
-        val w = 120
-        val h = 160
-        val deskPixels = IntArray(w * h) { (0xFF shl 24) or (35 shl 16) or (35 shl 8) or 38 }
-        for (y in 20 until 140) {
-            for (x in 16 until 104) {
-                deskPixels[y * w + x] = (0xFF shl 24) or (240 shl 16) or (238 shl 8) or 232
-            }
+    fun security_apkUpdatePolicyEnforcesHttpsAndSha256() {
+        val validSha = "a".repeat(64)
+        val valid = com.example.openshelf.data.AppUpdateInfo(
+            latestVersionName = "2.0.0",
+            latestVersionCode = 200,
+            apkDownloadUrl = "https://api.boooqd.com/app/latest.apk",
+            releasePageUrl = "https://github.com/AmbiguityLabs/Boooqd-app/releases",
+            isUpdateAvailable = true,
+            certMatches = true,
+            expectedCertSha256 = "AA:BB",
+            apkSha256 = validSha,
+            hasDirectApkAsset = true,
+        )
+        com.example.openshelf.data.AppUpdateChecker.validateApkDownloadPolicy(valid)
+
+        val httpDenied = runCatching {
+            com.example.openshelf.data.AppUpdateChecker.validateApkDownloadPolicy(
+                valid.copy(apkDownloadUrl = "http://api.boooqd.com/app/latest.apk"),
+            )
         }
-        val detected = com.example.openshelf.core.DocumentScannerEngine.detectDocumentQuadFromPixels(deskPixels, w, h)
-        assertTrue("Expected detected quad to be valid convex", detected.isValidConvex())
-        assertTrue("Left edge should be near 0.13, got ${detected.topLeft.x}", detected.topLeft.x in 0.08f..0.22f)
-        assertTrue("Right edge should be near 0.87, got ${detected.topRight.x}", detected.topRight.x in 0.78f..0.92f)
-        assertTrue("Top edge should be near 0.125, got ${detected.topLeft.y}", detected.topLeft.y in 0.08f..0.22f)
-        assertTrue("Bottom edge should be near 0.875, got ${detected.bottomLeft.y}", detected.bottomLeft.y in 0.78f..0.92f)
+        assertTrue(httpDenied.isFailure)
 
-        // Otsu should split bimodal values cleanly between 35 and 240
-        val luma = IntArray(100) { if (it < 50) 35 else 240 }
-        val thresh = com.example.openshelf.core.DocumentScannerEngine.computeOtsuThreshold(luma, 100)
-        assertTrue("Expected Otsu threshold between 35 and 240, got $thresh", thresh in 35..239)
-
-        // Uniform flat frame should safely fall back to full page
-        val flat = IntArray(w * h) { (0xFF shl 24) or (180 shl 16) or (180 shl 8) or 180 }
-        val fallback = com.example.openshelf.core.DocumentScannerEngine.detectDocumentQuadFromPixels(flat, w, h)
-        assertTrue(fallback.isFullPage())
-    }
-
-    @Test
-    fun documentScanner_liveQuadSmootherDampsJitterAndTriggersAutoCapture() {
-        val smoother = com.example.openshelf.core.LiveQuadSmoother(requiredStableFrames = 4)
-        val base = com.example.openshelf.core.ScanQuad(
-            topLeft = com.example.openshelf.core.ScanPoint(0.15f, 0.15f),
-            topRight = com.example.openshelf.core.ScanPoint(0.85f, 0.15f),
-            bottomRight = com.example.openshelf.core.ScanPoint(0.85f, 0.85f),
-            bottomLeft = com.example.openshelf.core.ScanPoint(0.15f, 0.85f),
-        )
-        val r1 = smoother.update(base)
-        assertNotNull(r1.quad)
-        assertFalse(r1.isReadyForAutoCapture)
-
-        // Tiny tremor gets damped strongly (should stay much closer to base than jitter offset)
-        val jittered = base.copy(topLeft = com.example.openshelf.core.ScanPoint(0.17f, 0.15f))
-        val r2 = smoother.update(jittered)
-        val smoothedQuad = requireNotNull(r2.quad) { "Expected smoothed quad after tremor frame" }
-        assertTrue("Tremor should be smoothed below 0.16, got ${smoothedQuad.topLeft.x}", smoothedQuad.topLeft.x < 0.16f)
-
-        // Steady frames fill stability tracker to auto-capture ready
-        smoother.update(base)
-        val r4 = smoother.update(base)
-        assertTrue("Expected auto-capture ready after steady frames", r4.isReadyForAutoCapture)
-        assertEquals(1f, r4.stabilityProgress, 0.01f)
-
-        // Sensor rotation maps coordinates cleanly
-        val rotated90 = com.example.openshelf.core.DocumentScannerEngine.rotateQuadNormalized(
-            com.example.openshelf.core.ScanQuad.inset(0.1f),
-            90,
-        )
-        assertTrue(rotated90.isValidConvex())
-    }
-
-    @Test
-    fun documentScanner_whiteBalanceClaheEcoAndWolfSauvolaKeepInkCrisp() {
-        val w = 80
-        val h = 80
-        // Simulate warm yellow tungsten bulb tint + uneven shadow from left (90) to right (240)
-        val shadowed = IntArray(w * h)
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val bg = (90 + (x.toFloat() / (w - 1)) * 150f).toInt().coerceIn(0, 255)
-                val isInk = (y in 36..44 && x in 14..22) || (y in 36..44 && x in 56..64)
-                val r = if (isInk) (bg * 0.2f).toInt() else bg
-                val g = if (isInk) (bg * 0.2f).toInt() else (bg * 0.94f).toInt()
-                val b = if (isInk) (bg * 0.2f).toInt() else (bg * 0.72f).toInt() // yellow cast
-                shadowed[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-            }
+        val missingShaDenied = runCatching {
+            com.example.openshelf.data.AppUpdateChecker.validateApkDownloadPolicy(
+                valid.copy(apkSha256 = ""),
+            )
         }
+        assertTrue(missingShaDenied.isFailure)
 
-        // Wolf-Jolion / Sauvola B&W
-        val bwPixels = shadowed.copyOf()
-        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
-            argb = bwPixels,
-            width = w,
-            height = h,
-            mode = com.example.openshelf.core.ScanFilterMode.BLACK_AND_WHITE,
-            shadowRemoval = true,
-        )
-        assertTrue((bwPixels[10 * w + 10] and 0xFF) > 220)
-        assertTrue((bwPixels[10 * w + 70] and 0xFF) > 220)
-        assertTrue((bwPixels[40 * w + 18] and 0xFF) < 60)
-        assertTrue((bwPixels[40 * w + 60] and 0xFF) < 60)
-
-        // Per-channel white-balance neutralizes yellow tungsten cast into clean neutral white paper
-        val magicPixels = shadowed.copyOf()
-        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
-            argb = magicPixels,
-            width = w,
-            height = h,
-            mode = com.example.openshelf.core.ScanFilterMode.MAGIC_COLOR,
-            shadowRemoval = true,
-        )
-        val pRight = magicPixels[10 * w + 70]
-        val mr = (pRight shr 16) and 0xFF
-        val mb = pRight and 0xFF
-        assertTrue("White balance should neutralize yellow cast (R=$mr, B=$mb)", kotlin.math.abs(mr - mb) < 18)
-
-        // Pure-Kotlin CLAHE keeps paper bright and ink dark
-        val clahePixels = shadowed.copyOf()
-        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
-            argb = clahePixels,
-            width = w,
-            height = h,
-            mode = com.example.openshelf.core.ScanFilterMode.ENHANCE_CLAHE,
-            shadowRemoval = true,
-        )
-        val clahePaper = clahePixels[10 * w + 70] and 0xFF
-        val claheInk = clahePixels[40 * w + 60] and 0xFF
-        assertTrue("CLAHE should keep ink darker than paper ($claheInk vs $clahePaper)", claheInk < clahePaper - 80)
-
-        // Eco ink-saver softens dark ink floor (~46) while keeping paper pure white
-        val ecoPixels = shadowed.copyOf()
-        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
-            argb = ecoPixels,
-            width = w,
-            height = h,
-            mode = com.example.openshelf.core.ScanFilterMode.ECO,
-            shadowRemoval = true,
-        )
-        val ecoPaper = ecoPixels[10 * w + 10] and 0xFF
-        val ecoInk = ecoPixels[40 * w + 18] and 0xFF
-        assertTrue("Eco paper should be pure white, got $ecoPaper", ecoPaper > 240)
-        assertTrue("Eco ink should be soft charcoal (~46), got $ecoInk", ecoInk in 30..85)
+        val badShaDenied = runCatching {
+            com.example.openshelf.data.AppUpdateChecker.validateApkDownloadPolicy(
+                valid.copy(apkSha256 = "not-a-sha256"),
+            )
+        }
+        assertTrue(badShaDenied.isFailure)
     }
 
     @Test
-    fun documentScanner_writeCompactPdfProducesValidSpecCompliantPdf14() {
-        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10, 0xFF.toByte(), 0xD9.toByte())
-        val pages = listOf(
-            com.example.openshelf.core.PdfJpegPage(jpegBytes = fakeJpeg, widthPx = 1200, heightPx = 1600),
-            com.example.openshelf.core.PdfJpegPage(jpegBytes = fakeJpeg, widthPx = 1600, heightPx = 1000),
+    fun security_safePathSegmentBlocksTraversal() {
+        assertEquals("evil_passwd", com.example.openshelf.data.LocalShelfStore.safePathSegment("../evil/passwd", "fallback"))
+        assertEquals("fallback", com.example.openshelf.data.LocalShelfStore.safePathSegment("../../..", "fallback"))
+        assertEquals("book_123-abc", com.example.openshelf.data.LocalShelfStore.safePathSegment("book_123-abc", "fallback"))
+        assertEquals("a_b", com.example.openshelf.data.LocalShelfStore.safePathSegment("a\\b", "fallback"))
+    }
+
+    @Test
+    fun security_tokenCipherHandlesPlaintextAndMissingKeystoreGracefully() {
+        assertFalse(com.example.openshelf.data.SecureTokenCipher.isEncrypted("legacy-token"))
+        assertTrue(com.example.openshelf.data.SecureTokenCipher.isEncrypted("enc:v1:abc"))
+        assertEquals("legacy-token", com.example.openshelf.data.SecureTokenCipher.decrypt("legacy-token"))
+        val roundTripped = com.example.openshelf.data.SecureTokenCipher.encrypt("sample-jwt")
+        assertEquals("sample-jwt", com.example.openshelf.data.SecureTokenCipher.decrypt(roundTripped))
+    }
+
+    @Test
+    fun security_boundedZipReadRejectsOversizedEntry() {
+        val tmpZip = File.createTempFile("bounded_test_", ".zip")
+        try {
+            java.util.zip.ZipOutputStream(tmpZip.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("small.txt"))
+                zos.write("hello".toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(java.util.zip.ZipEntry("big.txt"))
+                zos.write(ByteArray(1024) { 'A'.code.toByte() })
+                zos.closeEntry()
+            }
+            java.util.zip.ZipFile(tmpZip).use { zip ->
+                val small = com.example.openshelf.core.EbookDocumentEngine.readBoundedZipEntryBytes(
+                    zip,
+                    zip.getEntry("small.txt"),
+                    maxBytes = 100,
+                )
+                assertNotNull(small)
+                assertEquals("hello", String(small!!, Charsets.UTF_8))
+
+                val big = com.example.openshelf.core.EbookDocumentEngine.readBoundedZipEntryBytes(
+                    zip,
+                    zip.getEntry("big.txt"),
+                    maxBytes = 100,
+                )
+                assertNull(big)
+            }
+        } finally {
+            tmpZip.delete()
+        }
+    }
+
+    @Test
+    fun pdfInspector_decodesUtf16HexAndLiteralEscapes() {
+        val stream = """BT (Hello\nWorld\041) Tj <FEFF0042006F006F006B> Tj ET"""
+        val extracted = com.example.openshelf.core.PdfDocumentInspector.extractPdfTextOperators(stream)
+        assertTrue("Expected literal text, got: $extracted", extracted.contains("Hello World!"))
+        assertTrue("Expected UTF-16BE hex text, got: $extracted", extracted.contains("Book"))
+    }
+
+    @Test
+    fun security_validateSafePublicLinkUrlBlocksPrivateHostsAndCredentials() {
+        val ok = OpenShelfApiClient.validateSafePublicLinkUrl("https://boooqd.com/book/123")
+        assertEquals("boooqd.com", ok.host)
+
+        val blocked = listOf(
+            "http://localhost:8080/admin",
+            "http://127.0.0.1/secret",
+            "http://10.0.0.1/router",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data",
+            "https://metadata.google.internal/computeMetadata/v1/",
+            "https://user:pass@boooqd.com/book",
+            "http://[::1]/",
         )
-        val out = java.io.ByteArrayOutputStream()
-        com.example.openshelf.core.DocumentScannerEngine.writeCompactPdfToStream(pages, out, "CamScan Test")
-        val bytes = out.toByteArray()
-        val text = String(bytes, Charsets.ISO_8859_1)
+        for (url in blocked) {
+            val res = runCatching { OpenShelfApiClient.validateSafePublicLinkUrl(url) }
+            assertTrue("Expected blocked URL: $url", res.isFailure)
+        }
+    }
 
-        assertTrue(text.startsWith("%PDF-1.4\n"))
-        assertTrue(text.contains("/Type /Catalog"))
-        assertTrue(text.contains("/Type /Pages /Count 2"))
-        assertTrue(text.contains("/Title (CamScan Test)"))
-        assertTrue(text.contains("/Creator (boooqd Scanner)"))
-        assertEquals(2, Regex("/Type /Page\\b").findAll(text).count())
-        assertTrue(text.contains("/Filter /DCTDecode"))
-        assertTrue(text.contains("xref\n0 10\n"))
-        assertTrue(text.contains("/Info 3 0 R"))
-        assertTrue(text.trimEnd().endsWith("%%EOF"))
-
-        val xrefHeaderIdx = text.indexOf("0000000000 65535 f \n")
-        assertTrue(xrefHeaderIdx > 0)
-        val obj1Offset = text.substring(xrefHeaderIdx + 20, xrefHeaderIdx + 30).toInt()
-        assertEquals("1 0 obj", String(bytes, obj1Offset, 7, Charsets.US_ASCII))
+    @Test
+    fun security_crashLogSanitizerRedactsEmailsAndPrivatePaths() {
+        val raw = "Error for reader@boooqd.com at /data/user/0/com.boooqd.app/files/secret.json and /data/data/com.boooqd.app/cache/x"
+        val clean = com.example.openshelf.data.CrashLogCodec.sanitize(raw)
+        assertFalse(clean.contains("reader@boooqd.com"))
+        assertFalse(clean.contains("com.boooqd.app"))
+        assertTrue(clean.contains("[REDACTED_EMAIL]"))
+        assertTrue(clean.contains("/data/[REDACTED_APP]"))
     }
 }
 

@@ -48,7 +48,7 @@ object AppUpdateChecker {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -59,7 +59,7 @@ object AppUpdateChecker {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .build()
     }
 
@@ -202,6 +202,38 @@ object AppUpdateChecker {
                     context.packageName,
                     PackageManager.GET_SIGNATURES,
                 ).signatures
+            }
+            val firstCert = signatures?.firstOrNull() ?: return null
+            val digest = MessageDigest.getInstance("SHA-256").digest(firstCert.toByteArray())
+            bytesToColonHexUpper(digest)
+        }.getOrNull()
+    }
+
+    internal fun apkArchiveSigningSha256(context: Context, apkFile: File): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            } ?: return null
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val signingInfo = info.signingInfo ?: return null
+                if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures
             }
             val firstCert = signatures?.firstOrNull() ?: return null
             val digest = MessageDigest.getInstance("SHA-256").digest(firstCert.toByteArray())
@@ -612,13 +644,38 @@ object AppUpdateChecker {
         return File(updatesDir(context), "boooqd-v${safeVer}-vc${info.latestVersionCode}.apk")
     }
 
+    internal fun isValidSha256Hex(raw: String): Boolean {
+        val clean = raw.trim()
+        return clean.length == 64 && clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    }
+
+    internal fun validateApkDownloadPolicy(info: AppUpdateInfo) {
+        val url = info.apkDownloadUrl.trim()
+        check(url.startsWith("https://", ignoreCase = true)) {
+            "Update download must use a secure HTTPS link."
+        }
+        check(info.hasDirectApkAsset || isLikelyDirectApkUrl(url)) {
+            "Direct package link is missing for this release."
+        }
+        check(isValidSha256Hex(info.apkSha256)) {
+            "Release checksum is missing; refusing unverified APK download."
+        }
+    }
+
     fun findExistingValidApk(context: Context, info: AppUpdateInfo): File? {
+        if (!isValidSha256Hex(info.apkSha256)) return null
         val file = targetApkFile(context, info)
         if (!file.exists() || file.length() < 100_000L) return null
         if (!hasZipMagicHeader(file)) return null
-        if (info.apkSha256.isNotBlank()) {
-            val actual = runCatching { sha256FileHex(file) }.getOrNull() ?: return null
-            if (!actual.equals(info.apkSha256, ignoreCase = true)) {
+        val actual = runCatching { sha256FileHex(file) }.getOrNull() ?: return null
+        if (!actual.equals(info.apkSha256.trim(), ignoreCase = true)) {
+            file.delete()
+            return null
+        }
+        val expectedCert = installedSigningSha256(context)
+        if (!expectedCert.isNullOrBlank()) {
+            val archiveCert = apkArchiveSigningSha256(context, file)
+            if (archiveCert.isNullOrBlank() || !archiveCert.equals(expectedCert, ignoreCase = true)) {
                 file.delete()
                 return null
             }
@@ -667,13 +724,9 @@ object AppUpdateChecker {
         if (partFile.exists()) partFile.delete()
 
         val result = runCatching {
+            validateApkDownloadPolicy(info)
             val url = info.apkDownloadUrl.trim()
-            check(url.isNotBlank()) { "Update download link is unavailable." }
-            check(
-                info.hasDirectApkAsset || isLikelyDirectApkUrl(url),
-            ) {
-                "Direct package link is missing for this release."
-            }
+            val expectedSha = info.apkSha256.trim()
 
             val request = Request.Builder()
                 .url(url)
@@ -729,9 +782,14 @@ object AppUpdateChecker {
 
                 check(downloaded > 100_000L) { "Downloaded APK was incomplete." }
                 val actualSha = bytesToHexLower(digest.digest())
-                if (info.apkSha256.isNotBlank()) {
-                    check(actualSha.equals(info.apkSha256, ignoreCase = true)) {
-                        "Downloaded APK verification failed. Please retry."
+                check(actualSha.equals(expectedSha, ignoreCase = true)) {
+                    "Downloaded APK verification failed. Please retry."
+                }
+                val expectedCert = installedSigningSha256(context)
+                if (!expectedCert.isNullOrBlank()) {
+                    val archiveCert = apkArchiveSigningSha256(context, partFile)
+                    check(!archiveCert.isNullOrBlank() && archiveCert.equals(expectedCert, ignoreCase = true)) {
+                        "Downloaded APK signing certificate does not match this app."
                     }
                 }
 

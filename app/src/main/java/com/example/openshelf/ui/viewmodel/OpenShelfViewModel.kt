@@ -3760,7 +3760,14 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
             return@withContext offlineFile
         }
 
-        val streamFile = File(store.pdfCacheDir, "stream_${session.book.id}.$fmt")
+        val safeStreamBookId = LocalShelfStore.safePathSegment(session.book.id, "book")
+        val streamFile = File(store.pdfCacheDir, "stream_${safeStreamBookId}.$fmt").also { candidate ->
+            val baseCanonical = store.pdfCacheDir.canonicalPath
+            val targetCanonical = candidate.canonicalPath
+            require(targetCanonical.startsWith(baseCanonical + File.separator)) {
+                "Invalid stream cache path"
+            }
+        }
         if (streamFile.exists() && streamFile.length() > 100L && BookFormatSupport.isCachedFileReadable(streamFile, fmt)) {
             onProgress(1f)
             return@withContext streamFile
@@ -5463,11 +5470,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     fallbackEmail = googlePayload.email,
                     fallbackName = googlePayload.displayName,
                 )
-                if (OpenShelfConfig.isAdminEmail(session.email)) {
-                    runCatching {
-                        api.promoteAdminRoleIfNeeded(session.userId, session.email, session.accessToken)
-                    }
-                }
                 store.saveSession(session)
                 _uiState.update {
                     it.copy(
@@ -5505,36 +5507,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _uiState.update { it.copy(authLoading = true, authError = null) }
             try {
-                val cleanEmail = email.trim()
-                var signedUpNewAccount = false
-                val session = try {
-                    api.signInWithEmailPassword(email = cleanEmail, password = password)
-                } catch (signInErr: OpenShelfApiException) {
-                    if (signInErr.statusCode != 400 && signInErr.statusCode != 401 && signInErr.statusCode != 404) throw signInErr
-                    val defaultDisplayName = cleanEmail.substringBefore("@")
-                        .ifBlank { "Reader" }
-                    try {
-                        api.signUpWithEmailPassword(
-                            email = cleanEmail,
-                            password = password,
-                            displayName = defaultDisplayName,
-                        ).also { signedUpNewAccount = true }
-                    } catch (signUpErr: OpenShelfApiException) {
-                        val msgLow = signUpErr.message.orEmpty().lowercase()
-                        if (msgLow.contains("already registered") || msgLow.contains("already exists")) {
-                            throw OpenShelfApiException(
-                                401,
-                                if (isBn) "ইমেইল বা পাসওয়ার্ড সঠিক নয়।" else "Incorrect password for this account.",
-                            )
-                        }
-                        throw signUpErr
-                    }
-                }
-                if (signedUpNewAccount && OpenShelfConfig.isAdminEmail(session.email)) {
-                    runCatching {
-                        api.promoteAdminRoleIfNeeded(session.userId, session.email, session.accessToken)
-                    }
-                }
+                val cleanEmail = email.trim().lowercase()
+                val session = api.signInWithEmailPassword(
+                    email = cleanEmail,
+                    password = password,
+                )
                 store.saveSession(session)
                 _uiState.update {
                     it.copy(
@@ -5912,16 +5889,6 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             runCatching {
                 val activeSession = runCatching { ensureFreshSession(forceRefresh = false) }.getOrNull() ?: session
-                val isAdminEmail = OpenShelfConfig.isAdminEmail(activeSession.email)
-                if (isAdminEmail) {
-                    runCatching {
-                        api.promoteAdminRoleIfNeeded(
-                            userId = activeSession.userId,
-                            email = activeSession.email,
-                            accessToken = activeSession.accessToken,
-                        )
-                    }
-                }
                 supervisorScope {
                     val profileDef = async { runCatching { api.fetchUserProfile(activeSession.userId, activeSession.accessToken, forceRefresh = forceRefresh) }.getOrNull() }
                     val quotaDef = async { runCatching { api.fetchMyQuota(activeSession.accessToken) }.getOrNull() }
@@ -5941,18 +5908,7 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     val authorFollowsDef = async { runCatching { api.fetchUserAuthorFollows(activeSession.userId, activeSession.accessToken) }.getOrNull() }
 
-                    val rawProfile = profileDef.await()
-                    val profile = if (isAdminEmail && rawProfile != null && !rawProfile.isAdminOrMod) {
-                        rawProfile.copy(role = "admin")
-                    } else if (isAdminEmail && rawProfile == null) {
-                        UserProfile(
-                            id = activeSession.userId,
-                            displayName = activeSession.displayName,
-                            role = "admin",
-                        )
-                    } else {
-                        rawProfile
-                    }
+                    val profile = profileDef.await()
                     val quota = quotaDef.await()
                     var uploads = uploadsDef.await()
                     val notifs = notifsDef.await()
@@ -5975,8 +5931,8 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
                     } else emptyList()
                     val fullPool = knownPool + hydratedBooks.associateBy { it.id }
 
-                    // Whenever admin email is signed in/up, automatically approve pending books
-                    if (isAdminEmail || profile?.isAdminOrMod == true) {
+                    // Whenever a backend-verified admin/mod is signed in, automatically approve pending own uploads
+                    if (profile?.isAdminOrMod == true) {
                         val pendingOwn = uploads.filter { it.status.equals("pending", ignoreCase = true) }
                         if (pendingOwn.isNotEmpty()) {
                             var approvedCount = 0
@@ -7509,8 +7465,11 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
         val info = _uiState.value.appUpdateInfo
         viewModelScope.launch {
             val apkFile = withContext(Dispatchers.IO) {
-                path?.let { java.io.File(it) }?.takeIf { it.exists() }
-                    ?: info?.let { AppUpdateChecker.findExistingValidApk(context, it) }
+                if (info != null) {
+                    AppUpdateChecker.findExistingValidApk(context, info)
+                } else {
+                    path?.let { java.io.File(it) }?.takeIf { it.exists() }
+                }
             }
 
             if (apkFile == null) {
@@ -7543,7 +7502,12 @@ class OpenShelfViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun fallbackToSystemApkInstaller(context: Context) {
         val path = _uiState.value.downloadedUpdateApkPath ?: return
-        val apkFile = File(path).takeIf { it.exists() } ?: return
+        val info = _uiState.value.appUpdateInfo
+        val apkFile = if (info != null) {
+            AppUpdateChecker.findExistingValidApk(context, info)
+        } else {
+            File(path).takeIf { it.exists() }
+        } ?: return
         BoooqdApkInstaller.reset()
         AppUpdateChecker.launchApkInstaller(context, apkFile).onFailure { err ->
             val lang = _uiState.value.prefs.lang

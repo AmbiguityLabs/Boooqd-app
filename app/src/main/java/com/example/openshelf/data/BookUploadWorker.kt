@@ -294,26 +294,16 @@ class BookUploadWorker(
             val latestSession = store.prefsFlow.first().session
             val latestToken = runCatching { resolveFreshAccessToken(forceRefresh = false) }.getOrNull()
                 ?: latestSession?.accessToken.orEmpty()
-            val shouldAutoApprove = OpenShelfConfig.isAdminEmail(latestSession?.email) ||
-                runCatching {
-                    val uid = latestSession?.userId.orEmpty()
-                    if (uid.isNotBlank() && latestToken.isNotBlank()) {
-                        api.fetchUserProfile(uid, latestToken)?.isAdminOrMod == true
-                    } else {
-                        false
-                    }
-                }.getOrDefault(false)
+            val shouldAutoApprove = runCatching {
+                val uid = latestSession?.userId.orEmpty()
+                if (uid.isNotBlank() && latestToken.isNotBlank()) {
+                    api.fetchUserProfile(uid, latestToken)?.isAdminOrMod == true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
 
             val autoApproved = if (shouldAutoApprove && bookId.isNotBlank() && latestToken.isNotBlank()) {
-                if (OpenShelfConfig.isAdminEmail(latestSession?.email) && !latestSession?.userId.isNullOrBlank()) {
-                    runCatching {
-                        api.promoteAdminRoleIfNeeded(
-                            userId = latestSession!!.userId,
-                            email = latestSession.email,
-                            accessToken = latestToken,
-                        )
-                    }
-                }
                 api.approveBookAsAdminBestEffort(bookId, latestToken)
             } else {
                 false
@@ -398,12 +388,18 @@ class BookUploadWorker(
     }
 
     private fun cleanupStagedArtifacts(pdfFile: File, coverFile: File?) {
-        val stagingRoot = File(applicationContext.cacheDir, "upload_staging").absolutePath
-        if (pdfFile.absolutePath.startsWith(stagingRoot)) {
+        val stagingRoot = runCatching {
+            File(applicationContext.cacheDir, "upload_staging").canonicalPath + File.separator
+        }.getOrNull() ?: return
+        val pdfCanonical = runCatching { pdfFile.canonicalPath }.getOrNull()
+        if (pdfCanonical != null && pdfCanonical.startsWith(stagingRoot)) {
             runCatching { pdfFile.delete() }
         }
-        if (coverFile != null && coverFile.absolutePath.startsWith(stagingRoot)) {
-            runCatching { coverFile.delete() }
+        if (coverFile != null) {
+            val coverCanonical = runCatching { coverFile.canonicalPath }.getOrNull()
+            if (coverCanonical != null && coverCanonical.startsWith(stagingRoot)) {
+                runCatching { coverFile.delete() }
+            }
         }
     }
 

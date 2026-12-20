@@ -196,4 +196,27 @@ class ExampleRobolectricTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun `intent buses enforce https web links and block private app file uris`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        org.junit.Assert.assertFalse(
+            WebLinkIntentBus.isAllowedWebLink(android.net.Uri.parse("http://boooqd.com/books/1")),
+        )
+        org.junit.Assert.assertFalse(
+            WebLinkIntentBus.isAllowedWebLink(android.net.Uri.parse("https://evil.example/books/1")),
+        )
+        org.junit.Assert.assertTrue(
+            WebLinkIntentBus.isAllowedWebLink(android.net.Uri.parse("https://boooqd.com/books/1")),
+        )
+        org.junit.Assert.assertTrue(
+            WebLinkIntentBus.isAllowedWebLink(android.net.Uri.parse("https://www.boooqd.com/books/1")),
+        )
+
+        val privateFile = java.io.File(context.filesDir, "secret.json")
+        org.junit.Assert.assertFalse(PdfIntentBus.isSafeIncomingUri(context, android.net.Uri.fromFile(privateFile)))
+        val contentUri = android.net.Uri.parse("content://com.other.provider/doc.pdf")
+        org.junit.Assert.assertTrue(PdfIntentBus.isSafeIncomingUri(context, contentUri))
+    }
 }

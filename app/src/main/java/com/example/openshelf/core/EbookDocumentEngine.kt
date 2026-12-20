@@ -204,25 +204,8 @@ object EbookDocumentEngine {
         return try {
             ZipFile(zipFile).use { zip ->
                 val entry = zip.getEntry(entryName) ?: return@use null
-                if (entry.size > 32L * 1024L * 1024L) return@use null
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                zip.getInputStream(entry).buffered().use { input ->
-                    BitmapFactory.decodeStream(input, null, bounds)
-                }
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
-                var sample = 1
-                if (bounds.outWidth > targetWidthPx && targetWidthPx > 0) {
-                    while (bounds.outWidth / (sample * 2) >= targetWidthPx) {
-                        sample *= 2
-                    }
-                }
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample.coerceAtLeast(1)
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                }
-                zip.getInputStream(entry).buffered().use { input ->
-                    BitmapFactory.decodeStream(input, null, opts)
-                }
+                val bytes = readBoundedZipEntryBytes(zip, entry, MAX_ZIP_IMAGE_BYTES) ?: return@use null
+                decodeScaledBitmapFromBytes(bytes, targetWidthPx)
             }
         } catch (_: OutOfMemoryError) {
             null
@@ -276,7 +259,7 @@ object EbookDocumentEngine {
                 val opfPath = findEpubOpfPath(zip) ?: return@use null
                 val opfEntry = findZipEntryCaseInsensitive(zip, opfPath) ?: return@use null
                 val opfDir = opfPath.substringBeforeLast('/', "")
-                val opfXml = zip.getInputStream(opfEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val opfXml = readBoundedZipEntryText(zip, opfEntry, MAX_ZIP_TEXT_BYTES) ?: return@use null
                 val opf = parseOpfPackage(opfXml)
 
                 val ncxTitles = parseEpubTocTitles(zip, opfDir, opf)
@@ -285,7 +268,7 @@ object EbookDocumentEngine {
                     val href = opf.manifestHrefs[idRef] ?: continue
                     val resolved = resolveZipRelativePath(opfDir, href)
                     val chapterEntry = findZipEntryCaseInsensitive(zip, resolved) ?: continue
-                    val html = zip.getInputStream(chapterEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val html = readBoundedZipEntryText(zip, chapterEntry, MAX_ZIP_TEXT_BYTES) ?: continue
                     val (extractedTitle, paragraphs) = extractHtmlChapterText(html)
                     if (paragraphs.isEmpty()) continue
                     val cleanHref = resolved.substringBefore('#').lowercase(Locale.US)
@@ -315,7 +298,7 @@ object EbookDocumentEngine {
                 val opfPath = findEpubOpfPath(zip) ?: return@use EbookAutoMetadata() to null
                 val opfEntry = findZipEntryCaseInsensitive(zip, opfPath) ?: return@use EbookAutoMetadata() to null
                 val opfDir = opfPath.substringBeforeLast('/', "")
-                val opfXml = zip.getInputStream(opfEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val opfXml = readBoundedZipEntryText(zip, opfEntry, MAX_ZIP_TEXT_BYTES) ?: return@use EbookAutoMetadata() to null
                 val opf = parseOpfPackage(opfXml)
 
                 var coverBmp: Bitmap? = null
@@ -347,7 +330,7 @@ object EbookDocumentEngine {
     private fun findEpubOpfPath(zip: ZipFile): String? {
         val container = findZipEntryCaseInsensitive(zip, "META-INF/container.xml")
         if (container != null) {
-            val xml = zip.getInputStream(container).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val xml = readBoundedZipEntryText(zip, container, MAX_ZIP_TEXT_BYTES) ?: return null
             val parser = Xml.newPullParser().apply {
                 setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
                 setInput(InputStreamReader(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), Charsets.UTF_8))
@@ -480,7 +463,7 @@ object EbookDocumentEngine {
         val ncxEntry = findZipEntryCaseInsensitive(zip, resolved) ?: return out
         val ncxDir = resolved.substringBeforeLast('/', "")
         runCatching {
-            val xml = zip.getInputStream(ncxEntry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val xml = readBoundedZipEntryText(zip, ncxEntry, MAX_ZIP_TEXT_BYTES) ?: return@runCatching
             val parser = Xml.newPullParser().apply {
                 setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
                 setInput(InputStreamReader(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), Charsets.UTF_8))
@@ -917,16 +900,45 @@ object EbookDocumentEngine {
         }
     }
 
-    private fun decodeScaledBitmapFromZipEntry(
+    internal fun readBoundedZipEntryBytes(
         zip: ZipFile,
         entry: ZipEntry,
+        maxBytes: Int,
+    ): ByteArray? {
+        if (entry.isDirectory || entry.size > maxBytes.toLong()) return null
+        return runCatching {
+            zip.getInputStream(entry).use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) return@runCatching null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+    }
+
+    private fun readBoundedZipEntryText(
+        zip: ZipFile,
+        entry: ZipEntry,
+        maxBytes: Int,
+    ): String? {
+        val bytes = readBoundedZipEntryBytes(zip, entry, maxBytes) ?: return null
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun decodeScaledBitmapFromBytes(
+        bytes: ByteArray,
         targetWidthPx: Int,
     ): Bitmap? {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            zip.getInputStream(entry).buffered().use { input ->
-                BitmapFactory.decodeStream(input, null, bounds)
-            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
             if (bounds.outWidth > targetWidthPx && targetWidthPx > 0) {
@@ -938,15 +950,25 @@ object EbookDocumentEngine {
                 inSampleSize = sample.coerceAtLeast(1)
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
-            zip.getInputStream(entry).buffered().use { input ->
-                BitmapFactory.decodeStream(input, null, opts)
-            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Exception) {
             null
         }
     }
+
+    private fun decodeScaledBitmapFromZipEntry(
+        zip: ZipFile,
+        entry: ZipEntry,
+        targetWidthPx: Int,
+    ): Bitmap? {
+        val bytes = readBoundedZipEntryBytes(zip, entry, MAX_ZIP_IMAGE_BYTES) ?: return null
+        return decodeScaledBitmapFromBytes(bytes, targetWidthPx)
+    }
+
+    private const val MAX_ZIP_IMAGE_BYTES = 24 * 1024 * 1024
+    private const val MAX_ZIP_TEXT_BYTES = 8 * 1024 * 1024
 
     private fun findZipEntryCaseInsensitive(zip: ZipFile, path: String): ZipEntry? {
         val normalized = path.trimStart('/')

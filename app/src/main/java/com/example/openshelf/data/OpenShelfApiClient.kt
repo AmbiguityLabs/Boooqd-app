@@ -219,11 +219,13 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
         }
 
         fun isWorkerDomainUrl(rawUrl: String): Boolean {
-            val host = resolveWorkerUrl(rawUrl).toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            val parsed = resolveWorkerUrl(rawUrl).toHttpUrlOrNull() ?: return false
+            if (!parsed.scheme.equals("https", ignoreCase = true)) return false
+            val host = parsed.host.lowercase()
             val configuredHost = OpenShelfConfig.WORKER_BASE_URL.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
             return (configuredHost.isNotEmpty() && host == configuredHost) ||
                 host == "api.boooqd.com" ||
-                host.endsWith(".workers.dev")
+                host == OpenShelfConfig.LEGACY_WORKER_HOST
         }
 
         fun extractWorkerPhotoId(rawUrl: String): String? {
@@ -269,7 +271,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             if (lower.isEmpty()) return false
             return lower.contains("huggingface.co/datasets/") ||
                 lower.contains("hf.co/datasets/") ||
-                ((lower.contains("api.boooqd.com") || lower.contains("workers.dev")) && lower.contains("/file/"))
+                (isWorkerDomainUrl(url) && lower.contains("/file/"))
         }
 
         fun extractCleanTicketRequest(rawUrl: String, explicitToken: String? = null): CleanTicketRequest {
@@ -540,6 +542,7 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     .readTimeout(25, TimeUnit.SECONDS)
                     .writeTimeout(25, TimeUnit.SECONDS)
                     .followRedirects(true)
+                    .followSslRedirects(false)
                     .retryOnConnectionFailure(true)
                     .connectionPool(sharedConnectionPool)
                     .dispatcher(sharedDispatcher)
@@ -557,6 +560,62 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     .build()
                     .also { cachedSharedClient = it }
             }
+        }
+
+        private fun isPrivateOrLocalAddress(addr: java.net.InetAddress): Boolean {
+            val b = addr.address
+            val isUniqueLocalIpv6 = b.size == 16 && (b[0].toInt() and 0xFE) == 0xFC
+            val isCarrierNatIpv4 = b.size == 4 && (b[0].toInt() and 0xFF) == 100 && (b[1].toInt() and 0xC0) == 64
+            return addr.isLoopbackAddress ||
+                addr.isAnyLocalAddress ||
+                addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress ||
+                addr.isMulticastAddress ||
+                isUniqueLocalIpv6 ||
+                isCarrierNatIpv4
+        }
+
+        private fun verifyResolvedHostIsPublic(url: okhttp3.HttpUrl) {
+            val addresses = runCatching { java.net.InetAddress.getAllByName(url.host) }.getOrNull()
+                ?: throw OpenShelfApiException(400, "Could not resolve website address.")
+            if (addresses.isEmpty() || addresses.any { isPrivateOrLocalAddress(it) }) {
+                throw OpenShelfApiException(400, "Local or private network URLs are not allowed.")
+            }
+        }
+
+        internal fun validateSafePublicLinkUrl(rawUrl: String): okhttp3.HttpUrl {
+            val trimmed = rawUrl.trim()
+            val normalized = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+            val parsedUrl = normalized.toHttpUrlOrNull()
+                ?: throw OpenShelfApiException(400, "Please enter a valid website URL.")
+            if (parsedUrl.scheme != "https" && parsedUrl.scheme != "http") {
+                throw OpenShelfApiException(400, "Only web links are supported.")
+            }
+            if (parsedUrl.username.isNotEmpty() || parsedUrl.password.isNotEmpty()) {
+                throw OpenShelfApiException(400, "Website URL cannot contain embedded credentials.")
+            }
+            val host = parsedUrl.host.trim().lowercase(java.util.Locale.US)
+            if (host.isEmpty() ||
+                host == "localhost" ||
+                host.endsWith(".localhost") ||
+                host.endsWith(".local") ||
+                host == "metadata.google.internal"
+            ) {
+                throw OpenShelfApiException(400, "Local or private network URLs are not allowed.")
+            }
+            val isIpLiteral = host.all { it in '0'..'9' || it == '.' } || host.contains(':')
+            if (isIpLiteral) {
+                val addr = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()
+                    ?: throw OpenShelfApiException(400, "Invalid website address.")
+                if (isPrivateOrLocalAddress(addr)) {
+                    throw OpenShelfApiException(400, "Local or private network URLs are not allowed.")
+                }
+            }
+            return parsedUrl
         }
 
         internal const val BOOK_COVER_SELECT_COLUMNS = "id,cover_url"
@@ -1764,14 +1823,8 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
     )
 
     suspend fun fetchLinkMetadata(rawUrl: String): LinkMetadataResult = withContext(Dispatchers.IO) {
-        val trimmed = rawUrl.trim()
-        val normalized = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
-            trimmed
-        } else {
-            "https://$trimmed"
-        }
-        val parsedUrl = normalized.toHttpUrlOrNull()
-            ?: throw OpenShelfApiException(400, "Please enter a valid website URL.")
+        val parsedUrl = validateSafePublicLinkUrl(rawUrl)
+        verifyResolvedHostIsPublic(parsedUrl)
         val req = Request.Builder()
             .url(parsedUrl)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
@@ -1779,7 +1832,8 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
-            val finalUrl = resp.request.url
+            val finalUrl = validateSafePublicLinkUrl(resp.request.url.toString())
+            verifyResolvedHostIsPublic(finalUrl)
             val contentType = resp.header("Content-Type").orEmpty().lowercase(java.util.Locale.US)
             if (!resp.isSuccessful) {
                 return@withContext LinkMetadataResult(
@@ -1812,8 +1866,20 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                     siteName = finalUrl.host.removePrefix("www."),
                 )
             }
-            val rawBytes = resp.body?.bytes() ?: ByteArray(0)
-            val slice = if (rawBytes.size > 524_288) rawBytes.copyOf(524_288) else rawBytes
+            val maxMetaBytes = 524_288
+            val slice = resp.body?.byteStream()?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (total < maxMetaBytes) {
+                    val toRead = minOf(buf.size, maxMetaBytes - total)
+                    val read = input.read(buf, 0, toRead)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    total += read
+                }
+                out.toByteArray()
+            } ?: ByteArray(0)
             val html = String(slice, Charsets.UTF_8)
 
             fun findMeta(attr: String, key: String): String? {
@@ -2692,7 +2758,26 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
                 }
                 val body = resp.body ?: throw OpenShelfApiException(500, "Couldn't load the book content.")
                 val crTotal = if (resp.code == 206) parseContentRangeTotal(resp.header("Content-Range")) else null
-                val bytes = body.bytes()
+                val maxSliceBytes = if (resp.code == 206) {
+                    maxOf((end - start + 1L) * 2L, 16L * 1024L * 1024L)
+                } else {
+                    64L * 1024L * 1024L
+                }
+                val bytes = body.byteStream().use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxSliceBytes) {
+                            throw OpenShelfApiException(502, "Downloaded slice exceeded safe memory limit.")
+                        }
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
                 return Triple(resp.code, crTotal, bytes)
             }
         }
@@ -4130,30 +4215,6 @@ class OpenShelfApiClient(private val cacheDir: File? = null) {
 
         publicAuthorsCache = null
         CreatedAuthorEntry(name = cleanName, avatarUrl = normalizedAvatar)
-    }
-
-    suspend fun promoteAdminRoleIfNeeded(
-        userId: String,
-        email: String?,
-        accessToken: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (userId.isBlank() || !OpenShelfConfig.isAdminEmail(email)) return@withContext false
-        runCatching {
-            val url = "${OpenShelfConfig.SUPABASE_URL}/rest/v1/profiles".toHttpUrl().newBuilder()
-                .addQueryParameter("id", "eq.$userId")
-                .build().toString()
-            val req = Request.Builder()
-                .url(url)
-                .header("apikey", OpenShelfConfig.SUPABASE_ANON_KEY)
-                .header("Authorization", "Bearer $accessToken")
-                .header("Prefer", "return=minimal")
-                .patch(JSONObject().put("role", "admin").toString().toRequestBody(jsonMediaType))
-                .build()
-            uploadControlClient.newCall(req).execute().use {
-                if (it.isSuccessful) userProfileCache.remove(userId)
-                it.isSuccessful
-            }
-        }.getOrDefault(false)
     }
 
     suspend fun approveBookAsAdminBestEffort(

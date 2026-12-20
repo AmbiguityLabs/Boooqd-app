@@ -40,6 +40,8 @@ object CrashLogCodec {
     private val jwtRegex = Regex("""eyJ[A-Za-z0-9_\-]{6,}\.[A-Za-z0-9_\-]{6,}(?:\.[A-Za-z0-9_\-]+)?""")
     private val apiKeyParamRegex = Regex("""(?i)((?:[?&\s]|^)(?:apikey|api_key|token|access_token|secret)=)[^&\s]+""")
     private val authHeaderRegex = Regex("""(?i)(Authorization:\s*)[^\r\n]+""")
+    private val emailRegex = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
+    private val privatePathRegex = Regex("""/data/(?:user/\d+|data)/[A-Za-z0-9._\-]+""")
 
     fun sanitize(raw: String): String {
         if (raw.isBlank()) return ""
@@ -48,6 +50,8 @@ object CrashLogCodec {
             .replace(jwtRegex, "[REDACTED_TOKEN]")
             .replace(apiKeyParamRegex, "$1[REDACTED]")
             .replace(authHeaderRegex, "$1[REDACTED]")
+            .replace(emailRegex, "[REDACTED_EMAIL]")
+            .replace(privatePathRegex, "/data/[REDACTED_APP]")
     }
 
     fun encode(entries: List<CrashLogEntry>): String {

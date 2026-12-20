@@ -31,12 +31,16 @@ object WebLinkIntentBus {
     private val _pendingUri = MutableStateFlow<Uri?>(null)
     val pendingUri: StateFlow<Uri?> = _pendingUri.asStateFlow()
 
+    internal fun isAllowedWebLink(uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        val host = uri.host?.lowercase().orEmpty()
+        return scheme == "https" && (host == "boooqd.com" || host == "www.boooqd.com")
+    }
+
     fun emitFromIntent(intent: Intent?) {
         if (intent == null || intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.lowercase().orEmpty()
-        if ((scheme == "https" || scheme == "http") && (host == "boooqd.com" || host == "www.boooqd.com")) {
+        if (isAllowedWebLink(uri)) {
             _pendingUri.value = uri
         }
     }
@@ -50,7 +54,26 @@ object PdfIntentBus {
     private val _pendingRequest = MutableStateFlow<PdfLaunchRequest?>(null)
     val pendingRequest: StateFlow<PdfLaunchRequest?> = _pendingRequest.asStateFlow()
 
-    fun emitFromIntent(intent: Intent?) {
+    fun isSafeIncomingUri(context: android.content.Context, uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme == "content") return true
+        if (scheme != "file") return false
+        val rawPath = uri.path ?: return false
+        return runCatching {
+            val targetPath = java.io.File(rawPath).canonicalPath
+            val privateRoots = listOfNotNull(
+                context.applicationInfo?.dataDir,
+                context.filesDir?.parent,
+                context.filesDir?.canonicalPath,
+                context.cacheDir?.canonicalPath,
+            ).map { java.io.File(it).canonicalPath }
+            privateRoots.none { root ->
+                targetPath == root || targetPath.startsWith(root + java.io.File.separator)
+            }
+        }.getOrDefault(false)
+    }
+
+    fun emitFromIntent(intent: Intent?, context: android.content.Context? = null) {
         if (intent == null) return
         val uri: Uri? = when (intent.action) {
             MainActivity.ACTION_OPEN_SHARED_PDF -> intent.data
@@ -61,8 +84,12 @@ object PdfIntentBus {
             else -> null
         }
         if (uri != null) {
-            val scheme = uri.scheme?.lowercase().orEmpty()
-            if (scheme == "content" || scheme == "file") {
+            val allowed = if (context != null) {
+                isSafeIncomingUri(context, uri)
+            } else {
+                uri.scheme?.lowercase().orEmpty() == "content"
+            }
+            if (allowed) {
                 val actionExtra = intent.getStringExtra(MainActivity.EXTRA_PDF_ACTION)
                 val resolvedAction = when {
                     actionExtra == PdfLaunchAction.UPLOAD.name -> PdfLaunchAction.UPLOAD
@@ -98,7 +125,7 @@ class MainActivity : ComponentActivity() {
         val launchedFromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         if (savedInstanceState == null && !launchedFromHistory) {
             WebLinkIntentBus.emitFromIntent(intent)
-            PdfIntentBus.emitFromIntent(intent)
+            PdfIntentBus.emitFromIntent(intent, this)
         }
         enableEdgeToEdge()
         setContent {
@@ -114,6 +141,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         WebLinkIntentBus.emitFromIntent(intent)
-        PdfIntentBus.emitFromIntent(intent)
+        PdfIntentBus.emitFromIntent(intent, this)
     }
 }
