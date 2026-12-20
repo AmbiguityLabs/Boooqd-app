@@ -253,7 +253,7 @@ internal fun AccountSettingsBranch(
 
                     if (!profile?.bio.isNullOrBlank()) {
                         Text(
-                            text = profile?.bio.orEmpty(),
+                            text = profile.bio.orEmpty(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -68,6 +68,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric Android runtime jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
       - name: Make Gradle wrapper executable and restore debug keystore
         shell: bash
         run: |
@@ -233,13 +241,25 @@ jobs:
 
       - name: Run Unit & Robolectric Tests (blocking gate)
         id: unittests
-        timeout-minutes: 8
+        timeout-minutes: 10
         shell: bash
         env:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           set -o pipefail
-          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee "${RUNNER_TEMP_DIR}/unit-test.log"
+          LOG="${RUNNER_TEMP_DIR}/unit-test.log"
+          MAX_ATTEMPTS=3
+          for ATTEMPT in $(seq 1 "${MAX_ATTEMPTS}"); do
+            if ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee "${LOG}"; then
+              exit 0
+            fi
+            if [[ "${ATTEMPT}" -lt "${MAX_ATTEMPTS}" ]] && grep -qE "MavenArtifactFetcher|HttpURLConnection|Read timed out|Connection reset|UnknownHostException" "${LOG}"; then
+              echo "::warning title=Robolectric download retry::Transient Maven/network error on attempt ${ATTEMPT}/${MAX_ATTEMPTS}; retrying in 10s..."
+              sleep 10
+              continue
+            fi
+            exit 1
+          done
 
       - name: Summarize Unit & Robolectric test results
         if: always()
