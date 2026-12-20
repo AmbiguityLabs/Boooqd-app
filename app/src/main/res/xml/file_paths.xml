@@ -5,4 +5,5 @@
     <cache-path name="temp_pdfs" path="pdfs/" />
     <cache-path name="exports" path="exports/" />
     <cache-path name="app_updates" path="updates/" />
+    <cache-path name="scanner_captures" path="scanner/" />
 </paths>

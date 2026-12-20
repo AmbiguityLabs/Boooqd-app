@@ -12,6 +12,7 @@ import com.example.openshelf.model.ReadingProgress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -2029,4 +2030,197 @@ class OpenShelfUnitTest {
         assertEquals("solid_2d_lens", firstPreset.id)
         assertEquals(1.0f, firstPreset.prefs.barBgOpacity, 0.001f)
     }
+
+    @Test
+    fun documentScanner_quadOrderingConvexityAndOutputSizing() {
+        val scrambled = com.example.openshelf.core.ScanQuad(
+            topLeft = com.example.openshelf.core.ScanPoint(0.85f, 0.90f),
+            topRight = com.example.openshelf.core.ScanPoint(0.15f, 0.88f),
+            bottomRight = com.example.openshelf.core.ScanPoint(0.12f, 0.14f),
+            bottomLeft = com.example.openshelf.core.ScanPoint(0.88f, 0.12f),
+        )
+        val ordered = scrambled.ordered()
+        assertTrue(ordered.topLeft.x < 0.2f && ordered.topLeft.y < 0.2f)
+        assertTrue(ordered.topRight.x > 0.8f && ordered.topRight.y < 0.2f)
+        assertTrue(ordered.bottomRight.x > 0.8f && ordered.bottomRight.y > 0.8f)
+        assertTrue(ordered.bottomLeft.x < 0.2f && ordered.bottomLeft.y > 0.8f)
+        assertTrue(ordered.isValidConvex())
+
+        val bowtie = com.example.openshelf.core.ScanQuad(
+            topLeft = com.example.openshelf.core.ScanPoint(0.1f, 0.1f),
+            topRight = com.example.openshelf.core.ScanPoint(0.9f, 0.9f),
+            bottomRight = com.example.openshelf.core.ScanPoint(0.9f, 0.1f),
+            bottomLeft = com.example.openshelf.core.ScanPoint(0.1f, 0.9f),
+        )
+        assertFalse(bowtie.isValidConvex())
+
+        val (outW, outH) = com.example.openshelf.core.ScanQuad.fullPage().computeOutputSize(3000, 4000, 2150)
+        assertEquals(2150, outH)
+        assertTrue(outW in 1590..1635)
+    }
+
+    @Test
+    fun documentScanner_otsuAndConvexHullDetectBrightPageAndFallbackSafely() {
+        val w = 120
+        val h = 160
+        val deskPixels = IntArray(w * h) { (0xFF shl 24) or (35 shl 16) or (35 shl 8) or 38 }
+        for (y in 20 until 140) {
+            for (x in 16 until 104) {
+                deskPixels[y * w + x] = (0xFF shl 24) or (240 shl 16) or (238 shl 8) or 232
+            }
+        }
+        val detected = com.example.openshelf.core.DocumentScannerEngine.detectDocumentQuadFromPixels(deskPixels, w, h)
+        assertTrue("Expected detected quad to be valid convex", detected.isValidConvex())
+        assertTrue("Left edge should be near 0.13, got ${detected.topLeft.x}", detected.topLeft.x in 0.08f..0.22f)
+        assertTrue("Right edge should be near 0.87, got ${detected.topRight.x}", detected.topRight.x in 0.78f..0.92f)
+        assertTrue("Top edge should be near 0.125, got ${detected.topLeft.y}", detected.topLeft.y in 0.08f..0.22f)
+        assertTrue("Bottom edge should be near 0.875, got ${detected.bottomLeft.y}", detected.bottomLeft.y in 0.78f..0.92f)
+
+        // Otsu should split bimodal values cleanly between 35 and 240
+        val luma = IntArray(100) { if (it < 50) 35 else 240 }
+        val thresh = com.example.openshelf.core.DocumentScannerEngine.computeOtsuThreshold(luma, 100)
+        assertTrue("Expected Otsu threshold between 35 and 240, got $thresh", thresh in 35..239)
+
+        // Uniform flat frame should safely fall back to full page
+        val flat = IntArray(w * h) { (0xFF shl 24) or (180 shl 16) or (180 shl 8) or 180 }
+        val fallback = com.example.openshelf.core.DocumentScannerEngine.detectDocumentQuadFromPixels(flat, w, h)
+        assertTrue(fallback.isFullPage())
+    }
+
+    @Test
+    fun documentScanner_liveQuadSmootherDampsJitterAndTriggersAutoCapture() {
+        val smoother = com.example.openshelf.core.LiveQuadSmoother(requiredStableFrames = 4)
+        val base = com.example.openshelf.core.ScanQuad(
+            topLeft = com.example.openshelf.core.ScanPoint(0.15f, 0.15f),
+            topRight = com.example.openshelf.core.ScanPoint(0.85f, 0.15f),
+            bottomRight = com.example.openshelf.core.ScanPoint(0.85f, 0.85f),
+            bottomLeft = com.example.openshelf.core.ScanPoint(0.15f, 0.85f),
+        )
+        val r1 = smoother.update(base)
+        assertNotNull(r1.quad)
+        assertFalse(r1.isReadyForAutoCapture)
+
+        // Tiny tremor gets damped strongly (should stay much closer to base than jitter offset)
+        val jittered = base.copy(topLeft = com.example.openshelf.core.ScanPoint(0.17f, 0.15f))
+        val r2 = smoother.update(jittered)
+        val smoothedQuad = requireNotNull(r2.quad) { "Expected smoothed quad after tremor frame" }
+        assertTrue("Tremor should be smoothed below 0.16, got ${smoothedQuad.topLeft.x}", smoothedQuad.topLeft.x < 0.16f)
+
+        // Steady frames fill stability tracker to auto-capture ready
+        smoother.update(base)
+        val r4 = smoother.update(base)
+        assertTrue("Expected auto-capture ready after steady frames", r4.isReadyForAutoCapture)
+        assertEquals(1f, r4.stabilityProgress, 0.01f)
+
+        // Sensor rotation maps coordinates cleanly
+        val rotated90 = com.example.openshelf.core.DocumentScannerEngine.rotateQuadNormalized(
+            com.example.openshelf.core.ScanQuad.inset(0.1f),
+            90,
+        )
+        assertTrue(rotated90.isValidConvex())
+    }
+
+    @Test
+    fun documentScanner_whiteBalanceClaheEcoAndWolfSauvolaKeepInkCrisp() {
+        val w = 80
+        val h = 80
+        // Simulate warm yellow tungsten bulb tint + uneven shadow from left (90) to right (240)
+        val shadowed = IntArray(w * h)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val bg = (90 + (x.toFloat() / (w - 1)) * 150f).toInt().coerceIn(0, 255)
+                val isInk = (y in 36..44 && x in 14..22) || (y in 36..44 && x in 56..64)
+                val r = if (isInk) (bg * 0.2f).toInt() else bg
+                val g = if (isInk) (bg * 0.2f).toInt() else (bg * 0.94f).toInt()
+                val b = if (isInk) (bg * 0.2f).toInt() else (bg * 0.72f).toInt() // yellow cast
+                shadowed[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+
+        // Wolf-Jolion / Sauvola B&W
+        val bwPixels = shadowed.copyOf()
+        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
+            argb = bwPixels,
+            width = w,
+            height = h,
+            mode = com.example.openshelf.core.ScanFilterMode.BLACK_AND_WHITE,
+            shadowRemoval = true,
+        )
+        assertTrue((bwPixels[10 * w + 10] and 0xFF) > 220)
+        assertTrue((bwPixels[10 * w + 70] and 0xFF) > 220)
+        assertTrue((bwPixels[40 * w + 18] and 0xFF) < 60)
+        assertTrue((bwPixels[40 * w + 60] and 0xFF) < 60)
+
+        // Per-channel white-balance neutralizes yellow tungsten cast into clean neutral white paper
+        val magicPixels = shadowed.copyOf()
+        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
+            argb = magicPixels,
+            width = w,
+            height = h,
+            mode = com.example.openshelf.core.ScanFilterMode.MAGIC_COLOR,
+            shadowRemoval = true,
+        )
+        val pRight = magicPixels[10 * w + 70]
+        val mr = (pRight shr 16) and 0xFF
+        val mb = pRight and 0xFF
+        assertTrue("White balance should neutralize yellow cast (R=$mr, B=$mb)", kotlin.math.abs(mr - mb) < 18)
+
+        // Pure-Kotlin CLAHE keeps paper bright and ink dark
+        val clahePixels = shadowed.copyOf()
+        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
+            argb = clahePixels,
+            width = w,
+            height = h,
+            mode = com.example.openshelf.core.ScanFilterMode.ENHANCE_CLAHE,
+            shadowRemoval = true,
+        )
+        val clahePaper = clahePixels[10 * w + 70] and 0xFF
+        val claheInk = clahePixels[40 * w + 60] and 0xFF
+        assertTrue("CLAHE should keep ink darker than paper ($claheInk vs $clahePaper)", claheInk < clahePaper - 80)
+
+        // Eco ink-saver softens dark ink floor (~46) while keeping paper pure white
+        val ecoPixels = shadowed.copyOf()
+        com.example.openshelf.core.DocumentScannerEngine.enhancePagePixels(
+            argb = ecoPixels,
+            width = w,
+            height = h,
+            mode = com.example.openshelf.core.ScanFilterMode.ECO,
+            shadowRemoval = true,
+        )
+        val ecoPaper = ecoPixels[10 * w + 10] and 0xFF
+        val ecoInk = ecoPixels[40 * w + 18] and 0xFF
+        assertTrue("Eco paper should be pure white, got $ecoPaper", ecoPaper > 240)
+        assertTrue("Eco ink should be soft charcoal (~46), got $ecoInk", ecoInk in 30..85)
+    }
+
+    @Test
+    fun documentScanner_writeCompactPdfProducesValidSpecCompliantPdf14() {
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10, 0xFF.toByte(), 0xD9.toByte())
+        val pages = listOf(
+            com.example.openshelf.core.PdfJpegPage(jpegBytes = fakeJpeg, widthPx = 1200, heightPx = 1600),
+            com.example.openshelf.core.PdfJpegPage(jpegBytes = fakeJpeg, widthPx = 1600, heightPx = 1000),
+        )
+        val out = java.io.ByteArrayOutputStream()
+        com.example.openshelf.core.DocumentScannerEngine.writeCompactPdfToStream(pages, out, "CamScan Test")
+        val bytes = out.toByteArray()
+        val text = String(bytes, Charsets.ISO_8859_1)
+
+        assertTrue(text.startsWith("%PDF-1.4\n"))
+        assertTrue(text.contains("/Type /Catalog"))
+        assertTrue(text.contains("/Type /Pages /Count 2"))
+        assertTrue(text.contains("/Title (CamScan Test)"))
+        assertTrue(text.contains("/Creator (boooqd Scanner)"))
+        assertEquals(2, Regex("/Type /Page\\b").findAll(text).count())
+        assertTrue(text.contains("/Filter /DCTDecode"))
+        assertTrue(text.contains("xref\n0 10\n"))
+        assertTrue(text.contains("/Info 3 0 R"))
+        assertTrue(text.trimEnd().endsWith("%%EOF"))
+
+        val xrefHeaderIdx = text.indexOf("0000000000 65535 f \n")
+        assertTrue(xrefHeaderIdx > 0)
+        val obj1Offset = text.substring(xrefHeaderIdx + 20, xrefHeaderIdx + 30).toInt()
+        assertEquals("1 0 obj", String(bytes, obj1Offset, 7, Charsets.US_ASCII))
+    }
 }
+
+
